@@ -283,8 +283,12 @@ export class ApexOpenWorldEngine {
     this.worldEnv = buildViceCityWorld(this.scene, this.physicsWorld);
 
     this.rovingHordes = [
-      { id: 1, x: 0, z: -95, dirX: 0, dirZ: 1, speed: 9.5 },
-      { id: 2, x: 80, z: 60, dirX: -1, dirZ: 0, speed: 10.2 },
+      { id: 1, x: 0, z: -85, dirX: 0, dirZ: 1, speed: 10.5 },
+      { id: 2, x: 80, z: 55, dirX: -1, dirZ: 0, speed: 11.0 },
+      { id: 3, x: -80, z: -45, dirX: 1, dirZ: 0, speed: 10.2 },
+      { id: 4, x: 0, z: 110, dirX: 0, dirZ: -1, speed: 11.4 },
+      { id: 5, x: 160, z: -70, dirX: 0, dirZ: 1, speed: 10.8 },
+      { id: 6, x: -160, z: 85, dirX: 1, dirZ: 0, speed: 10.6 },
     ];
 
     // Electric Neon-Blue Car Tether, Ballistic Throw Arc & Mach Contrails!
@@ -395,16 +399,16 @@ export class ApexOpenWorldEngine {
           this.vehicles.push(car);
         }
 
-        // 3. Spawn 18 100% Upright Pedestrians + 2 Roving Hordes + 18 Scattered Lone Zombies!
+        // 3. Spawn 18 100% Upright Pedestrians + 6 Roving Hordes (9 each = 54) + 22 Lone Zombies!
         for (let c = 0; c < 18; c++) {
           this.spawnSidewalkCivilian();
         }
-        for (let h = 1; h <= 2; h++) {
-          for (let m = 0; m < 7; m++) {
+        for (let h = 1; h <= 6; h++) {
+          for (let m = 0; m < 9; m++) {
             this.spawnZombie('roving_horde', h);
           }
         }
-        for (let s = 0; s < 18; s++) {
+        for (let s = 0; s < 22; s++) {
           this.spawnZombie('lone_prowler', 0);
         }
 
@@ -1040,7 +1044,7 @@ export class ApexOpenWorldEngine {
   }
 
   private spawnZombie(role: ZombieBehaviorRole, hordeId: number): void {
-    if (!this.glbs || this.zombies.length >= 36) return;
+    if (!this.glbs || this.zombies.length >= 80) return;
 
     const archetype = pickZombieArchetype(this.vitals.threatLevel, Math.random());
     const stats = getScaledZombieStats(archetype, this.vitals.threatLevel);
@@ -1541,11 +1545,6 @@ export class ApexOpenWorldEngine {
       }
     }
 
-    const machMat = this.hero.machCone.material as THREE.MeshBasicMaterial;
-    const showMach = this.isFlying && boosting && totalSpeed > 80;
-    machMat.opacity = THREE.MathUtils.lerp(machMat.opacity, showMach ? 0.34 : 0.0, dt * 8);
-    this.hero.machCone.rotation.z += dt * 12;
-
     this.contrailLeft.visible = this.isFlying && totalSpeed > 25;
     this.contrailRight.visible = this.contrailLeft.visible;
     if (this.contrailLeft.visible) {
@@ -1825,11 +1824,13 @@ export class ApexOpenWorldEngine {
         const d = Math.hypot(dx, dz) || 1;
         horde.dirX = dx / d;
         horde.dirZ = dz / d;
-      } else if (distHero > 260) {
+      } else if (distHero > 250) {
         const aveX =
           Math.round(THREE.MathUtils.clamp(this.playerPos.x, -880, 240) / 80) * 80;
-        horde.x = aveX + (horde.id === 1 ? 0 : 80);
-        horde.z = this.playerPos.z + (horde.id === 1 ? -110 : 110);
+        const aveOffset = ((horde.id % 3) - 1) * 80;
+        horde.x = aveX + aveOffset;
+        horde.z =
+          this.playerPos.z + (horde.id % 2 === 0 ? 1 : -1) * (85 + horde.id * 18);
       }
 
       const hnx = horde.x + horde.dirX * horde.speed * dt;
@@ -1846,10 +1847,10 @@ export class ApexOpenWorldEngine {
 
     this.zombieSpawnTimer -= dt;
     if (this.zombieSpawnTimer <= 0 && this.playerPos.y < 240) {
-      this.zombieSpawnTimer = 0.75;
+      this.zombieSpawnTimer = 0.28;
       const hordeCount = this.zombies.filter((z) => z.role === 'roving_horde').length;
-      if (hordeCount < 14) {
-        this.spawnZombie('roving_horde', (this.nextEntityId % 2) + 1);
+      if (hordeCount < 56) {
+        this.spawnZombie('roving_horde', (this.nextEntityId % 6) + 1);
       } else {
         this.spawnZombie('lone_prowler', 0);
       }
@@ -2120,7 +2121,7 @@ export class ApexOpenWorldEngine {
         radarBlips.push({ x: civ.x, z: civ.z, kind: 'civilian' });
       }
     }
-    for (let i = 0; i < Math.min(35, this.zombies.length); i++) {
+    for (let i = 0; i < Math.min(75, this.zombies.length); i++) {
       const z = this.zombies[i];
       radarBlips.push({ x: z.x, z: z.z, kind: z.archetype });
     }

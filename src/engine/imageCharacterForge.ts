@@ -38,7 +38,6 @@ export interface ApexHeroRig {
   bones: CalibratedHumanSkeleton;
   capeMesh: THREE.Mesh;
   capeBasePositions: Float32Array;
-  machCone: THREE.Mesh;
   auraLight: THREE.PointLight;
   fistArcs: THREE.Line[];
   suitMaterial: THREE.MeshPhysicalMaterial;
@@ -590,22 +589,6 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
   capeMesh.castShadow = true;
   modelPivot.add(capeMesh);
 
-  // Electric Neon-Blue Mach Sonic Vapor Cone
-  const machGeo = new THREE.ConeGeometry(1.8, 3.6, 28, 1, true);
-  machGeo.rotateX(Math.PI / 2);
-  const machCone = new THREE.Mesh(
-    machGeo,
-    new THREE.MeshBasicMaterial({
-      color: 0x67e8f9,
-      transparent: true,
-      opacity: 0,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    }),
-  );
-  machCone.position.set(0, 1.15, -0.4);
-  modelPivot.add(machCone);
-
   // Electric Neon-Blue PointLight Aura
   const auraLight = new THREE.PointLight(0x00d8ff, 2.8, 18, 1.5);
   auraLight.position.set(0, 1.35, 0.38);
@@ -617,7 +600,6 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
     bones,
     capeMesh,
     capeBasePositions,
-    machCone,
     auraLight,
     fistArcs,
     suitMaterial,
