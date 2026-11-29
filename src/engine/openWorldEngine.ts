@@ -4,7 +4,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
 import {
   ZombieArchetype,
@@ -32,11 +32,16 @@ import {
 import {
   BuildingCollider,
   WorldVehicle,
+  AnimatedFlamingo,
   ViceCityEnvironment,
   buildViceCityWorld,
   spawnFerrariVehicle,
+  spawnSouthBeachFlamingos,
 } from './viceCityWorld';
-import { buildViceHDRIEnvironment } from './hdriEnvironment';
+import {
+  applyPhotorealisticHDRI,
+  createUltraHDSharpenPass,
+} from './hdriEnvironment';
 import { loadCoreGLBAssets, LoadedGameGLBs } from './glbAssetLoader';
 import { soundFX } from './audioSynth';
 
@@ -55,7 +60,7 @@ interface ActiveZombie {
   id: number;
   archetype: ZombieArchetype;
   role: ZombieBehaviorRole;
-  hordeId: number; // 0 if lone_prowler, 1 or 2 if part of a roving horde
+  hordeId: number;
   hordeOffsetX: number;
   hordeOffsetZ: number;
   wanderAngle: number;
@@ -112,11 +117,13 @@ export class ApexOpenWorldEngine {
   private camera!: THREE.PerspectiveCamera;
   private renderer!: THREE.WebGLRenderer;
   private composer!: EffectComposer;
+  private sharpenPass!: ShaderPass;
   private sunLight!: THREE.DirectionalLight;
 
   private physicsWorld!: CANNON.World;
   private worldEnv!: ViceCityEnvironment;
   private glbs: LoadedGameGLBs | null = null;
+  private flamingos: AnimatedFlamingo[] = [];
 
   private vehicles: WorldVehicle[] = [];
   private zombies: ActiveZombie[] = [];
@@ -127,7 +134,7 @@ export class ApexOpenWorldEngine {
   private hero!: SovereignExactRig;
   private playerPos = new THREE.Vector3(0, 1.8, 16);
   private playerVel = new THREE.Vector3();
-  private playerYaw = Math.PI; // Facing -Z down Grand Boulevard!
+  private playerYaw = Math.PI;
   private camYaw = 0;
   private camPitch = 0.16;
   private cameraShake = 0;
@@ -153,7 +160,6 @@ export class ApexOpenWorldEngine {
   private civilianSpawnTimer = 0;
   private nextEntityId = 1;
 
-  // Inputs
   private keys = new Set<string>();
   private mouseDown = false;
   private isDraggingLook = false;
@@ -184,59 +190,84 @@ export class ApexOpenWorldEngine {
   private initScene(): void {
     const width = Math.max(320, this.container.clientWidth || window.innerWidth);
     const height = Math.max(240, this.container.clientHeight || window.innerHeight);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0x1e1130, 0.00022);
+    this.scene.fog = new THREE.FogExp2(0x281836, 0.00018);
 
-    this.camera = new THREE.PerspectiveCamera(62, width / height, 0.35, 22000);
+    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.3, 24000);
 
+    // 64-bit High-Precision WebGL2 Renderer with Logarithmic Depth Buffer (zero Z-fighting to 24km!)
     this.renderer = new THREE.WebGLRenderer({
-      antialias: false,
+      antialias: true,
+      precision: 'highp',
+      logarithmicDepthBuffer: true,
       powerPreference: 'high-performance',
     });
     this.renderer.setSize(width, height);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(dpr);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.14;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.container.innerHTML = '';
     this.container.appendChild(this.renderer.domElement);
 
-    const envTex = buildViceHDRIEnvironment(this.renderer);
-    this.scene.environment = envTex;
-    this.scene.environmentIntensity = 1.4;
+    // Real 32-bit Radiance `.hdr` Skybox & Reflection Map
+    applyPhotorealisticHDRI(this.renderer, this.scene);
 
-    this.composer = new EffectComposer(this.renderer);
+    // TRUE 64-BIT HDR FRAMEBUFFER (`RGBA16F` = 16-bit float x 4 RGBA channels = 64 bits/pixel!)
+    // + Up to 8x Hardware Multi-Sample Anti-Aliasing (MSAA) at Full Native HiDPI / 4K Resolution!
+    const maxSamples = Math.min(8, this.renderer.capabilities.maxSamples || 4);
+    const hdrRenderTarget = new THREE.WebGLRenderTarget(
+      Math.floor(width * dpr),
+      Math.floor(height * dpr),
+      {
+        type: THREE.HalfFloatType, // 16-bit float per channel * 4 RGBA = 64-bit HDR!
+        format: THREE.RGBAFormat,
+        colorSpace: THREE.LinearSRGBColorSpace,
+        samples: maxSamples,
+      },
+    );
+
+    this.composer = new EffectComposer(this.renderer, hdrRenderTarget);
+    this.composer.setPixelRatio(dpr);
+    this.composer.setSize(width, height);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.composer.addPass(
-      new UnrealBloomPass(new THREE.Vector2(width, height), 0.45, 0.35, 0.86),
+
+    // Tight, high-threshold HDR Bloom (only sun speculars, lightning & neon glow—zero blur!)
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.floor(width * dpr), Math.floor(height * dpr)),
+      0.34,
+      0.28,
+      0.92,
     );
-    this.composer.addPass(
-      new SMAAPass(
-        width * this.renderer.getPixelRatio(),
-        height * this.renderer.getPixelRatio(),
-      ),
-    );
+    this.composer.addPass(bloomPass);
     this.composer.addPass(new OutputPass());
 
-    const hemiLight = new THREE.HemisphereLight(0xff94c2, 0x1c2c4e, 1.05);
+    // FidelityFX-style Contrast-Adaptive 4K Sharpening Pass
+    this.sharpenPass = createUltraHDSharpenPass(width, height, dpr);
+    this.composer.addPass(this.sharpenPass);
+
+    // 4096x4096 Ultra-HD Sun Shadows + Atmospheric Fill
+    const hemiLight = new THREE.HemisphereLight(0xffb3c6, 0x1e2f52, 0.85);
     this.scene.add(hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffb870, 2.75);
+    this.sunLight = new THREE.DirectionalLight(0xffbe7b, 2.9);
     this.sunLight.position.set(85, 110, -70);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.width = 2048;
-    this.sunLight.shadow.mapSize.height = 2048;
-    this.sunLight.shadow.camera.near = 5;
-    this.sunLight.shadow.camera.far = 320;
-    const d = 75;
+    this.sunLight.shadow.mapSize.width = 4096;
+    this.sunLight.shadow.mapSize.height = 4096;
+    this.sunLight.shadow.camera.near = 4;
+    this.sunLight.shadow.camera.far = 280;
+    const d = 62;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.bias = -0.0003;
+    this.sunLight.shadow.normalBias = 0.02;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -250,18 +281,15 @@ export class ApexOpenWorldEngine {
   private initWorldAndEntities(): void {
     this.worldEnv = buildViceCityWorld(this.scene, this.physicsWorld);
 
-    // 1. Build Sovereign immediately from `sovereign_hero.jpg` exact image-projected 3D rig!
     this.hero = buildExactSovereignRig();
     this.hero.root.position.copy(this.playerPos);
     this.scene.add(this.hero.root);
 
-    // 2. Initialize 2 Roving Street Hordes (patrolling specific avenues, NOT everywhere!)
     this.rovingHordes = [
-      { id: 1, x: 0, z: -95, dirX: 0, dirZ: 1, speed: 9.5 }, // Moving up Grand Central Ave
-      { id: 2, x: 80, z: 60, dirX: -1, dirZ: 0, speed: 10.2 }, // Moving across Cross Street
+      { id: 1, x: 0, z: -95, dirX: 0, dirZ: 1, speed: 9.5 },
+      { id: 2, x: 80, z: 60, dirX: -1, dirZ: 0, speed: 10.2 },
     ];
 
-    // Spawn initial zombies: 2 roving hordes (7 each) + 18 scattered lone prowlers across different blocks!
     for (let h = 1; h <= 2; h++) {
       for (let m = 0; m < 7; m++) {
         this.spawnZombie('roving_horde', h);
@@ -271,7 +299,6 @@ export class ApexOpenWorldEngine {
       this.spawnZombie('lone_prowler', 0);
     }
 
-    // Tether & Aim Lines
     this.holdTetherLine = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints(
         Array.from({ length: 10 }, () => new THREE.Vector3()),
@@ -315,14 +342,11 @@ export class ApexOpenWorldEngine {
     this.contrailRight.frustumCulled = false;
     this.scene.add(this.contrailLeft, this.contrailRight);
 
-    // 3. Load Draco 3D Ferraris + Lifelike Civilians & Drivers (`ferrari.glb`, `Michelle.glb`, `Xbot.glb`)
     loadCoreGLBAssets()
       .then((glbs) => {
         if (this.disposed) return;
         this.glbs = glbs;
 
-        // Spawn 42 Live Traffic Ferraris & Interceptors with 3D Civilian Drivers strictly on unobstructed 80m avenues!
-        // Guarantee immediate visible traffic right on X=0 and Z=0 avenues in front of Sovereign!
         const immediateConfigs: Array<{
           axis: 'x' | 'z';
           avenue: number;
@@ -354,12 +378,10 @@ export class ApexOpenWorldEngine {
             avenue = avenues[i % avenues.length];
             dir = i % 3 === 0 ? 1 : -1;
             along = -220 + ((i * 37) % 440);
-            // Avoid stacking on intersection (0,0)
             if (Math.abs(along) < 12) along += 22;
           }
 
-          const laneOffset = dir > 0 ? 5.2 : -5.2;
-          const laneCoord = avenue + laneOffset;
+          const laneCoord = avenue + (dir > 0 ? 5.2 : -5.2);
           const vx = axis === 'z' ? laneCoord : along;
           const vz = axis === 'z' ? along : laneCoord;
 
@@ -367,6 +389,7 @@ export class ApexOpenWorldEngine {
             i + 1,
             glbs.ferrari,
             glbs.michelle,
+            glbs.readyPlayer,
             vx,
             vz,
             axis,
@@ -378,18 +401,20 @@ export class ApexOpenWorldEngine {
           this.vehicles.push(car);
         }
 
-        // Spawn 18 Sidewalk Pedestrians walking/running across surrounding avenues
         for (let c = 0; c < 18; c++) {
           this.spawnSidewalkCivilian();
         }
 
+        // Animated 3D Miami Pink Flamingos soaring above South Beach!
+        this.flamingos = spawnSouthBeachFlamingos(glbs.flamingo, this.scene);
+
         this.callbacks.onAnnouncement(
-          'VICE METROPOLIS LIVE',
-          'Walk up to any driven Ferrari & press [E] to grab & aim • Fly up to 5,500m [SPACE + SHIFT]',
+          '64-BIT HDR // ULTRA-HD PIPELINE ACTIVE',
+          'RGBA16F 64-Bit HDR • 8x MSAA • 4K Shadows • Planar Ray-Mirrored Ocean',
         );
       })
       .catch((err) => {
-        console.error('Failed loading GLB vehicles/civilians:', err);
+        console.error('Failed loading GLB assets:', err);
       });
   }
 
@@ -412,10 +437,17 @@ export class ApexOpenWorldEngine {
     if (this.disposed) return;
     const w = Math.max(320, this.container.clientWidth || window.innerWidth);
     const h = Math.max(240, this.container.clientHeight || window.innerHeight);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
+    this.composer.setPixelRatio(dpr);
     this.composer.setSize(w, h);
+    this.sharpenPass.uniforms['uTexel'].value.set(
+      1 / Math.max(1, w * dpr),
+      1 / Math.max(1, h * dpr),
+    );
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
@@ -504,8 +536,6 @@ export class ApexOpenWorldEngine {
     );
   };
 
-  // --- Public Mobile & HUD Hooks ---
-
   public setMobileMove(x: number, y: number): void {
     this.mobileMove.x = x;
     this.mobileMove.y = y;
@@ -570,8 +600,6 @@ export class ApexOpenWorldEngine {
       }
     }
   }
-
-  // --- Black Adam Powers & Car Grab / Bailout / Aim / Throw ---
 
   public fireChainLightning(): void {
     if (this.primaryCooldown > 0) return;
@@ -643,7 +671,6 @@ export class ApexOpenWorldEngine {
       return;
     }
 
-    // Generous 18m pickup radius so pressing Throw/Grab near ANY car automatically lifts it!
     let closest: WorldVehicle | null = null;
     let bestDist = 18.0;
     for (const v of this.vehicles) {
@@ -660,7 +687,6 @@ export class ApexOpenWorldEngine {
     }
 
     if (closest) {
-      // Civilian driver bails out of the Ferrari door and sprints away!
       if (closest.hasDriver) {
         closest.hasDriver = false;
         closest.driverMesh.visible = false;
@@ -906,8 +932,6 @@ export class ApexOpenWorldEngine {
     }
   }
 
-  // --- Sidewalk Civilians & Anti-Clump Zombie Ecosystem ---
-
   private spawnSidewalkCivilian(
     exactX?: number,
     exactZ?: number,
@@ -930,18 +954,23 @@ export class ApexOpenWorldEngine {
     }
 
     const id = this.nextEntityId++;
-    const rig = buildRealisticCivilian(this.glbs.michelle, this.glbs.xbot, id, panicked);
+    const rig = buildRealisticCivilian(
+      this.glbs.michelle,
+      this.glbs.readyPlayer,
+      this.glbs.xbot,
+      id,
+      panicked,
+    );
     rig.root.position.set(cx, 0, cz);
     this.scene.add(rig.root);
 
-    const dirZ = id % 2 === 0 ? 1 : -1;
     this.civilians.push({
       id,
       rig,
       x: cx,
       z: cz,
       dirX: 0,
-      dirZ,
+      dirZ: id % 2 === 0 ? 1 : -1,
       speed: panicked ? 7.8 : 4.2 + Math.random() * 2.2,
       endangered: panicked,
       rescuedTimer: 0,
@@ -949,8 +978,7 @@ export class ApexOpenWorldEngine {
   }
 
   private spawnZombie(role: ZombieBehaviorRole, hordeId: number): void {
-    const maxZombies = 36;
-    if (this.zombies.length >= maxZombies) return;
+    if (this.zombies.length >= 36) return;
 
     const archetype = pickZombieArchetype(this.vitals.threatLevel, Math.random());
     const stats = getScaledZombieStats(archetype, this.vitals.threatLevel);
@@ -963,7 +991,6 @@ export class ApexOpenWorldEngine {
     if (role === 'roving_horde') {
       const horde =
         this.rovingHordes.find((h) => h.id === hordeId) || this.rovingHordes[0];
-      // Wide, organic pack spread (4m..16m radius) so even roving hordes NEVER stack on one spot!
       const ang = Math.random() * Math.PI * 2;
       const r = 4.0 + Math.random() * 12.0;
       hordeOffsetX = Math.cos(ang) * r;
@@ -971,7 +998,6 @@ export class ApexOpenWorldEngine {
       sx = horde.x + hordeOffsetX;
       sz = horde.z + hordeOffsetZ;
     } else {
-      // Lone prowler placed out on distant avenues, sidewalks, or South Beach (35m..165m spread!)
       const anchorX = THREE.MathUtils.clamp(this.playerPos.x, -960, 320);
       const anchorZ = THREE.MathUtils.clamp(this.playerPos.z, -1100, 1100);
       for (let attempt = 0; attempt < 12; attempt++) {
@@ -1064,8 +1090,6 @@ export class ApexOpenWorldEngine {
     ).normalize();
   }
 
-  // --- VFX ---
-
   private spawnJaggedLightningArc(
     start: THREE.Vector3,
     end: THREE.Vector3,
@@ -1152,8 +1176,6 @@ export class ApexOpenWorldEngine {
     });
   }
 
-  // --- Main Frame Loop ---
-
   private animate = (): void => {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.animate);
@@ -1167,24 +1189,33 @@ export class ApexOpenWorldEngine {
     this.updateVehicles(dt);
     this.updateCivilians(dt);
     this.updateRovingHordesAndZombies(dt);
+    this.updateFlamingos(dt);
     this.updateVFX(dt);
     this.updateCamera(dt);
 
-    // Bob luxury yachts gently on ocean waves
+    // Animate planar-reflected Water normal waves & yachts
+    this.worldEnv.water.material.uniforms['time'].value += dt * 0.65;
     for (let i = 0; i < this.worldEnv.yachts.length; i++) {
       const y = this.worldEnv.yachts[i];
       y.position.y = -0.22 + Math.sin(this.elapsedTotal * 1.6 + i) * 0.16;
       y.rotation.z = Math.cos(this.elapsedTotal * 1.2 + i) * 0.03;
     }
-
-    this.worldEnv.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
-    this.worldEnv.oceanShaderUniforms.uTime.value = this.elapsedTotal;
-    this.worldEnv.oceanShaderUniforms.uCamPos.value.copy(this.camera.position);
     this.worldEnv.cloudGroup.position.x = Math.sin(this.elapsedTotal * 0.015) * 140;
 
     this.composer.render();
     this.emitTelemetryIfDue(rawDt);
   };
+
+  private updateFlamingos(dt: number): void {
+    for (const f of this.flamingos) {
+      f.mixer.update(dt);
+      f.angle += f.speed * dt;
+      const fx = 365 + Math.cos(f.angle) * f.radius;
+      const fz = Math.sin(f.angle) * (f.radius * 1.6);
+      f.mesh.position.set(fx, f.alt + Math.sin(this.elapsedTotal * 2 + f.angle) * 1.5, fz);
+      f.mesh.rotation.y = -f.angle;
+    }
+  }
 
   private updatePlayerAndFlight(dt: number): void {
     this.primaryCooldown = Math.max(0, this.primaryCooldown - dt);
@@ -1387,6 +1418,7 @@ export class ApexOpenWorldEngine {
   private animateExactSovereign(dt: number, isMoving: boolean, boosting: boolean): void {
     this.hero.root.position.copy(this.playerPos);
     this.hero.root.rotation.y = this.playerYaw;
+    this.hero.contactShadow.visible = this.isPlayerGrounded();
 
     const totalSpeed = this.playerVel.length();
 
@@ -1446,7 +1478,6 @@ export class ApexOpenWorldEngine {
       }
     }
 
-    // Mach Vapor Cone & Contrail Ribbons
     const machMat = this.hero.machCone.material as THREE.MeshBasicMaterial;
     const showMach = this.isFlying && boosting && totalSpeed > 80;
     machMat.opacity = THREE.MathUtils.lerp(machMat.opacity, showMach ? 0.34 : 0.0, dt * 8);
@@ -1465,7 +1496,6 @@ export class ApexOpenWorldEngine {
       this.contrailRight.geometry.setFromPoints(this.contrailHistoryR);
     }
 
-    // Cape Wave
     const capeAttr = this.hero.capeMesh.geometry.attributes.position as THREE.BufferAttribute;
     const base = this.hero.capeBasePositions;
     const windAmp = 0.06 + Math.min(0.36, totalSpeed * 0.004);
@@ -1473,7 +1503,7 @@ export class ApexOpenWorldEngine {
       const bx = base[i * 3];
       const by = base[i * 3 + 1];
       const bz = base[i * 3 + 2];
-      const dCollar = Math.max(0, (0.825 - by) / 1.65);
+      const dCollar = Math.max(0, (0.83 - by) / 1.66);
       const wave =
         Math.sin(this.elapsedTotal * (8 + totalSpeed * 0.14) - dCollar * 4.5 + bx * 3) *
         windAmp *
@@ -1483,7 +1513,6 @@ export class ApexOpenWorldEngine {
     }
     capeAttr.needsUpdate = true;
 
-    // Fist Lightning Arcs
     for (const line of this.hero.fistArcs) {
       const pAttr = line.geometry.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < pAttr.count; i++) {
@@ -1508,7 +1537,6 @@ export class ApexOpenWorldEngine {
         v.policeStrobe.right.visible = !strobeOn;
       }
 
-      // Stream distant cars seamlessly onto avenues near Black Adam so traffic is ALWAYS dense!
       const distFromPlayer = Math.hypot(
         v.body.position.x - this.playerPos.x,
         v.body.position.z - this.playerPos.z,
@@ -1599,11 +1627,10 @@ export class ApexOpenWorldEngine {
     v.hasDriver = true;
     v.driverMesh.visible = true;
     v.paintMat.color.setHex(v.originalColor);
-    v.paintMat.roughness = 0.13;
-    v.paintMat.metalness = 0.84;
+    v.paintMat.roughness = 0.1;
+    v.paintMat.metalness = 0.88;
     v.paintMat.clearcoat = 1.0;
 
-    // Snap strictly onto nearest unobstructed 80m avenue near player!
     const nearAveX =
       Math.round(THREE.MathUtils.clamp(this.playerPos.x, -960, 320) / 80) * 80;
     const nearAveZ =
@@ -1707,26 +1734,19 @@ export class ApexOpenWorldEngine {
     }
   }
 
-  /**
-   * Updates the 2 Roving Avenue Hordes AND Scattered Lone Prowlers with strict Boid Separation
-   * so zombies NEVER clump into a stacked pile!
-   */
   private updateRovingHordesAndZombies(dt: number): void {
-    // 1. Advance the 2 Roving Street Horde Directors along open avenues!
     for (const horde of this.rovingHordes) {
       const distHero = Math.hypot(
         this.playerPos.x - horde.x,
         this.playerPos.z - horde.z,
       );
       if (distHero < 42 && this.playerPos.y < 18) {
-        // Roving horde spots Sovereign nearby and surges toward his block!
         const dx = this.playerPos.x - horde.x;
         const dz = this.playerPos.z - horde.z;
         const d = Math.hypot(dx, dz) || 1;
         horde.dirX = dx / d;
         horde.dirZ = dz / d;
       } else if (distHero > 260) {
-        // Relocate distant roving horde onto an avenue 110m from player
         const aveX =
           Math.round(THREE.MathUtils.clamp(this.playerPos.x, -880, 240) / 80) * 80;
         horde.x = aveX + (horde.id === 1 ? 0 : 80);
@@ -1739,14 +1759,12 @@ export class ApexOpenWorldEngine {
         horde.x = hnx;
         horde.z = hnz;
       } else {
-        // Turn 90 degrees down cross avenue!
         const oldX = horde.dirX;
         horde.dirX = -horde.dirZ;
         horde.dirZ = oldX;
       }
     }
 
-    // 2. Replenish depleted zombies maintaining 40% roving_horde / 60% lone_prowler balance
     this.zombieSpawnTimer -= dt;
     if (this.zombieSpawnTimer <= 0 && this.playerPos.y < 240) {
       this.zombieSpawnTimer = 0.75;
@@ -1758,7 +1776,6 @@ export class ApexOpenWorldEngine {
       }
     }
 
-    // 3. Update Individual Zombies with Strong Anti-Clump Separation!
     for (let i = this.zombies.length - 1; i >= 0; i--) {
       const z = this.zombies[i];
 
@@ -1799,13 +1816,11 @@ export class ApexOpenWorldEngine {
         let goalZ = z.z;
         let moveSpeed = z.speed;
 
-        // Decide target based on role & proximity (so zombies don't all converge from across the map!)
         const heroClose =
           this.playerPos.y < 14 &&
           (z.role === 'roving_horde' ? distToHero2D < 38 : distToHero2D < 20);
 
         if (heroClose) {
-          // Surround Black Adam on a wide golden-angle ring (radius 2.4m..6.2m) so they NEVER pile on 1 point!
           const slotAngle = z.id * 2.39996;
           const slotRadius = 2.4 + (z.id % 4) * 1.1;
           goalX = this.playerPos.x + Math.cos(slotAngle) * slotRadius;
@@ -1817,7 +1832,6 @@ export class ApexOpenWorldEngine {
           goalZ = horde.z + z.hordeOffsetZ;
           moveSpeed = z.speed * 0.85;
         } else {
-          // Lone prowler: chase a nearby pedestrian (< 24m) OR prowl casually down streets!
           let chasedCiv: ActiveCivilian | null = null;
           for (const civ of this.civilians) {
             if (civ.rescuedTimer <= 0 && Math.hypot(civ.x - z.x, civ.z - z.z) < 24) {
@@ -1837,7 +1851,7 @@ export class ApexOpenWorldEngine {
             }
             goalX = z.x + Math.cos(z.wanderAngle) * 15;
             goalZ = z.z + Math.sin(z.wanderAngle) * 15;
-            moveSpeed = z.speed * 0.52; // Eerie prowling stalk pace when unprovoked!
+            moveSpeed = z.speed * 0.52;
           }
         }
 
@@ -1849,7 +1863,6 @@ export class ApexOpenWorldEngine {
           dirZ /= gLen;
         }
 
-        // Boid Separation Force: Push apart from any zombie closer than 3.4 meters!
         let sepX = 0;
         let sepZ = 0;
         const minSpace = z.archetype === 'brute' ? 4.4 : 3.4;
@@ -1907,7 +1920,6 @@ export class ApexOpenWorldEngine {
 
       animateViciousZombieRig(z.rig, z.animPhase, z.ragdollTimer > 0 || z.y > 0.15);
 
-      // 100% Invulnerable Black Adam — zombie blows deflect in golden sparks!
       const distHero3D = Math.hypot(
         this.playerPos.x - z.x,
         this.playerPos.y - z.y,
@@ -1960,14 +1972,14 @@ export class ApexOpenWorldEngine {
   private updateCamera(dt: number): void {
     const boosting =
       this.isBoosting || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    const targetFov = boosting && this.isFlying ? 84 : 62;
+    const targetFov = boosting && this.isFlying ? 84 : 60;
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, dt * 6);
       this.camera.updateProjectionMatrix();
     }
 
-    const followDist = this.heldVehicle ? 9.6 : this.isFlying ? 8.4 : 7.0;
-    const heightOffset = this.heldVehicle ? 3.1 : 2.2;
+    const followDist = this.heldVehicle ? 9.6 : this.isFlying ? 8.2 : 6.8;
+    const heightOffset = this.heldVehicle ? 3.1 : 2.15;
 
     const desiredCamPos = new THREE.Vector3(
       this.playerPos.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * followDist,

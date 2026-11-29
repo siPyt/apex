@@ -156,6 +156,7 @@ export const App: React.FC = () => {
                   {vitals.score.toLocaleString()} PTS
                 </div>
                 <div className="sub-stats-row">
+                  <span style={{ color: '#00f5d4' }}>64-BIT HDR</span>
                   <span>KILLS: {vitals.kills}</span>
                   <span>CARS: {vitals.carsDestroyed}</span>
                   <span>ALT: {telemetry.altitude}M</span>

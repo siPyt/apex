@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { Water } from 'three/examples/jsm/objects/Water.js';
+import { Lensflare, LensflareElement } from 'three/examples/jsm/objects/Lensflare.js';
 import { buildSeatedCarDriver } from './imageCharacterForge';
 
 export interface BuildingCollider {
@@ -32,9 +34,17 @@ export interface WorldVehicle {
   policeStrobe?: { left: THREE.Mesh; right: THREE.Mesh };
 }
 
+export interface AnimatedFlamingo {
+  mesh: THREE.Group;
+  mixer: THREE.AnimationMixer;
+  angle: number;
+  radius: number;
+  alt: number;
+  speed: number;
+}
+
 export interface ViceCityEnvironment {
-  skyDome: THREE.Mesh;
-  oceanShaderUniforms: { uTime: { value: number }; uCamPos: { value: THREE.Vector3 } };
+  water: Water;
   cloudGroup: THREE.Group;
   yachts: THREE.Group[];
   roadAvenuesX: number[];
@@ -43,37 +53,72 @@ export interface ViceCityEnvironment {
 }
 
 /**
- * Generates an aligned 80m x 80m block texture where:
- * - u=0 / u=1 and v=0 / v=1 are the EXACT centers of the 26m-wide 4-lane avenues!
- * - u=0.5, v=0.5 is the EXACT center of the building & sidewalk block!
+ * Generates a high-frequency tiled micro-aggregate normal map so asphalt & concrete
+ * show razor-sharp stone grain even 1 meter from the camera!
  */
-function createAlignedCityGridPBR(): {
+function createMicroAsphaltNormalMap(): THREE.CanvasTexture {
+  const s = 256;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d')!;
+  const img = ctx.createImageData(s, s);
+  const h = new Float32Array(s * s);
+  for (let i = 0; i < s * s; i++) {
+    h[i] = Math.random();
+  }
+  for (let y = 0; y < s; y++) {
+    for (let x = 0; x < s; x++) {
+      const idx = (y * s + x) * 4;
+      const r = h[y * s + ((x + 1) % s)];
+      const l = h[y * s + ((x - 1 + s) % s)];
+      const b = h[((y + 1) % s) * s + x];
+      const t = h[((y - 1 + s) % s) * s + x];
+      const nx = (l - r) * 1.8;
+      const ny = (t - b) * 1.8;
+      const nz = 1.0;
+      const len = Math.hypot(nx, ny, nz);
+      img.data[idx] = Math.round(((nx / len) * 0.5 + 0.5) * 255);
+      img.data[idx + 1] = Math.round(((ny / len) * 0.5 + 0.5) * 255);
+      img.data[idx + 2] = Math.round(((nz / len) * 0.5 + 0.5) * 255);
+      img.data[idx + 3] = 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(220, 390);
+  tex.anisotropy = 16;
+  return tex;
+}
+
+/**
+ * Generates a 2048x2048 Ultra-HD aligned 80m x 80m city block texture with brick paver sidewalks,
+ * storm grates, manhole covers, tire wear tracks, crisp lane markings, and glossy rain puddles!
+ */
+function createUltraHDCityGridPBR(): {
   albedo: THREE.CanvasTexture;
   roughness: THREE.CanvasTexture;
+  normal: THREE.CanvasTexture;
 } {
-  const size = 1024;
-  // 26m road out of 80m cell => halfRoad = 13m / 80m = 0.1625 * 1024 = 166 px on each edge!
-  const halfRoadPx = 166;
-  const sidewalkPx = 68; // 5.3m wide tiled sidewalk around block
+  const size = 2048;
+  const halfRoadPx = 332; // Exact 13m half-road out of 80m block
+  const sidewalkPx = 136;
 
   const cAlbedo = document.createElement('canvas');
   cAlbedo.width = size;
   cAlbedo.height = size;
   const ctx = cAlbedo.getContext('2d')!;
 
-  // Inner building plaza concrete
-  ctx.fillStyle = '#2b2d3b';
+  ctx.fillStyle = '#282a38';
   ctx.fillRect(0, 0, size, size);
 
-  // Tiled pastel/stone Vice sidewalk ring
-  ctx.fillStyle = '#3c3f52';
-  ctx.fillRect(
-    halfRoadPx,
-    halfRoadPx,
-    size - halfRoadPx * 2,
-    size - halfRoadPx * 2,
-  );
-  ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+  // Architectural stone paver sidewalk
+  ctx.fillStyle = '#434659';
+  ctx.fillRect(halfRoadPx, halfRoadPx, size - halfRoadPx * 2, size - halfRoadPx * 2);
+
+  ctx.strokeStyle = 'rgba(15, 18, 28, 0.35)';
   ctx.lineWidth = 2;
   for (let p = halfRoadPx; p <= size - halfRoadPx; p += 32) {
     ctx.beginPath();
@@ -84,62 +129,80 @@ function createAlignedCityGridPBR(): {
     ctx.stroke();
   }
 
-  // Inner building foundation pad
+  // Building plaza foundation
   const padStart = halfRoadPx + sidewalkPx;
-  ctx.fillStyle = '#232533';
+  ctx.fillStyle = '#202230';
   ctx.fillRect(padStart, padStart, size - padStart * 2, size - padStart * 2);
 
-  // Dark wet asphalt avenues on perimeter (wrapping seamlessly across cells!)
-  ctx.fillStyle = '#10121a';
+  // Rich dark wet asphalt avenues
+  ctx.fillStyle = '#11131b';
   ctx.fillRect(0, 0, size, halfRoadPx);
   ctx.fillRect(0, size - halfRoadPx, size, halfRoadPx);
   ctx.fillRect(0, 0, halfRoadPx, size);
   ctx.fillRect(size - halfRoadPx, 0, halfRoadPx, size);
 
-  // Subtle asphalt aggregate
-  for (let i = 0; i < 8000; i++) {
+  // Subtle darker tire-wear tracks along lanes
+  ctx.fillStyle = 'rgba(5, 6, 10, 0.42)';
+  for (const laneCenter of [85, 245, size - 245, size - 85]) {
+    ctx.fillRect(0, laneCenter - 26, size, 16);
+    ctx.fillRect(0, laneCenter + 10, size, 16);
+    ctx.fillRect(laneCenter - 26, 0, 16, size);
+    ctx.fillRect(laneCenter + 10, 0, 16, size);
+  }
+
+  // Fine asphalt speckle
+  for (let i = 0; i < 24000; i++) {
     const x = Math.random() * size;
     const y = Math.random() * size;
-    if (
-      x < halfRoadPx ||
-      x > size - halfRoadPx ||
-      y < halfRoadPx ||
-      y > size - halfRoadPx
-    ) {
-      const v = 13 + Math.floor(Math.random() * 18);
+    if (x < halfRoadPx || x > size - halfRoadPx || y < halfRoadPx || y > size - halfRoadPx) {
+      const v = 14 + Math.floor(Math.random() * 20);
       ctx.fillStyle = `rgb(${v},${v + 1},${v + 5})`;
       ctx.fillRect(x, y, 2, 2);
     }
   }
 
-  // Concrete Curb Stone
-  ctx.strokeStyle = '#686d85';
-  ctx.lineWidth = 6;
-  ctx.strokeRect(
-    halfRoadPx,
-    halfRoadPx,
-    size - halfRoadPx * 2,
-    size - halfRoadPx * 2,
-  );
+  // Beveled concrete curb + gutter shadow
+  ctx.strokeStyle = '#090a10';
+  ctx.lineWidth = 14;
+  ctx.strokeRect(halfRoadPx - 4, halfRoadPx - 4, size - halfRoadPx * 2 + 8, size - halfRoadPx * 2 + 8);
+  ctx.strokeStyle = '#787e96';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(halfRoadPx + 2, halfRoadPx + 2, size - halfRoadPx * 2 - 4, size - halfRoadPx * 2 - 4);
 
-  // Double Yellow Center Lines along exact u=0/1 and v=0/1 road centers!
-  ctx.strokeStyle = '#f5b82e';
-  ctx.lineWidth = 4;
+  // Iron manhole covers & storm drain grates
+  ctx.fillStyle = '#2b2e3b';
+  for (const [mx, my] of [
+    [160, 512],
+    [1024, 160],
+    [size - 160, 1400],
+    [1400, size - 160],
+  ]) {
+    ctx.beginPath();
+    ctx.arc(mx, my, 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#474c61';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+
+  // Double Yellow Center Lines
+  ctx.strokeStyle = '#f7bc2a';
+  ctx.lineWidth = 6;
   ctx.beginPath();
-  ctx.moveTo(halfRoadPx, 5);
-  ctx.lineTo(size - halfRoadPx, 5);
-  ctx.moveTo(halfRoadPx, size - 5);
-  ctx.lineTo(size - halfRoadPx, size - 5);
-  ctx.moveTo(5, halfRoadPx);
-  ctx.lineTo(5, size - halfRoadPx);
-  ctx.moveTo(size - 5, halfRoadPx);
-  ctx.lineTo(size - 5, size - halfRoadPx);
+  ctx.moveTo(halfRoadPx, 8);
+  ctx.lineTo(size - halfRoadPx, 8);
+  ctx.moveTo(halfRoadPx, size - 8);
+  ctx.lineTo(size - halfRoadPx, size - 8);
+  ctx.moveTo(8, halfRoadPx);
+  ctx.lineTo(8, size - halfRoadPx);
+  ctx.moveTo(size - 8, halfRoadPx);
+  ctx.lineTo(size - 8, size - halfRoadPx);
   ctx.stroke();
 
-  // White Dashed Inner Lane Dividers
-  ctx.strokeStyle = 'rgba(235, 245, 255, 0.65)';
-  ctx.setLineDash([26, 22]);
-  ctx.lineWidth = 3;
+  // Crisp White Stop Bars & Dashed Lane Dividers
+  ctx.strokeStyle = 'rgba(242, 248, 255, 0.78)';
+  ctx.setLineDash([44, 38]);
+  ctx.lineWidth = 5;
   const laneMid = Math.round(halfRoadPx * 0.52);
   ctx.beginPath();
   ctx.moveTo(halfRoadPx, laneMid);
@@ -153,44 +216,42 @@ function createAlignedCityGridPBR(): {
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Crisp White Zebra Crosswalks at every 4-way intersection!
-  ctx.fillStyle = 'rgba(240, 246, 255, 0.78)';
-  for (let s = 20; s < halfRoadPx - 16; s += 24) {
-    // Top-left, top-right, bottom-left, bottom-right intersection approaches
-    ctx.fillRect(halfRoadPx + 6, s, 26, 13);
-    ctx.fillRect(halfRoadPx + 6, size - s - 13, 26, 13);
-    ctx.fillRect(size - halfRoadPx - 32, s, 26, 13);
-    ctx.fillRect(size - halfRoadPx - 32, size - s - 13, 26, 13);
+  // High-DPI Zebra Crosswalks
+  ctx.fillStyle = 'rgba(244, 248, 255, 0.85)';
+  for (let s = 34; s < halfRoadPx - 28; s += 44) {
+    ctx.fillRect(halfRoadPx + 12, s, 54, 24);
+    ctx.fillRect(halfRoadPx + 12, size - s - 24, 54, 24);
+    ctx.fillRect(size - halfRoadPx - 66, s, 54, 24);
+    ctx.fillRect(size - halfRoadPx - 66, size - s - 24, 54, 24);
 
-    ctx.fillRect(s, halfRoadPx + 6, 13, 26);
-    ctx.fillRect(size - s - 13, halfRoadPx + 6, 13, 26);
-    ctx.fillRect(s, size - halfRoadPx - 32, 13, 26);
-    ctx.fillRect(size - s - 13, size - halfRoadPx - 32, 13, 26);
+    ctx.fillRect(s, halfRoadPx + 12, 24, 54);
+    ctx.fillRect(size - s - 24, halfRoadPx + 12, 24, 54);
+    ctx.fillRect(s, size - halfRoadPx - 66, 24, 54);
+    ctx.fillRect(size - s - 24, size - halfRoadPx - 66, 24, 54);
   }
 
-  // Glossy Post-Rain Puddles Roughness Map
+  // 2048x2048 Specular Rain-Puddle Roughness Map
   const cRough = document.createElement('canvas');
   cRough.width = size;
   cRough.height = size;
   const rctx = cRough.getContext('2d')!;
-  rctx.fillStyle = '#7c7c7c';
+  rctx.fillStyle = '#7e7e7e';
   rctx.fillRect(0, 0, size, size);
 
-  for (let p = 0; p < 42; p++) {
+  for (let p = 0; p < 65; p++) {
     const px = Math.random() * size;
     const py = Math.random() * size;
-    const rad = 45 + Math.random() * 115;
-    const g = rctx.createRadialGradient(px, py, 5, px, py, rad);
-    g.addColorStop(0, '#080808');
-    g.addColorStop(0.65, '#1d1d1d');
-    g.addColorStop(1, 'rgba(124,124,124,0)');
+    const rad = 70 + Math.random() * 210;
+    const g = rctx.createRadialGradient(px, py, 8, px, py, rad);
+    g.addColorStop(0, '#050505'); // Mirror-glossy rain puddle reflecting HDRI sky & neon!
+    g.addColorStop(0.65, '#191919');
+    g.addColorStop(1, 'rgba(126,126,126,0)');
     rctx.fillStyle = g;
     rctx.beginPath();
     rctx.arc(px, py, rad, 0, Math.PI * 2);
     rctx.fill();
   }
 
-  // Exact world tiling: 1440m width / 80m = 18 repeats; 2560m length / 80m = 32 repeats!
   const albedo = new THREE.CanvasTexture(cAlbedo);
   albedo.colorSpace = THREE.SRGBColorSpace;
   albedo.wrapS = THREE.RepeatWrapping;
@@ -202,13 +263,21 @@ function createAlignedCityGridPBR(): {
   roughness.wrapS = THREE.RepeatWrapping;
   roughness.wrapT = THREE.RepeatWrapping;
   roughness.repeat.set(18, 32);
+  roughness.anisotropy = 16;
 
-  return { albedo, roughness };
+  return { albedo, roughness, normal: createMicroAsphaltNormalMap() };
 }
 
-function createGlassTowerMaterial(): THREE.MeshPhysicalMaterial {
-  const w = 256;
-  const h = 512;
+/**
+ * Generates a 1024x2048 Ultra-HD Curtain-Wall Glass Skyscraper PBR Material with:
+ * - Metallic aluminum window mullions & concrete floor spandrels
+ * - Normal-mapped mullion bevel relief
+ * - Interior room depth gradients (ceilings, venetian blinds, warm hotel lamps, cyan/pink accents)
+ */
+function createUltraHDGlassTowerMaterial(): THREE.MeshPhysicalMaterial {
+  const w = 1024;
+  const h = 2048;
+
   const cMap = document.createElement('canvas');
   cMap.width = w;
   cMap.height = h;
@@ -219,87 +288,138 @@ function createGlassTowerMaterial(): THREE.MeshPhysicalMaterial {
   cEm.height = h;
   const ectx = cEm.getContext('2d')!;
 
-  ctx.fillStyle = '#111a2b';
+  const cNorm = document.createElement('canvas');
+  cNorm.width = w;
+  cNorm.height = h;
+  const nctx = cNorm.getContext('2d')!;
+
+  // Dark anodized aluminum mullion grid background
+  ctx.fillStyle = '#182030';
   ctx.fillRect(0, 0, w, h);
   ectx.fillStyle = '#000000';
   ectx.fillRect(0, 0, w, h);
+  nctx.fillStyle = 'rgb(128, 128, 255)';
+  nctx.fillRect(0, 0, w, h);
 
-  const cols = 12;
-  const rows = 36;
+  const cols = 16;
+  const rows = 40;
   const cw = w / cols;
   const ch = h / rows;
 
-  for (let r = 1; r < rows - 1; r++) {
+  for (let r = 0; r < rows; r++) {
+    // Concrete/metal spandrel slab band between floors
+    ctx.fillStyle = '#222b3d';
+    ctx.fillRect(0, r * ch, w, 9);
+    nctx.fillStyle = 'rgb(128, 175, 245)';
+    nctx.fillRect(0, r * ch, w, 5);
+
     for (let c = 0; c < cols; c++) {
+      const wx = c * cw + 5;
+      const wy = r * ch + 10;
+      const ww = cw - 10;
+      const wh = ch - 13;
+
+      // Normal-mapped window frame bevel
+      nctx.strokeStyle = 'rgb(165, 165, 245)';
+      nctx.lineWidth = 3;
+      nctx.strokeRect(wx, wy, ww, wh);
+
       const roll = Math.random();
-      if (roll > 0.44) {
-        const col =
-          roll > 0.92
-            ? '#ff2a85'
-            : roll > 0.84
+      if (roll > 0.42) {
+        // Interior room gradient (brighter ceiling fixture tapering down into furnished room!)
+        const topColor =
+          roll > 0.93
+            ? '#ff3b9a'
+            : roll > 0.85
               ? '#00f5d4'
               : roll > 0.62
-                ? '#ffe1a6'
-                : '#bae6fd';
-        ctx.fillStyle = col;
-        ctx.fillRect(c * cw + 2.5, r * ch + 2.5, cw - 5, ch - 4.5);
-        ectx.fillStyle = col;
-        ectx.fillRect(c * cw + 2.5, r * ch + 2.5, cw - 5, ch - 4.5);
+                ? '#ffe4ad'
+                : '#cbeafe';
+        const botColor =
+          roll > 0.85 ? '#261438' : roll > 0.62 ? '#593d22' : '#1e3a5f';
+
+        const roomGrad = ctx.createLinearGradient(wx, wy, wx, wy + wh);
+        roomGrad.addColorStop(0, topColor);
+        roomGrad.addColorStop(0.55, topColor);
+        roomGrad.addColorStop(1, botColor);
+
+        ctx.fillStyle = roomGrad;
+        ctx.fillRect(wx, wy, ww, wh);
+        ectx.fillStyle = roomGrad;
+        ectx.fillRect(wx, wy, ww, wh);
+
+        // Occasional venetian blinds or interior silhouette desk/pillar
+        if (roll > 0.7 && roll < 0.84) {
+          ctx.fillStyle = 'rgba(15, 20, 32, 0.45)';
+          for (let b = wy + 4; b < wy + wh * 0.5; b += 5) {
+            ctx.fillRect(wx, b, ww, 2);
+            ectx.fillRect(wx, b, ww, 2);
+          }
+        }
       } else {
-        ctx.fillStyle = '#0a111e';
-        ctx.fillRect(c * cw + 2.5, r * ch + 2.5, cw - 5, ch - 4.5);
+        // Unlit reflective tinted architectural glass pane
+        const darkGrad = ctx.createLinearGradient(wx, wy, wx + ww, wy + wh);
+        darkGrad.addColorStop(0, '#0f1c30');
+        darkGrad.addColorStop(1, '#070d18');
+        ctx.fillStyle = darkGrad;
+        ctx.fillRect(wx, wy, ww, wh);
       }
     }
   }
 
   const map = new THREE.CanvasTexture(cMap);
   map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 8;
+  map.anisotropy = 16;
+
   const emissiveMap = new THREE.CanvasTexture(cEm);
   emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  emissiveMap.anisotropy = 16;
+
+  const normalMap = new THREE.CanvasTexture(cNorm);
+  normalMap.anisotropy = 16;
 
   return new THREE.MeshPhysicalMaterial({
     map,
+    normalMap,
+    normalScale: new THREE.Vector2(0.85, 0.85),
     emissiveMap,
     emissive: new THREE.Color(0xffffff),
-    emissiveIntensity: 0.78,
-    roughness: 0.14,
-    metalness: 0.8,
-    clearcoat: 0.92,
-    clearcoatRoughness: 0.08,
+    emissiveIntensity: 0.75,
+    roughness: 0.1,
+    metalness: 0.86,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
   });
 }
 
-/**
- * Generates glowing GTA6 / Vice City neon storefront signboards (matching NEON ARCADE & CLUB SHIRAHA!).
- */
 function createNeonSignMaterial(
   text: string,
   borderHex: string,
   textHex: string,
 ): THREE.MeshBasicMaterial {
   const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 128;
+  c.width = 1024;
+  c.height = 256;
   const ctx = c.getContext('2d')!;
 
-  ctx.fillStyle = '#0a0816';
-  ctx.fillRect(0, 0, 512, 128);
+  ctx.fillStyle = '#090714';
+  ctx.fillRect(0, 0, 1024, 256);
 
   ctx.strokeStyle = borderHex;
-  ctx.lineWidth = 8;
-  ctx.strokeRect(10, 10, 492, 108);
+  ctx.lineWidth = 14;
+  ctx.strokeRect(18, 18, 988, 220);
 
-  ctx.font = 'bold 54px sans-serif';
+  ctx.font = 'bold 108px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.shadowColor = textHex;
-  ctx.shadowBlur = 18;
+  ctx.shadowBlur = 32;
   ctx.fillStyle = textHex;
-  ctx.fillText(text, 256, 66);
+  ctx.fillText(text, 512, 132);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 16;
   return new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
 }
 
@@ -310,9 +430,9 @@ function createCloudPuffTexture(): THREE.CanvasTexture {
   canvas.height = s;
   const ctx = canvas.getContext('2d')!;
   const grad = ctx.createRadialGradient(s / 2, s / 2, 10, s / 2, s / 2, s / 2);
-  grad.addColorStop(0, 'rgba(255, 202, 178, 0.56)');
-  grad.addColorStop(0.45, 'rgba(232, 122, 172, 0.30)');
-  grad.addColorStop(0.8, 'rgba(98, 56, 128, 0.09)');
+  grad.addColorStop(0, 'rgba(255, 206, 182, 0.54)');
+  grad.addColorStop(0.45, 'rgba(232, 128, 175, 0.28)');
+  grad.addColorStop(0.8, 'rgba(98, 56, 128, 0.08)');
   grad.addColorStop(1, 'rgba(40, 20, 70, 0.0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, s, s);
@@ -322,23 +442,19 @@ function createCloudPuffTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-/**
- * Builds a realistic curved-frond tropical Vice Palm Tree prototype geometry.
- */
 function buildPalmCanopyGeometry(): THREE.BufferGeometry {
   const fronds: THREE.BufferGeometry[] = [];
-  for (let f = 0; f < 9; f++) {
-    const angle = (f / 9) * Math.PI * 2;
-    const plane = new THREE.PlaneGeometry(0.85, 3.8, 2, 6);
+  for (let f = 0; f < 10; f++) {
+    const angle = (f / 10) * Math.PI * 2;
+    const plane = new THREE.PlaneGeometry(0.88, 3.9, 3, 8);
     const pos = plane.attributes.position;
     for (let i = 0; i < pos.count; i++) {
-      const y = pos.getY(i) + 1.9; // 0..3.8 outward from crown
+      const y = pos.getY(i) + 1.95;
       const x = pos.getX(i);
-      const t = y / 3.8;
-      // Taper tip & arch downward gracefully like real Miami coconut palms
+      const t = y / 3.9;
       const widthScale = Math.sin(t * Math.PI);
-      const droopY = Math.sin(t * Math.PI * 0.78) * 0.85 - t * t * 1.35;
-      const outR = t * 3.35;
+      const droopY = Math.sin(t * Math.PI * 0.78) * 0.9 - t * t * 1.4;
+      const outR = t * 3.4;
       const wx = Math.cos(angle) * outR - Math.sin(angle) * (x * widthScale);
       const wz = Math.sin(angle) * outR + Math.cos(angle) * (x * widthScale);
       pos.setXYZ(i, wx, droopY, wz);
@@ -347,7 +463,6 @@ function buildPalmCanopyGeometry(): THREE.BufferGeometry {
     fronds.push(plane);
   }
 
-  // Merge all 9 arched fronds into 1 fast geometry!
   const totalVerts = fronds.reduce((acc, g) => acc + g.attributes.position.count, 0);
   const mergedPos = new Float32Array(totalVerts * 3);
   const mergedNorm = new Float32Array(totalVerts * 3);
@@ -355,10 +470,8 @@ function buildPalmCanopyGeometry(): THREE.BufferGeometry {
   let vOffset = 0;
 
   for (const g of fronds) {
-    const p = g.attributes.position.array as Float32Array;
-    const n = g.attributes.normal.array as Float32Array;
-    mergedPos.set(p, vOffset * 3);
-    mergedNorm.set(n, vOffset * 3);
+    mergedPos.set(g.attributes.position.array as Float32Array, vOffset * 3);
+    mergedNorm.set(g.attributes.normal.array as Float32Array, vOffset * 3);
     const idx = g.getIndex();
     if (idx) {
       for (let k = 0; k < idx.count; k++) indices.push(idx.getX(k) + vOffset);
@@ -374,8 +487,8 @@ function buildPalmCanopyGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Builds the richly detailed GTA6 Vice / Leonida Open World with exact 80m avenue alignment,
- * multi-tier skyscrapers, storefront neon signs, traffic signal gantries, beach clubs, and luxury yachts!
+ * Builds the Ultra-HD Vice Metropolis with Real Planar-Reflected `Water`, Optical `Lensflare`,
+ * 2048px Normal-Mapped Roads & Glass Skyscrapers, Neon Storefronts, Palms, and Yachts.
  */
 export function buildViceCityWorld(
   scene: THREE.Scene,
@@ -403,143 +516,79 @@ export function buildViceCityWorld(
   };
 
   const queryBuildingAt = (x: number, z: number, pad = 0.6): BuildingCollider | null => {
-    const cx = Math.floor(x / cellSize);
-    const cz = Math.floor(z / cellSize);
-    const list = spatialCells.get(`${cx}:${cz}`);
+    const list = spatialCells.get(`${Math.floor(x / cellSize)}:${Math.floor(z / cellSize)}`);
     if (!list) return null;
     for (const b of list) {
-      if (
-        x > b.minX - pad &&
-        x < b.maxX + pad &&
-        z > b.minZ - pad &&
-        z < b.maxZ + pad
-      ) {
+      if (x > b.minX - pad && x < b.maxX + pad && z > b.minZ - pad && z < b.maxZ + pad) {
         return b;
       }
     }
     return null;
   };
 
-  // 1. Sky Dome (12,000m radius)
-  const skyDome = new THREE.Mesh(
-    new THREE.SphereGeometry(12000, 40, 32),
-    new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      uniforms: {
-        uSunDir: { value: new THREE.Vector3(0.76, 0.17, -0.62).normalize() },
-      },
-      vertexShader: `
-        varying vec3 vLocalDir;
-        void main() {
-          vLocalDir = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        varying vec3 vLocalDir;
-        uniform vec3 uSunDir;
-        float hash(vec3 p) {
-          p = fract(p * 0.3183099 + 0.1);
-          p *= 17.0;
-          return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-        }
-        void main() {
-          vec3 dir = normalize(vLocalDir);
-          float h = clamp(dir.y, -0.15, 1.0);
-          vec3 horizonCol = vec3(1.0, 0.44, 0.20);
-          vec3 coralBand  = vec3(0.92, 0.20, 0.54);
-          vec3 duskBand   = vec3(0.20, 0.12, 0.42);
-          vec3 spaceZenith= vec3(0.02, 0.035, 0.11);
-          vec3 col = mix(horizonCol, coralBand, smoothstep(-0.04, 0.14, h));
-          col = mix(col, duskBand, smoothstep(0.12, 0.38, h));
-          col = mix(col, spaceZenith, smoothstep(0.35, 0.85, h));
-          float sunAmt = max(dot(dir, uSunDir), 0.0);
-          col += vec3(1.0, 0.62, 0.24) * pow(sunAmt, 10.0) * 0.58;
-          col += vec3(1.4, 1.15, 0.75) * smoothstep(0.9975, 0.9996, sunAmt) * 2.8;
-          if (h > 0.35) {
-            float star = pow(hash(floor(dir * 420.0)), 26.0);
-            col += vec3(star) * smoothstep(0.35, 0.85, h) * 0.85;
-          }
-          gl_FragColor = vec4(col, 1.0);
-        }
-      `,
-    }),
-  );
-  scene.add(skyDome);
+  // 1. Optical Camera Lensflare on Sunset Horizon!
+  const texLoader = new THREE.TextureLoader();
+  const flare0 = texLoader.load('/assets/textures/lensflare0.png');
+  const flare3 = texLoader.load('/assets/textures/lensflare3.png');
+  const sunFlareLight = new THREE.PointLight(0xffb86c, 1.2, 0, 0);
+  sunFlareLight.position.set(3800, 680, -3100);
+  const lensflare = new Lensflare();
+  lensflare.addElement(new LensflareElement(flare0, 420, 0, new THREE.Color(0xffcfa0)));
+  lensflare.addElement(new LensflareElement(flare3, 68, 0.6));
+  lensflare.addElement(new LensflareElement(flare3, 90, 0.72));
+  lensflare.addElement(new LensflareElement(flare3, 135, 0.9));
+  lensflare.addElement(new LensflareElement(flare3, 72, 1.0));
+  sunFlareLight.add(lensflare);
+  scene.add(sunFlareLight);
 
   // 2. Ground Physics
   const groundBody = new CANNON.Body({ mass: 0, shape: new CANNON.Plane() });
   groundBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
   physicsWorld.addBody(groundBody);
 
-  // 3. GLSL Animated Atlantic Ocean & Biscayne Bay
-  const oceanShaderUniforms = {
-    uTime: { value: 0 },
-    uCamPos: { value: new THREE.Vector3() },
-  };
-  const oceanMesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(16000, 16000, 1, 1),
-    new THREE.ShaderMaterial({
-      uniforms: oceanShaderUniforms,
-      vertexShader: `
-        varying vec3 vWorldPos;
-        void main() {
-          vec4 wp = modelMatrix * vec4(position, 1.0);
-          vWorldPos = wp.xyz;
-          gl_Position = projectionMatrix * viewMatrix * wp;
-        }
-      `,
-      fragmentShader: `
-        varying vec3 vWorldPos;
-        uniform float uTime;
-        uniform vec3 uCamPos;
-        void main() {
-          vec2 uv = vWorldPos.xz * 0.048;
-          float w1 = sin(uv.x * 1.7 + uTime * 1.5) * cos(uv.y * 1.3 - uTime * 1.1);
-          float w2 = sin(uv.x * 3.9 - uTime * 2.2 + uv.y * 2.7) * 0.5;
-          float w3 = cos(uv.x * 8.3 + uv.y * 7.1 + uTime * 3.1) * 0.24;
-          vec3 n = normalize(vec3((w1 + w2 + w3) * 0.16, 1.0, (w1 - w2 + w3) * 0.16));
-          vec3 viewDir = normalize(uCamPos - vWorldPos);
-          float fresnel = pow(1.0 - max(dot(viewDir, n), 0.0), 4.0);
-          vec3 deepWater = vec3(0.01, 0.12, 0.22);
-          vec3 tropicalTeal = vec3(0.02, 0.42, 0.48);
-          vec3 skyReflect = vec3(0.90, 0.32, 0.56);
-          vec3 baseCol = mix(tropicalTeal, deepWater, clamp(length(vWorldPos.xz) / 2600.0, 0.0, 1.0));
-          vec3 col = mix(baseCol, skyReflect, fresnel * 0.72);
-          vec3 sunDir = normalize(vec3(0.76, 0.17, -0.62));
-          vec3 refl = reflect(-sunDir, n);
-          float spec = pow(max(dot(viewDir, refl), 0.0), 96.0);
-          col += vec3(1.6, 0.95, 0.45) * spec * 1.35;
-          gl_FragColor = vec4(col, 1.0);
-        }
-      `,
-    }),
-  );
-  oceanMesh.rotation.x = -Math.PI / 2;
-  oceanMesh.position.y = -0.55;
-  scene.add(oceanMesh);
+  // 3. Real Planar-Mirrored Ray-Style Ocean (`Water.js` + `waternormals.jpg`)!
+  const waterNormals = texLoader.load('/assets/textures/waternormals.jpg', (tex) => {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+  });
 
-  // 4. Aligned Peninsula Landmass: X in [-1120 .. +320] (width 1440m = 18 * 80m!), Z in [-1280 .. +1280] (length 2560m = 32 * 80m!)
-  // Because -1120 and -1280 are exact multiples of 80m, EVERY multiple of 80m (X = 0, ±80, ±160, ±240, +320) is an EXACT 4-lane avenue!
-  const { albedo: roadAlbedo, roughness: roadRoughness } = createAlignedCityGridPBR();
+  const water = new Water(new THREE.PlaneGeometry(16000, 16000), {
+    textureWidth: 1024,
+    textureHeight: 1024,
+    waterNormals,
+    sunDirection: new THREE.Vector3(0.76, 0.17, -0.62).normalize(),
+    sunColor: 0xffb36b,
+    waterColor: 0x005f73,
+    distortionScale: 3.4,
+    fog: scene.fog !== undefined,
+  });
+  water.rotation.x = -Math.PI / 2;
+  water.position.y = -0.55;
+  scene.add(water);
+
+  // 4. 2048x2048 Ultra-HD Normal-Mapped Wet Asphalt Peninsula
+  const { albedo: roadAlbedo, roughness: roadRoughness, normal: roadNormal } =
+    createUltraHDCityGridPBR();
   const peninsulaMat = new THREE.MeshStandardMaterial({
     map: roadAlbedo,
     roughnessMap: roadRoughness,
-    roughness: 0.4,
-    metalness: 0.38,
+    normalMap: roadNormal,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.38,
+    metalness: 0.42,
   });
 
   const mainLand = new THREE.Mesh(new THREE.PlaneGeometry(1440, 2560), peninsulaMat);
   mainLand.rotation.x = -Math.PI / 2;
-  mainLand.position.set(-400, 0, 0); // Spans X = -1120 .. +320, Z = -1280 .. +1280!
+  mainLand.position.set(-400, 0, 0);
   mainLand.receiveShadow = true;
   scene.add(mainLand);
 
-  // White-Sand South Beach along X = +320 .. +415
   const beachMat = new THREE.MeshStandardMaterial({
-    color: 0xe6cda3,
-    roughness: 0.88,
+    color: 0xe8cfa6,
+    normalMap: roadNormal,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    roughness: 0.86,
     metalness: 0.04,
   });
   const beachStrip = new THREE.Mesh(new THREE.PlaneGeometry(98, 2560), beachMat);
@@ -548,15 +597,13 @@ export function buildViceCityWorld(
   beachStrip.receiveShadow = true;
   scene.add(beachStrip);
 
-  // Oceanfront Pastel Promenade Wall separating Ocean Drive (+320) from South Beach Sand (+334)
   const seawall = new THREE.Mesh(
     new THREE.BoxGeometry(1.2, 0.85, 2400),
-    new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.6 }),
+    new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.55 }),
   );
   seawall.position.set(333.5, 0.42, 0);
   scene.add(seawall);
 
-  // Star Island & Causeway Bridge (aligned along Z = 0 avenue!)
   const starIsland = new THREE.Mesh(new THREE.PlaneGeometry(480, 960), peninsulaMat);
   starIsland.rotation.x = -Math.PI / 2;
   starIsland.position.set(1040, 0, 0);
@@ -565,7 +612,7 @@ export function buildViceCityWorld(
 
   const bridgeDeck = new THREE.Mesh(
     new THREE.BoxGeometry(490, 1.4, 26),
-    new THREE.MeshStandardMaterial({ color: 0x2a2f42, roughness: 0.4, metalness: 0.5 }),
+    new THREE.MeshStandardMaterial({ color: 0x2a2f42, roughness: 0.35, metalness: 0.55 }),
   );
   bridgeDeck.position.set(565, 0.3, 0);
   bridgeDeck.receiveShadow = true;
@@ -574,9 +621,9 @@ export function buildViceCityWorld(
   const pylonMat = new THREE.MeshStandardMaterial({
     color: 0xf1f5f9,
     emissive: new THREE.Color(0x00f5d4),
-    emissiveIntensity: 0.8,
-    metalness: 0.7,
-    roughness: 0.2,
+    emissiveIntensity: 0.85,
+    metalness: 0.75,
+    roughness: 0.18,
   });
   for (const bx of [460, 670]) {
     for (const bz of [-12.5, 12.5]) {
@@ -586,12 +633,10 @@ export function buildViceCityWorld(
     }
   }
 
-  // Exact unobstructed road centerlines!
   const roadAvenuesX = [-480, -400, -320, -240, -160, -80, 0, 80, 160, 240, 320];
   const roadAvenuesZ = [-480, -400, -320, -240, -160, -80, 0, 80, 160, 240, 320, 400, 480];
 
-  // 5. Multi-Tier Stepped Skyscrapers, Podium Lobbies, Setbacks, Helipads & Rooftop Spires
-  // Placed strictly at block centers (k * 80 + 40): ..., -200, -120, -40, +40, +120, +200, +280!
+  // 5. Ultra-HD Multi-Tier Curtain-Wall Skyscrapers
   interface TowerSpec {
     x: number;
     z: number;
@@ -629,15 +674,15 @@ export function buildViceCityWorld(
       const dist = Math.hypot(bx, bz);
       const isOceanDrive = bx === 280;
 
-      const podiumW = isOceanDrive ? 36 : 38 + rand() * 5; // Max 43m -> leaves 37m clear road+sidewalk!
+      const podiumW = isOceanDrive ? 36 : 38 + rand() * 5;
       const podiumD = isOceanDrive ? 38 : 38 + rand() * 5;
       const podiumH = isOceanDrive ? 10 : 12 + rand() * 6;
 
       let shaftH: number;
       if (isOceanDrive) {
-        shaftH = 18 + rand() * 24; // Boutique pastel/neon Art Deco beachfront hotels
+        shaftH = 18 + rand() * 24;
       } else if (dist < 300) {
-        shaftH = 95 + Math.pow(rand(), 0.75) * 165; // 95m..260m Downtown Supertalls!
+        shaftH = 95 + Math.pow(rand(), 0.75) * 165;
       } else if (dist < 700) {
         shaftH = 45 + rand() * 95;
       } else {
@@ -669,7 +714,6 @@ export function buildViceCityWorld(
     }
   }
 
-  // Star Island Towers
   for (let sx = 840; sx <= 1240; sx += 80) {
     for (let sz = -440; sz <= 440; sz += 80) {
       const shaftH = 60 + rand() * 130;
@@ -692,17 +736,18 @@ export function buildViceCityWorld(
     }
   }
 
-  const glassMat = createGlassTowerMaterial();
-  const podiumMat = new THREE.MeshStandardMaterial({
-    color: 0x222638,
-    roughness: 0.35,
-    metalness: 0.55,
+  const glassMat = createUltraHDGlassTowerMaterial();
+  const podiumMat = new THREE.MeshPhysicalMaterial({
+    color: 0x1e2436,
+    roughness: 0.25,
+    metalness: 0.65,
+    clearcoat: 0.6,
   });
   const crownMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   const spireMat = new THREE.MeshStandardMaterial({
     color: 0xcbd5e1,
     emissive: new THREE.Color(0xff1744),
-    emissiveIntensity: 0.9,
+    emissiveIntensity: 0.95,
     metalness: 0.85,
   });
 
@@ -725,26 +770,22 @@ export function buildViceCityWorld(
   let spireIdx = 0;
 
   towers.forEach((t, i) => {
-    // Podium lobby
     dummy.position.set(t.x, t.podiumH / 2, t.z);
     dummy.scale.set(t.podiumW, t.podiumH, t.podiumD);
     dummy.rotation.set(0, 0, 0);
     dummy.updateMatrix();
     podiumInst.setMatrixAt(i, dummy.matrix);
 
-    // Main glass tower shaft
     dummy.position.set(t.x, t.shaftH / 2, t.z);
     dummy.scale.set(t.shaftW, t.shaftH, t.shaftD);
     dummy.updateMatrix();
     shaftInst.setMatrixAt(i, dummy.matrix);
 
-    // Upper setback penthouse tier
     dummy.position.set(t.x, t.topH / 2, t.z);
     dummy.scale.set(t.topW, t.topH, t.topD);
     dummy.updateMatrix();
     topInst.setMatrixAt(i, dummy.matrix);
 
-    // Neon skyline crown trim
     dummy.position.set(t.x, t.shaftH + 0.4, t.z);
     dummy.scale.set(t.shaftW + 0.7, 0.75, t.shaftD + 0.7);
     dummy.updateMatrix();
@@ -769,9 +810,7 @@ export function buildViceCityWorld(
     if (t.addPhysics) {
       const bBody = new CANNON.Body({
         mass: 0,
-        shape: new CANNON.Box(
-          new CANNON.Vec3(t.podiumW / 2, t.topH / 2, t.podiumD / 2),
-        ),
+        shape: new CANNON.Box(new CANNON.Vec3(t.podiumW / 2, t.topH / 2, t.podiumD / 2)),
         position: new CANNON.Vec3(t.x, t.topH / 2, t.z),
       });
       physicsWorld.addBody(bBody);
@@ -781,7 +820,7 @@ export function buildViceCityWorld(
   if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
   scene.add(podiumInst, shaftInst, topInst, crownInst, spireInst);
 
-  // 6. Street-Level Glowing Vice Storefront Signs (including NEON ARCADE & CLUB SHIRAHA from sovereign_hero.jpg!)
+  // 6. Crisp 1024px Street-Level Neon Storefronts
   const signDefs = [
     createNeonSignMaterial('NEON ARCADE', '#00f5d4', '#ff2a85'),
     createNeonSignMaterial('CLUB SHIRAHA', '#ff2a85', '#ffffff'),
@@ -795,9 +834,7 @@ export function buildViceCityWorld(
   let signCount = 0;
   for (let bx = -200; bx <= 280; bx += 80) {
     for (let bz = -280; bz <= 280; bz += 80) {
-      const sMat = signDefs[signCount % signDefs.length];
-      const signFront = new THREE.Mesh(signGeo, sMat);
-      // Mount right on street-facing podium facade overlooking X avenues!
+      const signFront = new THREE.Mesh(signGeo, signDefs[signCount % signDefs.length]);
       signFront.position.set(bx - 20.6, 6.2, bz);
       signFront.rotation.y = -Math.PI / 2;
       scene.add(signFront);
@@ -813,9 +850,9 @@ export function buildViceCityWorld(
     }
   }
 
-  // Giant Illuminated Hero Billboards overlooking Central Grand Intersection (0,0)
-  const bbTex = new THREE.TextureLoader().load('/assets/characters/vice_hero_banner.jpg');
+  const bbTex = texLoader.load('/assets/characters/vice_hero_banner.jpg');
   bbTex.colorSpace = THREE.SRGBColorSpace;
+  bbTex.anisotropy = 16;
   const bbMat = new THREE.MeshBasicMaterial({ map: bbTex, side: THREE.DoubleSide });
   for (const [bx, by, bz, ry] of [
     [-40, 22, -20.8, Math.PI],
@@ -829,35 +866,37 @@ export function buildViceCityWorld(
     scene.add(bb);
   }
 
-  // 7. Realistic 9-Frond Arched Tropical Palm Trees along Sidewalks & South Beach!
+  // 7. Arched 10-Frond Tropical Palms (with Shadow Casting!)
   const palmCoords: Array<[number, number, number]> = [];
   for (const ax of [-240, -160, -80, 0, 80, 160, 240, 320]) {
     for (let z = -520; z <= 520; z += 26) {
-      if (Math.abs(z % 80) < 16) continue; // Keep intersections clear!
+      if (Math.abs(z % 80) < 16) continue;
       palmCoords.push([ax - 15.2, z, 0.92 + rand() * 0.25]);
       palmCoords.push([ax + 15.2, z, 0.92 + rand() * 0.25]);
     }
   }
-  // Extra lush South Beach Palm Grove
   for (let z = -560; z <= 560; z += 20) {
     palmCoords.push([338, z, 1.08 + rand() * 0.28]);
     palmCoords.push([355, z + 9, 1.0 + rand() * 0.3]);
   }
 
   const palmTrunkInst = new THREE.InstancedMesh(
-    new THREE.CylinderGeometry(0.15, 0.32, 8.8, 8),
-    new THREE.MeshStandardMaterial({ color: 0x634835, roughness: 0.86 }),
+    new THREE.CylinderGeometry(0.15, 0.32, 8.8, 10),
+    new THREE.MeshStandardMaterial({ color: 0x634835, roughness: 0.85 }),
     palmCoords.length,
   );
+  palmTrunkInst.castShadow = true;
+
   const palmCanopyInst = new THREE.InstancedMesh(
     buildPalmCanopyGeometry(),
     new THREE.MeshStandardMaterial({
       color: 0x1e7a46,
-      roughness: 0.55,
+      roughness: 0.5,
       side: THREE.DoubleSide,
     }),
     palmCoords.length,
   );
+  palmCanopyInst.castShadow = true;
 
   palmCoords.forEach(([px, pz, sc], idx) => {
     dummy.position.set(px, 4.4 * sc, pz);
@@ -874,7 +913,7 @@ export function buildViceCityWorld(
   });
   scene.add(palmTrunkInst, palmCanopyInst);
 
-  // 8. Streetlights, Traffic Signal Gantries & South Beach Umbrellas!
+  // 8. Streetlights, Traffic Signal Gantries & Beach Umbrellas
   const lampCoords: Array<[number, number]> = [];
   for (const ax of [-240, -160, -80, 0, 80, 160, 240, 320]) {
     for (const az of [-320, -240, -160, -80, 0, 80, 160, 240, 320]) {
@@ -885,11 +924,11 @@ export function buildViceCityWorld(
 
   const poleMat = new THREE.MeshStandardMaterial({
     color: 0x33394d,
-    metalness: 0.85,
-    roughness: 0.25,
+    metalness: 0.88,
+    roughness: 0.22,
   });
   const poleInst = new THREE.InstancedMesh(
-    new THREE.CylinderGeometry(0.1, 0.14, 7.6, 6),
+    new THREE.CylinderGeometry(0.1, 0.14, 7.6, 8),
     poleMat,
     lampCoords.length,
   );
@@ -931,11 +970,10 @@ export function buildViceCityWorld(
   });
   scene.add(poleInst, armInst, bulbInst, signalGreenInst);
 
-  // Colorful South Beach Umbrellas & Sun Loungers along white sand!
   const umbrellaCount = 110;
   const umbInst = new THREE.InstancedMesh(
-    new THREE.ConeGeometry(2.1, 0.85, 10),
-    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }),
+    new THREE.ConeGeometry(2.1, 0.85, 12),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 }),
     umbrellaCount,
   );
   const umbColors = [
@@ -945,9 +983,7 @@ export function buildViceCityWorld(
     new THREE.Color(0x3a86ff),
   ];
   for (let u = 0; u < umbrellaCount; u++) {
-    const ux = 360 + (u % 3) * 14;
-    const uz = -520 + u * 9.6;
-    dummy.position.set(ux, 2.2, uz);
+    dummy.position.set(360 + (u % 3) * 14, 2.2, -520 + u * 9.6);
     dummy.scale.set(1, 1, 1);
     dummy.rotation.set(0.08, u, 0);
     dummy.updateMatrix();
@@ -957,20 +993,21 @@ export function buildViceCityWorld(
   if (umbInst.instanceColor) umbInst.instanceColor.needsUpdate = true;
   scene.add(umbInst);
 
-  // 9. Luxury Superyachts & Speedboats on Biscayne Bay & Atlantic Ocean!
+  // 9. Luxury Superyachts
   const yachts: THREE.Group[] = [];
   const yachtHullMat = new THREE.MeshPhysicalMaterial({
     color: 0xf8fafc,
-    roughness: 0.15,
+    roughness: 0.12,
     metalness: 0.25,
     clearcoat: 1.0,
   });
-  const yachtGlassMat = new THREE.MeshStandardMaterial({
+  const yachtGlassMat = new THREE.MeshPhysicalMaterial({
     color: 0x0ea5e9,
     emissive: new THREE.Color(0x0284c7),
-    emissiveIntensity: 0.5,
-    roughness: 0.1,
+    emissiveIntensity: 0.45,
+    roughness: 0.08,
     metalness: 0.9,
+    clearcoat: 1.0,
   });
 
   for (let y = 0; y < 14; y++) {
@@ -999,17 +1036,17 @@ export function buildViceCityWorld(
     yachts.push(yg);
   }
 
-  // 10. High-Altitude Volumetric Sunset Cloud Deck (380m .. 1050m)
+  // 10. Volumetric Cloud Deck
   const cloudGroup = new THREE.Group();
   const cloudMat = new THREE.SpriteMaterial({
     map: createCloudPuffTexture(),
     transparent: true,
     depthWrite: false,
-    opacity: 0.78,
+    opacity: 0.72,
   });
-  for (let c = 0; c < 240; c++) {
+  for (let c = 0; c < 220; c++) {
     const sprite = new THREE.Sprite(cloudMat);
-    sprite.position.set((rand() - 0.5) * 4800, 380 + rand() * 680, (rand() - 0.5) * 4800);
+    sprite.position.set((rand() - 0.5) * 4800, 420 + rand() * 680, (rand() - 0.5) * 4800);
     const sc = 180 + rand() * 340;
     sprite.scale.set(sc * 1.7, sc * 0.68, 1);
     cloudGroup.add(sprite);
@@ -1017,8 +1054,7 @@ export function buildViceCityWorld(
   scene.add(cloudGroup);
 
   return {
-    skyDome,
-    oceanShaderUniforms,
+    water,
     cloudGroup,
     yachts,
     roadAvenuesX,
@@ -1037,14 +1073,19 @@ const EXOTIC_CAR_PRESETS = [
   { name: 'Neon Lime Roadster', color: 0x84cc16, police: false },
 ];
 
+let sharedFerrariAOMat: THREE.MeshBasicMaterial | null = null;
+const ferrariAOGeo = new THREE.PlaneGeometry(0.655 * 4.2, 1.3 * 4.2);
+ferrariAOGeo.rotateX(-Math.PI / 2);
+
 /**
- * Spawns a Draco-decoded 3D Ferrari Spider (`ferrari.glb`) on an unobstructed avenue lane
- * with a visible 3D Civilian Driver seated behind the steering wheel!
+ * Spawns a Draco-decoded 3D Ferrari Spider with official `ferrari_ao.png` contact shadow,
+ * metallic clearcoat reflections, and a high-def ReadyPlayerMe / Michelle 3D Civilian Driver!
  */
 export function spawnFerrariVehicle(
   id: number,
   ferrariGltf: GLTF,
   michelleGltf: GLTF,
+  readyPlayerGltf: GLTF,
   x: number,
   z: number,
   driveAxis: 'x' | 'z',
@@ -1053,8 +1094,24 @@ export function spawnFerrariVehicle(
   scene: THREE.Scene,
   physicsWorld: CANNON.World,
 ): WorldVehicle {
+  if (!sharedFerrariAOMat) {
+    const aoTex = new THREE.TextureLoader().load('/assets/textures/ferrari_ao.png');
+    sharedFerrariAOMat = new THREE.MeshBasicMaterial({
+      map: aoTex,
+      blending: THREE.MultiplyBlending,
+      premultipliedAlpha: true,
+      transparent: true,
+      depthWrite: false,
+    });
+  }
+
   const preset = EXOTIC_CAR_PRESETS[id % EXOTIC_CAR_PRESETS.length];
   const mesh = new THREE.Group();
+
+  // Official baked Ferrari ground contact AO shadow!
+  const aoMesh = new THREE.Mesh(ferrariAOGeo, sharedFerrariAOMat);
+  aoMesh.position.y = 0.03;
+  mesh.add(aoMesh);
 
   const carClone = ferrariGltf.scene.clone(true);
   carClone.updateMatrixWorld(true);
@@ -1062,30 +1119,28 @@ export function spawnFerrariVehicle(
   const rawLen = Math.max(0.1, box.max.z - box.min.z);
   const scale = 4.65 / rawLen;
   carClone.scale.multiplyScalar(scale);
-  carClone.rotation.y = Math.PI; // +Z forward
+  carClone.rotation.y = Math.PI;
   carClone.updateMatrixWorld(true);
   const postBox = new THREE.Box3().setFromObject(carClone);
   carClone.position.y -= postBox.min.y;
   mesh.add(carClone);
 
-  // Visible 3D Civilian Driver sitting in the left driver's bucket seat!
-  const driverMesh = buildSeatedCarDriver(michelleGltf, id);
+  const driverMesh = buildSeatedCarDriver(michelleGltf, readyPlayerGltf, id);
   driverMesh.position.set(0.38, 0.12, -0.12);
   mesh.add(driverMesh);
 
   const paintMat = new THREE.MeshPhysicalMaterial({
     color: preset.color,
-    metalness: 0.84,
-    roughness: 0.13,
+    metalness: 0.88,
+    roughness: 0.1,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.04,
+    clearcoatRoughness: 0.03,
   });
 
-  // Crystal-clear open spider windshield so the 3D civilian driver inside is clearly visible!
   const glassMat = new THREE.MeshPhysicalMaterial({
     color: 0xbae6fd,
     metalness: 0.05,
-    roughness: 0.05,
+    roughness: 0.04,
     transparent: true,
     opacity: 0.22,
     clearcoat: 1.0,
@@ -1172,4 +1227,39 @@ export function spawnFerrariVehicle(
     baseSpeed: 13 + (id % 5) * 2.5,
     policeStrobe,
   };
+}
+
+/**
+ * Spawns animated 3D Miami Pink Flamingos (`Flamingo.glb`) soaring over South Beach!
+ */
+export function spawnSouthBeachFlamingos(
+  flamingoGltf: GLTF,
+  scene: THREE.Scene,
+): AnimatedFlamingo[] {
+  const flock: AnimatedFlamingo[] = [];
+  for (let i = 0; i < 12; i++) {
+    const g = new THREE.Group();
+    const m = flamingoGltf.scene.clone(true);
+    m.scale.setScalar(0.042);
+    g.add(m);
+    scene.add(g);
+
+    const mixer = new THREE.AnimationMixer(m);
+    if (flamingoGltf.animations[0]) {
+      const act = mixer.clipAction(flamingoGltf.animations[0]);
+      act.timeScale = 0.9 + (i % 4) * 0.1;
+      act.startAt(i * 0.2);
+      act.play();
+    }
+
+    flock.push({
+      mesh: g,
+      mixer,
+      angle: (i / 12) * Math.PI * 2,
+      radius: 85 + (i % 3) * 35,
+      alt: 38 + (i % 4) * 12,
+      speed: 0.18 + (i % 3) * 0.03,
+    });
+  }
+  return flock;
 }

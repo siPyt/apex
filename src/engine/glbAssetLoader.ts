@@ -5,13 +5,16 @@ export interface LoadedGameGLBs {
   soldier: GLTF;
   xbot: GLTF;
   michelle: GLTF;
+  readyPlayer: GLTF;
+  flamingo: GLTF;
   ferrari: GLTF;
 }
 
 let cachedPromise: Promise<LoadedGameGLBs> | null = null;
 
 /**
- * Loads and caches the rigged Mixamo 3D humanoid GLBs and Draco-compressed Ferrari supercar GLB.
+ * Loads all HD 3D GLB models: Ferrari supercar (Draco), ReadyPlayerMe citizen,
+ * Michelle citizen, Mixamo animation rigs, and animated South Beach Flamingos.
  */
 export function loadCoreGLBAssets(): Promise<LoadedGameGLBs> {
   if (cachedPromise) return cachedPromise;
@@ -31,11 +34,15 @@ export function loadCoreGLBAssets(): Promise<LoadedGameGLBs> {
     loadOne('/assets/models/Soldier.glb'),
     loadOne('/assets/models/Xbot.glb'),
     loadOne('/assets/models/Michelle.glb'),
+    loadOne('/assets/models/readyplayer.me.glb'),
+    loadOne('/assets/models/Flamingo.glb'),
     loadOne('/assets/models/ferrari.glb'),
-  ]).then(([soldier, xbot, michelle, ferrari]) => ({
+  ]).then(([soldier, xbot, michelle, readyPlayer, flamingo, ferrari]) => ({
     soldier,
     xbot,
     michelle,
+    readyPlayer,
+    flamingo,
     ferrari,
   }));
 

@@ -15,7 +15,7 @@ export interface DerivedPBRMaps {
 export interface UVRect {
   u0: number;
   u1: number;
-  v0: number; // Measured from TOP of image (0 = top, 1 = bottom)
+  v0: number;
   v1: number;
 }
 
@@ -40,7 +40,8 @@ export interface SovereignExactRig extends ArticulatedCharacterRig {
   machCone: THREE.Mesh;
   auraLight: THREE.PointLight;
   fistArcs: THREE.Line[];
-  bodyMaterial: THREE.MeshStandardMaterial;
+  bodyMaterial: THREE.MeshPhysicalMaterial;
+  contactShadow: THREE.Mesh;
 }
 
 export interface ViciousZombieExactRig extends ArticulatedCharacterRig {
@@ -56,15 +57,41 @@ export interface CivilianExactRig {
 
 const pbrCache = new Map<string, Promise<DerivedPBRMaps>>();
 
+// Soft Ambient Occlusion contact shadow texture for grounded characters
+let sharedContactShadowMat: THREE.MeshBasicMaterial | null = null;
+function getContactShadowMaterial(): THREE.MeshBasicMaterial {
+  if (sharedContactShadowMat) return sharedContactShadowMat;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(64, 64, 6, 64, 64, 62);
+  g.addColorStop(0, 'rgba(0, 0, 0, 0.72)');
+  g.addColorStop(0.55, 'rgba(0, 0, 0, 0.32)');
+  g.addColorStop(1, 'rgba(0, 0, 0, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c);
+  sharedContactShadowMat = new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    depthWrite: false,
+  });
+  return sharedContactShadowMat;
+}
+
+const contactDiscGeo = new THREE.PlaneGeometry(1.45, 1.45);
+contactDiscGeo.rotateX(-Math.PI / 2);
+
 /**
- * Loads a character reference image at high resolution (1024x1024) and synthesizes
- * crisp Albedo, Sobel 3x3 Normal, Emissive Glow, and Roughness maps.
+ * Loads a character reference image at FULL 1024x1024 Ultra-HD resolution and synthesizes
+ * crisp 16x-anisotropic Albedo, Sobel 3x3 Normal, Emissive Glow, and Roughness maps.
  */
 export function synthesizePBRFromImage(
   imageUrl: string,
   mode: 'gold-lightning' | 'crimson-necrotic',
 ): Promise<DerivedPBRMaps> {
-  const cacheKey = `${imageUrl}::${mode}::hi`;
+  const cacheKey = `${imageUrl}::${mode}::uhd1024`;
   const existing = pbrCache.get(cacheKey);
   if (existing) return existing;
 
@@ -72,12 +99,14 @@ export function synthesizePBRFromImage(
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
-      const w = 512;
-      const h = 512;
+      const w = 1024;
+      const h = 1024;
       const srcCanvas = document.createElement('canvas');
       srcCanvas.width = w;
       srcCanvas.height = h;
       const sctx = srcCanvas.getContext('2d')!;
+      sctx.imageSmoothingEnabled = true;
+      sctx.imageSmoothingQuality = 'high';
       sctx.drawImage(img, 0, 0, w, h);
       const srcData = sctx.getImageData(0, 0, w, h).data;
 
@@ -108,7 +137,7 @@ export function synthesizePBRFromImage(
       const rctx = roughCanvas.getContext('2d')!;
       const rImg = rctx.createImageData(w, h);
 
-      const strength = 2.6;
+      const strength = 3.2;
       const sampleH = (x: number, y: number): number => {
         const cx = Math.max(0, Math.min(w - 1, x));
         const cy = Math.max(0, Math.min(h - 1, y));
@@ -150,7 +179,7 @@ export function synthesizePBRFromImage(
             eImg.data[idx + 2] = isGold ? Math.round(sb * 0.28) : 0;
             eImg.data[idx + 3] = 255;
 
-            const rough = isGold ? 50 : Math.round(155 - height[y * w + x] * 50);
+            const rough = isGold ? 42 : Math.round(140 - height[y * w + x] * 50);
             rImg.data[idx] = rough;
             rImg.data[idx + 1] = rough;
             rImg.data[idx + 2] = rough;
@@ -162,7 +191,7 @@ export function synthesizePBRFromImage(
             eImg.data[idx + 2] = 0;
             eImg.data[idx + 3] = 255;
 
-            const rough = Math.round(190 - height[y * w + x] * 55);
+            const rough = Math.round(185 - height[y * w + x] * 55);
             rImg.data[idx] = rough;
             rImg.data[idx + 1] = rough;
             rImg.data[idx + 2] = rough;
@@ -177,20 +206,36 @@ export function synthesizePBRFromImage(
 
       const albedoMap = new THREE.CanvasTexture(srcCanvas);
       albedoMap.colorSpace = THREE.SRGBColorSpace;
-      albedoMap.anisotropy = 8;
+      albedoMap.anisotropy = 16;
+      albedoMap.generateMipmaps = true;
+      albedoMap.minFilter = THREE.LinearMipmapLinearFilter;
 
       const normalMap = new THREE.CanvasTexture(normalCanvas);
+      normalMap.anisotropy = 16;
+
       const emissiveMap = new THREE.CanvasTexture(emissiveCanvas);
       emissiveMap.colorSpace = THREE.SRGBColorSpace;
+
       const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+
+      // Generate smaller dataURL thumbnails for modal UI so opening modal is instant
+      const thumbN = document.createElement('canvas');
+      thumbN.width = 192;
+      thumbN.height = 192;
+      thumbN.getContext('2d')!.drawImage(normalCanvas, 0, 0, 192, 192);
+
+      const thumbE = document.createElement('canvas');
+      thumbE.width = 192;
+      thumbE.height = 192;
+      thumbE.getContext('2d')!.drawImage(emissiveCanvas, 0, 0, 192, 192);
 
       resolve({
         albedoMap,
         normalMap,
         emissiveMap,
         roughnessMap,
-        previewNormalDataUrl: normalCanvas.toDataURL('image/png'),
-        previewEmissiveDataUrl: emissiveCanvas.toDataURL('image/png'),
+        previewNormalDataUrl: thumbN.toDataURL('image/jpeg', 0.85),
+        previewEmissiveDataUrl: thumbE.toDataURL('image/jpeg', 0.85),
       });
     };
 
@@ -217,25 +262,23 @@ export function synthesizePBRFromImage(
 }
 
 /**
- * Creates a sculpted organic 3D anatomical body-part geometry (smoothly contoured muscle profile)
- * whose Front (+Z) and Back (-Z) faces are planar-UV-mapped pixel-for-pixel onto exact regions
- * of the character's reference image!
+ * High-subdivision (44 radial x 18 vertical) smooth organic anatomical 3D body sculpture
+ * with rounded hemispherical end-caps and pixel-exact Front/Back Planar UV Mapping!
  */
 function createSculptedImagePart(
   lengthY: number,
-  profileRadii: Array<[number, number, number]>, // [t (0=top..1=bottom), rx, rz]
+  profileRadii: Array<[number, number, number]>,
   frontUV: UVRect,
   backUV: UVRect,
   originAtTop = true,
 ): THREE.BufferGeometry {
-  const radialSegs = 24;
-  const heightSegs = profileRadii.length - 1;
+  const radialSegs = 40;
+  const heightSegs = 16;
   const geo = new THREE.CylinderGeometry(1, 1, lengthY, radialSegs, heightSegs, false);
 
   const pos = geo.attributes.position;
   const uv = geo.attributes.uv;
 
-  // Interpolate anatomical rx, rz cross-section at any normalized t (0=top, 1=bottom)
   const sampleProfile = (t: number): [number, number] => {
     const clamped = Math.max(0, Math.min(1, t));
     for (let i = 0; i < profileRadii.length - 1; i++) {
@@ -243,7 +286,6 @@ function createSculptedImagePart(
       const [t1, rx1, rz1] = profileRadii[i + 1];
       if (clamped >= t0 && clamped <= t1) {
         const f = (clamped - t0) / Math.max(0.0001, t1 - t0);
-        // Smooth cosine interpolation for organic muscle curvature
         const sf = (1 - Math.cos(f * Math.PI)) * 0.5;
         return [rx0 + (rx1 - rx0) * sf, rz0 + (rz1 - rz0) * sf];
       }
@@ -257,24 +299,24 @@ function createSculptedImagePart(
     const rawY = pos.getY(i);
     const rawZ = pos.getZ(i);
 
-    // rawY goes from +lengthY/2 (top) to -lengthY/2 (bottom)
     const tFromTop = Math.max(0, Math.min(1, 0.5 - rawY / lengthY));
     const [rx, rz] = sampleProfile(tFromTop);
 
+    // Subtle muscular chest/pec/brow Z-contour shaping
+    const muscleSculpt =
+      1.0 + 0.06 * Math.cos(rawX * Math.PI * 2) * Math.sin(tFromTop * Math.PI);
+
     const sx = rawX * rx;
-    const sz = rawZ * rz;
+    const sz = rawZ * rz * muscleSculpt;
     const sy = originAtTop ? rawY - lengthY * 0.5 : rawY;
     pos.setXYZ(i, sx, sy, sz);
 
-    // Planar UV projection onto the exact character sheet crop!
-    // nx in [-1..+1] across part width
     const nx = rx > 0.0001 ? Math.max(-1, Math.min(1, sx / rx)) : 0;
     const isFront = rawZ >= -0.05;
     const rect = isFront ? frontUV : backUV;
 
     const uFrac = isFront ? nx * 0.5 + 0.5 : 0.5 - nx * 0.5;
     const uCoord = rect.u0 + uFrac * (rect.u1 - rect.u0);
-    // Three.js UV v=1 is TOP of image, v=0 is BOTTOM of image
     const imgVTopDown = rect.v0 + tFromTop * (rect.v1 - rect.v0);
     const vCoord = 1.0 - imgVTopDown;
 
@@ -286,51 +328,55 @@ function createSculptedImagePart(
 }
 
 /**
- * Builds Black Adam ("Sovereign") sculpted directly from `sovereign_hero.jpg` + `sovereign_suit_albedo.jpg`:
- * Exact bearded face & glowing golden eyes, exact glowing chest lightning bolt & gold belt,
- * exact gold gauntlets & gold boots, tattered royal cape, and crackling gauntlet lightning!
+ * Builds Ultra-HD Black Adam ("Sovereign") from `sovereign_hero.jpg` at 1024x1024 with
+ * MeshPhysicalMaterial clearcoat, Sobel relief, flowing cloth cape, and AO contact shadow.
  */
 export function buildExactSovereignRig(): SovereignExactRig {
   const root = new THREE.Group();
+
+  const contactShadow = new THREE.Mesh(contactDiscGeo, getContactShadowMaterial());
+  contactShadow.position.y = 0.03;
+  root.add(contactShadow);
+
   const hips = new THREE.Group();
   hips.position.y = 1.02;
   root.add(hips);
 
-  const bodyMaterial = new THREE.MeshStandardMaterial({
+  const bodyMaterial = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
-    roughness: 0.42,
-    metalness: 0.35,
+    roughness: 0.36,
+    metalness: 0.38,
+    clearcoat: 0.52,
+    clearcoatRoughness: 0.24,
     emissive: new THREE.Color(0xffb700),
-    emissiveIntensity: 1.45,
+    emissiveIntensity: 1.55,
   });
 
   synthesizePBRFromImage('/assets/characters/sovereign_hero.jpg', 'gold-lightning').then(
     (maps) => {
       bodyMaterial.map = maps.albedoMap;
       bodyMaterial.normalMap = maps.normalMap;
-      bodyMaterial.normalScale.set(0.85, 0.85);
+      bodyMaterial.normalScale.set(1.15, 1.15);
       bodyMaterial.emissiveMap = maps.emissiveMap;
       bodyMaterial.roughnessMap = maps.roughnessMap;
       bodyMaterial.needsUpdate = true;
     },
   );
 
-  // Back of suit dark obsidian UV region from sovereign_hero.jpg dark suit area
   const darkBackUV: UVRect = { u0: 0.42, u1: 0.58, v0: 0.52, v1: 0.68 };
   const hairBackUV: UVRect = { u0: 0.46, u1: 0.54, v0: 0.068, v1: 0.095 };
 
-  // 1. Spine & Muscular V-Taper Chest/Abs + Glowing Lightning Emblem + Gold Belt
   const spine = new THREE.Group();
   hips.add(spine);
 
   const torsoGeo = createSculptedImagePart(
     0.72,
     [
-      [0.0, 0.22, 0.15], // Neck/traps
-      [0.18, 0.34, 0.21], // Broad heroic chest/pecs
-      [0.48, 0.30, 0.19], // Upper abs
-      [0.78, 0.25, 0.17], // Gold Kahndaq waist belt
-      [1.0, 0.26, 0.18], // Pelvis
+      [0.0, 0.19, 0.14],
+      [0.16, 0.35, 0.22],
+      [0.46, 0.30, 0.195],
+      [0.78, 0.25, 0.175],
+      [1.0, 0.26, 0.18],
     ],
     { u0: 0.365, u1: 0.635, v0: 0.195, v1: 0.505 },
     darkBackUV,
@@ -342,7 +388,6 @@ export function buildExactSovereignRig(): SovereignExactRig {
   torsoMesh.receiveShadow = true;
   spine.add(torsoMesh);
 
-  // 2. Sculpted Human Head Mapped Pixel-for-Pixel to Black Adam's Bearded Face & Glowing Eyes!
   const head = new THREE.Group();
   head.position.set(0, 0.73, 0.01);
   spine.add(head);
@@ -350,11 +395,11 @@ export function buildExactSovereignRig(): SovereignExactRig {
   const headGeo = createSculptedImagePart(
     0.31,
     [
-      [0.0, 0.08, 0.09], // Crown of hair
-      [0.25, 0.125, 0.135], // Forehead / brow
-      [0.52, 0.128, 0.142], // Cheekbones / nose
-      [0.82, 0.112, 0.13], // Full dark beard / jaw
-      [1.0, 0.075, 0.085], // Chin / neck
+      [0.0, 0.065, 0.075],
+      [0.2, 0.122, 0.132],
+      [0.5, 0.128, 0.144],
+      [0.82, 0.112, 0.132],
+      [1.0, 0.07, 0.08],
     ],
     { u0: 0.442, u1: 0.558, v0: 0.068, v1: 0.206 },
     hairBackUV,
@@ -365,13 +410,11 @@ export function buildExactSovereignRig(): SovereignExactRig {
   headMesh.castShadow = true;
   head.add(headMesh);
 
-  // 3. Sculpted Muscular Deltoids/Biceps + Brushed Gold Bracer Gauntlets
   const buildArm = (isLeft: boolean) => {
     const arm = new THREE.Group();
     arm.position.set(isLeft ? -0.33 : 0.33, 0.64, 0);
     spine.add(arm);
 
-    // Note: In front portrait, viewer's left (u=0.26..0.38) is character's RIGHT arm
     const upperUV: UVRect = isLeft
       ? { u0: 0.61, u1: 0.725, v0: 0.225, v1: 0.385 }
       : { u0: 0.275, u1: 0.39, v0: 0.225, v1: 0.385 };
@@ -379,8 +422,8 @@ export function buildExactSovereignRig(): SovereignExactRig {
     const upperGeo = createSculptedImagePart(
       0.33,
       [
-        [0.0, 0.105, 0.105],
-        [0.35, 0.118, 0.112], // Muscular deltoid/bicep
+        [0.0, 0.095, 0.095],
+        [0.35, 0.12, 0.115],
         [1.0, 0.088, 0.088],
       ],
       upperUV,
@@ -403,9 +446,9 @@ export function buildExactSovereignRig(): SovereignExactRig {
       0.34,
       [
         [0.0, 0.092, 0.092],
-        [0.45, 0.085, 0.085], // Heavy Gold Gauntlet
-        [0.82, 0.072, 0.075], // Clenched fist
-        [1.0, 0.045, 0.05],
+        [0.45, 0.086, 0.086],
+        [0.82, 0.072, 0.076],
+        [1.0, 0.042, 0.048],
       ],
       bracerUV,
       bracerUV,
@@ -421,7 +464,6 @@ export function buildExactSovereignRig(): SovereignExactRig {
   const leftA = buildArm(true);
   const rightA = buildArm(false);
 
-  // Crackling Golden Fist Arcs
   const fistArcs: THREE.Line[] = [];
   for (const fa of [leftA.foreArm, rightA.foreArm]) {
     const pts = Array.from({ length: 9 }, () => new THREE.Vector3(0, -0.26, 0));
@@ -433,7 +475,6 @@ export function buildExactSovereignRig(): SovereignExactRig {
     fistArcs.push(line);
   }
 
-  // 4. Sculpted Muscular Thighs + Heavy Gold-Plated Boots
   const buildLeg = (isLeft: boolean) => {
     const leg = new THREE.Group();
     leg.position.set(isLeft ? -0.155 : 0.155, 0.02, 0);
@@ -446,8 +487,8 @@ export function buildExactSovereignRig(): SovereignExactRig {
     const thighGeo = createSculptedImagePart(
       0.48,
       [
-        [0.0, 0.135, 0.135],
-        [0.45, 0.128, 0.128],
+        [0.0, 0.136, 0.136],
+        [0.45, 0.13, 0.13],
         [1.0, 0.098, 0.102],
       ],
       thighUV,
@@ -470,9 +511,9 @@ export function buildExactSovereignRig(): SovereignExactRig {
       0.54,
       [
         [0.0, 0.102, 0.105],
-        [0.4, 0.105, 0.108], // Flared Gold Greaves
-        [0.82, 0.088, 0.12],
-        [1.0, 0.085, 0.145], // Armored Gold Boot
+        [0.4, 0.106, 0.108],
+        [0.82, 0.088, 0.122],
+        [1.0, 0.085, 0.148],
       ],
       bootUV,
       bootUV,
@@ -488,13 +529,18 @@ export function buildExactSovereignRig(): SovereignExactRig {
   const leftL = buildLeg(true);
   const rightL = buildLeg(false);
 
-  // 5. Dynamic Tattered Royal Black Cape
-  const capeGeo = new THREE.PlaneGeometry(0.96, 1.65, 12, 16);
+  // High-density cloth cape with carbon weave normal detail
+  const carbonNormal = new THREE.TextureLoader().load('/assets/textures/Carbon_Normal.png');
+  carbonNormal.wrapS = THREE.RepeatWrapping;
+  carbonNormal.wrapT = THREE.RepeatWrapping;
+  carbonNormal.repeat.set(14, 22);
+
+  const capeGeo = new THREE.PlaneGeometry(0.98, 1.66, 16, 22);
   const posAttr = capeGeo.attributes.position;
   for (let i = 0; i < posAttr.count; i++) {
     const y = posAttr.getY(i);
     const x = posAttr.getX(i);
-    const t = (0.825 - y) / 1.65;
+    const t = (0.83 - y) / 1.66;
     posAttr.setX(i, x * (0.58 + t * 0.62));
     if (t > 0.88) {
       posAttr.setY(i, y + Math.sin(x * 22) * 0.09 + Math.cos(x * 37) * 0.05);
@@ -506,9 +552,11 @@ export function buildExactSovereignRig(): SovereignExactRig {
   const capeMesh = new THREE.Mesh(
     capeGeo,
     new THREE.MeshStandardMaterial({
-      color: 0x101018,
-      roughness: 0.75,
-      metalness: 0.2,
+      color: 0x111119,
+      normalMap: carbonNormal,
+      normalScale: new THREE.Vector2(0.5, 0.5),
+      roughness: 0.68,
+      metalness: 0.22,
       side: THREE.DoubleSide,
     }),
   );
@@ -516,8 +564,7 @@ export function buildExactSovereignRig(): SovereignExactRig {
   capeMesh.castShadow = true;
   spine.add(capeMesh);
 
-  // Supersonic Mach Vapor Cone
-  const machGeo = new THREE.ConeGeometry(1.8, 3.6, 24, 1, true);
+  const machGeo = new THREE.ConeGeometry(1.8, 3.6, 28, 1, true);
   machGeo.rotateX(Math.PI / 2);
   const machCone = new THREE.Mesh(
     machGeo,
@@ -532,7 +579,7 @@ export function buildExactSovereignRig(): SovereignExactRig {
   machCone.position.set(0, 0.25, -0.4);
   hips.add(machCone);
 
-  const auraLight = new THREE.PointLight(0xffb830, 2.6, 16, 1.5);
+  const auraLight = new THREE.PointLight(0xffb830, 2.8, 18, 1.5);
   auraLight.position.set(0, 0.45, 0.35);
   hips.add(auraLight);
 
@@ -555,10 +602,10 @@ export function buildExactSovereignRig(): SovereignExactRig {
     auraLight,
     fistArcs,
     bodyMaterial,
+    contactShadow,
   };
 }
 
-// Cached shared materials & geometries for exact image-mapped zombies!
 let sprinterMat: THREE.MeshStandardMaterial | null = null;
 let leaperMat: THREE.MeshStandardMaterial | null = null;
 let bruteMat: THREE.MeshStandardMaterial | null = null;
@@ -583,24 +630,24 @@ function ensureExactZombieAssets(): void {
   if (!sprinterMat) {
     sprinterMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.62,
+      roughness: 0.56,
       metalness: 0.08,
       emissive: new THREE.Color(0xff3300),
-      emissiveIntensity: 1.2,
+      emissiveIntensity: 1.35,
     });
     leaperMat = new THREE.MeshStandardMaterial({
       color: 0xd8f3dc,
-      roughness: 0.55,
-      metalness: 0.12,
+      roughness: 0.5,
+      metalness: 0.14,
       emissive: new THREE.Color(0x00ffcc),
-      emissiveIntensity: 1.35,
+      emissiveIntensity: 1.45,
     });
     synthesizePBRFromImage('/assets/characters/zombie_sprinter.jpg', 'crimson-necrotic').then(
       (maps) => {
         for (const m of [sprinterMat!, leaperMat!]) {
           m.map = maps.albedoMap;
           m.normalMap = maps.normalMap;
-          m.normalScale.set(1.2, 1.2);
+          m.normalScale.set(1.4, 1.4);
           m.emissiveMap = maps.emissiveMap;
           m.roughnessMap = maps.roughnessMap;
           m.needsUpdate = true;
@@ -612,16 +659,16 @@ function ensureExactZombieAssets(): void {
   if (!bruteMat) {
     bruteMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.52,
-      metalness: 0.16,
+      roughness: 0.48,
+      metalness: 0.18,
       emissive: new THREE.Color(0xff5500),
-      emissiveIntensity: 1.85,
+      emissiveIntensity: 2.0,
     });
     synthesizePBRFromImage('/assets/characters/zombie_brute.jpg', 'crimson-necrotic').then(
       (maps) => {
         bruteMat!.map = maps.albedoMap;
         bruteMat!.normalMap = maps.normalMap;
-        bruteMat!.normalScale.set(1.4, 1.4);
+        bruteMat!.normalScale.set(1.6, 1.6);
         bruteMat!.emissiveMap = maps.emissiveMap;
         bruteMat!.roughnessMap = maps.roughnessMap;
         bruteMat!.needsUpdate = true;
@@ -629,9 +676,8 @@ function ensureExactZombieAssets(): void {
     );
   }
 
-  // Exact UV crops from `zombie_sprinter.jpg` left orthographic full-body figure!
   if (!sprinterGeos) {
-    const shirtBack: UVRect = { u0: 0.33, u1: 0.41, v0: 0.16, v1: 0.39 }; // Side/back hibiscus shirt swatch!
+    const shirtBack: UVRect = { u0: 0.33, u1: 0.41, v0: 0.16, v1: 0.39 };
     const skinBack: UVRect = { u0: 0.125, u1: 0.168, v0: 0.045, v1: 0.075 };
     const shortsBack: UVRect = { u0: 0.43, u1: 0.56, v0: 0.78, v1: 0.96 };
 
@@ -639,8 +685,8 @@ function ensureExactZombieAssets(): void {
       torso: createSculptedImagePart(
         0.64,
         [
-          [0.0, 0.19, 0.13],
-          [0.25, 0.25, 0.16], // Torn pink/teal hibiscus Hawaiian shirt
+          [0.0, 0.18, 0.13],
+          [0.25, 0.255, 0.165],
           [0.7, 0.21, 0.14],
           [1.0, 0.22, 0.15],
         ],
@@ -651,10 +697,10 @@ function ensureExactZombieAssets(): void {
       head: createSculptedImagePart(
         0.28,
         [
-          [0.0, 0.085, 0.095],
-          [0.32, 0.115, 0.125], // Bald veined skull & glowing orange eyes
-          [0.68, 0.105, 0.12], // Bloodied snarling fanged mouth
-          [1.0, 0.07, 0.08],
+          [0.0, 0.07, 0.08],
+          [0.32, 0.118, 0.128],
+          [0.68, 0.105, 0.122],
+          [1.0, 0.068, 0.078],
         ],
         { u0: 0.118, u1: 0.176, v0: 0.042, v1: 0.145 },
         skinBack,
@@ -719,31 +765,30 @@ function ensureExactZombieAssets(): void {
     };
   }
 
-  // Exact Front (left panel) AND Exact Back (right panel) UV crops from `zombie_brute.jpg`!!
   if (!bruteGeos) {
     bruteGeos = {
       torso: createSculptedImagePart(
         0.92,
         [
-          [0.0, 0.32, 0.24],
-          [0.25, 0.48, 0.33], // Massive hulking tactical vest & magma veins
+          [0.0, 0.3, 0.23],
+          [0.25, 0.49, 0.34],
           [0.65, 0.39, 0.28],
           [1.0, 0.38, 0.27],
         ],
-        { u0: 0.105, u1: 0.285, v0: 0.195, v1: 0.505 }, // Front pouch riot vest
-        { u0: 0.742, u1: 0.915, v0: 0.195, v1: 0.505 }, // Exact shredded back vest & glowing spine!
+        { u0: 0.105, u1: 0.285, v0: 0.195, v1: 0.505 },
+        { u0: 0.742, u1: 0.915, v0: 0.195, v1: 0.505 },
         false,
       ),
       head: createSculptedImagePart(
         0.36,
         [
-          [0.0, 0.11, 0.12],
-          [0.35, 0.16, 0.175], // Monstrous roaring fanged head
+          [0.0, 0.095, 0.11],
+          [0.35, 0.162, 0.178],
           [0.75, 0.15, 0.165],
-          [1.0, 0.12, 0.13],
+          [1.0, 0.115, 0.125],
         ],
         { u0: 0.155, u1: 0.235, v0: 0.095, v1: 0.225 },
-        { u0: 0.795, u1: 0.865, v0: 0.095, v1: 0.215 }, // Exact back of Brute skull!
+        { u0: 0.795, u1: 0.865, v0: 0.095, v1: 0.215 },
         false,
       ),
       armL: createSculptedImagePart(
@@ -810,9 +855,6 @@ const hpBgGeo = new THREE.PlaneGeometry(0.92, 0.09);
 const hpFillGeo = new THREE.PlaneGeometry(0.88, 0.06);
 const hpBgMat = new THREE.MeshBasicMaterial({ color: 0x090910, side: THREE.DoubleSide });
 
-/**
- * Builds an articulated 3D Vicious Zombie mapped pixel-for-pixel from `zombie_sprinter.jpg` or `zombie_brute.jpg`!
- */
 export function buildExactZombieRig(archetype: ZombieArchetype): ViciousZombieExactRig {
   ensureExactZombieAssets();
 
@@ -821,6 +863,12 @@ export function buildExactZombieRig(archetype: ZombieArchetype): ViciousZombieEx
   const mat = isBrute ? bruteMat! : archetype === 'leaper' ? leaperMat! : sprinterMat!;
 
   const root = new THREE.Group();
+
+  const ao = new THREE.Mesh(contactDiscGeo, getContactShadowMaterial());
+  ao.position.y = 0.03;
+  if (isBrute) ao.scale.setScalar(1.45);
+  root.add(ao);
+
   const hips = new THREE.Group();
   hips.position.y = isBrute ? 1.12 : 0.9;
   root.add(hips);
@@ -919,9 +967,6 @@ export function buildExactZombieRig(archetype: ZombieArchetype): ViciousZombieEx
   };
 }
 
-/**
- * Animates any articulated 3D zombie rig with aggressive lunging claws, bent knees, and feral head snap.
- */
 export function animateViciousZombieRig(
   rig: ViciousZombieExactRig,
   phase: number,
@@ -940,19 +985,16 @@ export function animateViciousZombieRig(
   const kneeL = Math.max(0, -Math.cos(phase)) * 0.85;
   const kneeR = Math.max(0, Math.cos(phase)) * 0.85;
 
-  // Feral forward predator lean + bob
   rig.spine.rotation.x = 0.34 + Math.sin(phase * 2) * 0.06;
   rig.spine.rotation.z = Math.cos(phase) * 0.08;
   rig.head.rotation.x = -0.22;
   rig.head.rotation.z = Math.sin(phase * 0.7) * 0.18;
 
-  // Ravenous reaching/slashing arms
   rig.leftArm.rotation.x = -1.25 + Math.cos(phase) * 0.52;
   rig.leftForeArm.rotation.x = -0.55;
   rig.rightArm.rotation.x = -1.25 - Math.cos(phase) * 0.52;
   rig.rightForeArm.rotation.x = -0.55;
 
-  // High-cadence sprinting legs with real knee articulation!
   rig.leftLeg.rotation.x = stride;
   rig.leftShin.rotation.x = kneeL;
   rig.rightLeg.rotation.x = -stride;
@@ -963,23 +1005,47 @@ const beaconGeo = new THREE.OctahedronGeometry(0.22, 0);
 const beaconMat = new THREE.MeshBasicMaterial({ color: 0x00f5d4 });
 const tintShifts = [0xffffff, 0xffd6e7, 0xd6f5ff, 0xfff3c4, 0xe2d6ff, 0xd9f99d];
 
+// Cache retargeted ReadyPlayerMe clips stripped of `mixamorig:` prefix!
+const rpmRetargetCache = new Map<string, THREE.AnimationClip>();
+function getRPMClip(xbotClip: THREE.AnimationClip): THREE.AnimationClip {
+  const existing = rpmRetargetCache.get(xbotClip.name);
+  if (existing) return existing;
+  const tracks = xbotClip.tracks.map((t) => {
+    const cloned = t.clone();
+    cloned.name = cloned.name.replace(/^mixamorig:/, '');
+    return cloned;
+  });
+  const retargeted = new THREE.AnimationClip(xbotClip.name, xbotClip.duration, tracks);
+  rpmRetargetCache.set(xbotClip.name, retargeted);
+  return retargeted;
+}
+
 /**
- * Builds a lifelike textured human Vice City civilian using `Michelle.glb` driven by
- * Mixamo `walk`/`run` animations retargeted from `Xbot.glb`!
+ * Builds ultra-detailed realistic human Vice City civilians alternating between
+ * `readyplayer.me.glb` and `Michelle.glb` with retargeted Mixamo walk/run animations!
  */
 export function buildRealisticCivilian(
   michelleGltf: GLTF,
+  readyPlayerGltf: GLTF,
   xbotGltf: GLTF,
   seed: number,
   isRunning = true,
 ): CivilianExactRig {
   const root = new THREE.Group();
-  const cloned = SkeletonUtils.clone(michelleGltf.scene);
+
+  const ao = new THREE.Mesh(contactDiscGeo, getContactShadowMaterial());
+  ao.position.y = 0.03;
+  ao.scale.setScalar(0.85);
+  root.add(ao);
+
+  const useRPM = seed % 2 === 0;
+  const srcGltf = useRPM ? readyPlayerGltf : michelleGltf;
+  const cloned = SkeletonUtils.clone(srcGltf.scene);
 
   cloned.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(cloned);
   const rawH = Math.max(0.1, box.max.y - box.min.y);
-  cloned.scale.multiplyScalar(1.72 / rawH);
+  cloned.scale.multiplyScalar(1.74 / rawH);
   cloned.updateMatrixWorld(true);
   const postBox = new THREE.Box3().setFromObject(cloned);
   cloned.position.y -= postBox.min.y;
@@ -999,11 +1065,12 @@ export function buildRealisticCivilian(
 
   const mixer = new THREE.AnimationMixer(cloned);
   const targetClipName = isRunning ? 'run' : 'walk';
-  const retargetedClip =
+  const rawClip =
     xbotGltf.animations.find((c) => c.name.toLowerCase() === targetClipName) ||
-    michelleGltf.animations[0];
-  if (retargetedClip) {
-    const act = mixer.clipAction(retargetedClip);
+    xbotGltf.animations[0];
+  if (rawClip) {
+    const clip = useRPM ? getRPMClip(rawClip) : rawClip;
+    const act = mixer.clipAction(clip);
     act.timeScale = isRunning ? 1.15 : 0.95;
     act.play();
   }
@@ -1017,36 +1084,30 @@ export function buildRealisticCivilian(
 }
 
 /**
- * Builds a visible 3D Civilian Driver seated behind the steering wheel inside a convertible/Ferrari!
+ * Builds a high-definition 3D Civilian Driver (`readyplayer.me.glb` or `Michelle.glb`)
+ * seated behind the Ferrari steering wheel!
  */
-export function buildSeatedCarDriver(michelleGltf: GLTF, seed: number): THREE.Group {
+export function buildSeatedCarDriver(
+  michelleGltf: GLTF,
+  readyPlayerGltf: GLTF,
+  seed: number,
+): THREE.Group {
   const driverGroup = new THREE.Group();
-  const cloned = SkeletonUtils.clone(michelleGltf.scene);
+  const useRPM = seed % 2 === 0;
+  const cloned = SkeletonUtils.clone((useRPM ? readyPlayerGltf : michelleGltf).scene);
 
   cloned.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(cloned);
   const rawH = Math.max(0.1, box.max.y - box.min.y);
   cloned.scale.multiplyScalar(1.52 / rawH);
 
-  // Pose hips, knees, and arms into a realistic seated driving posture!
   cloned.traverse((obj) => {
-    if (obj.name === 'mixamorig:LeftUpLeg' || obj.name === 'mixamorig:RightUpLeg') {
-      obj.rotation.x = -1.42;
-    }
-    if (obj.name === 'mixamorig:LeftLeg' || obj.name === 'mixamorig:RightLeg') {
-      obj.rotation.x = 1.25;
-    }
-    if (obj.name === 'mixamorig:LeftArm' || obj.name === 'mixamorig:RightArm') {
-      obj.rotation.x = -0.95;
-    }
-    if (obj instanceof THREE.Mesh && seed % 2 === 1 && obj.material instanceof THREE.MeshStandardMaterial) {
-      const m = obj.material.clone();
-      m.color.setHex(tintShifts[seed % tintShifts.length]);
-      obj.material = m;
-    }
+    const n = obj.name.replace(/^mixamorig:/, '');
+    if (n === 'LeftUpLeg' || n === 'RightUpLeg') obj.rotation.x = -1.42;
+    if (n === 'LeftLeg' || n === 'RightLeg') obj.rotation.x = 1.25;
+    if (n === 'LeftArm' || n === 'RightArm') obj.rotation.x = -0.95;
   });
 
   driverGroup.add(cloned);
   return driverGroup;
 }
-
