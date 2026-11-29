@@ -14,7 +14,8 @@ export function applyPhotorealisticHDRI(
 ): THREE.Vector3 {
   // 1. Infinite-resolution physically-based golden-hour atmospheric scattering sky!
   const sky = new Sky();
-  sky.scale.setScalar(450000);
+  sky.scale.setScalar(10500);
+  sky.frustumCulled = false;
   scene.add(sky);
 
   const sunDirection = new THREE.Vector3();

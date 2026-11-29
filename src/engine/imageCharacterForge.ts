@@ -49,6 +49,7 @@ export interface RealZombieRig {
   bones: CalibratedHumanSkeleton;
   hpBarGroup: THREE.Group;
   hpBarFill: THREE.Mesh;
+  shadowMeshes: THREE.Mesh[];
 }
 
 export interface CivilianExactRig {
@@ -56,6 +57,7 @@ export interface CivilianExactRig {
   bones: CalibratedHumanSkeleton;
   animPhase: number;
   beaconMesh: THREE.Mesh;
+  shadowMeshes: THREE.Mesh[];
 }
 
 const pbrCache = new Map<string, Promise<DerivedPBRMaps>>();
@@ -79,6 +81,9 @@ function getContactShadowMaterial(): THREE.MeshBasicMaterial {
     map: new THREE.CanvasTexture(c),
     transparent: true,
     depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
   });
   return sharedContactShadowMat;
 }
@@ -486,6 +491,13 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
     if (obj.name === 'LeftForeArm') leftForeArm = obj;
     if (obj.name === 'RightForeArm') rightForeArm = obj;
 
+    // Clench APEX's fingers into tight heroic combat/flight fists!
+    if (/^(Left|Right)Hand(Index|Middle|Ring|Pinky)[123]$/.test(obj.name)) {
+      obj.rotateX(1.28);
+    } else if (/^(Left|Right)HandThumb[23]$/.test(obj.name)) {
+      obj.rotateX(0.55);
+    }
+
     if (obj instanceof THREE.Mesh) {
       obj.castShadow = true;
       obj.receiveShadow = true;
@@ -839,13 +851,15 @@ export function buildRealZombie(
       : hawaiianShirtMat;
   const eyeMat = archetype === 'leaper' ? feralCyanEyeMat : feralOrangeEyeMat;
 
+  const shadowMeshes: THREE.Mesh[] = [];
+  const toRemove: THREE.Object3D[] = [];
+
   cloned.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
-      obj.castShadow = true;
       obj.receiveShadow = true;
 
       if (obj.name === 'Wolf3D_Headwear' || obj.name === 'Wolf3D_Beard') {
-        obj.visible = false;
+        toRemove.push(obj);
       } else if (obj.name === 'EyeLeft' || obj.name === 'EyeRight') {
         obj.material = eyeMat;
       } else if (obj.name === 'Wolf3D_Teeth') {
@@ -854,26 +868,25 @@ export function buildRealZombie(
         obj.material = skinMat;
       } else if (obj.name === 'Wolf3D_Outfit_Top') {
         obj.material = topMat;
+        obj.castShadow = true;
+        shadowMeshes.push(obj);
       } else if (obj.name === 'Wolf3D_Outfit_Bottom') {
         obj.material = cargoPantsMat;
+        obj.castShadow = true;
+        shadowMeshes.push(obj);
       } else if (obj.name === 'Wolf3D_Outfit_Footwear') {
         obj.material = combatBootMat;
       }
     }
   });
+  for (const rem of toRemove) rem.parent?.remove(rem);
 
   const hpBarGroup = new THREE.Group();
   hpBarGroup.position.set(0, isBrute ? 2.68 : 2.0, 0);
   root.add(hpBarGroup);
   hpBarGroup.add(new THREE.Mesh(hpBgGeo, hpBgMat));
 
-  const hpBarFill = new THREE.Mesh(
-    hpFillGeo,
-    new THREE.MeshBasicMaterial({
-      color: isBrute ? 0xff6600 : archetype === 'leaper' ? 0x00ffe1 : 0xff1a3c,
-      side: THREE.DoubleSide,
-    }),
-  );
+  const hpBarFill = new THREE.Mesh(hpFillGeo, hpFillMats[archetype]);
   hpBarFill.position.z = 0.006;
   hpBarGroup.add(hpBarFill);
   hpBarGroup.visible = false;
@@ -883,13 +896,30 @@ export function buildRealZombie(
     bones,
     hpBarGroup,
     hpBarFill,
+    shadowMeshes,
   };
 }
+
+const hpFillMats: Record<ZombieArchetype, THREE.MeshBasicMaterial> = {
+  sprinter: new THREE.MeshBasicMaterial({ color: 0xff1a3c, side: THREE.DoubleSide }),
+  leaper: new THREE.MeshBasicMaterial({ color: 0x00ffe1, side: THREE.DoubleSide }),
+  brute: new THREE.MeshBasicMaterial({ color: 0xff6600, side: THREE.DoubleSide }),
+};
 
 const beaconGeo = new THREE.OctahedronGeometry(0.22, 0);
 const beaconMat = new THREE.MeshBasicMaterial({ color: 0x00f5d4 });
 const civShirtColors = [0xff4d94, 0x0ea5e9, 0xfbbf24, 0xa855f7, 0x10b981, 0xf97316, 0xf8fafc];
 const civPantColors = [0x1e293b, 0x334155, 0x1e3a8a, 0x27272a, 0x3f3f46];
+const civTopMats = civShirtColors.map(
+  (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.65 }),
+);
+const civBotMats = civPantColors.map(
+  (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.75 }),
+);
+const driverHeadGeo = new THREE.SphereGeometry(0.115, 12, 10);
+const driverTorsoGeo = new THREE.CapsuleGeometry(0.155, 0.34, 6, 10);
+const driverSkinMat = new THREE.MeshStandardMaterial({ color: 0xc99679, roughness: 0.55 });
+const driverHairMat = new THREE.MeshStandardMaterial({ color: 0x181920, roughness: 0.85 });
 
 /**
  * Builds a 100% UPRIGHT, lifelike 35,000-triangle Vice City Civilian (`readyplayer.me.glb`)
@@ -912,27 +942,24 @@ export function buildRealisticCivilian(
   root.add(cloned);
 
   const bones = calibrateHumanSkeleton(cloned);
-
-  const topMat = new THREE.MeshStandardMaterial({
-    color: civShirtColors[seed % civShirtColors.length],
-    roughness: 0.65,
-  });
-  const botMat = new THREE.MeshStandardMaterial({
-    color: civPantColors[seed % civPantColors.length],
-    roughness: 0.75,
-  });
+  const topMat = civTopMats[seed % civTopMats.length];
+  const botMat = civBotMats[seed % civBotMats.length];
+  const shadowMeshes: THREE.Mesh[] = [];
 
   cloned.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
-      obj.castShadow = true;
       if (obj.name === 'Wolf3D_Headwear') {
         obj.visible = seed % 3 === 0;
       } else if (obj.name === 'Wolf3D_Beard') {
         obj.visible = seed % 2 === 1;
       } else if (obj.name === 'Wolf3D_Outfit_Top') {
         obj.material = topMat;
+        obj.castShadow = true;
+        shadowMeshes.push(obj);
       } else if (obj.name === 'Wolf3D_Outfit_Bottom') {
         obj.material = botMat;
+        obj.castShadow = true;
+        shadowMeshes.push(obj);
       }
     }
   });
@@ -947,41 +974,33 @@ export function buildRealisticCivilian(
     bones,
     animPhase: (seed % 11) * 0.6,
     beaconMesh,
+    shadowMeshes,
   };
 }
 
 /**
- * Builds a calibrated seated 3D Civilian Driver behind the Ferrari steering wheel!
+ * Builds an ultra-fast static seated 3D Civilian Driver inside the Ferrari cockpit
+ * (eliminating 1,470,000 unnecessary skinned triangles across 42 moving traffic cars!).
  */
 export function buildSeatedCarDriver(
-  readyPlayerGltf: GLTF,
+  _readyPlayerGltf: GLTF,
   seed: number,
 ): THREE.Group {
   const driverGroup = new THREE.Group();
-  const cloned = SkeletonUtils.clone(readyPlayerGltf.scene);
-  cloned.scale.setScalar(0.88);
 
-  const bones = calibrateHumanSkeleton(cloned);
-  poseCalibratedBone(bones.leftUpLeg, -1.35);
-  poseCalibratedBone(bones.rightUpLeg, -1.35);
-  poseCalibratedBone(bones.leftLeg, 1.3);
-  poseCalibratedBone(bones.rightLeg, 1.3);
-  poseCalibratedBone(bones.leftArm, -0.85, -0.3);
-  poseCalibratedBone(bones.rightArm, -0.85, 0.3);
-  poseCalibratedBone(bones.leftForeArm, -0.45);
-  poseCalibratedBone(bones.rightForeArm, -0.45);
+  const torso = new THREE.Mesh(driverTorsoGeo, civTopMats[seed % civTopMats.length]);
+  torso.position.set(0, 0.56, -0.04);
+  torso.rotation.x = -0.18;
+  driverGroup.add(torso);
 
-  const shirtMat = new THREE.MeshStandardMaterial({
-    color: civShirtColors[seed % civShirtColors.length],
-    roughness: 0.6,
-  });
-  cloned.traverse((obj) => {
-    if (obj instanceof THREE.Mesh) {
-      if (obj.name === 'Wolf3D_Headwear') obj.visible = seed % 2 === 0;
-      if (obj.name === 'Wolf3D_Outfit_Top') obj.material = shirtMat;
-    }
-  });
+  const head = new THREE.Mesh(driverHeadGeo, driverSkinMat);
+  head.position.set(0, 0.88, -0.08);
+  driverGroup.add(head);
 
-  driverGroup.add(cloned);
+  const hair = new THREE.Mesh(driverHeadGeo, driverHairMat);
+  hair.scale.set(1.03, 0.92, 1.04);
+  hair.position.set(0, 0.91, -0.1);
+  driverGroup.add(hair);
+
   return driverGroup;
 }

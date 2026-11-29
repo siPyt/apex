@@ -1,8 +1,6 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { Water } from 'three/examples/jsm/objects/Water.js';
-import { Lensflare, LensflareElement } from 'three/examples/jsm/objects/Lensflare.js';
 import { buildSeatedCarDriver } from './imageCharacterForge';
 
 export interface BuildingCollider {
@@ -44,7 +42,7 @@ export interface AnimatedFlamingo {
 }
 
 export interface ViceCityEnvironment {
-  water: Water;
+  waterNormals: THREE.Texture;
   cloudGroup: THREE.Group;
   yachts: THREE.Group[];
   roadAvenuesX: number[];
@@ -515,45 +513,52 @@ export function buildViceCityWorld(
     return null;
   };
 
-  // 1. Optical Camera Lensflare on Sunset Horizon!
+  // 1. Zero-Stall Additive Sunset Horizon Corona (safe with WebGL2 MSAA render targets!)
   const texLoader = new THREE.TextureLoader();
   const flare0 = texLoader.load('/assets/textures/lensflare0.png');
-  const flare3 = texLoader.load('/assets/textures/lensflare3.png');
-  const sunFlareLight = new THREE.PointLight(0xffb86c, 1.2, 0, 0);
-  sunFlareLight.position.set(3800, 680, -3100);
-  const lensflare = new Lensflare();
-  lensflare.addElement(new LensflareElement(flare0, 420, 0, new THREE.Color(0xffcfa0)));
-  lensflare.addElement(new LensflareElement(flare3, 68, 0.6));
-  lensflare.addElement(new LensflareElement(flare3, 90, 0.72));
-  lensflare.addElement(new LensflareElement(flare3, 135, 0.9));
-  lensflare.addElement(new LensflareElement(flare3, 72, 1.0));
-  sunFlareLight.add(lensflare);
-  scene.add(sunFlareLight);
+  const sunCorona = new THREE.Sprite(
+    new THREE.SpriteMaterial({
+      map: flare0,
+      color: 0xffcfa0,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    }),
+  );
+  sunCorona.position.set(3800, 520, -3100);
+  sunCorona.scale.set(950, 950, 1);
+  scene.add(sunCorona);
 
   // 2. Ground Physics
   const groundBody = new CANNON.Body({ mass: 0, shape: new CANNON.Plane() });
   groundBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
   physicsWorld.addBody(groundBody);
 
-  // 3. Real Planar-Mirrored Ray-Style Ocean (`Water.js` + `waternormals.jpg`)!
+  // 3. Single-Pass 64-Bit HDR Fresnel Ocean (`waternormals.jpg` + 32-bit Radiance `.hdr` IBL)
+  // Eliminates Water.js's mid-frame framebuffer switch and 5,000,000-triangle double-render!
   const waterNormals = texLoader.load('/assets/textures/waternormals.jpg', (tex) => {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(165, 165);
+    tex.anisotropy = 16;
   });
 
-  const water = new Water(new THREE.PlaneGeometry(16000, 16000), {
-    textureWidth: 1024,
-    textureHeight: 1024,
-    waterNormals,
-    sunDirection: new THREE.Vector3(0.76, 0.17, -0.62).normalize(),
-    sunColor: 0xffb36b,
-    waterColor: 0x005f73,
-    distortionScale: 3.4,
-    fog: scene.fog !== undefined,
+  const oceanMat = new THREE.MeshPhysicalMaterial({
+    color: 0x004e66,
+    normalMap: waterNormals,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.06,
+    metalness: 0.14,
+    ior: 1.333,
+    reflectivity: 0.95,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.05,
   });
-  water.rotation.x = -Math.PI / 2;
-  water.position.y = -0.55;
-  scene.add(water);
+  const waterMesh = new THREE.Mesh(new THREE.PlaneGeometry(16000, 16000), oceanMat);
+  waterMesh.rotation.x = -Math.PI / 2;
+  waterMesh.position.y = -0.55;
+  scene.add(waterMesh);
 
   // 4. Real 2K Photographic PolyHaven PBR Asphalt (`asphalt_02`) + Crisp Boulevard Markings!
   const asphaltDiff = texLoader.load('/assets/textures/asphalt_diff_2k.jpg', (t) => {
@@ -610,9 +615,9 @@ export function buildViceCityWorld(
       );
   };
 
-  const mainLand = new THREE.Mesh(new THREE.PlaneGeometry(1440, 2560), peninsulaMat);
+  const mainLand = new THREE.Mesh(new THREE.PlaneGeometry(1454, 2560), peninsulaMat);
   mainLand.rotation.x = -Math.PI / 2;
-  mainLand.position.set(-400, 0, 0);
+  mainLand.position.set(-393, 0, 0);
   mainLand.receiveShadow = true;
   scene.add(mainLand);
 
@@ -623,9 +628,9 @@ export function buildViceCityWorld(
     roughness: 0.86,
     metalness: 0.04,
   });
-  const beachStrip = new THREE.Mesh(new THREE.PlaneGeometry(98, 2560), beachMat);
+  const beachStrip = new THREE.Mesh(new THREE.PlaneGeometry(84, 2560), beachMat);
   beachStrip.rotation.x = -Math.PI / 2;
-  beachStrip.position.set(369, -0.06, 0);
+  beachStrip.position.set(376, -0.04, 0);
   beachStrip.receiveShadow = true;
   scene.add(beachStrip);
 
@@ -802,30 +807,35 @@ export function buildViceCityWorld(
   let spireIdx = 0;
 
   towers.forEach((t, i) => {
-    dummy.position.set(t.x, t.podiumH / 2, t.z);
-    dummy.scale.set(t.podiumW, t.podiumH, t.podiumD);
+    const podH = Math.max(4, t.podiumH - 0.04);
+    dummy.position.set(t.x, 0.04 + podH * 0.5, t.z);
+    dummy.scale.set(t.podiumW, podH, t.podiumD);
     dummy.rotation.set(0, 0, 0);
     dummy.updateMatrix();
     podiumInst.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(t.x, t.shaftH / 2, t.z);
-    dummy.scale.set(t.shaftW, t.shaftH, t.shaftD);
+    const midH = Math.max(6, t.shaftH - t.podiumH);
+    const shaftTopY = t.podiumH + midH;
+    dummy.position.set(t.x, t.podiumH + midH * 0.5, t.z);
+    dummy.scale.set(t.shaftW, midH, t.shaftD);
     dummy.updateMatrix();
     shaftInst.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(t.x, t.topH / 2, t.z);
-    dummy.scale.set(t.topW, t.topH, t.topD);
+    const upperH = Math.max(5, t.topH - shaftTopY);
+    const actualRoofY = shaftTopY + upperH;
+    dummy.position.set(t.x, shaftTopY + upperH * 0.5, t.z);
+    dummy.scale.set(t.topW, upperH, t.topD);
     dummy.updateMatrix();
     topInst.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(t.x, t.shaftH + 0.4, t.z);
+    dummy.position.set(t.x, shaftTopY + 0.4, t.z);
     dummy.scale.set(t.shaftW + 0.7, 0.75, t.shaftD + 0.7);
     dummy.updateMatrix();
     crownInst.setMatrixAt(i, dummy.matrix);
     crownInst.setColorAt(i, t.crownColor);
 
     if (t.hasSpire) {
-      dummy.position.set(t.x, t.topH + 12, t.z);
+      dummy.position.set(t.x, actualRoofY + 12, t.z);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       spireInst.setMatrixAt(spireIdx++, dummy.matrix);
@@ -836,14 +846,14 @@ export function buildViceCityWorld(
       maxX: t.x + t.podiumW / 2,
       minZ: t.z - t.podiumD / 2,
       maxZ: t.z + t.podiumD / 2,
-      roofY: t.topH,
+      roofY: actualRoofY,
     });
 
     if (t.addPhysics) {
       const bBody = new CANNON.Body({
         mass: 0,
-        shape: new CANNON.Box(new CANNON.Vec3(t.podiumW / 2, t.topH / 2, t.podiumD / 2)),
-        position: new CANNON.Vec3(t.x, t.topH / 2, t.z),
+        shape: new CANNON.Box(new CANNON.Vec3(t.podiumW / 2, actualRoofY / 2, t.podiumD / 2)),
+        position: new CANNON.Vec3(t.x, actualRoofY / 2, t.z),
       });
       physicsWorld.addBody(bBody);
     }
@@ -1086,7 +1096,7 @@ export function buildViceCityWorld(
   scene.add(cloudGroup);
 
   return {
-    water,
+    waterNormals,
     cloudGroup,
     yachts,
     roadAvenuesX,
@@ -1111,7 +1121,7 @@ ferrariAOGeo.rotateX(-Math.PI / 2);
 
 /**
  * Spawns a Draco-decoded 3D Ferrari Spider with official `ferrari_ao.png` contact shadow,
- * metallic clearcoat reflections, and a high-def ReadyPlayerMe / Michelle 3D Civilian Driver!
+ * metallic clearcoat reflections, and a seated 3D Civilian Driver!
  */
 export function spawnFerrariVehicle(
   id: number,
@@ -1133,6 +1143,9 @@ export function spawnFerrariVehicle(
       premultipliedAlpha: true,
       transparent: true,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
   }
 

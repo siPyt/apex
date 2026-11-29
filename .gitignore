@@ -37,6 +37,7 @@ ai-ley.log
 node_modules/
 dist/
 coverage/
+.vercel/
 *.local
 
 # Capacitor generated web copies & build caches

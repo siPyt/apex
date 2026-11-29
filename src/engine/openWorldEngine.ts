@@ -131,9 +131,21 @@ export class ApexOpenWorldEngine {
   private rovingHordes: RovingHordeDirector[] = [];
   private civilians: ActiveCivilian[] = [];
   private vfxList: TransientVFX[] = [];
+  private zombieRigPool: Record<ZombieArchetype, RealZombieRig[]> = {
+    sprinter: [],
+    leaper: [],
+    brute: [],
+  };
+  private civilianRigPool: CivilianExactRig[] = [];
+  private pendingSpawnQueue: Array<() => void> = [];
+  private resizeObserver: ResizeObserver | null = null;
+  private animTick = 0;
 
   private hero: ApexHeroRig | null = null;
   private heroAnimPhase = 0;
+  private machPoseBlend = 0;
+  private prevPlayerYaw = Math.PI;
+  private bankRoll = 0;
   private playerPos = new THREE.Vector3(0, 1.8, 16);
   private playerVel = new THREE.Vector3();
   private playerYaw = Math.PI;
@@ -197,17 +209,18 @@ export class ApexOpenWorldEngine {
   private initScene(): void {
     const width = Math.max(320, this.container.clientWidth || window.innerWidth);
     const height = Math.max(240, this.container.clientHeight || window.innerHeight);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(0x1e182e, 0.00016);
 
-    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.3, 24000);
+    // Hardware 24/32-bit Early-Z depth buffer (near=0.6, far=12500) — zero custom-shader Z-fighting!
+    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.6, 12500);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       precision: 'highp',
-      logarithmicDepthBuffer: true,
+      logarithmicDepthBuffer: false,
       powerPreference: 'high-performance',
     });
     this.renderer.setPixelRatio(dpr);
@@ -223,34 +236,32 @@ export class ApexOpenWorldEngine {
     // Infinite-resolution atmospheric scattering Sky + 32-bit Radiance .hdr IBL reflections!
     applyPhotorealisticHDRI(this.renderer, this.scene);
 
-    // 64-Bit HDR RGBA16F Multi-Sampled RenderTarget at Full Native Pixel Ratio!
-    const maxSamples = Math.min(8, this.renderer.capabilities.maxSamples || 4);
-    const hdrRenderTarget = new THREE.WebGLRenderTarget(
-      Math.floor(width * dpr),
-      Math.floor(height * dpr),
-      {
-        type: THREE.HalfFloatType,
-        format: THREE.RGBAFormat,
-        colorSpace: THREE.LinearSRGBColorSpace,
-        samples: maxSamples,
-      },
-    );
+    // 64-Bit HDR RGBA16F 4x-MSAA RenderTarget sized cleanly ONCE at (width * dpr) — no dpr² bloat!
+    const maxSamples = Math.min(4, this.renderer.capabilities.maxSamples || 0);
+    const hdrRenderTarget = new THREE.WebGLRenderTarget(width, height, {
+      type: THREE.HalfFloatType,
+      format: THREE.RGBAFormat,
+      colorSpace: THREE.LinearSRGBColorSpace,
+      samples: maxSamples,
+    });
 
     this.composer = new EffectComposer(this.renderer, hdrRenderTarget);
     this.composer.setPixelRatio(dpr);
+    this.composer.setSize(width, height);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
 
     const bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.floor(width * dpr), Math.floor(height * dpr)),
-      0.34,
-      0.28,
+      0.32,
+      0.26,
       0.92,
     );
     this.composer.addPass(bloomPass);
 
+    // ACESFilmic OutputPass BEFORE CAS sharpen so HDR >1.0 highlights are tone-mapped cleanly first!
+    this.composer.addPass(new OutputPass());
     this.sharpenPass = createUltraHDSharpenPass(width, height, dpr);
     this.composer.addPass(this.sharpenPass);
-    this.composer.addPass(new OutputPass());
 
     const hemiLight = new THREE.HemisphereLight(0xffb3c6, 0x1e2f52, 0.88);
     this.scene.add(hemiLight);
@@ -258,17 +269,17 @@ export class ApexOpenWorldEngine {
     this.sunLight = new THREE.DirectionalLight(0xffbe7b, 2.85);
     this.sunLight.position.set(85, 110, -70);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.width = 4096;
-    this.sunLight.shadow.mapSize.height = 4096;
+    this.sunLight.shadow.mapSize.width = 2048;
+    this.sunLight.shadow.mapSize.height = 2048;
     this.sunLight.shadow.camera.near = 4;
-    this.sunLight.shadow.camera.far = 280;
-    const d = 62;
+    this.sunLight.shadow.camera.far = 260;
+    const d = 58;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0003;
-    this.sunLight.shadow.normalBias = 0.02;
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.025;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -400,16 +411,25 @@ export class ApexOpenWorldEngine {
         }
 
         // 3. Spawn 18 100% Upright Pedestrians + 6 Roving Hordes (9 each = 54) + 22 Lone Zombies!
-        for (let c = 0; c < 18; c++) {
+        for (let c = 0; c < 6; c++) {
           this.spawnSidewalkCivilian();
         }
         for (let h = 1; h <= 6; h++) {
-          for (let m = 0; m < 9; m++) {
-            this.spawnZombie('roving_horde', h);
+          this.spawnZombie('roving_horde', h);
+          this.spawnZombie('roving_horde', h);
+        }
+
+        for (let c = 0; c < 10; c++) {
+          this.pendingSpawnQueue.push(() => this.spawnSidewalkCivilian());
+        }
+        for (let h = 1; h <= 6; h++) {
+          for (let m = 0; m < 6; m++) {
+            const hordeId = h;
+            this.pendingSpawnQueue.push(() => this.spawnZombie('roving_horde', hordeId));
           }
         }
-        for (let s = 0; s < 22; s++) {
-          this.spawnZombie('lone_prowler', 0);
+        for (let s = 0; s < 14; s++) {
+          this.pendingSpawnQueue.push(() => this.spawnZombie('lone_prowler', 0));
         }
 
         this.flamingos = spawnSouthBeachFlamingos(glbs.flamingo, this.scene);
@@ -428,6 +448,10 @@ export class ApexOpenWorldEngine {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
     window.addEventListener('resize', this.handleResize);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.handleResize());
+      this.resizeObserver.observe(this.container);
+    }
 
     const dom = this.renderer.domElement;
     dom.addEventListener('mousedown', this.handleMouseDown);
@@ -443,7 +467,7 @@ export class ApexOpenWorldEngine {
     if (this.disposed) return;
     const w = Math.max(320, this.container.clientWidth || window.innerWidth);
     const h = Math.max(240, this.container.clientHeight || window.innerHeight);
-    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(dpr);
@@ -1004,12 +1028,50 @@ export class ApexOpenWorldEngine {
     }
   }
 
+  private acquireCivilianRig(seed: number): CivilianExactRig {
+    const pooled = this.civilianRigPool.pop();
+    if (pooled) {
+      pooled.root.visible = true;
+      pooled.beaconMesh.visible = false;
+      return pooled;
+    }
+    const created = buildRealisticCivilian(this.glbs!.readyPlayer, seed);
+    this.scene.add(created.root);
+    return created;
+  }
+
+  private releaseCivilianRig(rig: CivilianExactRig): void {
+    rig.root.visible = false;
+    rig.beaconMesh.visible = false;
+    this.civilianRigPool.push(rig);
+  }
+
+  private acquireZombieRig(archetype: ZombieArchetype): RealZombieRig {
+    const pooled = this.zombieRigPool[archetype].pop();
+    if (pooled) {
+      pooled.root.visible = true;
+      pooled.hpBarGroup.visible = false;
+      pooled.hpBarFill.scale.x = 1;
+      pooled.hpBarFill.position.x = 0;
+      return pooled;
+    }
+    const created = buildRealZombie(this.glbs!.readyPlayer, archetype);
+    this.scene.add(created.root);
+    return created;
+  }
+
+  private releaseZombieRig(archetype: ZombieArchetype, rig: RealZombieRig): void {
+    rig.root.visible = false;
+    rig.hpBarGroup.visible = false;
+    this.zombieRigPool[archetype].push(rig);
+  }
+
   private spawnSidewalkCivilian(
     exactX?: number,
     exactZ?: number,
     panicked = false,
   ): void {
-    if (!this.glbs || this.civilians.length >= 22) return;
+    if (!this.glbs || this.civilians.length >= 16) return;
 
     let cx = exactX ?? 0;
     let cz = exactZ ?? 0;
@@ -1026,9 +1088,8 @@ export class ApexOpenWorldEngine {
     }
 
     const id = this.nextEntityId++;
-    const rig = buildRealisticCivilian(this.glbs.readyPlayer, id);
+    const rig = this.acquireCivilianRig(id);
     rig.root.position.set(cx, 0, cz);
-    this.scene.add(rig.root);
 
     this.civilians.push({
       id,
@@ -1044,7 +1105,7 @@ export class ApexOpenWorldEngine {
   }
 
   private spawnZombie(role: ZombieBehaviorRole, hordeId: number): void {
-    if (!this.glbs || this.zombies.length >= 80) return;
+    if (!this.glbs || this.zombies.length >= 62) return;
 
     const archetype = pickZombieArchetype(this.vitals.threatLevel, Math.random());
     const stats = getScaledZombieStats(archetype, this.vitals.threatLevel);
@@ -1076,9 +1137,8 @@ export class ApexOpenWorldEngine {
     }
 
     const id = this.nextEntityId++;
-    const rig = buildRealZombie(this.glbs.readyPlayer, archetype);
+    const rig = this.acquireZombieRig(archetype);
     rig.root.position.set(sx, 0, sz);
-    this.scene.add(rig.root);
 
     this.zombies.push({
       id,
@@ -1249,6 +1309,13 @@ export class ApexOpenWorldEngine {
   private animate = (): void => {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.animate);
+    this.animTick++;
+
+    // Frame-sliced progressive spawn queue (zero startup freeze!)
+    for (let s = 0; s < 3 && this.pendingSpawnQueue.length > 0; s++) {
+      const task = this.pendingSpawnQueue.shift();
+      if (task) task();
+    }
 
     const rawDt = this.clock.getDelta();
     const dt = Math.min(0.05, Math.max(0.001, rawDt));
@@ -1263,7 +1330,8 @@ export class ApexOpenWorldEngine {
     this.updateVFX(dt);
     this.updateCamera(dt);
 
-    this.worldEnv.water.material.uniforms['time'].value += dt * 0.65;
+    this.worldEnv.waterNormals.offset.x += dt * 0.022;
+    this.worldEnv.waterNormals.offset.y += dt * 0.015;
     for (let i = 0; i < this.worldEnv.yachts.length; i++) {
       const y = this.worldEnv.yachts[i];
       y.position.y = -0.22 + Math.sin(this.elapsedTotal * 1.6 + i) * 0.16;
@@ -1405,7 +1473,7 @@ export class ApexOpenWorldEngine {
     if (this.heldVehicle || this.mouseDown) {
       const aimYaw = Math.atan2(-Math.sin(this.camYaw), -Math.cos(this.camYaw));
       this.smoothRotatePlayerYaw(aimYaw, dt * 18);
-    } else if (isMoving || (this.isFlying && this.playerVel.lengthSq() > 4)) {
+    } else if (Math.hypot(this.playerVel.x, this.playerVel.z) > 2.0) {
       const moveYaw = Math.atan2(this.playerVel.x, this.playerVel.z);
       this.smoothRotatePlayerYaw(moveYaw, dt * 12);
     }
@@ -1493,44 +1561,106 @@ export class ApexOpenWorldEngine {
     const totalSpeed = this.playerVel.length();
     const b = this.hero.bones;
 
+    // Smoothly blend into horizontal two-fist Superman pose when Mach flying!
+    const wantsMachSuperman =
+      this.isFlying && !this.heldVehicle && boosting && totalSpeed > 28;
+    this.machPoseBlend = THREE.MathUtils.lerp(
+      this.machPoseBlend,
+      wantsMachSuperman ? 1.0 : 0.0,
+      Math.min(1, dt * 7.5),
+    );
+    const m = this.machPoseBlend;
+
+    // Subtle aerodynamic banking roll when turning in flight
+    let yawDelta = this.playerYaw - this.prevPlayerYaw;
+    while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+    while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+    this.prevPlayerYaw = this.playerYaw;
+    const targetBank = this.isFlying
+      ? THREE.MathUtils.clamp((-yawDelta / Math.max(0.001, dt)) * 0.14, -0.52, 0.52)
+      : 0;
+    this.bankRoll = THREE.MathUtils.lerp(this.bankRoll, targetBank, Math.min(1, dt * 8));
+
     if (this.isFlying) {
-      const targetLean =
-        boosting && totalSpeed > 45 ? 1.15 : totalSpeed > 12 ? 0.42 : 0.04;
+      // Flight climb/dive angle: upright hover -> full 90° horizontal torpedo in Mach,
+      // tilting dynamically up/down with 3D vertical climb or dive!
+      const climbAngle =
+        totalSpeed > 5
+          ? Math.asin(THREE.MathUtils.clamp(this.playerVel.y / totalSpeed, -0.98, 0.98))
+          : 0;
+      const hoverLean = totalSpeed > 10 ? 0.32 : 0.04;
+      const supermanPitch = Math.PI * 0.5 - climbAngle; // Exact 3D velocity alignment!
+      const targetLean = THREE.MathUtils.lerp(hoverLean, supermanPitch, m);
+
       this.hero.modelPivot.rotation.x = THREE.MathUtils.lerp(
         this.hero.modelPivot.rotation.x,
         targetLean,
-        dt * 8,
+        Math.min(1, dt * 9),
       );
-      this.hero.modelPivot.position.y = Math.sin(this.elapsedTotal * 3.5) * 0.06;
+      this.hero.modelPivot.rotation.z = this.bankRoll;
 
-      poseCalibratedBone(b.spine, 0);
-      poseCalibratedBone(b.head, -targetLean * 0.55);
-      poseCalibratedBone(b.leftUpLeg, 0.12);
-      poseCalibratedBone(b.leftLeg, 0.22);
-      poseCalibratedBone(b.rightUpLeg, -0.08);
-      poseCalibratedBone(b.rightLeg, 0.18);
+      // Rotate smoothly around APEX's chest center-of-mass (y = 1.1m) instead of his ankles!
+      const appliedPitch = this.hero.modelPivot.rotation.x;
+      const hoverBob = Math.sin(this.elapsedTotal * 3.5) * 0.06 * (1 - m * 0.75);
+      this.hero.modelPivot.position.y = 1.1 * (1 - Math.cos(appliedPitch)) + hoverBob;
+      this.hero.modelPivot.position.z = -1.1 * Math.sin(appliedPitch);
+
+      // Spine & Head: Look straight forward between outstretched twin fists during Superman flight!
+      poseCalibratedBone(b.spine, THREE.MathUtils.lerp(0, -0.06, m));
+      poseCalibratedBone(
+        b.head,
+        THREE.MathUtils.lerp(-hoverLean * 0.5, -1.45, m),
+      );
+
+      // Legs: Relaxed hover knee bend -> sleek aerodynamic straight legs in Mach flight!
+      poseCalibratedBone(b.leftUpLeg, THREE.MathUtils.lerp(0.12, 0.02, m));
+      poseCalibratedBone(b.leftLeg, THREE.MathUtils.lerp(0.24, 0.02, m));
+      poseCalibratedBone(b.rightUpLeg, THREE.MathUtils.lerp(-0.08, 0.02, m));
+      poseCalibratedBone(b.rightLeg, THREE.MathUtils.lerp(0.18, 0.02, m));
 
       if (this.heldVehicle) {
         poseCalibratedBone(b.leftArm, -2.55, -0.15);
         poseCalibratedBone(b.rightArm, -2.55, 0.15);
         poseCalibratedBone(b.leftForeArm, -0.2);
         poseCalibratedBone(b.rightForeArm, -0.2);
-      } else if (boosting && totalSpeed > 45) {
-        poseCalibratedBone(b.rightArm, -2.65, 0.1);
-        poseCalibratedBone(b.leftArm, 0.35, -0.35);
       } else {
-        poseCalibratedBone(b.leftArm, -0.15, -0.22);
-        poseCalibratedBone(b.rightArm, -0.2, 0.22);
-        poseCalibratedBone(b.leftForeArm, -0.32);
-        poseCalibratedBone(b.rightForeArm, -0.32);
+        // Dynamically sweep BOTH clenched fists straight forward parallel like Superman!
+        poseCalibratedBone(
+          b.leftArm,
+          THREE.MathUtils.lerp(-0.16, -Math.PI, m),
+          THREE.MathUtils.lerp(-0.24, -0.52, m),
+        );
+        poseCalibratedBone(
+          b.rightArm,
+          THREE.MathUtils.lerp(-0.2, -Math.PI, m),
+          THREE.MathUtils.lerp(0.24, 0.52, m),
+        );
+        poseCalibratedBone(
+          b.leftForeArm,
+          THREE.MathUtils.lerp(-0.34, 0, m),
+          THREE.MathUtils.lerp(0, -0.36, m),
+        );
+        poseCalibratedBone(
+          b.rightForeArm,
+          THREE.MathUtils.lerp(-0.34, 0, m),
+          THREE.MathUtils.lerp(0, 0.36, m),
+        );
       }
     } else {
+      this.machPoseBlend = 0;
       this.hero.modelPivot.rotation.x = THREE.MathUtils.lerp(
         this.hero.modelPivot.rotation.x,
         0,
-        dt * 10,
+        Math.min(1, dt * 10),
       );
-      this.hero.modelPivot.position.y = 0;
+      this.hero.modelPivot.rotation.z = THREE.MathUtils.lerp(
+        this.hero.modelPivot.rotation.z,
+        0,
+        Math.min(1, dt * 10),
+      );
+      const appliedPitch = this.hero.modelPivot.rotation.x;
+      this.hero.modelPivot.position.y = 1.1 * (1 - Math.cos(appliedPitch));
+      this.hero.modelPivot.position.z = -1.1 * Math.sin(appliedPitch);
 
       if (isMoving) {
         this.heroAnimPhase += dt * (boosting ? 14 : 10);
@@ -1578,7 +1708,7 @@ export class ApexOpenWorldEngine {
         Math.sin(this.elapsedTotal * (8 + totalSpeed * 0.14) - dCollar * 4.5 + bx * 3) *
         windAmp *
         dCollar;
-      const trail = -dCollar * Math.min(0.75, totalSpeed * 0.012);
+      const trail = -dCollar * Math.min(0.75, totalSpeed * 0.012) * (1 - m * 0.85);
       capeAttr.setXYZ(i, bx, by, bz + wave + trail);
     }
     capeAttr.needsUpdate = true;
@@ -1738,16 +1868,19 @@ export class ApexOpenWorldEngine {
 
       const distPlayer = Math.hypot(civ.x - this.playerPos.x, civ.z - this.playerPos.z);
       if (distPlayer > 250) {
-        this.scene.remove(civ.rig.root);
+        this.releaseCivilianRig(civ.rig);
         this.civilians.splice(i, 1);
         continue;
       }
+
+      const castShad = distPlayer < 56;
+      for (const sm of civ.rig.shadowMeshes) sm.castShadow = castShad;
 
       if (civ.rescuedTimer > 0) {
         civ.rescuedTimer -= dt;
         civ.rig.beaconMesh.visible = false;
         if (civ.rescuedTimer <= 0) {
-          this.scene.remove(civ.rig.root);
+          this.releaseCivilianRig(civ.rig);
           this.civilians.splice(i, 1);
           continue;
         }
@@ -1846,10 +1979,14 @@ export class ApexOpenWorldEngine {
     }
 
     this.zombieSpawnTimer -= dt;
-    if (this.zombieSpawnTimer <= 0 && this.playerPos.y < 240) {
-      this.zombieSpawnTimer = 0.28;
+    if (
+      this.zombieSpawnTimer <= 0 &&
+      this.pendingSpawnQueue.length === 0 &&
+      this.playerPos.y < 240
+    ) {
+      this.zombieSpawnTimer = 0.35;
       const hordeCount = this.zombies.filter((z) => z.role === 'roving_horde').length;
-      if (hordeCount < 56) {
+      if (hordeCount < 46) {
         this.spawnZombie('roving_horde', (this.nextEntityId % 6) + 1);
       } else {
         this.spawnZombie('lone_prowler', 0);
@@ -1860,7 +1997,7 @@ export class ApexOpenWorldEngine {
       const z = this.zombies[i];
 
       if (z.hp <= 0) {
-        this.scene.remove(z.rig.root);
+        this.releaseZombieRig(z.archetype, z.rig);
         this.zombies.splice(i, 1);
         continue;
       }
@@ -1870,10 +2007,13 @@ export class ApexOpenWorldEngine {
 
       const distToHero2D = Math.hypot(this.playerPos.x - z.x, this.playerPos.z - z.z);
       if (distToHero2D > 290) {
-        this.scene.remove(z.rig.root);
+        this.releaseZombieRig(z.archetype, z.rig);
         this.zombies.splice(i, 1);
         continue;
       }
+
+      const castShad = distToHero2D < 56;
+      for (const sm of z.rig.shadowMeshes) sm.castShadow = castShad;
 
       if (z.ragdollTimer > 0 || z.y > 0.05) {
         z.ragdollTimer = Math.max(0, z.ragdollTimer - dt);
@@ -1998,7 +2138,9 @@ export class ApexOpenWorldEngine {
         z.animPhase += dt * moveSpeed * 1.15;
       }
 
-      animateHumanLocomotion(z.rig.bones, z.animPhase, 1.0, true);
+      if (distToHero2D < 52 || (this.animTick + z.id) % 2 === 0) {
+        animateHumanLocomotion(z.rig.bones, z.animPhase, 1.0, true);
+      }
 
       const distHero3D = Math.hypot(
         this.playerPos.x - z.x,
@@ -2158,11 +2300,13 @@ export class ApexOpenWorldEngine {
   public dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
+    this.resizeObserver?.disconnect();
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('mousemove', this.handleMouseMove);
     window.removeEventListener('mouseup', this.handleMouseUp);
+    this.composer.dispose();
     this.renderer.dispose();
   }
 }
