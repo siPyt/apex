@@ -1,0 +1,245 @@
+/**
+ * Pure combat, physics impulse, civilian rescue scoring, and sandbox progression math.
+ * Black Adam / Sovereign is 100% invulnerable to zombie attacks.
+ * Score is raised primarily by saving civilians (completely optional in total open world).
+ */
+
+export type ZombieArchetype = 'sprinter' | 'leaper' | 'brute';
+
+export interface ZombieStats {
+  archetype: ZombieArchetype;
+  maxHp: number;
+  speed: number;
+  attackDamage: number;
+  attackRange: number;
+  attackCooldown: number;
+  leapImpulse: number;
+  scale: number;
+  scoreValue: number;
+  wrathGain: number;
+}
+
+export interface PlayerVitalState {
+  hp: number;
+  maxHp: number;
+  shield: number;
+  maxShield: number;
+  invulnerable: boolean;
+  wrath: number; // 0..100 Ultimate "SHAZAM!" meter
+  energy: number; // 0..100 Lightning / Flight stamina
+  combo: number;
+  comboTimer: number;
+  score: number;
+  civiliansSaved: number;
+  kills: number;
+  carsDestroyed: number;
+  threatLevel: number; // 1..5 skulls (Outbreak Intensity)
+}
+
+export const ZOMBIE_ARCHETYPE_BASE: Record<ZombieArchetype, ZombieStats> = {
+  sprinter: {
+    archetype: 'sprinter',
+    maxHp: 65,
+    speed: 15.5,
+    attackDamage: 0,
+    attackRange: 2.3,
+    attackCooldown: 0.75,
+    leapImpulse: 0,
+    scale: 1.0,
+    scoreValue: 25,
+    wrathGain: 6,
+  },
+  leaper: {
+    archetype: 'leaper',
+    maxHp: 95,
+    speed: 18.5,
+    attackDamage: 0,
+    attackRange: 3.1,
+    attackCooldown: 0.95,
+    leapImpulse: 18.0,
+    scale: 1.06,
+    scoreValue: 40,
+    wrathGain: 10,
+  },
+  brute: {
+    archetype: 'brute',
+    maxHp: 320,
+    speed: 11.2,
+    attackDamage: 0,
+    attackRange: 3.6,
+    attackCooldown: 1.25,
+    leapImpulse: 0,
+    scale: 1.48,
+    scoreValue: 75,
+    wrathGain: 20,
+  },
+};
+
+export function createInitialPlayerState(): PlayerVitalState {
+  return {
+    hp: 100,
+    maxHp: 100,
+    shield: 100,
+    maxShield: 100,
+    invulnerable: true,
+    wrath: 50,
+    energy: 100,
+    combo: 0,
+    comboTimer: 0,
+    score: 0,
+    civiliansSaved: 0,
+    kills: 0,
+    carsDestroyed: 0,
+    threatLevel: 1,
+  };
+}
+
+/**
+ * Scales zombie stats based on current Outbreak Intensity (1 to 5 skulls).
+ */
+export function getScaledZombieStats(
+  archetype: ZombieArchetype,
+  threatLevel: number,
+): ZombieStats {
+  const clampedThreat = Math.max(1, Math.min(5, Math.floor(threatLevel)));
+  const base = ZOMBIE_ARCHETYPE_BASE[archetype];
+  const hpMultiplier = 1 + (clampedThreat - 1) * 0.2;
+  const speedMultiplier = 1 + (clampedThreat - 1) * 0.08;
+
+  return {
+    ...base,
+    maxHp: Math.round(base.maxHp * hpMultiplier),
+    speed: Number((base.speed * speedMultiplier).toFixed(2)),
+    attackDamage: 0,
+  };
+}
+
+/**
+ * Black Adam is 100% invulnerable — zombie claws and bites deflect harmlessly off his chest!
+ */
+export function applyDamageToPlayer(
+  state: PlayerVitalState,
+  _rawDamage: number,
+  _isFlying: boolean,
+): PlayerVitalState {
+  return {
+    ...state,
+    hp: state.maxHp,
+    shield: state.maxShield,
+    invulnerable: true,
+  };
+}
+
+/**
+ * Updates combo decay and keeps Kahndaq godly energy topped up.
+ */
+export function regeneratePlayerVitals(
+  state: PlayerVitalState,
+  dt: number,
+  _timeSinceLastHit: number,
+): PlayerVitalState {
+  if (dt <= 0) {
+    return { ...state };
+  }
+
+  const nextComboTimer = Math.max(0, state.comboTimer - dt);
+  const nextCombo = nextComboTimer > 0 ? state.combo : 0;
+
+  return {
+    ...state,
+    hp: state.maxHp,
+    shield: state.maxShield,
+    energy: 100,
+    combo: nextCombo,
+    comboTimer: Number(nextComboTimer.toFixed(3)),
+  };
+}
+
+/**
+ * Primary way to raise score in the open world (100% optional): rescuing endangered civilians!
+ */
+export function registerCivilianSaved(state: PlayerVitalState): PlayerVitalState {
+  const nextSaved = state.civiliansSaved + 1;
+  const streakBonus = Math.min(3.0, 1 + Math.floor(nextSaved / 3) * 0.25);
+  const rescuePoints = Math.round(1000 * streakBonus);
+
+  return {
+    ...state,
+    civiliansSaved: nextSaved,
+    score: state.score + rescuePoints,
+    wrath: Math.min(100, state.wrath + 20),
+    combo: state.combo + 1,
+    comboTimer: 7.0,
+  };
+}
+
+/**
+ * Registers a zombie elimination, charging SHAZAM Wrath and escalating Outbreak Intensity.
+ */
+export function registerZombieKill(
+  state: PlayerVitalState,
+  archetype: ZombieArchetype,
+): PlayerVitalState {
+  const stats = ZOMBIE_ARCHETYPE_BASE[archetype];
+  const nextCombo = state.combo + 1;
+  const nextKills = state.kills + 1;
+  const nextWrath = Math.min(100, state.wrath + stats.wrathGain);
+  const nextThreat = Math.min(5, 1 + Math.floor(nextKills / 20));
+
+  return {
+    ...state,
+    combo: nextCombo,
+    comboTimer: 5.5,
+    kills: nextKills,
+    wrath: nextWrath,
+    threatLevel: Math.max(state.threatLevel, nextThreat),
+  };
+}
+
+/**
+ * Computes radial falloff damage and knockback impulse for thrown car explosions,
+ * Meteor Ground Slams, Thunderclaps, and Skyward SHAZAM Mega-Bolts.
+ */
+export function computeRadialImpact(
+  distance: number,
+  radius: number,
+  peakDamage: number,
+  peakImpulse: number,
+): { damage: number; impulse: number; hit: boolean } {
+  if (radius <= 0 || distance > radius || distance < 0) {
+    return { damage: 0, impulse: 0, hit: false };
+  }
+  const normalized = 1 - distance / radius;
+  const falloff = Math.max(0.25, normalized * normalized + 0.3 * normalized);
+  return {
+    damage: Math.round(peakDamage * Math.min(1, falloff)),
+    impulse: Number((peakImpulse * Math.min(1, falloff)).toFixed(2)),
+    hit: true,
+  };
+}
+
+/**
+ * Selects zombie archetype spawn probabilities according to Outbreak Intensity.
+ */
+export function pickZombieArchetype(
+  threatLevel: number,
+  randomRoll: number,
+): ZombieArchetype {
+  const clampedRoll = Math.max(0, Math.min(0.9999, randomRoll));
+  if (threatLevel <= 1) {
+    return clampedRoll < 0.78 ? 'sprinter' : 'leaper';
+  }
+  if (threatLevel === 2) {
+    if (clampedRoll < 0.6) return 'sprinter';
+    if (clampedRoll < 0.88) return 'leaper';
+    return 'brute';
+  }
+  if (threatLevel === 3) {
+    if (clampedRoll < 0.5) return 'sprinter';
+    if (clampedRoll < 0.82) return 'leaper';
+    return 'brute';
+  }
+  if (clampedRoll < 0.44) return 'sprinter';
+  if (clampedRoll < 0.74) return 'leaper';
+  return 'brute';
+}

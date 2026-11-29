@@ -1,0 +1,111 @@
+import { describe, it, expect } from 'vitest';
+import {
+  createInitialPlayerState,
+  getScaledZombieStats,
+  applyDamageToPlayer,
+  regeneratePlayerVitals,
+  registerZombieKill,
+  registerCivilianSaved,
+  computeRadialImpact,
+  pickZombieArchetype,
+} from '../../../src/engine/combatMath';
+import {
+  createInitialTelemetry,
+  resolveDistrictName,
+  DEFAULT_CHARACTER_SKINS,
+} from '../../../src/engine/gameState';
+
+describe('Apex Sovereign Open-World Combat, Invulnerability & Rescue Math (AAA)', () => {
+  it('initializes Sovereign as 100% invulnerable with starting wrath and zero rescues', () => {
+    const state = createInitialPlayerState();
+    expect(state.hp).toBe(100);
+    expect(state.shield).toBe(100);
+    expect(state.invulnerable).toBe(true);
+    expect(state.civiliansSaved).toBe(0);
+    expect(state.score).toBe(0);
+  });
+
+  it('keeps Black Adam 100% invulnerable to all zombie attacks', () => {
+    const initial = createInitialPlayerState();
+    const afterGroundSwarm = applyDamageToPlayer(initial, 999, false);
+    const afterAirSwarm = applyDamageToPlayer(initial, 500, true);
+
+    expect(afterGroundSwarm.hp).toBe(100);
+    expect(afterGroundSwarm.shield).toBe(100);
+    expect(afterAirSwarm.hp).toBe(100);
+    expect(afterAirSwarm.invulnerable).toBe(true);
+  });
+
+  it('raises player score primarily when saving civilians in the open world', () => {
+    let state = createInitialPlayerState();
+    state = registerCivilianSaved(state);
+    expect(state.civiliansSaved).toBe(1);
+    expect(state.score).toBe(1000);
+
+    for (let i = 0; i < 4; i++) {
+      state = registerCivilianSaved(state);
+    }
+    expect(state.civiliansSaved).toBe(5);
+    expect(state.score).toBeGreaterThan(5000);
+  });
+
+  it('scales fast zombie HP and speed with Outbreak Intensity while attackDamage stays 0', () => {
+    const lvl1 = getScaledZombieStats('sprinter', 1);
+    const lvl5 = getScaledZombieStats('sprinter', 5);
+    expect(lvl5.maxHp).toBeGreaterThan(lvl1.maxHp);
+    expect(lvl5.speed).toBeGreaterThan(lvl1.speed);
+    expect(lvl5.attackDamage).toBe(0);
+  });
+
+  it('decays combo timer cleanly in regeneratePlayerVitals', () => {
+    const active = { ...createInitialPlayerState(), combo: 4, comboTimer: 1.0 };
+    const mid = regeneratePlayerVitals(active, 0.4, 2.0);
+    const expired = regeneratePlayerVitals(mid, 1.0, 2.0);
+
+    expect(mid.combo).toBe(4);
+    expect(expired.combo).toBe(0);
+    expect(regeneratePlayerVitals(active, 0, 1).combo).toBe(4);
+  });
+
+  it('charges SHAZAM wrath and escalates outbreak intensity on zombie kills', () => {
+    let state = createInitialPlayerState();
+    for (let i = 0; i < 25; i++) {
+      state = registerZombieKill(state, i % 3 === 0 ? 'brute' : 'sprinter');
+    }
+    expect(state.kills).toBe(25);
+    expect(state.wrath).toBe(100);
+    expect(state.threatLevel).toBeGreaterThanOrEqual(2);
+  });
+
+  it('computes radial falloff damage and impulse for hurled Ferrari explosions and SHAZAM strikes', () => {
+    const directHit = computeRadialImpact(0, 22, 520, 46);
+    const midHit = computeRadialImpact(10, 22, 520, 46);
+    const outOfRange = computeRadialImpact(30, 22, 520, 46);
+
+    expect(directHit.hit).toBe(true);
+    expect(directHit.damage).toBe(520);
+    expect(midHit.damage).toBeLessThan(directHit.damage);
+    expect(outOfRange.hit).toBe(false);
+  });
+
+  it('selects zombie archetypes and resolves districts up to the stratosphere', () => {
+    expect(pickZombieArchetype(1, 0.2)).toBe('sprinter');
+    expect(pickZombieArchetype(1, 0.9)).toBe('leaper');
+    expect(pickZombieArchetype(2, 0.95)).toBe('brute');
+    expect(pickZombieArchetype(3, 0.7)).toBe('leaper');
+    expect(pickZombieArchetype(5, 0.9)).toBe('brute');
+
+    expect(resolveDistrictName(0, 0, 1500)).toBe('UPPER STRATOSPHERE // LEONIDA');
+    expect(resolveDistrictName(0, 0, 500)).toBe('CLOUD DECK // VICE SKYLINE');
+    expect(resolveDistrictName(320, 0, 10)).toBe('OCEAN DRIVE & SOUTH BEACH');
+    expect(resolveDistrictName(900, 0, 10)).toBe('STAR ISLAND BAY & ATLANTIC');
+    expect(resolveDistrictName(-500, 0, 10)).toBe('WEST VICE INDUSTRIAL & BAY');
+    expect(resolveDistrictName(0, -400, 10)).toBe('NORTH BEACH CONDOS');
+    expect(resolveDistrictName(0, 400, 10)).toBe('VICE PORT & HARBOR');
+    expect(resolveDistrictName(0, 0, 10)).toBe('DOWNTOWN LEONIDA SUPERTALLS');
+    expect(resolveDistrictName(195, 195, 10)).toBe('NEON PALM BOULEVARD');
+
+    expect(createInitialTelemetry().isLoadingAssets).toBe(true);
+    expect(DEFAULT_CHARACTER_SKINS.length).toBe(3);
+  });
+});

@@ -1,0 +1,2076 @@
+import * as THREE from 'three';
+import * as CANNON from 'cannon-es';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
+
+import {
+  ZombieArchetype,
+  PlayerVitalState,
+  createInitialPlayerState,
+  getScaledZombieStats,
+  applyDamageToPlayer,
+  regeneratePlayerVitals,
+  registerZombieKill,
+  registerCivilianSaved,
+  computeRadialImpact,
+  pickZombieArchetype,
+} from './combatMath';
+import { TelemetrySnapshot, resolveDistrictName } from './gameState';
+import {
+  SovereignExactRig,
+  ViciousZombieExactRig,
+  CivilianExactRig,
+  buildExactSovereignRig,
+  buildExactZombieRig,
+  animateViciousZombieRig,
+  buildRealisticCivilian,
+  synthesizePBRFromImage,
+} from './imageCharacterForge';
+import {
+  BuildingCollider,
+  WorldVehicle,
+  ViceCityEnvironment,
+  buildViceCityWorld,
+  spawnFerrariVehicle,
+} from './viceCityWorld';
+import { buildViceHDRIEnvironment } from './hdriEnvironment';
+import { loadCoreGLBAssets, LoadedGameGLBs } from './glbAssetLoader';
+import { soundFX } from './audioSynth';
+
+type ZombieBehaviorRole = 'roving_horde' | 'lone_prowler';
+
+interface RovingHordeDirector {
+  id: number;
+  x: number;
+  z: number;
+  dirX: number;
+  dirZ: number;
+  speed: number;
+}
+
+interface ActiveZombie {
+  id: number;
+  archetype: ZombieArchetype;
+  role: ZombieBehaviorRole;
+  hordeId: number; // 0 if lone_prowler, 1 or 2 if part of a roving horde
+  hordeOffsetX: number;
+  hordeOffsetZ: number;
+  wanderAngle: number;
+  wanderTimer: number;
+  rig: ViciousZombieExactRig;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  hp: number;
+  maxHp: number;
+  speed: number;
+  attackRange: number;
+  attackCooldown: number;
+  attackTimer: number;
+  leapCooldown: number;
+  ragdollTimer: number;
+  animPhase: number;
+}
+
+interface ActiveCivilian {
+  id: number;
+  rig: CivilianExactRig;
+  x: number;
+  z: number;
+  dirX: number;
+  dirZ: number;
+  speed: number;
+  endangered: boolean;
+  rescuedTimer: number;
+}
+
+interface TransientVFX {
+  mesh: THREE.Object3D;
+  age: number;
+  lifetime: number;
+  expandRate?: number;
+  fadeOpacity?: boolean;
+  velocity?: THREE.Vector3;
+}
+
+export interface EngineCallbacks {
+  onTelemetry: (snapshot: TelemetrySnapshot) => void;
+  onAnnouncement: (headline: string, subtext?: string) => void;
+}
+
+export class ApexOpenWorldEngine {
+  private container: HTMLElement;
+  private callbacks: EngineCallbacks;
+
+  private scene!: THREE.Scene;
+  private camera!: THREE.PerspectiveCamera;
+  private renderer!: THREE.WebGLRenderer;
+  private composer!: EffectComposer;
+  private sunLight!: THREE.DirectionalLight;
+
+  private physicsWorld!: CANNON.World;
+  private worldEnv!: ViceCityEnvironment;
+  private glbs: LoadedGameGLBs | null = null;
+
+  private vehicles: WorldVehicle[] = [];
+  private zombies: ActiveZombie[] = [];
+  private rovingHordes: RovingHordeDirector[] = [];
+  private civilians: ActiveCivilian[] = [];
+  private vfxList: TransientVFX[] = [];
+
+  private hero!: SovereignExactRig;
+  private playerPos = new THREE.Vector3(0, 1.8, 16);
+  private playerVel = new THREE.Vector3();
+  private playerYaw = Math.PI; // Facing -Z down Grand Boulevard!
+  private camYaw = 0;
+  private camPitch = 0.16;
+  private cameraShake = 0;
+
+  private isFlying = true;
+  private isBoosting = false;
+  private isSlamming = false;
+  private spaceHoldTime = 0;
+
+  private heldVehicle: WorldVehicle | null = null;
+  private holdTetherLine!: THREE.Line;
+  private throwAimLine!: THREE.Line;
+  private contrailLeft!: THREE.Line;
+  private contrailRight!: THREE.Line;
+  private contrailHistoryL: THREE.Vector3[] = [];
+  private contrailHistoryR: THREE.Vector3[] = [];
+
+  private vitals: PlayerVitalState = createInitialPlayerState();
+  private primaryCooldown = 0;
+  private clapCooldown = 0;
+  private slamCooldown = 0;
+  private zombieSpawnTimer = 0;
+  private civilianSpawnTimer = 0;
+  private nextEntityId = 1;
+
+  // Inputs
+  private keys = new Set<string>();
+  private mouseDown = false;
+  private isDraggingLook = false;
+  private lastPointerX = 0;
+  private lastPointerY = 0;
+  private mobileMove = { x: 0, y: 0 };
+  private mobileAscend = 0;
+  private mobileFiring = false;
+
+  private rafId = 0;
+  private disposed = false;
+  private clock = new THREE.Clock();
+  private telemetryTimer = 0;
+  private frameCounter = 0;
+  private fpsAccum = 0;
+  private currentFps = 60;
+  private elapsedTotal = 0;
+
+  constructor(container: HTMLElement, callbacks: EngineCallbacks) {
+    this.container = container;
+    this.callbacks = callbacks;
+    this.initScene();
+    this.initWorldAndEntities();
+    this.bindInputs();
+    this.animate();
+  }
+
+  private initScene(): void {
+    const width = Math.max(320, this.container.clientWidth || window.innerWidth);
+    const height = Math.max(240, this.container.clientHeight || window.innerHeight);
+
+    this.scene = new THREE.Scene();
+    this.scene.fog = new THREE.FogExp2(0x1e1130, 0.00022);
+
+    this.camera = new THREE.PerspectiveCamera(62, width / height, 0.35, 22000);
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: false,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setSize(width, height);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.14;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    this.container.innerHTML = '';
+    this.container.appendChild(this.renderer.domElement);
+
+    const envTex = buildViceHDRIEnvironment(this.renderer);
+    this.scene.environment = envTex;
+    this.scene.environmentIntensity = 1.4;
+
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.composer.addPass(
+      new UnrealBloomPass(new THREE.Vector2(width, height), 0.45, 0.35, 0.86),
+    );
+    this.composer.addPass(
+      new SMAAPass(
+        width * this.renderer.getPixelRatio(),
+        height * this.renderer.getPixelRatio(),
+      ),
+    );
+    this.composer.addPass(new OutputPass());
+
+    const hemiLight = new THREE.HemisphereLight(0xff94c2, 0x1c2c4e, 1.05);
+    this.scene.add(hemiLight);
+
+    this.sunLight = new THREE.DirectionalLight(0xffb870, 2.75);
+    this.sunLight.position.set(85, 110, -70);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.width = 2048;
+    this.sunLight.shadow.mapSize.height = 2048;
+    this.sunLight.shadow.camera.near = 5;
+    this.sunLight.shadow.camera.far = 320;
+    const d = 75;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0004;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    this.physicsWorld = new CANNON.World({
+      gravity: new CANNON.Vec3(0, -24, 0),
+    });
+    this.physicsWorld.broadphase = new CANNON.SAPBroadphase(this.physicsWorld);
+    this.physicsWorld.defaultContactMaterial.restitution = 0.22;
+  }
+
+  private initWorldAndEntities(): void {
+    this.worldEnv = buildViceCityWorld(this.scene, this.physicsWorld);
+
+    // 1. Build Sovereign immediately from `sovereign_hero.jpg` exact image-projected 3D rig!
+    this.hero = buildExactSovereignRig();
+    this.hero.root.position.copy(this.playerPos);
+    this.scene.add(this.hero.root);
+
+    // 2. Initialize 2 Roving Street Hordes (patrolling specific avenues, NOT everywhere!)
+    this.rovingHordes = [
+      { id: 1, x: 0, z: -95, dirX: 0, dirZ: 1, speed: 9.5 }, // Moving up Grand Central Ave
+      { id: 2, x: 80, z: 60, dirX: -1, dirZ: 0, speed: 10.2 }, // Moving across Cross Street
+    ];
+
+    // Spawn initial zombies: 2 roving hordes (7 each) + 18 scattered lone prowlers across different blocks!
+    for (let h = 1; h <= 2; h++) {
+      for (let m = 0; m < 7; m++) {
+        this.spawnZombie('roving_horde', h);
+      }
+    }
+    for (let s = 0; s < 18; s++) {
+      this.spawnZombie('lone_prowler', 0);
+    }
+
+    // Tether & Aim Lines
+    this.holdTetherLine = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(
+        Array.from({ length: 10 }, () => new THREE.Vector3()),
+      ),
+      new THREE.LineBasicMaterial({ color: 0xffe066 }),
+    );
+    this.holdTetherLine.visible = false;
+    this.scene.add(this.holdTetherLine);
+
+    this.throwAimLine = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(
+        Array.from({ length: 16 }, () => new THREE.Vector3()),
+      ),
+      new THREE.LineBasicMaterial({
+        color: 0xffc83d,
+        transparent: true,
+        opacity: 0.88,
+      }),
+    );
+    this.throwAimLine.visible = false;
+    this.scene.add(this.throwAimLine);
+
+    for (let i = 0; i < 18; i++) {
+      this.contrailHistoryL.push(this.playerPos.clone());
+      this.contrailHistoryR.push(this.playerPos.clone());
+    }
+    const trailMat = new THREE.LineBasicMaterial({
+      color: 0xffd15c,
+      transparent: true,
+      opacity: 0.8,
+    });
+    this.contrailLeft = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(this.contrailHistoryL),
+      trailMat,
+    );
+    this.contrailRight = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(this.contrailHistoryR),
+      trailMat,
+    );
+    this.contrailLeft.frustumCulled = false;
+    this.contrailRight.frustumCulled = false;
+    this.scene.add(this.contrailLeft, this.contrailRight);
+
+    // 3. Load Draco 3D Ferraris + Lifelike Civilians & Drivers (`ferrari.glb`, `Michelle.glb`, `Xbot.glb`)
+    loadCoreGLBAssets()
+      .then((glbs) => {
+        if (this.disposed) return;
+        this.glbs = glbs;
+
+        // Spawn 42 Live Traffic Ferraris & Interceptors with 3D Civilian Drivers strictly on unobstructed 80m avenues!
+        // Guarantee immediate visible traffic right on X=0 and Z=0 avenues in front of Sovereign!
+        const immediateConfigs: Array<{
+          axis: 'x' | 'z';
+          avenue: number;
+          along: number;
+          dir: number;
+        }> = [
+          { axis: 'z', avenue: 0, along: -18, dir: -1 },
+          { axis: 'z', avenue: 0, along: -48, dir: 1 },
+          { axis: 'z', avenue: 0, along: 42, dir: -1 },
+          { axis: 'x', avenue: 0, along: -26, dir: 1 },
+          { axis: 'x', avenue: 0, along: 34, dir: -1 },
+          { axis: 'z', avenue: 0, along: -85, dir: 1 },
+        ];
+
+        const avenues = [-240, -160, -80, 0, 80, 160, 240, 320];
+        for (let i = 0; i < 42; i++) {
+          let axis: 'x' | 'z';
+          let avenue: number;
+          let along: number;
+          let dir: number;
+
+          if (i < immediateConfigs.length) {
+            axis = immediateConfigs[i].axis;
+            avenue = immediateConfigs[i].avenue;
+            along = immediateConfigs[i].along;
+            dir = immediateConfigs[i].dir;
+          } else {
+            axis = i % 2 === 0 ? 'z' : 'x';
+            avenue = avenues[i % avenues.length];
+            dir = i % 3 === 0 ? 1 : -1;
+            along = -220 + ((i * 37) % 440);
+            // Avoid stacking on intersection (0,0)
+            if (Math.abs(along) < 12) along += 22;
+          }
+
+          const laneOffset = dir > 0 ? 5.2 : -5.2;
+          const laneCoord = avenue + laneOffset;
+          const vx = axis === 'z' ? laneCoord : along;
+          const vz = axis === 'z' ? along : laneCoord;
+
+          const car = spawnFerrariVehicle(
+            i + 1,
+            glbs.ferrari,
+            glbs.michelle,
+            vx,
+            vz,
+            axis,
+            laneCoord,
+            dir,
+            this.scene,
+            this.physicsWorld,
+          );
+          this.vehicles.push(car);
+        }
+
+        // Spawn 18 Sidewalk Pedestrians walking/running across surrounding avenues
+        for (let c = 0; c < 18; c++) {
+          this.spawnSidewalkCivilian();
+        }
+
+        this.callbacks.onAnnouncement(
+          'VICE METROPOLIS LIVE',
+          'Walk up to any driven Ferrari & press [E] to grab & aim • Fly up to 5,500m [SPACE + SHIFT]',
+        );
+      })
+      .catch((err) => {
+        console.error('Failed loading GLB vehicles/civilians:', err);
+      });
+  }
+
+  private bindInputs(): void {
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('resize', this.handleResize);
+
+    const dom = this.renderer.domElement;
+    dom.addEventListener('mousedown', this.handleMouseDown);
+    window.addEventListener('mousemove', this.handleMouseMove);
+    dom.addEventListener('mouseup', this.handleMouseUp);
+    dom.addEventListener('contextmenu', this.preventContext);
+    dom.addEventListener('wheel', this.handleWheel, { passive: true });
+  }
+
+  private preventContext = (e: MouseEvent) => e.preventDefault();
+
+  private handleResize = (): void => {
+    if (this.disposed) return;
+    const w = Math.max(320, this.container.clientWidth || window.innerWidth);
+    const h = Math.max(240, this.container.clientHeight || window.innerHeight);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+    this.composer.setSize(w, h);
+  };
+
+  private handleKeyDown = (e: KeyboardEvent): void => {
+    if (e.repeat) return;
+    const code = e.code;
+    this.keys.add(code);
+
+    if (code === 'KeyF') {
+      this.toggleFlight();
+    } else if (code === 'Space') {
+      if (!this.isFlying && !this.isPlayerGrounded()) {
+        this.isFlying = true;
+      }
+    } else if (code === 'KeyE') {
+      this.triggerCarGrabOrThrow();
+    } else if (code === 'KeyQ') {
+      this.triggerThunderclap();
+    } else if (code === 'KeyG') {
+      this.triggerMeteorSlam();
+    } else if (code === 'KeyR') {
+      this.triggerShazamUltimate();
+    }
+  };
+
+  private handleKeyUp = (e: KeyboardEvent): void => {
+    this.keys.delete(e.code);
+  };
+
+  private handleMouseDown = (e: MouseEvent): void => {
+    const dom = this.renderer.domElement;
+    if (
+      document.pointerLockElement !== dom &&
+      window.matchMedia('(pointer: fine)').matches &&
+      dom.requestPointerLock
+    ) {
+      dom.requestPointerLock();
+    }
+
+    if (e.button === 0) {
+      this.mouseDown = true;
+      this.isDraggingLook = true;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+      if (this.heldVehicle) {
+        this.throwHeldVehicle();
+      } else {
+        this.fireChainLightning();
+      }
+    } else if (e.button === 2) {
+      this.isDraggingLook = true;
+      this.lastPointerX = e.clientX;
+      this.lastPointerY = e.clientY;
+      this.triggerCarGrabOrThrow();
+    }
+  };
+
+  private handleMouseMove = (e: MouseEvent): void => {
+    if (document.pointerLockElement === this.renderer.domElement) {
+      this.camYaw -= e.movementX * 0.0028;
+      this.camPitch = THREE.MathUtils.clamp(
+        this.camPitch + e.movementY * 0.0025,
+        -1.46,
+        1.46,
+      );
+      return;
+    }
+    if (!this.isDraggingLook) return;
+    const dx = e.clientX - this.lastPointerX;
+    const dy = e.clientY - this.lastPointerY;
+    this.lastPointerX = e.clientX;
+    this.lastPointerY = e.clientY;
+    this.camYaw -= dx * 0.0052;
+    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0045, -1.46, 1.46);
+  };
+
+  private handleMouseUp = (): void => {
+    this.mouseDown = false;
+    this.isDraggingLook = false;
+  };
+
+  private handleWheel = (e: WheelEvent): void => {
+    this.camPitch = THREE.MathUtils.clamp(
+      this.camPitch + e.deltaY * 0.0005,
+      -1.46,
+      1.46,
+    );
+  };
+
+  // --- Public Mobile & HUD Hooks ---
+
+  public setMobileMove(x: number, y: number): void {
+    this.mobileMove.x = x;
+    this.mobileMove.y = y;
+  }
+
+  public rotateCameraByTouch(dx: number, dy: number): void {
+    this.camYaw -= dx * 0.0052;
+    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0045, -1.46, 1.46);
+  }
+
+  public setMobileAscend(dir: number): void {
+    this.mobileAscend = dir;
+    if (dir > 0 && !this.isFlying) {
+      this.isFlying = true;
+    }
+  }
+
+  public setMobileFiring(active: boolean): void {
+    this.mobileFiring = active;
+    if (active) {
+      if (this.heldVehicle) this.throwHeldVehicle();
+      else this.fireChainLightning();
+    }
+  }
+
+  public toggleFlight(): void {
+    this.isFlying = !this.isFlying;
+    if (this.isFlying) {
+      this.playerVel.y = Math.max(this.playerVel.y, 18);
+      this.spawnShockwaveRing(this.playerPos.clone(), 0xffd15c, 5.5, 0.35);
+      soundFX.playThunderclap();
+    }
+  }
+
+  public setBoost(active: boolean): void {
+    this.isBoosting = active;
+  }
+
+  public async applyCustomTexture(
+    role: 'hero' | 'zombie',
+    imageUrl: string,
+  ): Promise<void> {
+    const maps = await synthesizePBRFromImage(
+      imageUrl,
+      role === 'hero' ? 'gold-lightning' : 'crimson-necrotic',
+    );
+    if (role === 'hero') {
+      this.hero.bodyMaterial.map = maps.albedoMap;
+      this.hero.bodyMaterial.normalMap = maps.normalMap;
+      this.hero.bodyMaterial.emissiveMap = maps.emissiveMap;
+      this.hero.bodyMaterial.roughnessMap = maps.roughnessMap;
+      this.hero.bodyMaterial.needsUpdate = true;
+    } else {
+      for (const z of this.zombies) {
+        z.rig.root.traverse((obj) => {
+          if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
+            obj.material.map = maps.albedoMap;
+            obj.material.normalMap = maps.normalMap;
+            obj.material.needsUpdate = true;
+          }
+        });
+      }
+    }
+  }
+
+  // --- Black Adam Powers & Car Grab / Bailout / Aim / Throw ---
+
+  public fireChainLightning(): void {
+    if (this.primaryCooldown > 0) return;
+    this.primaryCooldown = 0.2;
+    soundFX.playLightningZap();
+
+    const origin = this.playerPos.clone().add(new THREE.Vector3(0, 1.45, 0));
+    const aimDir = this.getAimDirection();
+
+    let firstTarget: ActiveZombie | null = null;
+    let bestScore = Infinity;
+
+    for (const z of this.zombies) {
+      if (z.hp <= 0) continue;
+      const zPos = new THREE.Vector3(z.x, z.y + 1.1, z.z);
+      const toZ = zPos.clone().sub(origin);
+      const dist = toZ.length();
+      if (dist > 52) continue;
+      const align = aimDir.dot(toZ.normalize());
+      if (align > 0.3 || dist < 9) {
+        const score = dist * (1.35 - Math.max(0, align));
+        if (score < bestScore) {
+          bestScore = score;
+          firstTarget = z;
+        }
+      }
+    }
+
+    if (!firstTarget) {
+      const endPt = origin.clone().addScaledVector(aimDir, 44);
+      if (endPt.y < 0.2 && this.playerPos.y < 40) endPt.y = 0.2;
+      this.spawnJaggedLightningArc(origin, endPt, 0xffd54f, 0.22);
+      this.spawnSparkBurst(endPt, 0xffaa00, 12);
+      return;
+    }
+
+    const hitSet = new Set<number>();
+    let prevPoint = origin;
+    let current: ActiveZombie | null = firstTarget;
+
+    for (let hop = 0; hop < 6 && current; hop++) {
+      hitSet.add(current.id);
+      const targetPt = new THREE.Vector3(current.x, current.y + 1.1, current.z);
+      this.spawnJaggedLightningArc(prevPoint, targetPt, hop === 0 ? 0xfff3a1 : 0xffb703, 0.25);
+      this.spawnSparkBurst(targetPt, 0xffc400, 10);
+
+      const dmg = hop === 0 ? 115 : 80;
+      const knockDir = targetPt.clone().sub(origin).setY(0).normalize();
+      this.damageZombie(current, dmg, knockDir.multiplyScalar(18).setY(7.5));
+
+      prevPoint = targetPt;
+      let nextCandidate: ActiveZombie | null = null;
+      let nearest = 15.0;
+      for (const other of this.zombies) {
+        if (other.hp <= 0 || hitSet.has(other.id)) continue;
+        const d = Math.hypot(other.x - current.x, other.z - current.z);
+        if (d < nearest) {
+          nearest = d;
+          nextCandidate = other;
+        }
+      }
+      current = nextCandidate;
+    }
+  }
+
+  public triggerCarGrabOrThrow(): void {
+    if (this.heldVehicle) {
+      this.throwHeldVehicle();
+      return;
+    }
+
+    // Generous 18m pickup radius so pressing Throw/Grab near ANY car automatically lifts it!
+    let closest: WorldVehicle | null = null;
+    let bestDist = 18.0;
+    for (const v of this.vehicles) {
+      if (v.exploded) continue;
+      const dist = Math.hypot(
+        v.body.position.x - this.playerPos.x,
+        v.body.position.y - this.playerPos.y,
+        v.body.position.z - this.playerPos.z,
+      );
+      if (dist < bestDist) {
+        bestDist = dist;
+        closest = v;
+      }
+    }
+
+    if (closest) {
+      // Civilian driver bails out of the Ferrari door and sprints away!
+      if (closest.hasDriver) {
+        closest.hasDriver = false;
+        closest.driverMesh.visible = false;
+        this.spawnSidewalkCivilian(
+          closest.body.position.x + 2.2,
+          closest.body.position.z,
+          true,
+        );
+      }
+
+      this.heldVehicle = closest;
+      closest.isHeld = true;
+      closest.isThrown = false;
+      closest.body.collisionResponse = false;
+      soundFX.playLightningZap();
+      this.spawnShockwaveRing(
+        new THREE.Vector3(closest.body.position.x, closest.body.position.y, closest.body.position.z),
+        0xffd15c,
+        4.5,
+        0.28,
+      );
+    }
+  }
+
+  private throwHeldVehicle(): void {
+    const car = this.heldVehicle;
+    if (!car) return;
+    this.heldVehicle = null;
+    car.isHeld = false;
+    car.isThrown = true;
+    car.body.collisionResponse = true;
+    this.holdTetherLine.visible = false;
+    this.throwAimLine.visible = false;
+
+    const aimDir = this.getAimDirection();
+    if (!this.isFlying && aimDir.y < 0.06) {
+      aimDir.y = 0.09;
+      aimDir.normalize();
+    }
+
+    const launchSpeed = 84;
+    car.body.velocity.set(
+      aimDir.x * launchSpeed,
+      aimDir.y * launchSpeed,
+      aimDir.z * launchSpeed,
+    );
+    car.body.angularVelocity.set(3.5, 2.0, 4.2);
+
+    soundFX.playThunderclap();
+    this.cameraShake = Math.max(this.cameraShake, 0.45);
+  }
+
+  public triggerThunderclap(): void {
+    if (this.clapCooldown > 0) return;
+    this.clapCooldown = 2.0;
+    soundFX.playThunderclap();
+    this.cameraShake = Math.max(this.cameraShake, 0.6);
+
+    const forward = this.getAimDirection().setY(0).normalize();
+    const origin = this.playerPos.clone().add(new THREE.Vector3(0, 1.2, 0));
+
+    for (let i = 1; i <= 3; i++) {
+      const ringPos = origin.clone().addScaledVector(forward, i * 6.5);
+      this.spawnShockwaveRing(ringPos, 0xffe699, 4.5 + i * 3.5, 0.36);
+    }
+
+    for (const z of this.zombies) {
+      if (z.hp <= 0) continue;
+      const toZ = new THREE.Vector3(z.x - origin.x, 0, z.z - origin.z);
+      const dist = toZ.length();
+      if (dist > 30 || dist < 0.01) continue;
+      if (forward.dot(toZ.clone().normalize()) > -0.15) {
+        const impact = computeRadialImpact(dist, 30, 190, 40);
+        if (impact.hit) {
+          this.damageZombie(z, impact.damage, toZ.normalize().multiplyScalar(impact.impulse).setY(14));
+        }
+      }
+    }
+
+    for (const v of this.vehicles) {
+      if (v.isHeld || v.exploded) continue;
+      const toV = new THREE.Vector3(v.body.position.x - origin.x, 0, v.body.position.z - origin.z);
+      const dist = toV.length();
+      if (dist < 25 && forward.dot(toV.clone().normalize()) > 0) {
+        const push = toV.normalize().multiplyScalar(34);
+        v.body.velocity.set(push.x, 14, push.z);
+        v.body.angularVelocity.set(5, 3, 4);
+      }
+    }
+  }
+
+  public triggerMeteorSlam(): void {
+    if (this.slamCooldown > 0) return;
+    this.slamCooldown = 2.5;
+    if (this.playerPos.y < 6) this.playerPos.y += 9;
+    this.isFlying = false;
+    this.isSlamming = true;
+    const diveSpeed = Math.min(220, 75 + this.playerPos.y * 0.25);
+    this.playerVel.set(0, -diveSpeed, 0);
+    soundFX.playLightningZap();
+  }
+
+  private executeMeteorImpact(impactSpeed: number): void {
+    this.isSlamming = false;
+    const altitudeBoost = Math.min(2.5, Math.max(1.0, impactSpeed / 70));
+    const blastRadius = 24 * altitudeBoost;
+
+    this.cameraShake = Math.max(this.cameraShake, 0.95 * altitudeBoost);
+    soundFX.playCarExplosion(altitudeBoost > 1.4);
+    soundFX.playLightningZap();
+
+    const center = this.playerPos.clone();
+    this.spawnShockwaveRing(center, 0xffb703, blastRadius, 0.6);
+    this.spawnSparkBurst(center.clone().add(new THREE.Vector3(0, 0.8, 0)), 0xffd166, 36);
+
+    for (let a = 0; a < 10; a++) {
+      const ang = (a / 10) * Math.PI * 2;
+      const outer = center
+        .clone()
+        .add(new THREE.Vector3(Math.cos(ang) * (blastRadius * 0.8), 0.5, Math.sin(ang) * (blastRadius * 0.8)));
+      this.spawnJaggedLightningArc(center.clone().add(new THREE.Vector3(0, 1.0, 0)), outer, 0xffd166, 0.42);
+    }
+
+    for (const z of this.zombies) {
+      if (z.hp <= 0) continue;
+      const dist = Math.hypot(z.x - center.x, z.z - center.z);
+      const impact = computeRadialImpact(dist, blastRadius, 360 * altitudeBoost, 44 * altitudeBoost);
+      if (impact.hit) {
+        const dir = new THREE.Vector3(z.x - center.x, 0, z.z - center.z)
+          .normalize()
+          .multiplyScalar(impact.impulse)
+          .setY(18);
+        this.damageZombie(z, impact.damage, dir);
+      }
+    }
+  }
+
+  public triggerShazamUltimate(): void {
+    if (this.vitals.wrath < 100) return;
+    this.vitals = { ...this.vitals, wrath: 0 };
+
+    soundFX.playShazamSkyBolt();
+    this.cameraShake = 1.4;
+
+    const strikePos = this.playerPos.clone();
+    const pillar = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.2, 5.2, 600, 20, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xfff3b0,
+        transparent: true,
+        opacity: 0.95,
+        side: THREE.DoubleSide,
+      }),
+    );
+    pillar.position.set(strikePos.x, strikePos.y + 260, strikePos.z);
+    this.scene.add(pillar);
+    this.vfxList.push({ mesh: pillar, age: 0, lifetime: 0.9, fadeOpacity: true });
+
+    this.spawnShockwaveRing(strikePos, 0xfff099, 42, 0.8);
+    this.spawnSparkBurst(strikePos.clone().add(new THREE.Vector3(0, 1.5, 0)), 0xffe066, 48);
+
+    this.callbacks.onAnnouncement(
+      'SHAZAM!! LIVING LIGHTNING UNLEASHED',
+      'Storm-cloud mega-bolt vaporizes surrounding infected!',
+    );
+
+    for (const z of this.zombies) {
+      if (z.hp <= 0) continue;
+      const dist = Math.hypot(z.x - strikePos.x, z.z - strikePos.z);
+      const impact = computeRadialImpact(dist, 45, 950, 52);
+      if (impact.hit) {
+        const dir = new THREE.Vector3(z.x - strikePos.x, 0, z.z - strikePos.z)
+          .normalize()
+          .multiplyScalar(impact.impulse)
+          .setY(24);
+        this.damageZombie(z, impact.damage, dir);
+      }
+    }
+
+    for (const v of this.vehicles) {
+      if (v.isHeld || v.exploded) continue;
+      const dist = Math.hypot(v.body.position.x - strikePos.x, v.body.position.z - strikePos.z);
+      if (dist < 28) this.detonateVehicle(v);
+    }
+  }
+
+  private detonateVehicle(v: WorldVehicle): void {
+    if (v.exploded) return;
+    v.exploded = true;
+    v.isThrown = false;
+    v.hasDriver = false;
+    v.driverMesh.visible = false;
+    v.respawnTimer = 6.5;
+    v.paintMat.color.setHex(0x181616);
+    v.paintMat.roughness = 0.92;
+    v.paintMat.metalness = 0.12;
+    v.paintMat.clearcoat = 0.0;
+
+    const pos = new THREE.Vector3(v.body.position.x, v.body.position.y, v.body.position.z);
+    soundFX.playCarExplosion(true);
+    this.cameraShake = Math.max(this.cameraShake, 0.9);
+
+    const fireBall = new THREE.Mesh(
+      new THREE.SphereGeometry(2.8, 18, 16),
+      new THREE.MeshBasicMaterial({
+        color: 0xff6d00,
+        transparent: true,
+        opacity: 0.95,
+      }),
+    );
+    fireBall.position.copy(pos);
+    this.scene.add(fireBall);
+    this.vfxList.push({
+      mesh: fireBall,
+      age: 0,
+      lifetime: 0.62,
+      expandRate: 15.5,
+      fadeOpacity: true,
+    });
+
+    this.spawnShockwaveRing(pos, 0xff9e00, 24, 0.52);
+    this.spawnSparkBurst(pos, 0xffaa00, 34);
+
+    v.body.velocity.y += 16;
+    v.body.angularVelocity.set(6, 5, 4);
+
+    this.vitals = {
+      ...this.vitals,
+      carsDestroyed: this.vitals.carsDestroyed + 1,
+    };
+
+    for (const z of this.zombies) {
+      if (z.hp <= 0) continue;
+      const dist = Math.hypot(z.x - pos.x, z.z - pos.z);
+      const impact = computeRadialImpact(dist, 24, 560, 48);
+      if (impact.hit) {
+        const kb = new THREE.Vector3(z.x - pos.x, 0, z.z - pos.z)
+          .normalize()
+          .multiplyScalar(impact.impulse)
+          .setY(20);
+        this.damageZombie(z, impact.damage, kb);
+      }
+    }
+  }
+
+  // --- Sidewalk Civilians & Anti-Clump Zombie Ecosystem ---
+
+  private spawnSidewalkCivilian(
+    exactX?: number,
+    exactZ?: number,
+    panicked = false,
+  ): void {
+    if (!this.glbs || this.civilians.length >= 22) return;
+
+    let cx = exactX ?? 0;
+    let cz = exactZ ?? 0;
+
+    if (exactX === undefined || exactZ === undefined) {
+      const baseAveX =
+        Math.round(THREE.MathUtils.clamp(this.playerPos.x, -800, 280) / 80) * 80;
+      const offsetAve = ((this.nextEntityId % 3) - 1) * 80;
+      const sidewalkSide = this.nextEntityId % 2 === 0 ? 15.5 : -15.5;
+      cx = THREE.MathUtils.clamp(baseAveX + offsetAve + sidewalkSide, -1040, 335);
+      cz =
+        THREE.MathUtils.clamp(this.playerPos.z, -1000, 1000) +
+        (Math.random() - 0.5) * 180;
+    }
+
+    const id = this.nextEntityId++;
+    const rig = buildRealisticCivilian(this.glbs.michelle, this.glbs.xbot, id, panicked);
+    rig.root.position.set(cx, 0, cz);
+    this.scene.add(rig.root);
+
+    const dirZ = id % 2 === 0 ? 1 : -1;
+    this.civilians.push({
+      id,
+      rig,
+      x: cx,
+      z: cz,
+      dirX: 0,
+      dirZ,
+      speed: panicked ? 7.8 : 4.2 + Math.random() * 2.2,
+      endangered: panicked,
+      rescuedTimer: 0,
+    });
+  }
+
+  private spawnZombie(role: ZombieBehaviorRole, hordeId: number): void {
+    const maxZombies = 36;
+    if (this.zombies.length >= maxZombies) return;
+
+    const archetype = pickZombieArchetype(this.vitals.threatLevel, Math.random());
+    const stats = getScaledZombieStats(archetype, this.vitals.threatLevel);
+
+    let sx = 0;
+    let sz = 0;
+    let hordeOffsetX = 0;
+    let hordeOffsetZ = 0;
+
+    if (role === 'roving_horde') {
+      const horde =
+        this.rovingHordes.find((h) => h.id === hordeId) || this.rovingHordes[0];
+      // Wide, organic pack spread (4m..16m radius) so even roving hordes NEVER stack on one spot!
+      const ang = Math.random() * Math.PI * 2;
+      const r = 4.0 + Math.random() * 12.0;
+      hordeOffsetX = Math.cos(ang) * r;
+      hordeOffsetZ = Math.sin(ang) * r;
+      sx = horde.x + hordeOffsetX;
+      sz = horde.z + hordeOffsetZ;
+    } else {
+      // Lone prowler placed out on distant avenues, sidewalks, or South Beach (35m..165m spread!)
+      const anchorX = THREE.MathUtils.clamp(this.playerPos.x, -960, 320);
+      const anchorZ = THREE.MathUtils.clamp(this.playerPos.z, -1100, 1100);
+      for (let attempt = 0; attempt < 12; attempt++) {
+        const ang = Math.random() * Math.PI * 2;
+        const dist = 35 + Math.random() * 130;
+        sx = anchorX + Math.cos(ang) * dist;
+        sz = anchorZ + Math.sin(ang) * dist;
+        if (!this.worldEnv.queryBuildingAt(sx, sz, 1.8)) break;
+      }
+    }
+
+    const id = this.nextEntityId++;
+    const rig = buildExactZombieRig(archetype);
+    rig.root.position.set(sx, 0, sz);
+    this.scene.add(rig.root);
+
+    this.zombies.push({
+      id,
+      archetype,
+      role,
+      hordeId,
+      hordeOffsetX,
+      hordeOffsetZ,
+      wanderAngle: Math.random() * Math.PI * 2,
+      wanderTimer: 2 + Math.random() * 4,
+      rig,
+      x: sx,
+      y: 0,
+      z: sz,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      hp: stats.maxHp,
+      maxHp: stats.maxHp,
+      speed: stats.speed * (0.88 + Math.random() * 0.2),
+      attackRange: stats.attackRange,
+      attackCooldown: stats.attackCooldown,
+      attackTimer: 0,
+      leapCooldown: 2 + Math.random() * 2.5,
+      ragdollTimer: 0,
+      animPhase: Math.random() * Math.PI * 2,
+    });
+  }
+
+  private damageZombie(z: ActiveZombie, amount: number, knockback: THREE.Vector3): void {
+    if (z.hp <= 0) return;
+    z.hp -= amount;
+    z.vx = knockback.x;
+    z.vy = knockback.y;
+    z.vz = knockback.z;
+    z.ragdollTimer = 0.52;
+
+    z.rig.hpBarGroup.visible = true;
+    const pct = Math.max(0.01, z.hp / z.maxHp);
+    z.rig.hpBarFill.scale.x = pct;
+    z.rig.hpBarFill.position.x = -(1 - pct) * 0.42;
+
+    if (z.hp <= 0) {
+      this.vitals = registerZombieKill(this.vitals, z.archetype);
+      this.spawnSparkBurst(new THREE.Vector3(z.x, z.y + 1.1, z.z), 0xff2244, 12);
+
+      for (const civ of this.civilians) {
+        if (civ.rescuedTimer <= 0 && civ.endangered) {
+          if (Math.hypot(civ.x - z.x, civ.z - z.z) < 22) {
+            this.completeCivilianRescue(civ);
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  private completeCivilianRescue(civ: ActiveCivilian): void {
+    civ.endangered = false;
+    civ.rescuedTimer = 4.5;
+    this.vitals = registerCivilianSaved(this.vitals);
+    this.spawnShockwaveRing(new THREE.Vector3(civ.x, 0.25, civ.z), 0x00f5d4, 5.5, 0.45);
+    this.spawnSparkBurst(new THREE.Vector3(civ.x, 1.5, civ.z), 0xffd166, 16);
+    this.callbacks.onAnnouncement(
+      `CIVILIAN SAVED! +1,000+ PTS`,
+      `Citizens Rescued: ${this.vitals.civiliansSaved}`,
+    );
+  }
+
+  private getAimDirection(): THREE.Vector3 {
+    return new THREE.Vector3(
+      -Math.sin(this.camYaw) * Math.cos(this.camPitch),
+      -Math.sin(this.camPitch),
+      -Math.cos(this.camYaw) * Math.cos(this.camPitch),
+    ).normalize();
+  }
+
+  // --- VFX ---
+
+  private spawnJaggedLightningArc(
+    start: THREE.Vector3,
+    end: THREE.Vector3,
+    colorHex: number,
+    lifetime = 0.22,
+  ): void {
+    const segments = 10;
+    const pts: THREE.Vector3[] = [];
+    const span = start.distanceTo(end);
+    const jitter = Math.min(1.6, span * 0.08);
+
+    for (let i = 0; i <= segments; i++) {
+      const t = i / segments;
+      const p = new THREE.Vector3().lerpVectors(start, end, t);
+      if (i > 0 && i < segments) {
+        p.x += (Math.random() - 0.5) * jitter * 2;
+        p.y += (Math.random() - 0.5) * jitter * 2;
+        p.z += (Math.random() - 0.5) * jitter * 2;
+      }
+      pts.push(p);
+    }
+
+    const line = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineBasicMaterial({ color: colorHex, transparent: true, opacity: 1 }),
+    );
+    this.scene.add(line);
+    this.vfxList.push({ mesh: line, age: 0, lifetime, fadeOpacity: true });
+  }
+
+  private spawnShockwaveRing(
+    center: THREE.Vector3,
+    colorHex: number,
+    targetRadius: number,
+    lifetime: number,
+  ): void {
+    const geo = new THREE.RingGeometry(0.5, 1.1, 32);
+    geo.rotateX(-Math.PI / 2);
+    const ring = new THREE.Mesh(
+      geo,
+      new THREE.MeshBasicMaterial({
+        color: colorHex,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.92,
+      }),
+    );
+    ring.position.set(center.x, Math.max(0.18, center.y), center.z);
+    this.scene.add(ring);
+    this.vfxList.push({
+      mesh: ring,
+      age: 0,
+      lifetime,
+      expandRate: targetRadius / lifetime,
+      fadeOpacity: true,
+    });
+  }
+
+  private spawnSparkBurst(center: THREE.Vector3, colorHex: number, count: number): void {
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      positions[i * 3] = center.x + (Math.random() - 0.5) * 1.6;
+      positions[i * 3 + 1] = center.y + (Math.random() - 0.5) * 1.6;
+      positions[i * 3 + 2] = center.z + (Math.random() - 0.5) * 1.6;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const pts = new THREE.Points(
+      geo,
+      new THREE.PointsMaterial({
+        color: colorHex,
+        size: 0.42,
+        transparent: true,
+        opacity: 1,
+      }),
+    );
+    this.scene.add(pts);
+    this.vfxList.push({
+      mesh: pts,
+      age: 0,
+      lifetime: 0.35,
+      fadeOpacity: true,
+      velocity: new THREE.Vector3(0, 3.6, 0),
+    });
+  }
+
+  // --- Main Frame Loop ---
+
+  private animate = (): void => {
+    if (this.disposed) return;
+    this.rafId = requestAnimationFrame(this.animate);
+
+    const rawDt = this.clock.getDelta();
+    const dt = Math.min(0.05, Math.max(0.001, rawDt));
+    this.elapsedTotal += dt;
+
+    this.updatePlayerAndFlight(dt);
+    this.physicsWorld.step(1 / 60, dt, 3);
+    this.updateVehicles(dt);
+    this.updateCivilians(dt);
+    this.updateRovingHordesAndZombies(dt);
+    this.updateVFX(dt);
+    this.updateCamera(dt);
+
+    // Bob luxury yachts gently on ocean waves
+    for (let i = 0; i < this.worldEnv.yachts.length; i++) {
+      const y = this.worldEnv.yachts[i];
+      y.position.y = -0.22 + Math.sin(this.elapsedTotal * 1.6 + i) * 0.16;
+      y.rotation.z = Math.cos(this.elapsedTotal * 1.2 + i) * 0.03;
+    }
+
+    this.worldEnv.skyDome.position.set(this.camera.position.x, 0, this.camera.position.z);
+    this.worldEnv.oceanShaderUniforms.uTime.value = this.elapsedTotal;
+    this.worldEnv.oceanShaderUniforms.uCamPos.value.copy(this.camera.position);
+    this.worldEnv.cloudGroup.position.x = Math.sin(this.elapsedTotal * 0.015) * 140;
+
+    this.composer.render();
+    this.emitTelemetryIfDue(rawDt);
+  };
+
+  private updatePlayerAndFlight(dt: number): void {
+    this.primaryCooldown = Math.max(0, this.primaryCooldown - dt);
+    this.clapCooldown = Math.max(0, this.clapCooldown - dt);
+    this.slamCooldown = Math.max(0, this.slamCooldown - dt);
+
+    this.vitals = regeneratePlayerVitals(this.vitals, dt, 10);
+
+    if ((this.mouseDown || this.mobileFiring) && !this.heldVehicle && this.primaryCooldown <= 0) {
+      this.fireChainLightning();
+    }
+
+    if (this.keys.has('Space') || this.mobileAscend > 0) {
+      this.spaceHoldTime += dt;
+      if (!this.isFlying && this.spaceHoldTime > 0.14) {
+        this.isFlying = true;
+      }
+    } else {
+      this.spaceHoldTime = 0;
+    }
+
+    let moveForward = -this.mobileMove.y;
+    let moveRight = this.mobileMove.x;
+    if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveForward += 1;
+    if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveForward -= 1;
+    if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveRight += 1;
+    if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveRight -= 1;
+
+    const len = Math.hypot(moveForward, moveRight);
+    if (len > 1) {
+      moveForward /= len;
+      moveRight /= len;
+    }
+
+    const boostRequested =
+      this.isBoosting || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const isMoving = Math.abs(moveForward) > 0.04 || Math.abs(moveRight) > 0.04;
+
+    if (!this.isSlamming) {
+      if (this.isFlying) {
+        const aim3D = this.getAimDirection();
+        const right3D = new THREE.Vector3(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw));
+
+        const flySpeed = boostRequested ? 175 : 54;
+        const vertSpeed = boostRequested ? 155 : 52;
+
+        let vertInput = this.mobileAscend;
+        if (this.keys.has('Space')) vertInput += 1;
+        if (this.keys.has('KeyC') || this.keys.has('ControlLeft')) vertInput -= 1;
+
+        const targetVel = new THREE.Vector3()
+          .addScaledVector(aim3D, moveForward * flySpeed)
+          .addScaledVector(right3D, moveRight * (flySpeed * 0.85));
+        targetVel.y += vertInput * vertSpeed;
+
+        this.playerVel.lerp(targetVel, Math.min(1, dt * 7.5));
+      } else {
+        const camFwdX = -Math.sin(this.camYaw);
+        const camFwdZ = -Math.cos(this.camYaw);
+        const camRightX = Math.cos(this.camYaw);
+        const camRightZ = -Math.sin(this.camYaw);
+        const runSpeed = boostRequested ? 28 : 16;
+
+        this.playerVel.x = THREE.MathUtils.lerp(
+          this.playerVel.x,
+          (camFwdX * moveForward + camRightX * moveRight) * runSpeed,
+          dt * 10,
+        );
+        this.playerVel.z = THREE.MathUtils.lerp(
+          this.playerVel.z,
+          (camFwdZ * moveForward + camRightZ * moveRight) * runSpeed,
+          dt * 10,
+        );
+
+        if (this.keys.has('Space') && this.isPlayerGrounded()) {
+          this.playerVel.y = 16;
+        }
+        this.playerVel.y -= 34 * dt;
+      }
+    }
+
+    const nextX = THREE.MathUtils.clamp(this.playerPos.x + this.playerVel.x * dt, -5500, 5500);
+    const nextZ = THREE.MathUtils.clamp(this.playerPos.z + this.playerVel.z * dt, -5500, 5500);
+    let nextY = Math.min(5500, this.playerPos.y + this.playerVel.y * dt);
+
+    let supportFloor = this.getGroundSupportHeight(nextX, nextZ);
+    const bHit: BuildingCollider | null = this.worldEnv.queryBuildingAt(nextX, nextZ, 0.55);
+
+    if (bHit) {
+      if (this.playerPos.y >= bHit.roofY - 1.2) {
+        supportFloor = bHit.roofY;
+        this.playerPos.x = nextX;
+        this.playerPos.z = nextZ;
+      } else {
+        if (!this.worldEnv.queryBuildingAt(nextX, this.playerPos.z, 0.55)) {
+          this.playerPos.x = nextX;
+        }
+        if (!this.worldEnv.queryBuildingAt(this.playerPos.x, nextZ, 0.55)) {
+          this.playerPos.z = nextZ;
+        }
+      }
+    } else {
+      this.playerPos.x = nextX;
+      this.playerPos.z = nextZ;
+    }
+
+    if (nextY <= supportFloor) {
+      const impactSpeed = Math.abs(this.playerVel.y);
+      nextY = supportFloor;
+      if (this.isSlamming || (impactSpeed > 95 && !this.isFlying)) {
+        this.playerPos.y = supportFloor;
+        this.executeMeteorImpact(impactSpeed);
+      }
+      this.playerVel.y = Math.max(0, this.playerVel.y);
+    }
+    this.playerPos.y = nextY;
+
+    if (this.heldVehicle || this.mouseDown) {
+      const aimYaw = Math.atan2(-Math.sin(this.camYaw), -Math.cos(this.camYaw));
+      this.smoothRotatePlayerYaw(aimYaw, dt * 18);
+    } else if (isMoving || (this.isFlying && this.playerVel.lengthSq() > 4)) {
+      const moveYaw = Math.atan2(this.playerVel.x, this.playerVel.z);
+      this.smoothRotatePlayerYaw(moveYaw, dt * 12);
+    }
+
+    this.animateExactSovereign(dt, isMoving, boostRequested);
+
+    this.sunLight.position.set(
+      this.playerPos.x + 75,
+      this.playerPos.y + 100,
+      this.playerPos.z - 60,
+    );
+    this.sunLight.target.position.copy(this.playerPos);
+
+    if (this.heldVehicle) {
+      const holdPos = this.playerPos
+        .clone()
+        .add(new THREE.Vector3(0, 3.65 + Math.sin(this.elapsedTotal * 5) * 0.12, 0));
+      this.heldVehicle.body.position.set(holdPos.x, holdPos.y, holdPos.z);
+      this.heldVehicle.body.velocity.set(0, 0, 0);
+      this.heldVehicle.body.quaternion.setFromEuler(
+        -this.camPitch * 0.45,
+        this.playerYaw,
+        0,
+      );
+
+      this.holdTetherLine.visible = true;
+      const tAttr = this.holdTetherLine.geometry.attributes.position as THREE.BufferAttribute;
+      const handPt = this.playerPos.clone().add(new THREE.Vector3(0, 1.85, 0));
+      for (let i = 0; i < tAttr.count; i++) {
+        const t = i / (tAttr.count - 1);
+        tAttr.setXYZ(
+          i,
+          THREE.MathUtils.lerp(handPt.x, holdPos.x, t) + (Math.random() - 0.5) * 0.25,
+          THREE.MathUtils.lerp(handPt.y, holdPos.y, t),
+          THREE.MathUtils.lerp(handPt.z, holdPos.z, t) + (Math.random() - 0.5) * 0.25,
+        );
+      }
+      tAttr.needsUpdate = true;
+
+      this.throwAimLine.visible = true;
+      const aimDir = this.getAimDirection();
+      const aAttr = this.throwAimLine.geometry.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < aAttr.count; i++) {
+        const stepT = i * 0.045;
+        const px = holdPos.x + aimDir.x * 84 * stepT;
+        const py = holdPos.y + aimDir.y * 84 * stepT - 0.5 * 24 * stepT * stepT;
+        const pz = holdPos.z + aimDir.z * 84 * stepT;
+        aAttr.setXYZ(i, px, Math.max(0.2, py), pz);
+      }
+      aAttr.needsUpdate = true;
+    }
+  }
+
+  private getGroundSupportHeight(x: number, z: number): number {
+    const onPeninsula = x >= -1120 && x <= 415 && Math.abs(z) <= 1280;
+    const onBridge = x >= 320 && x <= 810 && Math.abs(z) <= 13;
+    const onStarIsland = x >= 800 && x <= 1280 && Math.abs(z) <= 480;
+    if (onBridge) return 1.0;
+    if (onPeninsula || onStarIsland) return 0;
+    return 0.1;
+  }
+
+  private isPlayerGrounded(): boolean {
+    const b = this.worldEnv.queryBuildingAt(this.playerPos.x, this.playerPos.z, 0.45);
+    const floor =
+      b && this.playerPos.y >= b.roofY - 0.6
+        ? b.roofY
+        : this.getGroundSupportHeight(this.playerPos.x, this.playerPos.z);
+    return Math.abs(this.playerPos.y - floor) < 0.22;
+  }
+
+  private smoothRotatePlayerYaw(targetYaw: number, rate: number): void {
+    let diff = targetYaw - this.playerYaw;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    this.playerYaw += diff * Math.min(1, rate);
+  }
+
+  private animateExactSovereign(dt: number, isMoving: boolean, boosting: boolean): void {
+    this.hero.root.position.copy(this.playerPos);
+    this.hero.root.rotation.y = this.playerYaw;
+
+    const totalSpeed = this.playerVel.length();
+
+    if (this.isFlying) {
+      const targetLean =
+        boosting && totalSpeed > 45 ? 1.15 : totalSpeed > 12 ? 0.42 : 0.04;
+      this.hero.hips.rotation.x = THREE.MathUtils.lerp(
+        this.hero.hips.rotation.x,
+        targetLean,
+        dt * 8,
+      );
+      this.hero.hips.position.y = 1.05 + Math.sin(this.elapsedTotal * 3.5) * 0.07;
+
+      this.hero.leftLeg.rotation.x = THREE.MathUtils.lerp(this.hero.leftLeg.rotation.x, -0.15, dt * 8);
+      this.hero.leftShin.rotation.x = 0.25;
+      this.hero.rightLeg.rotation.x = THREE.MathUtils.lerp(this.hero.rightLeg.rotation.x, 0.1, dt * 8);
+      this.hero.rightShin.rotation.x = 0.15;
+
+      if (this.heldVehicle) {
+        this.hero.leftArm.rotation.x = -2.75;
+        this.hero.rightArm.rotation.x = -2.75;
+        this.hero.leftForeArm.rotation.x = -0.2;
+        this.hero.rightForeArm.rotation.x = -0.2;
+      } else if (boosting && totalSpeed > 45) {
+        this.hero.rightArm.rotation.x = -2.9;
+        this.hero.leftArm.rotation.x = 0.3;
+      } else {
+        this.hero.leftArm.rotation.x = -0.22;
+        this.hero.rightArm.rotation.x = -0.28;
+        this.hero.leftForeArm.rotation.x = -0.35;
+        this.hero.rightForeArm.rotation.x = -0.35;
+      }
+    } else {
+      this.hero.hips.rotation.x = THREE.MathUtils.lerp(
+        this.hero.hips.rotation.x,
+        isMoving ? 0.12 : 0,
+        dt * 10,
+      );
+      const runPhase = this.elapsedTotal * (boosting ? 15 : 11);
+      const stride = isMoving ? Math.sin(runPhase) * 0.72 : 0;
+      this.hero.hips.position.y =
+        1.02 + (isMoving ? Math.abs(Math.cos(runPhase)) * 0.06 : 0);
+
+      this.hero.leftLeg.rotation.x = stride;
+      this.hero.leftShin.rotation.x = isMoving ? Math.max(0, -Math.cos(runPhase)) * 0.75 : 0;
+      this.hero.rightLeg.rotation.x = -stride;
+      this.hero.rightShin.rotation.x = isMoving ? Math.max(0, Math.cos(runPhase)) * 0.75 : 0;
+
+      if (this.heldVehicle) {
+        this.hero.leftArm.rotation.x = -2.75;
+        this.hero.rightArm.rotation.x = -2.75;
+      } else {
+        this.hero.leftArm.rotation.x = -stride * 0.8;
+        this.hero.rightArm.rotation.x = stride * 0.8;
+        this.hero.leftForeArm.rotation.x = -0.45;
+        this.hero.rightForeArm.rotation.x = -0.45;
+      }
+    }
+
+    // Mach Vapor Cone & Contrail Ribbons
+    const machMat = this.hero.machCone.material as THREE.MeshBasicMaterial;
+    const showMach = this.isFlying && boosting && totalSpeed > 80;
+    machMat.opacity = THREE.MathUtils.lerp(machMat.opacity, showMach ? 0.34 : 0.0, dt * 8);
+    this.hero.machCone.rotation.z += dt * 12;
+
+    this.contrailLeft.visible = this.isFlying && totalSpeed > 25;
+    this.contrailRight.visible = this.contrailLeft.visible;
+    if (this.contrailLeft.visible) {
+      const rightOff = new THREE.Vector3(Math.cos(this.playerYaw) * 0.42, 1.1, -Math.sin(this.playerYaw) * 0.42);
+      const leftOff = new THREE.Vector3(-Math.cos(this.playerYaw) * 0.42, 1.1, Math.sin(this.playerYaw) * 0.42);
+      this.contrailHistoryL.pop();
+      this.contrailHistoryL.unshift(this.playerPos.clone().add(leftOff));
+      this.contrailHistoryR.pop();
+      this.contrailHistoryR.unshift(this.playerPos.clone().add(rightOff));
+      this.contrailLeft.geometry.setFromPoints(this.contrailHistoryL);
+      this.contrailRight.geometry.setFromPoints(this.contrailHistoryR);
+    }
+
+    // Cape Wave
+    const capeAttr = this.hero.capeMesh.geometry.attributes.position as THREE.BufferAttribute;
+    const base = this.hero.capeBasePositions;
+    const windAmp = 0.06 + Math.min(0.36, totalSpeed * 0.004);
+    for (let i = 0; i < capeAttr.count; i++) {
+      const bx = base[i * 3];
+      const by = base[i * 3 + 1];
+      const bz = base[i * 3 + 2];
+      const dCollar = Math.max(0, (0.825 - by) / 1.65);
+      const wave =
+        Math.sin(this.elapsedTotal * (8 + totalSpeed * 0.14) - dCollar * 4.5 + bx * 3) *
+        windAmp *
+        dCollar;
+      const trail = -dCollar * Math.min(0.75, totalSpeed * 0.012);
+      capeAttr.setXYZ(i, bx, by, bz + wave + trail);
+    }
+    capeAttr.needsUpdate = true;
+
+    // Fist Lightning Arcs
+    for (const line of this.hero.fistArcs) {
+      const pAttr = line.geometry.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < pAttr.count; i++) {
+        const ang = (i / pAttr.count) * Math.PI * 2 + this.elapsedTotal * 16;
+        pAttr.setXYZ(
+          i,
+          Math.cos(ang) * 0.13 + (Math.random() - 0.5) * 0.06,
+          -0.24 + (Math.random() - 0.5) * 0.16,
+          Math.sin(ang) * 0.13 + (Math.random() - 0.5) * 0.06,
+        );
+      }
+      pAttr.needsUpdate = true;
+    }
+  }
+
+  private updateVehicles(dt: number): void {
+    const strobeOn = Math.floor(this.elapsedTotal * 10) % 2 === 0;
+
+    for (const v of this.vehicles) {
+      if (v.policeStrobe && !v.exploded) {
+        v.policeStrobe.left.visible = strobeOn;
+        v.policeStrobe.right.visible = !strobeOn;
+      }
+
+      // Stream distant cars seamlessly onto avenues near Black Adam so traffic is ALWAYS dense!
+      const distFromPlayer = Math.hypot(
+        v.body.position.x - this.playerPos.x,
+        v.body.position.z - this.playerPos.z,
+      );
+
+      if (v.exploded) {
+        v.respawnTimer -= dt;
+        if (v.respawnTimer <= 0) {
+          this.recycleCarNearPlayer(v);
+        }
+      } else if (!v.isHeld && !v.isThrown && distFromPlayer > 280 && this.playerPos.y < 300) {
+        this.recycleCarNearPlayer(v);
+      } else if (!v.isHeld && !v.isThrown) {
+        if (v.body.position.y < 1.5 && v.hasDriver) {
+          if (v.driveAxis === 'z') {
+            v.body.velocity.z = THREE.MathUtils.lerp(
+              v.body.velocity.z,
+              v.driveDir * v.baseSpeed,
+              dt * 3,
+            );
+            v.body.velocity.x = (v.laneCoord - v.body.position.x) * 2.5;
+            v.body.quaternion.setFromEuler(0, v.driveDir > 0 ? 0 : Math.PI, 0);
+          } else {
+            v.body.velocity.x = THREE.MathUtils.lerp(
+              v.body.velocity.x,
+              v.driveDir * v.baseSpeed,
+              dt * 3,
+            );
+            v.body.velocity.z = (v.laneCoord - v.body.position.z) * 2.5;
+            v.body.quaternion.setFromEuler(
+              0,
+              v.driveDir > 0 ? Math.PI / 2 : -Math.PI / 2,
+              0,
+            );
+          }
+
+          const wheelSpin = v.body.velocity.length() * dt * 2.2;
+          for (const w of v.wheels) {
+            w.rotation.x += wheelSpin;
+          }
+        }
+      } else if (v.isThrown) {
+        const speed = v.body.velocity.length();
+        for (const z of this.zombies) {
+          if (z.hp <= 0) continue;
+          const d = Math.hypot(
+            z.x - v.body.position.x,
+            z.y + 1 - v.body.position.y,
+            z.z - v.body.position.z,
+          );
+          if (d < 4.0) {
+            if (z.archetype === 'brute' || speed < 45) {
+              this.detonateVehicle(v);
+              break;
+            } else {
+              this.damageZombie(
+                z,
+                420,
+                new THREE.Vector3(v.body.velocity.x * 0.65, 18, v.body.velocity.z * 0.65),
+              );
+            }
+          }
+        }
+
+        if (
+          !v.exploded &&
+          (v.body.position.y <= 0.8 ||
+            speed < 20 ||
+            this.worldEnv.queryBuildingAt(v.body.position.x, v.body.position.z, 1.8) !== null)
+        ) {
+          this.detonateVehicle(v);
+        }
+      }
+
+      v.mesh.position.set(v.body.position.x, v.body.position.y - 0.58, v.body.position.z);
+      v.mesh.quaternion.set(
+        v.body.quaternion.x,
+        v.body.quaternion.y,
+        v.body.quaternion.z,
+        v.body.quaternion.w,
+      );
+    }
+  }
+
+  private recycleCarNearPlayer(v: WorldVehicle): void {
+    v.exploded = false;
+    v.isThrown = false;
+    v.hasDriver = true;
+    v.driverMesh.visible = true;
+    v.paintMat.color.setHex(v.originalColor);
+    v.paintMat.roughness = 0.13;
+    v.paintMat.metalness = 0.84;
+    v.paintMat.clearcoat = 1.0;
+
+    // Snap strictly onto nearest unobstructed 80m avenue near player!
+    const nearAveX =
+      Math.round(THREE.MathUtils.clamp(this.playerPos.x, -960, 320) / 80) * 80;
+    const nearAveZ =
+      Math.round(THREE.MathUtils.clamp(this.playerPos.z, -1120, 1120) / 80) * 80;
+
+    const laneOff = v.driveDir > 0 ? 5.2 : -5.2;
+    const distAhead = (v.id % 2 === 0 ? 1 : -1) * (55 + (v.id % 5) * 28);
+
+    if (v.driveAxis === 'z') {
+      v.laneCoord = nearAveX + laneOff;
+      v.body.position.set(v.laneCoord, 0.72, nearAveZ + distAhead);
+      v.body.quaternion.setFromEuler(0, v.driveDir > 0 ? 0 : Math.PI, 0);
+    } else {
+      v.laneCoord = nearAveZ + laneOff;
+      v.body.position.set(
+        THREE.MathUtils.clamp(nearAveX + distAhead, -1040, 310),
+        0.72,
+        v.laneCoord,
+      );
+      v.body.quaternion.setFromEuler(0, v.driveDir > 0 ? Math.PI / 2 : -Math.PI / 2, 0);
+    }
+    v.body.velocity.set(0, 0, 0);
+    v.body.angularVelocity.set(0, 0, 0);
+  }
+
+  private updateCivilians(dt: number): void {
+    this.civilianSpawnTimer -= dt;
+    if (this.civilianSpawnTimer <= 0) {
+      this.civilianSpawnTimer = 1.8;
+      this.spawnSidewalkCivilian();
+    }
+
+    for (let i = this.civilians.length - 1; i >= 0; i--) {
+      const civ = this.civilians[i];
+      civ.rig.mixer.update(dt);
+
+      const distPlayer = Math.hypot(civ.x - this.playerPos.x, civ.z - this.playerPos.z);
+      if (distPlayer > 250) {
+        this.scene.remove(civ.rig.root);
+        this.civilians.splice(i, 1);
+        continue;
+      }
+
+      if (civ.rescuedTimer > 0) {
+        civ.rescuedTimer -= dt;
+        civ.rig.beaconMesh.visible = false;
+        if (civ.rescuedTimer <= 0) {
+          this.scene.remove(civ.rig.root);
+          this.civilians.splice(i, 1);
+          continue;
+        }
+      } else {
+        let nearestZ: ActiveZombie | null = null;
+        let nearestDist = 20;
+        for (const z of this.zombies) {
+          if (z.hp <= 0) continue;
+          const dz = Math.hypot(z.x - civ.x, z.z - civ.z);
+          if (dz < nearestDist) {
+            nearestDist = dz;
+            nearestZ = z;
+          }
+        }
+
+        civ.endangered = nearestZ !== null;
+        civ.rig.beaconMesh.visible = civ.endangered;
+        civ.rig.beaconMesh.rotation.y += dt * 4;
+        civ.rig.beaconMesh.position.y = 2.2 + Math.sin(this.elapsedTotal * 6) * 0.15;
+
+        if (nearestZ) {
+          const awayX = civ.x - nearestZ.x;
+          const awayZ = civ.z - nearestZ.z;
+          const al = Math.hypot(awayX, awayZ) || 1;
+          civ.dirX = awayX / al;
+          civ.dirZ = awayZ / al;
+          civ.speed = 7.6;
+
+          if (
+            Math.hypot(
+              civ.x - this.playerPos.x,
+              this.playerPos.y,
+              civ.z - this.playerPos.z,
+            ) < 7.0
+          ) {
+            this.completeCivilianRescue(civ);
+          }
+        }
+      }
+
+      const nx = civ.x + civ.dirX * civ.speed * dt;
+      const nz = civ.z + civ.dirZ * civ.speed * dt;
+      if (!this.worldEnv.queryBuildingAt(nx, nz, 0.9) && nx < 380 && nx > -1080) {
+        civ.x = nx;
+        civ.z = nz;
+      } else {
+        civ.dirX = -civ.dirZ;
+        civ.dirZ = civ.dirX;
+      }
+
+      civ.rig.root.position.set(civ.x, 0, civ.z);
+      civ.rig.root.rotation.y = Math.atan2(civ.dirX, civ.dirZ);
+    }
+  }
+
+  /**
+   * Updates the 2 Roving Avenue Hordes AND Scattered Lone Prowlers with strict Boid Separation
+   * so zombies NEVER clump into a stacked pile!
+   */
+  private updateRovingHordesAndZombies(dt: number): void {
+    // 1. Advance the 2 Roving Street Horde Directors along open avenues!
+    for (const horde of this.rovingHordes) {
+      const distHero = Math.hypot(
+        this.playerPos.x - horde.x,
+        this.playerPos.z - horde.z,
+      );
+      if (distHero < 42 && this.playerPos.y < 18) {
+        // Roving horde spots Sovereign nearby and surges toward his block!
+        const dx = this.playerPos.x - horde.x;
+        const dz = this.playerPos.z - horde.z;
+        const d = Math.hypot(dx, dz) || 1;
+        horde.dirX = dx / d;
+        horde.dirZ = dz / d;
+      } else if (distHero > 260) {
+        // Relocate distant roving horde onto an avenue 110m from player
+        const aveX =
+          Math.round(THREE.MathUtils.clamp(this.playerPos.x, -880, 240) / 80) * 80;
+        horde.x = aveX + (horde.id === 1 ? 0 : 80);
+        horde.z = this.playerPos.z + (horde.id === 1 ? -110 : 110);
+      }
+
+      const hnx = horde.x + horde.dirX * horde.speed * dt;
+      const hnz = horde.z + horde.dirZ * horde.speed * dt;
+      if (!this.worldEnv.queryBuildingAt(hnx, hnz, 3.0) && hnx < 360 && hnx > -1040) {
+        horde.x = hnx;
+        horde.z = hnz;
+      } else {
+        // Turn 90 degrees down cross avenue!
+        const oldX = horde.dirX;
+        horde.dirX = -horde.dirZ;
+        horde.dirZ = oldX;
+      }
+    }
+
+    // 2. Replenish depleted zombies maintaining 40% roving_horde / 60% lone_prowler balance
+    this.zombieSpawnTimer -= dt;
+    if (this.zombieSpawnTimer <= 0 && this.playerPos.y < 240) {
+      this.zombieSpawnTimer = 0.75;
+      const hordeCount = this.zombies.filter((z) => z.role === 'roving_horde').length;
+      if (hordeCount < 14) {
+        this.spawnZombie('roving_horde', (this.nextEntityId % 2) + 1);
+      } else {
+        this.spawnZombie('lone_prowler', 0);
+      }
+    }
+
+    // 3. Update Individual Zombies with Strong Anti-Clump Separation!
+    for (let i = this.zombies.length - 1; i >= 0; i--) {
+      const z = this.zombies[i];
+
+      if (z.hp <= 0) {
+        this.scene.remove(z.rig.root);
+        this.zombies.splice(i, 1);
+        continue;
+      }
+
+      z.attackTimer = Math.max(0, z.attackTimer - dt);
+      z.leapCooldown = Math.max(0, z.leapCooldown - dt);
+
+      const distToHero2D = Math.hypot(this.playerPos.x - z.x, this.playerPos.z - z.z);
+      if (distToHero2D > 290) {
+        this.scene.remove(z.rig.root);
+        this.zombies.splice(i, 1);
+        continue;
+      }
+
+      if (z.ragdollTimer > 0 || z.y > 0.05) {
+        z.ragdollTimer = Math.max(0, z.ragdollTimer - dt);
+        z.vy -= 28 * dt;
+        const nx = z.x + z.vx * dt;
+        const nz = z.z + z.vz * dt;
+        if (!this.worldEnv.queryBuildingAt(nx, nz, 0.5)) {
+          z.x = nx;
+          z.z = nz;
+        }
+        z.y += z.vy * dt;
+        if (z.y <= 0) {
+          z.y = 0;
+          z.vy = 0;
+          z.vx *= 0.35;
+          z.vz *= 0.35;
+        }
+      } else {
+        let goalX = z.x;
+        let goalZ = z.z;
+        let moveSpeed = z.speed;
+
+        // Decide target based on role & proximity (so zombies don't all converge from across the map!)
+        const heroClose =
+          this.playerPos.y < 14 &&
+          (z.role === 'roving_horde' ? distToHero2D < 38 : distToHero2D < 20);
+
+        if (heroClose) {
+          // Surround Black Adam on a wide golden-angle ring (radius 2.4m..6.2m) so they NEVER pile on 1 point!
+          const slotAngle = z.id * 2.39996;
+          const slotRadius = 2.4 + (z.id % 4) * 1.1;
+          goalX = this.playerPos.x + Math.cos(slotAngle) * slotRadius;
+          goalZ = this.playerPos.z + Math.sin(slotAngle) * slotRadius;
+        } else if (z.role === 'roving_horde') {
+          const horde =
+            this.rovingHordes.find((h) => h.id === z.hordeId) || this.rovingHordes[0];
+          goalX = horde.x + z.hordeOffsetX;
+          goalZ = horde.z + z.hordeOffsetZ;
+          moveSpeed = z.speed * 0.85;
+        } else {
+          // Lone prowler: chase a nearby pedestrian (< 24m) OR prowl casually down streets!
+          let chasedCiv: ActiveCivilian | null = null;
+          for (const civ of this.civilians) {
+            if (civ.rescuedTimer <= 0 && Math.hypot(civ.x - z.x, civ.z - z.z) < 24) {
+              chasedCiv = civ;
+              break;
+            }
+          }
+
+          if (chasedCiv) {
+            goalX = chasedCiv.x;
+            goalZ = chasedCiv.z;
+          } else {
+            z.wanderTimer -= dt;
+            if (z.wanderTimer <= 0) {
+              z.wanderTimer = 3 + Math.random() * 4;
+              z.wanderAngle += (Math.random() - 0.5) * 1.8;
+            }
+            goalX = z.x + Math.cos(z.wanderAngle) * 15;
+            goalZ = z.z + Math.sin(z.wanderAngle) * 15;
+            moveSpeed = z.speed * 0.52; // Eerie prowling stalk pace when unprovoked!
+          }
+        }
+
+        let dirX = goalX - z.x;
+        let dirZ = goalZ - z.z;
+        const gLen = Math.hypot(dirX, dirZ);
+        if (gLen > 0.05) {
+          dirX /= gLen;
+          dirZ /= gLen;
+        }
+
+        // Boid Separation Force: Push apart from any zombie closer than 3.4 meters!
+        let sepX = 0;
+        let sepZ = 0;
+        const minSpace = z.archetype === 'brute' ? 4.4 : 3.4;
+        for (let j = 0; j < this.zombies.length; j++) {
+          if (i === j) continue;
+          const other = this.zombies[j];
+          const ox = z.x - other.x;
+          const oz = z.z - other.z;
+          const dSq = ox * ox + oz * oz;
+          if (dSq > 0.0001 && dSq < minSpace * minSpace) {
+            const dist = Math.sqrt(dSq);
+            const push = (minSpace - dist) / minSpace;
+            sepX += (ox / dist) * push * 2.4;
+            sepZ += (oz / dist) * push * 2.4;
+          }
+        }
+
+        const finalX = dirX + sepX;
+        const finalZ = dirZ + sepZ;
+        const fLen = Math.hypot(finalX, finalZ) || 1;
+        const stepX = (finalX / fLen) * moveSpeed * dt;
+        const stepZ = (finalZ / fLen) * moveSpeed * dt;
+
+        if (!this.worldEnv.queryBuildingAt(z.x + stepX, z.z + stepZ, 0.7)) {
+          z.x += stepX;
+          z.z += stepZ;
+        } else if (!this.worldEnv.queryBuildingAt(z.x + stepX, z.z, 0.7)) {
+          z.x += stepX;
+        } else if (!this.worldEnv.queryBuildingAt(z.x, z.z + stepZ, 0.7)) {
+          z.z += stepZ;
+        } else {
+          z.wanderAngle += 1.6;
+        }
+
+        if (
+          heroClose &&
+          z.archetype === 'leaper' &&
+          z.leapCooldown <= 0 &&
+          distToHero2D > 4.5 &&
+          distToHero2D < 15
+        ) {
+          z.leapCooldown = 3.2;
+          z.vx = dirX * 21;
+          z.vz = dirZ * 21;
+          z.vy = 13.0;
+          z.ragdollTimer = 0.35;
+        }
+
+        if (gLen > 0.15) {
+          z.rig.root.rotation.y = Math.atan2(finalX, finalZ);
+        }
+
+        z.animPhase += dt * moveSpeed * 1.05;
+      }
+
+      animateViciousZombieRig(z.rig, z.animPhase, z.ragdollTimer > 0 || z.y > 0.15);
+
+      // 100% Invulnerable Black Adam — zombie blows deflect in golden sparks!
+      const distHero3D = Math.hypot(
+        this.playerPos.x - z.x,
+        this.playerPos.y - z.y,
+        this.playerPos.z - z.z,
+      );
+      if (distHero3D <= z.attackRange + 0.5 && z.attackTimer <= 0) {
+        z.attackTimer = z.attackCooldown;
+        this.vitals = applyDamageToPlayer(this.vitals, 25, this.isFlying);
+        this.spawnSparkBurst(
+          this.playerPos.clone().add(new THREE.Vector3(0, 1.2, 0)),
+          0xffdf6b,
+          5,
+        );
+      }
+
+      if (z.rig.hpBarGroup.visible) {
+        z.rig.hpBarGroup.lookAt(this.camera.position);
+      }
+
+      z.rig.root.position.set(z.x, z.y, z.z);
+    }
+  }
+
+  private updateVFX(dt: number): void {
+    for (let i = this.vfxList.length - 1; i >= 0; i--) {
+      const fx = this.vfxList[i];
+      fx.age += dt;
+      if (fx.age >= fx.lifetime) {
+        this.scene.remove(fx.mesh);
+        this.vfxList.splice(i, 1);
+        continue;
+      }
+
+      const progress = fx.age / fx.lifetime;
+      if (fx.expandRate) {
+        fx.mesh.scale.setScalar(1 + fx.expandRate * fx.age);
+      }
+      if (fx.velocity) {
+        fx.mesh.position.addScaledVector(fx.velocity, dt);
+      }
+      if (fx.fadeOpacity && 'material' in fx.mesh) {
+        const mat = (fx.mesh as THREE.Mesh).material as THREE.Material & { opacity?: number };
+        if (mat && typeof mat.opacity === 'number') {
+          mat.opacity = Math.max(0, 1 - progress);
+        }
+      }
+    }
+  }
+
+  private updateCamera(dt: number): void {
+    const boosting =
+      this.isBoosting || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const targetFov = boosting && this.isFlying ? 84 : 62;
+    if (Math.abs(this.camera.fov - targetFov) > 0.1) {
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, dt * 6);
+      this.camera.updateProjectionMatrix();
+    }
+
+    const followDist = this.heldVehicle ? 9.6 : this.isFlying ? 8.4 : 7.0;
+    const heightOffset = this.heldVehicle ? 3.1 : 2.2;
+
+    const desiredCamPos = new THREE.Vector3(
+      this.playerPos.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * followDist,
+      Math.max(0.9, this.playerPos.y + heightOffset + Math.sin(this.camPitch) * followDist),
+      this.playerPos.z + Math.cos(this.camYaw) * Math.cos(this.camPitch) * followDist,
+    );
+
+    if (this.cameraShake > 0.01) {
+      desiredCamPos.x += (Math.random() - 0.5) * this.cameraShake;
+      desiredCamPos.y += (Math.random() - 0.5) * this.cameraShake;
+      desiredCamPos.z += (Math.random() - 0.5) * this.cameraShake;
+      this.cameraShake = Math.max(0, this.cameraShake - dt * 2.8);
+    }
+
+    this.camera.position.lerp(desiredCamPos, Math.min(1, dt * 16));
+    const lookTarget = new THREE.Vector3(
+      this.playerPos.x - Math.sin(this.camYaw) * Math.cos(this.camPitch) * 12,
+      this.playerPos.y + 1.65 - Math.sin(this.camPitch) * 12,
+      this.playerPos.z - Math.cos(this.camYaw) * Math.cos(this.camPitch) * 12,
+    );
+    this.camera.lookAt(lookTarget);
+  }
+
+  private emitTelemetryIfDue(rawDt: number): void {
+    this.frameCounter++;
+    this.fpsAccum += rawDt;
+    if (this.fpsAccum >= 0.5) {
+      this.currentFps = Math.round(this.frameCounter / this.fpsAccum);
+      this.frameCounter = 0;
+      this.fpsAccum = 0;
+    }
+
+    this.telemetryTimer += rawDt;
+    if (this.telemetryTimer < 0.08) return;
+    this.telemetryTimer = 0;
+
+    let nearbyVehiclePrompt = false;
+    if (!this.heldVehicle) {
+      for (const v of this.vehicles) {
+        if (!v.exploded) {
+          const d = Math.hypot(
+            v.body.position.x - this.playerPos.x,
+            v.body.position.y - this.playerPos.y,
+            v.body.position.z - this.playerPos.z,
+          );
+          if (d < 17.5) {
+            nearbyVehiclePrompt = true;
+            break;
+          }
+        }
+      }
+    }
+
+    const radarBlips: TelemetrySnapshot['radarBlips'] = [];
+    let endangeredCount = 0;
+    for (const civ of this.civilians) {
+      if (civ.rescuedTimer <= 0) {
+        if (civ.endangered) endangeredCount++;
+        radarBlips.push({ x: civ.x, z: civ.z, kind: 'civilian' });
+      }
+    }
+    for (let i = 0; i < Math.min(35, this.zombies.length); i++) {
+      const z = this.zombies[i];
+      radarBlips.push({ x: z.x, z: z.z, kind: z.archetype });
+    }
+    for (const v of this.vehicles) {
+      if (!v.exploded && !v.isHeld) {
+        radarBlips.push({ x: v.body.position.x, z: v.body.position.z, kind: 'car' });
+      }
+    }
+
+    const alt = Math.round(this.playerPos.y);
+    this.callbacks.onTelemetry({
+      vitals: { ...this.vitals },
+      isLoadingAssets: this.glbs === null,
+      isFlying: this.isFlying,
+      isBoosting:
+        this.isBoosting || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
+      altitude: alt,
+      speedKmh: Math.round(this.playerVel.length() * 3.6),
+      heldVehicleName: this.heldVehicle ? this.heldVehicle.name : null,
+      nearbyVehiclePrompt,
+      activeZombieCount: this.zombies.length,
+      endangeredCivilians: endangeredCount,
+      districtName: resolveDistrictName(this.playerPos.x, this.playerPos.z, alt),
+      fps: this.currentFps,
+      shazamReady: this.vitals.wrath >= 100,
+      pointerLocked: document.pointerLockElement === this.renderer.domElement,
+      playerX: this.playerPos.x,
+      playerZ: this.playerPos.z,
+      playerHeading: this.camYaw,
+      radarBlips,
+    });
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.rafId);
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('mousemove', this.handleMouseMove);
+    window.removeEventListener('mouseup', this.handleMouseUp);
+    this.renderer.dispose();
+  }
+}

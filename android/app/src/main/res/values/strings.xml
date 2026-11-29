@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Apex Sovereign: Leonida Outbreak</string>
+    <string name="title_activity_main">Apex Sovereign: Leonida Outbreak</string>
+    <string name="package_name">com.graven.apexsovereign</string>
+    <string name="custom_url_scheme">com.graven.apexsovereign</string>
+</resources>

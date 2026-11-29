@@ -1,0 +1,60 @@
+
+
+# AI-Ley generated files and directories
+# Core AI-Ley
+.ai-ley/
+.cache/
+.project/
+
+# AI Assistant configurations
+.github/copilot-instructions.md
+.github/chatmodes/
+.github/prompts/
+.github/copilot-instructions/
+CLAUDE.md
+.claude/
+GEMINI.md
+.gemini/
+.cursor/
+cursor-config.json
+.windsurf/
+windsurf-config.json
+.clinerules/
+.roorules/
+.codex/
+.opencode/
+.metis/
+AGENT.md
+AGENTS.md
+ai-ley.log
+
+# Keep unit tests tracked for CI / Vercel
+!.project/
+.project/*
+!.project/tests/
+
+# Node, Vite & Test outputs
+node_modules/
+dist/
+coverage/
+*.local
+
+# Capacitor generated web copies & build caches
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/public/
+android/local.properties
+ios/App/App/public/
+ios/App/Pods/
+ios/DerivedData/
+
+# Unity generated folders
+unity-project/[Ll]ibrary/
+unity-project/[Tt]emp/
+unity-project/[Oo]bj/
+unity-project/[Bb]uild/
+unity-project/[Bb]uilds/
+unity-project/[Ll]ogs/
+unity-project/UserSettings/
+public/unity-build/
