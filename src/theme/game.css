@@ -2,11 +2,11 @@
 
 :root {
   --vice-pink: #ff2a85;
-  --vice-cyan: #00f5d4;
-  --kahndaq-gold: #ffc83d;
-  --kahndaq-amber: #ff8c00;
-  --panel-bg: rgba(11, 10, 22, 0.72);
-  --panel-border: rgba(255, 200, 61, 0.28);
+  --vice-cyan: #00e5ff;
+  --kahndaq-gold: #00e5ff;
+  --kahndaq-amber: #0284c7;
+  --panel-bg: rgba(9, 12, 24, 0.76);
+  --panel-border: rgba(0, 229, 255, 0.35);
   --font-display: 'Teko', sans-serif;
   --font-hud: 'Chakra Petch', sans-serif;
   --font-body: 'Inter', sans-serif;
@@ -174,8 +174,8 @@ ion-content {
 
 .bar-fill-wrath {
   height: 100%;
-  background: linear-gradient(90deg, #ff8800, #ffe66d);
-  box-shadow: 0 0 10px #ffc83d;
+  background: linear-gradient(90deg, #0284c7, #00e5ff, #bff8ff);
+  box-shadow: 0 0 12px #00e5ff;
   transition: width 0.12s ease-out;
 }
 

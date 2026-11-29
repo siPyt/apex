@@ -26,7 +26,7 @@ export const App: React.FC = () => {
   const [forgeOpen, setForgeOpen] = useState(false);
   const [platformOpen, setPlatformOpen] = useState(false);
   const [muted, setMuted] = useState(false);
-  const [heroPortrait, setHeroPortrait] = useState('/assets/characters/sovereign_hero.jpg');
+  const [heroPortrait, setHeroPortrait] = useState('/assets/characters/apex_hero.jpg');
 
   useEffect(() => {
     if (!viewportRef.current) return;
@@ -83,9 +83,9 @@ export const App: React.FC = () => {
 
               <div className="vitals-bars">
                 <div className="hero-title-row">
-                  <span>SOVEREIGN // KAHNDAQ</span>
-                  <span style={{ color: '#00f5d4', fontSize: 11 }}>
-                    ★ INVULNERABLE GOD
+                  <span>APEX // OVERDRIVE</span>
+                  <span style={{ color: '#00e5ff', fontSize: 11 }}>
+                    ★ INVULNERABLE
                   </span>
                 </div>
                 <div className="bar-track">
@@ -96,12 +96,12 @@ export const App: React.FC = () => {
                 </div>
 
                 <div className="hero-title-row" style={{ fontSize: 10 }}>
-                  <span style={{ color: '#ffc83d' }}>
+                  <span style={{ color: '#00e5ff' }}>
                     {telemetry.shazamReady
-                      ? '⚡ SHAZAM! SKY-BOLT READY [R]'
-                      : 'KAHNDAQ WRATH METER'}
+                      ? '⚡ APEX SURGE READY [R]'
+                      : 'NEON PLASMA SURGE'}
                   </span>
-                  <span style={{ color: '#ffc83d' }}>{Math.floor(vitals.wrath)}%</span>
+                  <span style={{ color: '#00e5ff' }}>{Math.floor(vitals.wrath)}%</span>
                 </div>
                 <div className="bar-track" style={{ height: 7 }}>
                   <div

@@ -20,13 +20,14 @@ import {
 } from './combatMath';
 import { TelemetrySnapshot, resolveDistrictName } from './gameState';
 import {
-  SovereignExactRig,
-  ViciousZombieExactRig,
+  ApexHeroRig,
+  RealZombieRig,
   CivilianExactRig,
-  buildExactSovereignRig,
-  buildExactZombieRig,
-  animateViciousZombieRig,
+  buildApexHero,
+  buildRealZombie,
   buildRealisticCivilian,
+  animateHumanLocomotion,
+  poseCalibratedBone,
   synthesizePBRFromImage,
 } from './imageCharacterForge';
 import {
@@ -65,7 +66,7 @@ interface ActiveZombie {
   hordeOffsetZ: number;
   wanderAngle: number;
   wanderTimer: number;
-  rig: ViciousZombieExactRig;
+  rig: RealZombieRig;
   x: number;
   y: number;
   z: number;
@@ -131,7 +132,8 @@ export class ApexOpenWorldEngine {
   private civilians: ActiveCivilian[] = [];
   private vfxList: TransientVFX[] = [];
 
-  private hero!: SovereignExactRig;
+  private hero: ApexHeroRig | null = null;
+  private heroAnimPhase = 0;
   private playerPos = new THREE.Vector3(0, 1.8, 16);
   private playerVel = new THREE.Vector3();
   private playerYaw = Math.PI;
@@ -178,6 +180,11 @@ export class ApexOpenWorldEngine {
   private currentFps = 60;
   private elapsedTotal = 0;
 
+  // Electric Neon-Blue APEX Palette
+  private static readonly NEON_BLUE_CORE = 0xdffbff;
+  private static readonly NEON_BLUE_BOLT = 0x00e5ff;
+  private static readonly NEON_BLUE_DEEP = 0x0088ff;
+
   constructor(container: HTMLElement, callbacks: EngineCallbacks) {
     this.container = container;
     this.callbacks = callbacks;
@@ -193,38 +200,36 @@ export class ApexOpenWorldEngine {
     const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0x281836, 0.00018);
+    this.scene.fog = new THREE.FogExp2(0x1e182e, 0.00016);
 
     this.camera = new THREE.PerspectiveCamera(60, width / height, 0.3, 24000);
 
-    // 64-bit High-Precision WebGL2 Renderer with Logarithmic Depth Buffer (zero Z-fighting to 24km!)
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       precision: 'highp',
       logarithmicDepthBuffer: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setSize(width, height);
     this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(width, height);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.06;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.container.innerHTML = '';
     this.container.appendChild(this.renderer.domElement);
 
-    // Real 32-bit Radiance `.hdr` Skybox & Reflection Map
+    // Infinite-resolution atmospheric scattering Sky + 32-bit Radiance .hdr IBL reflections!
     applyPhotorealisticHDRI(this.renderer, this.scene);
 
-    // TRUE 64-BIT HDR FRAMEBUFFER (`RGBA16F` = 16-bit float x 4 RGBA channels = 64 bits/pixel!)
-    // + Up to 8x Hardware Multi-Sample Anti-Aliasing (MSAA) at Full Native HiDPI / 4K Resolution!
+    // 64-Bit HDR RGBA16F Multi-Sampled RenderTarget at Full Native Pixel Ratio!
     const maxSamples = Math.min(8, this.renderer.capabilities.maxSamples || 4);
     const hdrRenderTarget = new THREE.WebGLRenderTarget(
       Math.floor(width * dpr),
       Math.floor(height * dpr),
       {
-        type: THREE.HalfFloatType, // 16-bit float per channel * 4 RGBA = 64-bit HDR!
+        type: THREE.HalfFloatType,
         format: THREE.RGBAFormat,
         colorSpace: THREE.LinearSRGBColorSpace,
         samples: maxSamples,
@@ -233,10 +238,8 @@ export class ApexOpenWorldEngine {
 
     this.composer = new EffectComposer(this.renderer, hdrRenderTarget);
     this.composer.setPixelRatio(dpr);
-    this.composer.setSize(width, height);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
 
-    // Tight, high-threshold HDR Bloom (only sun speculars, lightning & neon glow—zero blur!)
     const bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.floor(width * dpr), Math.floor(height * dpr)),
       0.34,
@@ -244,17 +247,15 @@ export class ApexOpenWorldEngine {
       0.92,
     );
     this.composer.addPass(bloomPass);
-    this.composer.addPass(new OutputPass());
 
-    // FidelityFX-style Contrast-Adaptive 4K Sharpening Pass
     this.sharpenPass = createUltraHDSharpenPass(width, height, dpr);
     this.composer.addPass(this.sharpenPass);
+    this.composer.addPass(new OutputPass());
 
-    // 4096x4096 Ultra-HD Sun Shadows + Atmospheric Fill
-    const hemiLight = new THREE.HemisphereLight(0xffb3c6, 0x1e2f52, 0.85);
+    const hemiLight = new THREE.HemisphereLight(0xffb3c6, 0x1e2f52, 0.88);
     this.scene.add(hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffbe7b, 2.9);
+    this.sunLight = new THREE.DirectionalLight(0xffbe7b, 2.85);
     this.sunLight.position.set(85, 110, -70);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.width = 4096;
@@ -281,29 +282,17 @@ export class ApexOpenWorldEngine {
   private initWorldAndEntities(): void {
     this.worldEnv = buildViceCityWorld(this.scene, this.physicsWorld);
 
-    this.hero = buildExactSovereignRig();
-    this.hero.root.position.copy(this.playerPos);
-    this.scene.add(this.hero.root);
-
     this.rovingHordes = [
       { id: 1, x: 0, z: -95, dirX: 0, dirZ: 1, speed: 9.5 },
       { id: 2, x: 80, z: 60, dirX: -1, dirZ: 0, speed: 10.2 },
     ];
 
-    for (let h = 1; h <= 2; h++) {
-      for (let m = 0; m < 7; m++) {
-        this.spawnZombie('roving_horde', h);
-      }
-    }
-    for (let s = 0; s < 18; s++) {
-      this.spawnZombie('lone_prowler', 0);
-    }
-
+    // Electric Neon-Blue Car Tether, Ballistic Throw Arc & Mach Contrails!
     this.holdTetherLine = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints(
         Array.from({ length: 10 }, () => new THREE.Vector3()),
       ),
-      new THREE.LineBasicMaterial({ color: 0xffe066 }),
+      new THREE.LineBasicMaterial({ color: ApexOpenWorldEngine.NEON_BLUE_BOLT }),
     );
     this.holdTetherLine.visible = false;
     this.scene.add(this.holdTetherLine);
@@ -313,9 +302,9 @@ export class ApexOpenWorldEngine {
         Array.from({ length: 16 }, () => new THREE.Vector3()),
       ),
       new THREE.LineBasicMaterial({
-        color: 0xffc83d,
+        color: 0x38bdf8,
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.9,
       }),
     );
     this.throwAimLine.visible = false;
@@ -326,9 +315,9 @@ export class ApexOpenWorldEngine {
       this.contrailHistoryR.push(this.playerPos.clone());
     }
     const trailMat = new THREE.LineBasicMaterial({
-      color: 0xffd15c,
+      color: ApexOpenWorldEngine.NEON_BLUE_BOLT,
       transparent: true,
-      opacity: 0.8,
+      opacity: 0.85,
     });
     this.contrailLeft = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints(this.contrailHistoryL),
@@ -347,6 +336,12 @@ export class ApexOpenWorldEngine {
         if (this.disposed) return;
         this.glbs = glbs;
 
+        // 1. Spawn Real 35k-Triangle Sculpted Human APEX (no chest bolt, neon-blue lightning!)
+        this.hero = buildApexHero(glbs.readyPlayer);
+        this.hero.root.position.copy(this.playerPos);
+        this.scene.add(this.hero.root);
+
+        // 2. Spawn 42 Live Traffic Ferraris with upright seated 3D Civilian Drivers
         const immediateConfigs: Array<{
           axis: 'x' | 'z';
           avenue: number;
@@ -388,7 +383,6 @@ export class ApexOpenWorldEngine {
           const car = spawnFerrariVehicle(
             i + 1,
             glbs.ferrari,
-            glbs.michelle,
             glbs.readyPlayer,
             vx,
             vz,
@@ -401,16 +395,24 @@ export class ApexOpenWorldEngine {
           this.vehicles.push(car);
         }
 
+        // 3. Spawn 18 100% Upright Pedestrians + 2 Roving Hordes + 18 Scattered Lone Zombies!
         for (let c = 0; c < 18; c++) {
           this.spawnSidewalkCivilian();
         }
+        for (let h = 1; h <= 2; h++) {
+          for (let m = 0; m < 7; m++) {
+            this.spawnZombie('roving_horde', h);
+          }
+        }
+        for (let s = 0; s < 18; s++) {
+          this.spawnZombie('lone_prowler', 0);
+        }
 
-        // Animated 3D Miami Pink Flamingos soaring above South Beach!
         this.flamingos = spawnSouthBeachFlamingos(glbs.flamingo, this.scene);
 
         this.callbacks.onAnnouncement(
-          '64-BIT HDR // ULTRA-HD PIPELINE ACTIVE',
-          'RGBA16F 64-Bit HDR • 8x MSAA • 4K Shadows • Planar Ray-Mirrored Ocean',
+          'APEX ONLINE // NEON-BLUE OVERDRIVE',
+          'Fly to 5,500m [SPACE + SHIFT] • [E] Grab & Hurl Ferraris • [Click] Neon-Blue Chain Lightning',
         );
       })
       .catch((err) => {
@@ -565,7 +567,12 @@ export class ApexOpenWorldEngine {
     this.isFlying = !this.isFlying;
     if (this.isFlying) {
       this.playerVel.y = Math.max(this.playerVel.y, 18);
-      this.spawnShockwaveRing(this.playerPos.clone(), 0xffd15c, 5.5, 0.35);
+      this.spawnShockwaveRing(
+        this.playerPos.clone(),
+        ApexOpenWorldEngine.NEON_BLUE_BOLT,
+        5.5,
+        0.35,
+      );
       soundFX.playThunderclap();
     }
   }
@@ -580,14 +587,14 @@ export class ApexOpenWorldEngine {
   ): Promise<void> {
     const maps = await synthesizePBRFromImage(
       imageUrl,
-      role === 'hero' ? 'gold-lightning' : 'crimson-necrotic',
+      role === 'hero' ? 'neon-blue' : 'crimson-necrotic',
     );
-    if (role === 'hero') {
-      this.hero.bodyMaterial.map = maps.albedoMap;
-      this.hero.bodyMaterial.normalMap = maps.normalMap;
-      this.hero.bodyMaterial.emissiveMap = maps.emissiveMap;
-      this.hero.bodyMaterial.roughnessMap = maps.roughnessMap;
-      this.hero.bodyMaterial.needsUpdate = true;
+    if (role === 'hero' && this.hero) {
+      this.hero.suitMaterial.map = maps.albedoMap;
+      this.hero.suitMaterial.normalMap = maps.normalMap;
+      this.hero.suitMaterial.emissiveMap = maps.emissiveMap;
+      this.hero.suitMaterial.roughnessMap = maps.roughnessMap;
+      this.hero.suitMaterial.needsUpdate = true;
     } else {
       for (const z of this.zombies) {
         z.rig.root.traverse((obj) => {
@@ -600,6 +607,8 @@ export class ApexOpenWorldEngine {
       }
     }
   }
+
+  // --- APEX Electric Neon-Blue Powers ---
 
   public fireChainLightning(): void {
     if (this.primaryCooldown > 0) return;
@@ -631,8 +640,13 @@ export class ApexOpenWorldEngine {
     if (!firstTarget) {
       const endPt = origin.clone().addScaledVector(aimDir, 44);
       if (endPt.y < 0.2 && this.playerPos.y < 40) endPt.y = 0.2;
-      this.spawnJaggedLightningArc(origin, endPt, 0xffd54f, 0.22);
-      this.spawnSparkBurst(endPt, 0xffaa00, 12);
+      this.spawnJaggedLightningArc(
+        origin,
+        endPt,
+        ApexOpenWorldEngine.NEON_BLUE_BOLT,
+        0.22,
+      );
+      this.spawnSparkBurst(endPt, ApexOpenWorldEngine.NEON_BLUE_BOLT, 14);
       return;
     }
 
@@ -643,8 +657,15 @@ export class ApexOpenWorldEngine {
     for (let hop = 0; hop < 6 && current; hop++) {
       hitSet.add(current.id);
       const targetPt = new THREE.Vector3(current.x, current.y + 1.1, current.z);
-      this.spawnJaggedLightningArc(prevPoint, targetPt, hop === 0 ? 0xfff3a1 : 0xffb703, 0.25);
-      this.spawnSparkBurst(targetPt, 0xffc400, 10);
+      this.spawnJaggedLightningArc(
+        prevPoint,
+        targetPt,
+        hop === 0
+          ? ApexOpenWorldEngine.NEON_BLUE_CORE
+          : ApexOpenWorldEngine.NEON_BLUE_BOLT,
+        0.25,
+      );
+      this.spawnSparkBurst(targetPt, ApexOpenWorldEngine.NEON_BLUE_BOLT, 12);
 
       const dmg = hop === 0 ? 115 : 80;
       const knockDir = targetPt.clone().sub(origin).setY(0).normalize();
@@ -703,8 +724,12 @@ export class ApexOpenWorldEngine {
       closest.body.collisionResponse = false;
       soundFX.playLightningZap();
       this.spawnShockwaveRing(
-        new THREE.Vector3(closest.body.position.x, closest.body.position.y, closest.body.position.z),
-        0xffd15c,
+        new THREE.Vector3(
+          closest.body.position.x,
+          closest.body.position.y,
+          closest.body.position.z,
+        ),
+        ApexOpenWorldEngine.NEON_BLUE_BOLT,
         4.5,
         0.28,
       );
@@ -750,7 +775,7 @@ export class ApexOpenWorldEngine {
 
     for (let i = 1; i <= 3; i++) {
       const ringPos = origin.clone().addScaledVector(forward, i * 6.5);
-      this.spawnShockwaveRing(ringPos, 0xffe699, 4.5 + i * 3.5, 0.36);
+      this.spawnShockwaveRing(ringPos, 0x67e8f9, 4.5 + i * 3.5, 0.36);
     }
 
     for (const z of this.zombies) {
@@ -761,14 +786,22 @@ export class ApexOpenWorldEngine {
       if (forward.dot(toZ.clone().normalize()) > -0.15) {
         const impact = computeRadialImpact(dist, 30, 190, 40);
         if (impact.hit) {
-          this.damageZombie(z, impact.damage, toZ.normalize().multiplyScalar(impact.impulse).setY(14));
+          this.damageZombie(
+            z,
+            impact.damage,
+            toZ.normalize().multiplyScalar(impact.impulse).setY(14),
+          );
         }
       }
     }
 
     for (const v of this.vehicles) {
       if (v.isHeld || v.exploded) continue;
-      const toV = new THREE.Vector3(v.body.position.x - origin.x, 0, v.body.position.z - origin.z);
+      const toV = new THREE.Vector3(
+        v.body.position.x - origin.x,
+        0,
+        v.body.position.z - origin.z,
+      );
       const dist = toV.length();
       if (dist < 25 && forward.dot(toV.clone().normalize()) > 0) {
         const push = toV.normalize().multiplyScalar(34);
@@ -799,21 +832,44 @@ export class ApexOpenWorldEngine {
     soundFX.playLightningZap();
 
     const center = this.playerPos.clone();
-    this.spawnShockwaveRing(center, 0xffb703, blastRadius, 0.6);
-    this.spawnSparkBurst(center.clone().add(new THREE.Vector3(0, 0.8, 0)), 0xffd166, 36);
+    this.spawnShockwaveRing(
+      center,
+      ApexOpenWorldEngine.NEON_BLUE_BOLT,
+      blastRadius,
+      0.6,
+    );
+    this.spawnSparkBurst(
+      center.clone().add(new THREE.Vector3(0, 0.8, 0)),
+      ApexOpenWorldEngine.NEON_BLUE_CORE,
+      36,
+    );
 
     for (let a = 0; a < 10; a++) {
       const ang = (a / 10) * Math.PI * 2;
-      const outer = center
-        .clone()
-        .add(new THREE.Vector3(Math.cos(ang) * (blastRadius * 0.8), 0.5, Math.sin(ang) * (blastRadius * 0.8)));
-      this.spawnJaggedLightningArc(center.clone().add(new THREE.Vector3(0, 1.0, 0)), outer, 0xffd166, 0.42);
+      const outer = center.clone().add(
+        new THREE.Vector3(
+          Math.cos(ang) * (blastRadius * 0.8),
+          0.5,
+          Math.sin(ang) * (blastRadius * 0.8),
+        ),
+      );
+      this.spawnJaggedLightningArc(
+        center.clone().add(new THREE.Vector3(0, 1.0, 0)),
+        outer,
+        ApexOpenWorldEngine.NEON_BLUE_BOLT,
+        0.42,
+      );
     }
 
     for (const z of this.zombies) {
       if (z.hp <= 0) continue;
       const dist = Math.hypot(z.x - center.x, z.z - center.z);
-      const impact = computeRadialImpact(dist, blastRadius, 360 * altitudeBoost, 44 * altitudeBoost);
+      const impact = computeRadialImpact(
+        dist,
+        blastRadius,
+        360 * altitudeBoost,
+        44 * altitudeBoost,
+      );
       if (impact.hit) {
         const dir = new THREE.Vector3(z.x - center.x, 0, z.z - center.z)
           .normalize()
@@ -835,7 +891,7 @@ export class ApexOpenWorldEngine {
     const pillar = new THREE.Mesh(
       new THREE.CylinderGeometry(3.2, 5.2, 600, 20, 1, true),
       new THREE.MeshBasicMaterial({
-        color: 0xfff3b0,
+        color: 0x80f8ff,
         transparent: true,
         opacity: 0.95,
         side: THREE.DoubleSide,
@@ -845,12 +901,21 @@ export class ApexOpenWorldEngine {
     this.scene.add(pillar);
     this.vfxList.push({ mesh: pillar, age: 0, lifetime: 0.9, fadeOpacity: true });
 
-    this.spawnShockwaveRing(strikePos, 0xfff099, 42, 0.8);
-    this.spawnSparkBurst(strikePos.clone().add(new THREE.Vector3(0, 1.5, 0)), 0xffe066, 48);
+    this.spawnShockwaveRing(
+      strikePos,
+      ApexOpenWorldEngine.NEON_BLUE_BOLT,
+      42,
+      0.8,
+    );
+    this.spawnSparkBurst(
+      strikePos.clone().add(new THREE.Vector3(0, 1.5, 0)),
+      ApexOpenWorldEngine.NEON_BLUE_CORE,
+      48,
+    );
 
     this.callbacks.onAnnouncement(
-      'SHAZAM!! LIVING LIGHTNING UNLEASHED',
-      'Storm-cloud mega-bolt vaporizes surrounding infected!',
+      'APEX SURGE!! NEON MEGA-BOLT',
+      'Orbital neon-blue plasma pillar vaporizes all surrounding infected!',
     );
 
     for (const z of this.zombies) {
@@ -868,7 +933,10 @@ export class ApexOpenWorldEngine {
 
     for (const v of this.vehicles) {
       if (v.isHeld || v.exploded) continue;
-      const dist = Math.hypot(v.body.position.x - strikePos.x, v.body.position.z - strikePos.z);
+      const dist = Math.hypot(
+        v.body.position.x - strikePos.x,
+        v.body.position.z - strikePos.z,
+      );
       if (dist < 28) this.detonateVehicle(v);
     }
   }
@@ -907,7 +975,7 @@ export class ApexOpenWorldEngine {
       fadeOpacity: true,
     });
 
-    this.spawnShockwaveRing(pos, 0xff9e00, 24, 0.52);
+    this.spawnShockwaveRing(pos, 0x00e5ff, 24, 0.52);
     this.spawnSparkBurst(pos, 0xffaa00, 34);
 
     v.body.velocity.y += 16;
@@ -954,13 +1022,7 @@ export class ApexOpenWorldEngine {
     }
 
     const id = this.nextEntityId++;
-    const rig = buildRealisticCivilian(
-      this.glbs.michelle,
-      this.glbs.readyPlayer,
-      this.glbs.xbot,
-      id,
-      panicked,
-    );
+    const rig = buildRealisticCivilian(this.glbs.readyPlayer, id);
     rig.root.position.set(cx, 0, cz);
     this.scene.add(rig.root);
 
@@ -978,7 +1040,7 @@ export class ApexOpenWorldEngine {
   }
 
   private spawnZombie(role: ZombieBehaviorRole, hordeId: number): void {
-    if (this.zombies.length >= 36) return;
+    if (!this.glbs || this.zombies.length >= 36) return;
 
     const archetype = pickZombieArchetype(this.vitals.threatLevel, Math.random());
     const stats = getScaledZombieStats(archetype, this.vitals.threatLevel);
@@ -1010,7 +1072,7 @@ export class ApexOpenWorldEngine {
     }
 
     const id = this.nextEntityId++;
-    const rig = buildExactZombieRig(archetype);
+    const rig = buildRealZombie(this.glbs.readyPlayer, archetype);
     rig.root.position.set(sx, 0, sz);
     this.scene.add(rig.root);
 
@@ -1057,7 +1119,11 @@ export class ApexOpenWorldEngine {
 
     if (z.hp <= 0) {
       this.vitals = registerZombieKill(this.vitals, z.archetype);
-      this.spawnSparkBurst(new THREE.Vector3(z.x, z.y + 1.1, z.z), 0xff2244, 12);
+      this.spawnSparkBurst(
+        new THREE.Vector3(z.x, z.y + 1.1, z.z),
+        ApexOpenWorldEngine.NEON_BLUE_BOLT,
+        12,
+      );
 
       for (const civ of this.civilians) {
         if (civ.rescuedTimer <= 0 && civ.endangered) {
@@ -1074,8 +1140,8 @@ export class ApexOpenWorldEngine {
     civ.endangered = false;
     civ.rescuedTimer = 4.5;
     this.vitals = registerCivilianSaved(this.vitals);
-    this.spawnShockwaveRing(new THREE.Vector3(civ.x, 0.25, civ.z), 0x00f5d4, 5.5, 0.45);
-    this.spawnSparkBurst(new THREE.Vector3(civ.x, 1.5, civ.z), 0xffd166, 16);
+    this.spawnShockwaveRing(new THREE.Vector3(civ.x, 0.25, civ.z), 0x00e5ff, 5.5, 0.45);
+    this.spawnSparkBurst(new THREE.Vector3(civ.x, 1.5, civ.z), 0x80f8ff, 16);
     this.callbacks.onAnnouncement(
       `CIVILIAN SAVED! +1,000+ PTS`,
       `Citizens Rescued: ${this.vitals.civiliansSaved}`,
@@ -1193,7 +1259,6 @@ export class ApexOpenWorldEngine {
     this.updateVFX(dt);
     this.updateCamera(dt);
 
-    // Animate planar-reflected Water normal waves & yachts
     this.worldEnv.water.material.uniforms['time'].value += dt * 0.65;
     for (let i = 0; i < this.worldEnv.yachts.length; i++) {
       const y = this.worldEnv.yachts[i];
@@ -1341,7 +1406,7 @@ export class ApexOpenWorldEngine {
       this.smoothRotatePlayerYaw(moveYaw, dt * 12);
     }
 
-    this.animateExactSovereign(dt, isMoving, boostRequested);
+    this.animateApexRig(dt, isMoving, boostRequested);
 
     this.sunLight.position.set(
       this.playerPos.x + 75,
@@ -1415,66 +1480,64 @@ export class ApexOpenWorldEngine {
     this.playerYaw += diff * Math.min(1, rate);
   }
 
-  private animateExactSovereign(dt: number, isMoving: boolean, boosting: boolean): void {
+  private animateApexRig(dt: number, isMoving: boolean, boosting: boolean): void {
+    if (!this.hero) return;
     this.hero.root.position.copy(this.playerPos);
     this.hero.root.rotation.y = this.playerYaw;
     this.hero.contactShadow.visible = this.isPlayerGrounded();
 
     const totalSpeed = this.playerVel.length();
+    const b = this.hero.bones;
 
     if (this.isFlying) {
       const targetLean =
         boosting && totalSpeed > 45 ? 1.15 : totalSpeed > 12 ? 0.42 : 0.04;
-      this.hero.hips.rotation.x = THREE.MathUtils.lerp(
-        this.hero.hips.rotation.x,
+      this.hero.modelPivot.rotation.x = THREE.MathUtils.lerp(
+        this.hero.modelPivot.rotation.x,
         targetLean,
         dt * 8,
       );
-      this.hero.hips.position.y = 1.05 + Math.sin(this.elapsedTotal * 3.5) * 0.07;
+      this.hero.modelPivot.position.y = Math.sin(this.elapsedTotal * 3.5) * 0.06;
 
-      this.hero.leftLeg.rotation.x = THREE.MathUtils.lerp(this.hero.leftLeg.rotation.x, -0.15, dt * 8);
-      this.hero.leftShin.rotation.x = 0.25;
-      this.hero.rightLeg.rotation.x = THREE.MathUtils.lerp(this.hero.rightLeg.rotation.x, 0.1, dt * 8);
-      this.hero.rightShin.rotation.x = 0.15;
+      poseCalibratedBone(b.spine, 0);
+      poseCalibratedBone(b.head, -targetLean * 0.55);
+      poseCalibratedBone(b.leftUpLeg, 0.12);
+      poseCalibratedBone(b.leftLeg, 0.22);
+      poseCalibratedBone(b.rightUpLeg, -0.08);
+      poseCalibratedBone(b.rightLeg, 0.18);
 
       if (this.heldVehicle) {
-        this.hero.leftArm.rotation.x = -2.75;
-        this.hero.rightArm.rotation.x = -2.75;
-        this.hero.leftForeArm.rotation.x = -0.2;
-        this.hero.rightForeArm.rotation.x = -0.2;
+        poseCalibratedBone(b.leftArm, -2.55, -0.15);
+        poseCalibratedBone(b.rightArm, -2.55, 0.15);
+        poseCalibratedBone(b.leftForeArm, -0.2);
+        poseCalibratedBone(b.rightForeArm, -0.2);
       } else if (boosting && totalSpeed > 45) {
-        this.hero.rightArm.rotation.x = -2.9;
-        this.hero.leftArm.rotation.x = 0.3;
+        poseCalibratedBone(b.rightArm, -2.65, 0.1);
+        poseCalibratedBone(b.leftArm, 0.35, -0.35);
       } else {
-        this.hero.leftArm.rotation.x = -0.22;
-        this.hero.rightArm.rotation.x = -0.28;
-        this.hero.leftForeArm.rotation.x = -0.35;
-        this.hero.rightForeArm.rotation.x = -0.35;
+        poseCalibratedBone(b.leftArm, -0.15, -0.22);
+        poseCalibratedBone(b.rightArm, -0.2, 0.22);
+        poseCalibratedBone(b.leftForeArm, -0.32);
+        poseCalibratedBone(b.rightForeArm, -0.32);
       }
     } else {
-      this.hero.hips.rotation.x = THREE.MathUtils.lerp(
-        this.hero.hips.rotation.x,
-        isMoving ? 0.12 : 0,
+      this.hero.modelPivot.rotation.x = THREE.MathUtils.lerp(
+        this.hero.modelPivot.rotation.x,
+        0,
         dt * 10,
       );
-      const runPhase = this.elapsedTotal * (boosting ? 15 : 11);
-      const stride = isMoving ? Math.sin(runPhase) * 0.72 : 0;
-      this.hero.hips.position.y =
-        1.02 + (isMoving ? Math.abs(Math.cos(runPhase)) * 0.06 : 0);
+      this.hero.modelPivot.position.y = 0;
 
-      this.hero.leftLeg.rotation.x = stride;
-      this.hero.leftShin.rotation.x = isMoving ? Math.max(0, -Math.cos(runPhase)) * 0.75 : 0;
-      this.hero.rightLeg.rotation.x = -stride;
-      this.hero.rightShin.rotation.x = isMoving ? Math.max(0, Math.cos(runPhase)) * 0.75 : 0;
+      if (isMoving) {
+        this.heroAnimPhase += dt * (boosting ? 14 : 10);
+        animateHumanLocomotion(b, this.heroAnimPhase, boosting ? 1.0 : 0.78, false);
+      } else {
+        animateHumanLocomotion(b, 0, 0, false);
+      }
 
       if (this.heldVehicle) {
-        this.hero.leftArm.rotation.x = -2.75;
-        this.hero.rightArm.rotation.x = -2.75;
-      } else {
-        this.hero.leftArm.rotation.x = -stride * 0.8;
-        this.hero.rightArm.rotation.x = stride * 0.8;
-        this.hero.leftForeArm.rotation.x = -0.45;
-        this.hero.rightForeArm.rotation.x = -0.45;
+        poseCalibratedBone(b.leftArm, -2.55, -0.15);
+        poseCalibratedBone(b.rightArm, -2.55, 0.15);
       }
     }
 
@@ -1486,8 +1549,16 @@ export class ApexOpenWorldEngine {
     this.contrailLeft.visible = this.isFlying && totalSpeed > 25;
     this.contrailRight.visible = this.contrailLeft.visible;
     if (this.contrailLeft.visible) {
-      const rightOff = new THREE.Vector3(Math.cos(this.playerYaw) * 0.42, 1.1, -Math.sin(this.playerYaw) * 0.42);
-      const leftOff = new THREE.Vector3(-Math.cos(this.playerYaw) * 0.42, 1.1, Math.sin(this.playerYaw) * 0.42);
+      const rightOff = new THREE.Vector3(
+        Math.cos(this.playerYaw) * 0.42,
+        1.1,
+        -Math.sin(this.playerYaw) * 0.42,
+      );
+      const leftOff = new THREE.Vector3(
+        -Math.cos(this.playerYaw) * 0.42,
+        1.1,
+        Math.sin(this.playerYaw) * 0.42,
+      );
       this.contrailHistoryL.pop();
       this.contrailHistoryL.unshift(this.playerPos.clone().add(leftOff));
       this.contrailHistoryR.pop();
@@ -1519,9 +1590,9 @@ export class ApexOpenWorldEngine {
         const ang = (i / pAttr.count) * Math.PI * 2 + this.elapsedTotal * 16;
         pAttr.setXYZ(
           i,
-          Math.cos(ang) * 0.13 + (Math.random() - 0.5) * 0.06,
-          -0.24 + (Math.random() - 0.5) * 0.16,
-          Math.sin(ang) * 0.13 + (Math.random() - 0.5) * 0.06,
+          Math.cos(ang) * 0.09 + (Math.random() - 0.5) * 0.05,
+          0.22 + (Math.random() - 0.5) * 0.12,
+          Math.sin(ang) * 0.09 + (Math.random() - 0.5) * 0.05,
         );
       }
       pAttr.needsUpdate = true;
@@ -1665,7 +1736,6 @@ export class ApexOpenWorldEngine {
 
     for (let i = this.civilians.length - 1; i >= 0; i--) {
       const civ = this.civilians[i];
-      civ.rig.mixer.update(dt);
 
       const distPlayer = Math.hypot(civ.x - this.playerPos.x, civ.z - this.playerPos.z);
       if (distPlayer > 250) {
@@ -1697,7 +1767,7 @@ export class ApexOpenWorldEngine {
         civ.endangered = nearestZ !== null;
         civ.rig.beaconMesh.visible = civ.endangered;
         civ.rig.beaconMesh.rotation.y += dt * 4;
-        civ.rig.beaconMesh.position.y = 2.2 + Math.sin(this.elapsedTotal * 6) * 0.15;
+        civ.rig.beaconMesh.position.y = 2.15 + Math.sin(this.elapsedTotal * 6) * 0.14;
 
         if (nearestZ) {
           const awayX = civ.x - nearestZ.x;
@@ -1725,9 +1795,18 @@ export class ApexOpenWorldEngine {
         civ.x = nx;
         civ.z = nz;
       } else {
+        const oldX = civ.dirX;
         civ.dirX = -civ.dirZ;
-        civ.dirZ = civ.dirX;
+        civ.dirZ = oldX;
       }
+
+      civ.rig.animPhase += dt * civ.speed * 1.45;
+      animateHumanLocomotion(
+        civ.rig.bones,
+        civ.rig.animPhase,
+        civ.endangered ? 0.95 : 0.55,
+        false,
+      );
 
       civ.rig.root.position.set(civ.x, 0, civ.z);
       civ.rig.root.rotation.y = Math.atan2(civ.dirX, civ.dirZ);
@@ -1915,10 +1994,10 @@ export class ApexOpenWorldEngine {
           z.rig.root.rotation.y = Math.atan2(finalX, finalZ);
         }
 
-        z.animPhase += dt * moveSpeed * 1.05;
+        z.animPhase += dt * moveSpeed * 1.15;
       }
 
-      animateViciousZombieRig(z.rig, z.animPhase, z.ragdollTimer > 0 || z.y > 0.15);
+      animateHumanLocomotion(z.rig.bones, z.animPhase, 1.0, true);
 
       const distHero3D = Math.hypot(
         this.playerPos.x - z.x,
@@ -1930,7 +2009,7 @@ export class ApexOpenWorldEngine {
         this.vitals = applyDamageToPlayer(this.vitals, 25, this.isFlying);
         this.spawnSparkBurst(
           this.playerPos.clone().add(new THREE.Vector3(0, 1.2, 0)),
-          0xffdf6b,
+          ApexOpenWorldEngine.NEON_BLUE_BOLT,
           5,
         );
       }

@@ -275,121 +275,110 @@ function createUltraHDCityGridPBR(): {
  * - Interior room depth gradients (ceilings, venetian blinds, warm hotel lamps, cyan/pink accents)
  */
 function createUltraHDGlassTowerMaterial(): THREE.MeshPhysicalMaterial {
-  const w = 1024;
-  const h = 2048;
-
-  const cMap = document.createElement('canvas');
-  cMap.width = w;
-  cMap.height = h;
-  const ctx = cMap.getContext('2d')!;
-
-  const cEm = document.createElement('canvas');
-  cEm.width = w;
-  cEm.height = h;
-  const ectx = cEm.getContext('2d')!;
-
-  const cNorm = document.createElement('canvas');
-  cNorm.width = w;
-  cNorm.height = h;
-  const nctx = cNorm.getContext('2d')!;
-
-  // Dark anodized aluminum mullion grid background
-  ctx.fillStyle = '#182030';
-  ctx.fillRect(0, 0, w, h);
-  ectx.fillStyle = '#000000';
-  ectx.fillRect(0, 0, w, h);
-  nctx.fillStyle = 'rgb(128, 128, 255)';
-  nctx.fillRect(0, 0, w, h);
-
-  const cols = 16;
-  const rows = 40;
-  const cw = w / cols;
-  const ch = h / rows;
-
-  for (let r = 0; r < rows; r++) {
-    // Concrete/metal spandrel slab band between floors
-    ctx.fillStyle = '#222b3d';
-    ctx.fillRect(0, r * ch, w, 9);
-    nctx.fillStyle = 'rgb(128, 175, 245)';
-    nctx.fillRect(0, r * ch, w, 5);
-
-    for (let c = 0; c < cols; c++) {
-      const wx = c * cw + 5;
-      const wy = r * ch + 10;
-      const ww = cw - 10;
-      const wh = ch - 13;
-
-      // Normal-mapped window frame bevel
-      nctx.strokeStyle = 'rgb(165, 165, 245)';
-      nctx.lineWidth = 3;
-      nctx.strokeRect(wx, wy, ww, wh);
-
-      const roll = Math.random();
-      if (roll > 0.42) {
-        // Interior room gradient (brighter ceiling fixture tapering down into furnished room!)
-        const topColor =
-          roll > 0.93
-            ? '#ff3b9a'
-            : roll > 0.85
-              ? '#00f5d4'
-              : roll > 0.62
-                ? '#ffe4ad'
-                : '#cbeafe';
-        const botColor =
-          roll > 0.85 ? '#261438' : roll > 0.62 ? '#593d22' : '#1e3a5f';
-
-        const roomGrad = ctx.createLinearGradient(wx, wy, wx, wy + wh);
-        roomGrad.addColorStop(0, topColor);
-        roomGrad.addColorStop(0.55, topColor);
-        roomGrad.addColorStop(1, botColor);
-
-        ctx.fillStyle = roomGrad;
-        ctx.fillRect(wx, wy, ww, wh);
-        ectx.fillStyle = roomGrad;
-        ectx.fillRect(wx, wy, ww, wh);
-
-        // Occasional venetian blinds or interior silhouette desk/pillar
-        if (roll > 0.7 && roll < 0.84) {
-          ctx.fillStyle = 'rgba(15, 20, 32, 0.45)';
-          for (let b = wy + 4; b < wy + wh * 0.5; b += 5) {
-            ctx.fillRect(wx, b, ww, 2);
-            ectx.fillRect(wx, b, ww, 2);
-          }
-        }
-      } else {
-        // Unlit reflective tinted architectural glass pane
-        const darkGrad = ctx.createLinearGradient(wx, wy, wx + ww, wy + wh);
-        darkGrad.addColorStop(0, '#0f1c30');
-        darkGrad.addColorStop(1, '#070d18');
-        ctx.fillStyle = darkGrad;
-        ctx.fillRect(wx, wy, ww, wh);
-      }
-    }
-  }
-
-  const map = new THREE.CanvasTexture(cMap);
-  map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 16;
-
-  const emissiveMap = new THREE.CanvasTexture(cEm);
-  emissiveMap.colorSpace = THREE.SRGBColorSpace;
-  emissiveMap.anisotropy = 16;
-
-  const normalMap = new THREE.CanvasTexture(cNorm);
-  normalMap.anisotropy = 16;
-
-  return new THREE.MeshPhysicalMaterial({
-    map,
-    normalMap,
-    normalScale: new THREE.Vector2(0.85, 0.85),
-    emissiveMap,
-    emissive: new THREE.Color(0xffffff),
-    emissiveIntensity: 0.75,
-    roughness: 0.1,
-    metalness: 0.86,
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    roughness: 0.08,
+    metalness: 0.82,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.05,
+    clearcoatRoughness: 0.04,
   });
+
+  // World-Space Metric Curtain-Wall + Pseudo-3D Interior Parallax Shader (exact 3.8m stories, zero stretching!)
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vWorldPosGlass;\nvarying vec3 vWorldNormGlass;',
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+         vec4 wpGlass = vec4(transformed, 1.0);
+         #ifdef USE_INSTANCING
+           wpGlass = instanceMatrix * wpGlass;
+         #endif
+         wpGlass = modelMatrix * wpGlass;
+         vWorldPosGlass = wpGlass.xyz;
+         mat3 nMat = mat3(modelMatrix);
+         #ifdef USE_INSTANCING
+           nMat = nMat * mat3(instanceMatrix);
+         #endif
+         vWorldNormGlass = normalize(nMat * normal);
+        `,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         varying vec3 vWorldPosGlass;
+         varying vec3 vWorldNormGlass;
+         float hash21(vec2 p) {
+           p = fract(p * vec2(123.34, 456.21));
+           p += dot(p, p + 45.32);
+           return fract(p.x * p.y);
+         }
+        `,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+         if (abs(vWorldNormGlass.y) > 0.7) {
+           // Concrete rooftop surface with subtle gravel grid
+           diffuseColor.rgb = vec3(0.12, 0.14, 0.19);
+         } else {
+           float horizCoord = abs(vWorldNormGlass.x) > 0.5 ? vWorldPosGlass.z : vWorldPosGlass.x;
+           vec2 cellUv = vec2(horizCoord / 2.6, vWorldPosGlass.y / 3.8);
+           vec2 cellId = floor(cellUv);
+           vec2 fUv = fract(cellUv);
+
+           // Crisp metallic aluminum mullions & concrete floor slab spandrels
+           float isMullion = step(fUv.x, 0.07) + step(0.93, fUv.x);
+           float isSpandrel = step(fUv.y, 0.16) + step(0.92, fUv.y);
+           float frameMask = clamp(isMullion + isSpandrel, 0.0, 1.0);
+
+           // Pseudo-3D parallax room interior depth!
+           vec3 viewRay = normalize(vWorldPosGlass - cameraPosition);
+           vec2 parallaxUv = clamp(fUv + viewRay.xy * 0.14, 0.0, 1.0);
+           float roomSeed = hash21(cellId + floor(vWorldPosGlass.xz * 0.0125));
+
+           vec3 unlitGlass = vec3(0.04, 0.08, 0.14);
+           vec3 roomCol = unlitGlass;
+           float isLit = step(0.44, roomSeed);
+           if (isLit > 0.5) {
+             vec3 warmOffice = mix(vec3(1.0, 0.84, 0.58), vec3(0.32, 0.20, 0.10), 1.0 - parallaxUv.y);
+             vec3 cyanSuite  = mix(vec3(0.15, 0.92, 0.98), vec3(0.04, 0.18, 0.28), 1.0 - parallaxUv.y);
+             vec3 neonLounge = mix(vec3(1.0, 0.22, 0.62), vec3(0.24, 0.05, 0.22), 1.0 - parallaxUv.y);
+             roomCol = roomSeed > 0.92 ? neonLounge : (roomSeed > 0.82 ? cyanSuite : warmOffice);
+             // Venetian blinds / interior ceiling beam detail
+             float blinds = 0.82 + 0.18 * sin(parallaxUv.y * 42.0);
+             roomCol *= blinds;
+           }
+
+           vec3 frameCol = vec3(0.11, 0.14, 0.20);
+           diffuseColor.rgb = mix(roomCol, frameCol, frameMask);
+         }
+        `,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+         if (abs(vWorldNormGlass.y) < 0.7) {
+           float horizCoordE = abs(vWorldNormGlass.x) > 0.5 ? vWorldPosGlass.z : vWorldPosGlass.x;
+           vec2 cellUvE = vec2(horizCoordE / 2.6, vWorldPosGlass.y / 3.8);
+           vec2 cellIdE = floor(cellUvE);
+           vec2 fUvE = fract(cellUvE);
+           float frameMaskE = clamp(step(fUvE.x, 0.07) + step(0.93, fUvE.x) + step(fUvE.y, 0.16) + step(0.92, fUvE.y), 0.0, 1.0);
+           float roomSeedE = hash21(cellIdE + floor(vWorldPosGlass.xz * 0.0125));
+           if (roomSeedE > 0.44 && frameMaskE < 0.5) {
+             totalEmissiveRadiance += diffuseColor.rgb * 0.85;
+           }
+         }
+        `,
+      );
+  };
+
+  return mat;
 }
 
 function createNeonSignMaterial(
@@ -566,17 +555,60 @@ export function buildViceCityWorld(
   water.position.y = -0.55;
   scene.add(water);
 
-  // 4. 2048x2048 Ultra-HD Normal-Mapped Wet Asphalt Peninsula
-  const { albedo: roadAlbedo, roughness: roadRoughness, normal: roadNormal } =
-    createUltraHDCityGridPBR();
-  const peninsulaMat = new THREE.MeshStandardMaterial({
-    map: roadAlbedo,
-    roughnessMap: roadRoughness,
-    normalMap: roadNormal,
-    normalScale: new THREE.Vector2(0.85, 0.85),
-    roughness: 0.38,
-    metalness: 0.42,
+  // 4. Real 2K Photographic PolyHaven PBR Asphalt (`asphalt_02`) + Crisp Boulevard Markings!
+  const asphaltDiff = texLoader.load('/assets/textures/asphalt_diff_2k.jpg', (t) => {
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(160, 280);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 16;
   });
+  const asphaltNor = texLoader.load('/assets/textures/asphalt_nor_2k.jpg', (t) => {
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(160, 280);
+    t.anisotropy = 16;
+  });
+  const { albedo: roadOverlay, roughness: roadRoughness } = createUltraHDCityGridPBR();
+
+  const peninsulaMat = new THREE.MeshPhysicalMaterial({
+    map: asphaltDiff,
+    normalMap: asphaltNor,
+    normalScale: new THREE.Vector2(1.35, 1.35),
+    roughnessMap: roadRoughness,
+    roughness: 0.42,
+    metalness: 0.25,
+    clearcoat: 0.48,
+    clearcoatRoughness: 0.18,
+  });
+
+  // Blend Boulevard Lane Lines & Crosswalks cleanly over the real 2K photographic asphalt!
+  peninsulaMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uGridOverlay = { value: roadOverlay };
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec2 vGridUv;',
+      )
+      .replace(
+        '#include <uv_vertex>',
+        '#include <uv_vertex>\nvGridUv = uv * vec2(18.0, 32.0);',
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nuniform sampler2D uGridOverlay;\nvarying vec2 vGridUv;',
+      )
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+         vec4 gridSample = texture2D(uGridOverlay, vGridUv);
+         float luma = dot(gridSample.rgb, vec3(0.299, 0.587, 0.114));
+         // Blend crisp yellow/white lane markings & stone sidewalks onto photographic 2K asphalt
+         diffuseColor.rgb = mix(diffuseColor.rgb * 0.72, gridSample.rgb, smoothstep(0.14, 0.28, luma));
+        `,
+      );
+  };
 
   const mainLand = new THREE.Mesh(new THREE.PlaneGeometry(1440, 2560), peninsulaMat);
   mainLand.rotation.x = -Math.PI / 2;
@@ -586,7 +618,7 @@ export function buildViceCityWorld(
 
   const beachMat = new THREE.MeshStandardMaterial({
     color: 0xe8cfa6,
-    normalMap: roadNormal,
+    normalMap: asphaltNor,
     normalScale: new THREE.Vector2(0.45, 0.45),
     roughness: 0.86,
     metalness: 0.04,
@@ -1084,7 +1116,6 @@ ferrariAOGeo.rotateX(-Math.PI / 2);
 export function spawnFerrariVehicle(
   id: number,
   ferrariGltf: GLTF,
-  michelleGltf: GLTF,
   readyPlayerGltf: GLTF,
   x: number,
   z: number,
@@ -1125,7 +1156,7 @@ export function spawnFerrariVehicle(
   carClone.position.y -= postBox.min.y;
   mesh.add(carClone);
 
-  const driverMesh = buildSeatedCarDriver(michelleGltf, readyPlayerGltf, id);
+  const driverMesh = buildSeatedCarDriver(readyPlayerGltf, id);
   driverMesh.position.set(0.38, 0.12, -0.12);
   mesh.add(driverMesh);
 

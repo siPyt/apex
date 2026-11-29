@@ -35,7 +35,7 @@ export const CharacterForgeModal: React.FC<CharacterForgeModalProps> = ({
     DEFAULT_CHARACTER_SKINS.forEach((skin) => {
       synthesizePBRFromImage(
         skin.sourceImageUrl,
-        skin.role === 'hero' ? 'gold-lightning' : 'crimson-necrotic',
+        skin.role === 'hero' ? 'neon-blue' : 'crimson-necrotic',
       ).then((maps) => {
         setDerivedPreviews((prev) => ({
           ...prev,

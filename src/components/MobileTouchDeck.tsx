@@ -225,7 +225,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
           }}
         >
           <span className="power-key">[R]</span>
-          <span className="power-label">SHAZAM!</span>
+          <span className="power-label">SURGE!</span>
         </button>
       </div>
     </>

@@ -36,22 +36,22 @@ export interface TelemetrySnapshot {
 
 export const DEFAULT_CHARACTER_SKINS: CharacterCustomSkin[] = [
   {
-    id: 'sovereign-prime',
-    name: 'Teth-Sovereign (Invulnerable God of Kahndaq)',
+    id: 'apex-prime',
+    name: 'APEX (Invulnerable Neon-Blue Champion)',
     role: 'hero',
-    sourceImageUrl: '/assets/characters/sovereign_hero.jpg',
-    albedoTextureUrl: '/assets/characters/sovereign_suit_albedo.jpg',
+    sourceImageUrl: '/assets/characters/apex_hero.jpg',
+    albedoTextureUrl: '/assets/characters/apex_hero.jpg',
     description:
-      '100% invulnerable ancient champion mapped onto a Mixamo-rigged 3D skeletal physique with clearcoat obsidian armor, molten-gold lightning chest emblem, unrestricted stratospheric flight, and supercar-hurling strength.',
+      '100% invulnerable superhuman champion wearing emblem-free micro-etched matte-obsidian & titanium armor, surging with volatile electric neon-blue lightning, unrestricted stratospheric flight, and supercar-hurling strength.',
   },
   {
     id: 'crimson-sprinter',
-    name: 'Ravenous Crimson Runner (Skinned 3D Horde)',
+    name: 'Ravenous Crimson Runner (3D Human Horde)',
     role: 'sprinter',
     sourceImageUrl: '/assets/characters/zombie_sprinter.jpg',
     albedoTextureUrl: '/assets/characters/zombie_skin_albedo.jpg',
     description:
-      'Vicious Mixamo-skinned infected sprinting relentlessly through Vice streets, chasing civilians with bloodstained claws and glowing crimson eyes.',
+      'Vicious 35k-triangle sculpted infected sprinting down Vice avenues in torn tropical hibiscus shirts, chasing civilians with bloodstained claws.',
   },
   {
     id: 'colossus-brute',
@@ -60,7 +60,7 @@ export const DEFAULT_CHARACTER_SKINS: CharacterCustomSkin[] = [
     sourceImageUrl: '/assets/characters/zombie_brute.jpg',
     albedoTextureUrl: '/assets/characters/zombie_skin_albedo.jpg',
     description:
-      'Towering bone-spiked mutated juggernaut with ruptured bio-luminescent veins that smashes traffic and hunts survivors.',
+      'Towering 2.55m mutated juggernaut in a shredded black riot vest with ruptured magma veins that batters traffic and hunts survivors.',
   },
 ];
 
