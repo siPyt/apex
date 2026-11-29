@@ -466,18 +466,23 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
   });
 
   const darkBeardMat = new THREE.MeshStandardMaterial({
-    color: 0x0f1117,
-    roughness: 0.82,
+    color: 0x11131a,
+    normalMap: carbonNorm,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.86,
+    metalness: 0.04,
   });
 
   let hipsBone: THREE.Object3D | undefined;
   let spine2Bone: THREE.Object3D | undefined;
+  let headBoneObj: THREE.Object3D | undefined;
   let leftForeArm: THREE.Object3D | undefined;
   let rightForeArm: THREE.Object3D | undefined;
 
   cloned.traverse((obj) => {
     if (obj.name === 'Hips') hipsBone = obj;
     if (obj.name === 'Spine2') spine2Bone = obj;
+    if (obj.name === 'Head') headBoneObj = obj;
     if (obj.name === 'LeftForeArm') leftForeArm = obj;
     if (obj.name === 'RightForeArm') rightForeArm = obj;
 
@@ -506,6 +511,102 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
       }
     }
   });
+
+  // Sculpted Short Textured Dark Haircut + Full Jawline Beard attached to Head Bone!
+  if (headBoneObj) {
+    cloned.updateMatrixWorld(true);
+
+    // Wolf3D_Head unscaled bounds: x[-0.096..0.096], y[1.521..1.833], z[-0.087..0.147], eyes at y=1.726, z=0.098
+    // Convert unscaled cranial center (0, 1.735, 0.008) * cloned.scale into Head local bone coordinates!
+    const skullWorldCenter = new THREE.Vector3(
+      0,
+      1.735 * cloned.scale.y,
+      0.008 * cloned.scale.z,
+    );
+    headBoneObj.parent?.updateMatrixWorld(true);
+    headBoneObj.updateMatrixWorld(true);
+    const localCenter = headBoneObj.worldToLocal(skullWorldCenter.clone());
+
+    // 1. Short Textured Fade Hair Cap (covers crown, back of head, and temples; open over face/eyes!)
+    const hairGeo = new THREE.SphereGeometry(1, 32, 24);
+    const hPos = hairGeo.attributes.position;
+    for (let i = 0; i < hPos.count; i++) {
+      const nx = hPos.getX(i);
+      const ny = hPos.getY(i);
+      const nz = hPos.getZ(i);
+
+      // Trim away front facial opening (forehead below hairline y < 0.35 & z > 0.32) and neck bottom (ny < -0.68)
+      let rx = 0.099;
+      let ry = 0.114;
+      let rz = 0.112;
+
+      // Textured spiky short-crop crown volume on top
+      const strandTex =
+        1.0 +
+        0.035 * Math.sin(nx * 26.0 + nz * 22.0) * Math.max(0, ny) +
+        0.02 * Math.cos(ny * 30.0);
+
+      let px = nx * rx * strandTex;
+      let py = ny * ry * strandTex;
+      let pz = nz * rz * strandTex;
+
+      // Recess front face zone cleanly inside skull so face, brow, and neon-blue eyes are 100% clear!
+      if (nz > 0.28 && ny < 0.42) {
+        pz = Math.min(pz, 0.025);
+        px *= 0.82;
+      }
+      if (ny < -0.65) {
+        py = -0.074;
+        px *= 0.72;
+        pz *= 0.72;
+      }
+
+      hPos.setXYZ(i, px, py, pz);
+    }
+    hairGeo.computeVertexNormals();
+
+    const hairMesh = new THREE.Mesh(hairGeo, darkBeardMat);
+    hairMesh.position.copy(localCenter);
+    hairMesh.castShadow = true;
+    headBoneObj.add(hairMesh);
+
+    // 2. Full Masculine Jawline Beard & Sideburns connecting temples down into Wolf3D_Beard!
+    const jawWorldCenter = new THREE.Vector3(
+      0,
+      1.635 * cloned.scale.y,
+      0.068 * cloned.scale.z,
+    );
+    const localJaw = headBoneObj.worldToLocal(jawWorldCenter);
+    const beardGeo = new THREE.SphereGeometry(1, 24, 18);
+    const bPos = beardGeo.attributes.position;
+    for (let i = 0; i < bPos.count; i++) {
+      const nx = bPos.getX(i);
+      const ny = bPos.getY(i);
+      const nz = bPos.getZ(i);
+
+      let px = nx * 0.084;
+      let py = ny * 0.064;
+      let pz = nz * 0.072;
+
+      // Taper chin slightly forward & keep upper cheeks/mouth neat
+      if (ny < -0.15) {
+        px *= 0.85;
+        pz += 0.012;
+      }
+      if (ny > 0.35 && Math.abs(nx) < 0.55) {
+        // Keep nose & upper cheeks clear while sideburns reach up at |nx| >= 0.55
+        py = 0.018;
+        pz *= 0.65;
+      }
+      bPos.setXYZ(i, px, py, pz);
+    }
+    beardGeo.computeVertexNormals();
+
+    const fullBeardMesh = new THREE.Mesh(beardGeo, darkBeardMat);
+    fullBeardMesh.position.copy(localJaw);
+    fullBeardMesh.castShadow = true;
+    headBoneObj.add(fullBeardMesh);
+  }
 
   // Subtle Dark Titanium Cape Shoulder Clasps (NO chest emblem!)
   if (spine2Bone) {
