@@ -17,6 +17,7 @@ export interface CalibratedBone {
   restQuat: THREE.Quaternion;
   pitchAxis: THREE.Vector3; // Character-Right (+X) expressed in bone's local space
   adductAxis: THREE.Vector3; // Character-Forward (+Z) expressed in bone's local space
+  yawAxis: THREE.Vector3; // Character-Up (+Y) expressed in bone's local space
 }
 
 export interface CalibratedHumanSkeleton {
@@ -63,6 +64,7 @@ export interface CivilianExactRig {
 const pbrCache = new Map<string, Promise<DerivedPBRMaps>>();
 const _tmpQuatA = new THREE.Quaternion();
 const _tmpQuatB = new THREE.Quaternion();
+const _tmpQuatC = new THREE.Quaternion();
 
 let sharedContactShadowMat: THREE.MeshBasicMaterial | null = null;
 function getContactShadowMaterial(): THREE.MeshBasicMaterial {
@@ -105,11 +107,13 @@ function calibrateHumanSkeleton(modelRoot: THREE.Object3D): CalibratedHumanSkele
     const invBoneWorld = wq.invert();
     const pitchAxis = new THREE.Vector3(1, 0, 0).applyQuaternion(invBoneWorld).normalize();
     const adductAxis = new THREE.Vector3(0, 0, 1).applyQuaternion(invBoneWorld).normalize();
+    const yawAxis = new THREE.Vector3(0, 1, 0).applyQuaternion(invBoneWorld).normalize();
     return {
       bone,
       restQuat: bone.quaternion.clone(),
       pitchAxis,
       adductAxis,
+      yawAxis,
     };
   };
 
@@ -149,16 +153,21 @@ function calibrateHumanSkeleton(modelRoot: THREE.Object3D): CalibratedHumanSkele
 }
 
 /**
- * Rotates a calibrated bone cleanly in character-space pitch (negative = swing forward +Z,
- * positive = swing backward -Z) and optional side adduction without any gimbal/axis mismatch.
+ * Rotates a calibrated bone cleanly in character-space pitch (+X), adduction (+Z),
+ * and axial yaw/twist (+Y) without any gimbal or axis-roll mismatch.
  */
 export function poseCalibratedBone(
   cb: CalibratedBone | undefined,
   pitchRad: number,
   adductRad = 0,
+  yawRad = 0,
 ): void {
   if (!cb) return;
   cb.bone.quaternion.copy(cb.restQuat);
+  if (Math.abs(yawRad) > 0.0005) {
+    _tmpQuatC.setFromAxisAngle(cb.yawAxis, yawRad);
+    cb.bone.quaternion.multiply(_tmpQuatC);
+  }
   if (Math.abs(pitchRad) > 0.0005) {
     _tmpQuatA.setFromAxisAngle(cb.pitchAxis, pitchRad);
     cb.bone.quaternion.multiply(_tmpQuatA);
@@ -170,25 +179,36 @@ export function poseCalibratedBone(
 }
 
 /**
- * Animates a realistic upright human walk or sprint cycle on any calibrated ReadyPlayerMe skeleton!
+ * Animates a realistic, fluid biomechanical human idle, walk, or sprint cycle!
  */
 export function animateHumanLocomotion(
   bones: CalibratedHumanSkeleton,
   phase: number,
-  intensity: number, // 0 = idle, 0.5 = walk, 1.0 = full sprint
+  intensity: number, // 0 = natural breathing idle, 0.5 = walk, 1.0 = full sprint
   feralZombie = false,
+  idleTime = 0,
+  headYaw = 0,
+  headPitch = 0,
 ): void {
   if (intensity < 0.02 && !feralZombie) {
-    poseCalibratedBone(bones.spine, 0);
-    poseCalibratedBone(bones.head, 0);
-    poseCalibratedBone(bones.leftArm, 0, -0.25);
-    poseCalibratedBone(bones.rightArm, 0, 0.25);
-    poseCalibratedBone(bones.leftForeArm, -0.2);
-    poseCalibratedBone(bones.rightForeArm, -0.2);
-    poseCalibratedBone(bones.leftUpLeg, 0);
-    poseCalibratedBone(bones.leftLeg, 0);
-    poseCalibratedBone(bones.rightUpLeg, 0);
-    poseCalibratedBone(bones.rightLeg, 0);
+    // Natural grounded combat idle: subtle chest breathing, asymmetric guard & live head tracking!
+    const breath = Math.sin(idleTime * 2.2);
+    const sway = Math.sin(idleTime * 1.1);
+    poseCalibratedBone(bones.spine, 0.04 + breath * 0.022, sway * 0.015, sway * 0.03);
+    poseCalibratedBone(
+      bones.head,
+      headPitch - breath * 0.018,
+      -sway * 0.01,
+      headYaw - sway * 0.025,
+    );
+    poseCalibratedBone(bones.leftArm, -0.14 + breath * 0.025, -0.22, 0.08);
+    poseCalibratedBone(bones.rightArm, 0.08 - breath * 0.025, 0.22, -0.1);
+    poseCalibratedBone(bones.leftForeArm, -0.42 - breath * 0.03, -0.08);
+    poseCalibratedBone(bones.rightForeArm, -0.36 - breath * 0.03, 0.08);
+    poseCalibratedBone(bones.leftUpLeg, -0.07, 0.03);
+    poseCalibratedBone(bones.leftLeg, 0.12);
+    poseCalibratedBone(bones.rightUpLeg, 0.06, -0.03);
+    poseCalibratedBone(bones.rightLeg, 0.08);
     return;
   }
 
@@ -196,9 +216,14 @@ export function animateHumanLocomotion(
   const c = Math.cos(phase);
 
   if (feralZombie) {
-    // Hunched ravenous zombie sprint: spine pitched forward, reaching claws, aggressive leg drive!
-    poseCalibratedBone(bones.spine, 0.36 + Math.sin(phase * 2) * 0.06);
-    poseCalibratedBone(bones.head, -0.24, Math.sin(phase * 0.7) * 0.18);
+    // Hunched ravenous zombie sprint: spine pitched & twisting, reaching claws, aggressive leg drive!
+    poseCalibratedBone(
+      bones.spine,
+      0.38 + Math.sin(phase * 2) * 0.06,
+      s * 0.06,
+      -s * 0.16,
+    );
+    poseCalibratedBone(bones.head, -0.26, Math.sin(phase * 0.7) * 0.18, s * 0.12);
     poseCalibratedBone(bones.leftArm, -1.15 + c * 0.45, -0.22);
     poseCalibratedBone(bones.rightArm, -1.15 - c * 0.45, 0.22);
     poseCalibratedBone(bones.leftForeArm, -0.45);
@@ -210,21 +235,50 @@ export function animateHumanLocomotion(
     poseCalibratedBone(bones.rightUpLeg, legSwing);
     poseCalibratedBone(bones.rightLeg, Math.max(0, -c) * 0.95 * intensity);
   } else {
-    // Clean upright human walk / sprint
-    poseCalibratedBone(bones.spine, 0.08 * intensity);
-    poseCalibratedBone(bones.head, -0.04 * intensity);
+    // Athletic natural human walk / sprint with contra-lateral spine twist & across-chest arm drive!
+    const spineBounce = Math.abs(s) * 0.04 * intensity;
+    poseCalibratedBone(
+      bones.spine,
+      0.13 * intensity + spineBounce,
+      s * 0.035 * intensity,
+      -s * 0.17 * intensity,
+    );
+    poseCalibratedBone(
+      bones.head,
+      headPitch - 0.08 * intensity,
+      -s * 0.02 * intensity,
+      headYaw + s * 0.11 * intensity,
+    );
 
-    const armSwing = s * 0.62 * intensity;
-    poseCalibratedBone(bones.leftArm, armSwing, -0.32);
-    poseCalibratedBone(bones.rightArm, -armSwing, 0.32);
-    poseCalibratedBone(bones.leftForeArm, -0.35 - 0.35 * intensity);
-    poseCalibratedBone(bones.rightForeArm, -0.35 - 0.35 * intensity);
+    const armSwing = s * 0.72 * intensity;
+    poseCalibratedBone(
+      bones.leftArm,
+      armSwing - 0.08 * intensity,
+      -0.26 + Math.max(0, -s) * 0.12 * intensity,
+      0.12 * intensity,
+    );
+    poseCalibratedBone(
+      bones.rightArm,
+      -armSwing - 0.08 * intensity,
+      0.26 - Math.max(0, s) * 0.12 * intensity,
+      -0.12 * intensity,
+    );
+    poseCalibratedBone(
+      bones.leftForeArm,
+      -0.42 - (0.52 + Math.max(0, -s) * 0.24) * intensity,
+      -0.1 * intensity,
+    );
+    poseCalibratedBone(
+      bones.rightForeArm,
+      -0.42 - (0.52 + Math.max(0, s) * 0.24) * intensity,
+      0.1 * intensity,
+    );
 
-    const legSwing = s * 0.68 * intensity;
-    poseCalibratedBone(bones.leftUpLeg, -legSwing);
-    poseCalibratedBone(bones.leftLeg, Math.max(0, c) * 0.85 * intensity);
-    poseCalibratedBone(bones.rightUpLeg, legSwing);
-    poseCalibratedBone(bones.rightLeg, Math.max(0, -c) * 0.85 * intensity);
+    const legSwing = s * 0.76 * intensity;
+    poseCalibratedBone(bones.leftUpLeg, -legSwing - 0.06 * intensity);
+    poseCalibratedBone(bones.leftLeg, (0.12 + Math.max(0, c) * 0.92) * intensity);
+    poseCalibratedBone(bones.rightUpLeg, legSwing - 0.06 * intensity);
+    poseCalibratedBone(bones.rightLeg, (0.12 + Math.max(0, -c) * 0.92) * intensity);
   }
 }
 
@@ -406,6 +460,96 @@ export function synthesizePBRFromImage(
  * - Gunmetal-and-cobalt bracers surging with crackling electric NEON-BLUE plasma
  * - Matte-obsidian & titanium armored boots + flowing dark cape!
  */
+function createGrittyBattleArmorMaps(): {
+  albedo: THREE.CanvasTexture;
+  roughness: THREE.CanvasTexture;
+} {
+  const s = 512;
+  const cAlb = document.createElement('canvas');
+  cAlb.width = s;
+  cAlb.height = s;
+  const ctx = cAlb.getContext('2d')!;
+
+  // Matte dark charcoal-kevlar combat base
+  ctx.fillStyle = '#12141a';
+  ctx.fillRect(0, 0, s, s);
+
+  const cRough = document.createElement('canvas');
+  cRough.width = s;
+  cRough.height = s;
+  const rctx = cRough.getContext('2d')!;
+  rctx.fillStyle = '#a8a8a8'; // Matte gritty tactical surface (~0.66 roughness)
+  rctx.fillRect(0, 0, s, s);
+
+  // Micro ballistic cross-weave & soot/ash battle grime
+  for (let i = 0; i < 6500; i++) {
+    const x = Math.random() * s;
+    const y = Math.random() * s;
+    const v = 12 + Math.floor(Math.random() * 18);
+    ctx.fillStyle = `rgb(${v},${v + 1},${v + 4})`;
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  // Darker combat soot/scorch patches
+  for (let p = 0; p < 28; p++) {
+    const px = Math.random() * s;
+    const py = Math.random() * s;
+    const rad = 24 + Math.random() * 68;
+    const g = ctx.createRadialGradient(px, py, 4, px, py, rad);
+    g.addColorStop(0, 'rgba(6, 7, 10, 0.55)');
+    g.addColorStop(1, 'rgba(6, 7, 10, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(px, py, rad, 0, Math.PI * 2);
+    ctx.fill();
+
+    rctx.fillStyle = 'rgba(215, 215, 215, 0.35)';
+    rctx.beginPath();
+    rctx.arc(px, py, rad, 0, Math.PI * 2);
+    rctx.fill();
+  }
+
+  // Diagonal shrapnel / claw battle scratches revealing brushed raw steel underneath!
+  for (let k = 0; k < 55; k++) {
+    const sx = Math.random() * s;
+    const sy = Math.random() * s;
+    const ang = -0.7 + (Math.random() - 0.5) * 1.1;
+    const len = 14 + Math.random() * 48;
+    const ex = sx + Math.cos(ang) * len;
+    const ey = sy + Math.sin(ang) * len;
+
+    ctx.strokeStyle = 'rgba(92, 104, 124, 0.42)';
+    ctx.lineWidth = 1.2 + Math.random() * 1.4;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.lineTo(ex, ey);
+    ctx.stroke();
+
+    // Exposed metal scratch has sharper specular glint
+    rctx.strokeStyle = '#383838';
+    rctx.lineWidth = 1.5;
+    rctx.beginPath();
+    rctx.moveTo(sx, sy);
+    rctx.lineTo(ex, ey);
+    rctx.stroke();
+  }
+
+  const albedo = new THREE.CanvasTexture(cAlb);
+  albedo.colorSpace = THREE.SRGBColorSpace;
+  albedo.wrapS = THREE.RepeatWrapping;
+  albedo.wrapT = THREE.RepeatWrapping;
+  albedo.repeat.set(4, 4);
+  albedo.anisotropy = 16;
+
+  const roughness = new THREE.CanvasTexture(cRough);
+  roughness.wrapS = THREE.RepeatWrapping;
+  roughness.wrapT = THREE.RepeatWrapping;
+  roughness.repeat.set(4, 4);
+  roughness.anisotropy = 16;
+
+  return { albedo, roughness };
+}
+
 export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
   const root = new THREE.Group();
 
@@ -423,64 +567,64 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
   const bones = calibrateHumanSkeleton(cloned);
 
   const texLoader = new THREE.TextureLoader();
-  const carbonDiff = texLoader.load('/assets/textures/Carbon.png');
-  carbonDiff.wrapS = THREE.RepeatWrapping;
-  carbonDiff.wrapT = THREE.RepeatWrapping;
-  carbonDiff.repeat.set(14, 14);
-  carbonDiff.colorSpace = THREE.SRGBColorSpace;
-  carbonDiff.anisotropy = 16;
-
   const carbonNorm = texLoader.load('/assets/textures/Carbon_Normal.png');
   carbonNorm.wrapS = THREE.RepeatWrapping;
   carbonNorm.wrapT = THREE.RepeatWrapping;
-  carbonNorm.repeat.set(14, 14);
+  carbonNorm.repeat.set(16, 16);
   carbonNorm.anisotropy = 16;
 
-  // Clean emblem-free obsidian tactical battlesuit matching `apex_hero.jpg`
+  const grittyArmor = createGrittyBattleArmorMaps();
+
+  // Gritty battle-scarred matte charcoal kevlar & gunmetal armor (zero plastic gloss, NO chest bolt!)
   const suitMaterial = new THREE.MeshPhysicalMaterial({
-    color: 0x1a1d28,
-    map: carbonDiff,
+    color: 0xffffff,
+    map: grittyArmor.albedo,
+    roughnessMap: grittyArmor.roughness,
     normalMap: carbonNorm,
-    normalScale: new THREE.Vector2(1.25, 1.25),
-    roughness: 0.34,
-    metalness: 0.52,
-    clearcoat: 0.55,
-    clearcoatRoughness: 0.22,
+    normalScale: new THREE.Vector2(1.45, 1.45),
+    roughness: 0.68,
+    metalness: 0.36,
+    clearcoat: 0.05,
+    clearcoatRoughness: 0.65,
   });
 
-  const darkTitaniumMat = new THREE.MeshPhysicalMaterial({
-    color: 0x2d3548,
-    roughness: 0.22,
-    metalness: 0.92,
-    clearcoat: 0.85,
+  const darkTitaniumMat = new THREE.MeshStandardMaterial({
+    color: 0x262b36,
+    roughnessMap: grittyArmor.roughness,
+    normalMap: carbonNorm,
+    normalScale: new THREE.Vector2(0.7, 0.7),
+    roughness: 0.48,
+    metalness: 0.84,
   });
 
-  const bootArmorMat = new THREE.MeshPhysicalMaterial({
-    color: 0x141720,
+  const bootArmorMat = new THREE.MeshStandardMaterial({
+    color: 0x111318,
+    roughnessMap: grittyArmor.roughness,
     normalMap: carbonNorm,
-    roughness: 0.28,
-    metalness: 0.72,
-    clearcoat: 0.65,
+    roughness: 0.62,
+    metalness: 0.58,
   });
 
   const neonBlueGlowMat = new THREE.MeshStandardMaterial({
     color: 0xbff8ff,
     emissive: new THREE.Color(0x00e5ff),
-    emissiveIntensity: 4.5,
-    roughness: 0.08,
+    emissiveIntensity: 3.8,
+    roughness: 0.12,
   });
 
   const darkBeardMat = new THREE.MeshStandardMaterial({
-    color: 0x11131a,
+    color: 0x121318,
     normalMap: carbonNorm,
-    normalScale: new THREE.Vector2(0.85, 0.85),
-    roughness: 0.86,
-    metalness: 0.04,
+    normalScale: new THREE.Vector2(0.95, 0.95),
+    roughness: 0.94,
+    metalness: 0.02,
   });
 
   let hipsBone: THREE.Object3D | undefined;
   let spine2Bone: THREE.Object3D | undefined;
   let headBoneObj: THREE.Object3D | undefined;
+  let leftArmBone: THREE.Object3D | undefined;
+  let rightArmBone: THREE.Object3D | undefined;
   let leftForeArm: THREE.Object3D | undefined;
   let rightForeArm: THREE.Object3D | undefined;
 
@@ -488,6 +632,8 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
     if (obj.name === 'Hips') hipsBone = obj;
     if (obj.name === 'Spine2') spine2Bone = obj;
     if (obj.name === 'Head') headBoneObj = obj;
+    if (obj.name === 'LeftArm') leftArmBone = obj;
+    if (obj.name === 'RightArm') rightArmBone = obj;
     if (obj.name === 'LeftForeArm') leftForeArm = obj;
     if (obj.name === 'RightForeArm') rightForeArm = obj;
 
@@ -505,19 +651,18 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
       if (obj.name === 'Wolf3D_Headwear') {
         obj.visible = false;
       } else if (obj.name === 'EyeLeft' || obj.name === 'EyeRight') {
-        // Blazing Electric Neon-Blue Eyes!
         obj.material = neonBlueGlowMat;
       } else if (obj.name === 'Wolf3D_Beard') {
         obj.material = darkBeardMat;
       } else if (obj.name === 'Wolf3D_Outfit_Top' || obj.name === 'Wolf3D_Outfit_Bottom') {
-        // Clean obsidian armor — NO chest lightning bolt!
         obj.material = suitMaterial;
       } else if (obj.name === 'Wolf3D_Outfit_Footwear') {
         obj.material = bootArmorMat;
       } else if (obj.name === 'Wolf3D_Head' || obj.name === 'Wolf3D_Body') {
         if (obj.material instanceof THREE.MeshStandardMaterial) {
           const skinClone = obj.material.clone();
-          skinClone.roughness = 0.5;
+          skinClone.color.setHex(0xd4c0b4); // Rugged weathered warm-tan complexion
+          skinClone.roughness = 0.72; // Gritty natural skin pores, zero plastic sheen!
           obj.material = skinClone;
         }
       }
@@ -620,19 +765,30 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
     headBoneObj.add(fullBeardMesh);
   }
 
-  // Subtle Dark Titanium Cape Shoulder Clasps (NO chest emblem!)
+  // Gritty Battle-Scarred Shoulder Pauldrons & Collar Clasps (NO chest emblem!)
   if (spine2Bone) {
     for (const side of [-1, 1]) {
       const clasp = new THREE.Mesh(
-        new THREE.BoxGeometry(0.055, 0.025, 0.04),
+        new THREE.BoxGeometry(0.06, 0.024, 0.045),
         darkTitaniumMat,
       );
-      clasp.position.set(side * 0.145, 0.175, 0.09);
+      clasp.position.set(side * 0.145, 0.145, -0.06);
       spine2Bone.add(clasp);
     }
   }
+  for (const armBone of [leftArmBone, rightArmBone]) {
+    if (!armBone) continue;
+    const pauldron = new THREE.Mesh(
+      new THREE.SphereGeometry(0.068, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.62),
+      darkTitaniumMat,
+    );
+    pauldron.scale.set(1.12, 0.85, 1.05);
+    pauldron.position.set(0, 0.02, 0);
+    pauldron.castShadow = true;
+    armBone.add(pauldron);
+  }
 
-  // Sleek Titanium-Trimmed Tactical Belt
+  // Sleek Scarred Gunmetal Tactical Belt
   if (hipsBone) {
     const belt = new THREE.Mesh(
       new THREE.CylinderGeometry(0.175, 0.18, 0.06, 24),
@@ -672,16 +828,25 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
     fistArcs.push(arc);
   }
 
-  // Flowing Matte-Obsidian Cape
-  const capeGeo = new THREE.PlaneGeometry(0.96, 1.66, 16, 22);
+  // Heavy Battle-Frayed Matte-Charcoal Cloak — top collar anchored at y=0 (shoulders = 1.58m, NEVER above head!)
+  const capeLen = 1.42;
+  const capeGeo = new THREE.PlaneGeometry(0.92, capeLen, 16, 22);
+  capeGeo.translate(0, -capeLen * 0.5, 0); // Now y runs from 0.0 (shoulder collar) down to -1.42 (boot hem)!
   const posAttr = capeGeo.attributes.position;
   for (let i = 0; i < posAttr.count; i++) {
-    const y = posAttr.getY(i);
+    const y = posAttr.getY(i); // 0.0 at collar -> -1.42 at bottom hem
     const x = posAttr.getX(i);
-    const t = (0.83 - y) / 1.66;
-    posAttr.setX(i, x * (0.56 + t * 0.64));
-    if (t > 0.88) {
-      posAttr.setY(i, y + Math.sin(x * 22) * 0.08 + Math.cos(x * 37) * 0.05);
+    const t = Math.max(0, -y / capeLen);
+    // Narrow shoulder yoke (0.44m wide) flaring naturally down to battle-tattered hem
+    posAttr.setX(i, x * (0.46 + t * 0.68));
+    // Curve collar slightly over shoulder blades and fray bottom combat hem
+    posAttr.setZ(i, -Math.sin(t * Math.PI) * 0.035);
+    if (t > 0.85) {
+      const fray =
+        Math.sin(x * 29) * 0.065 +
+        Math.cos(x * 53) * 0.045 +
+        Math.sin(x * 89) * 0.025;
+      posAttr.setY(i, y + fray * ((t - 0.85) / 0.15));
     }
   }
   capeGeo.computeVertexNormals();
@@ -690,15 +855,17 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
   const capeMesh = new THREE.Mesh(
     capeGeo,
     new THREE.MeshStandardMaterial({
-      color: 0x0d0f18,
+      color: 0x0c0d12,
+      roughnessMap: grittyArmor.roughness,
       normalMap: carbonNorm,
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughness: 0.68,
-      metalness: 0.22,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      roughness: 0.92, // Heavy matte woven combat cloth — zero plastic sheen!
+      metalness: 0.04,
       side: THREE.DoubleSide,
     }),
   );
-  capeMesh.position.set(0, 1.48, -0.17);
+  // Shoulder blade height = 1.58m (42cm BELOW top of APEX's 2.00m head!)
+  capeMesh.position.set(0, 1.58, -0.115);
   capeMesh.castShadow = true;
   modelPivot.add(capeMesh);
 
