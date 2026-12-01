@@ -2592,7 +2592,7 @@ export class ApexOpenWorldEngine {
       const nz = civ.z + civ.dirZ * civ.speed * dt;
       const civGround = this.worldEnv.getGroundHeightAt(nx, nz, 0);
       if (
-        !this.worldEnv.queryBuildingAt(nx, nz, 0.9) &&
+        !this.worldEnv.queryBuildingAt(nx, nz, 0.75, 0) &&
         civGround >= -0.04 &&
         civGround <= 4.5
       ) {
@@ -2839,12 +2839,12 @@ export class ApexOpenWorldEngine {
           const stepX = (finalX / fLen) * moveSpeed * dt;
           const stepZ = (finalZ / fLen) * moveSpeed * dt;
 
-          if (!this.worldEnv.queryBuildingAt(z.x + stepX, z.z + stepZ, 0.7)) {
+          if (!this.worldEnv.queryBuildingAt(z.x + stepX, z.z + stepZ, 0.55, z.y)) {
             z.x += stepX;
             z.z += stepZ;
-          } else if (!this.worldEnv.queryBuildingAt(z.x + stepX, z.z, 0.7)) {
+          } else if (!this.worldEnv.queryBuildingAt(z.x + stepX, z.z, 0.55, z.y)) {
             z.x += stepX;
-          } else if (!this.worldEnv.queryBuildingAt(z.x, z.z + stepZ, 0.7)) {
+          } else if (!this.worldEnv.queryBuildingAt(z.x, z.z + stepZ, 0.55, z.y)) {
             z.z += stepZ;
           } else {
             z.wanderAngle += 1.6;
