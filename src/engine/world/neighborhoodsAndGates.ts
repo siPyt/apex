@@ -11,67 +11,157 @@ import {
   getSharedDetailMaps,
 } from './worldMaterials';
 
-const EXPLICIT_CUSTOM_BLOCKS = new Set<string>([
-  // Cylindrical Marina / Brickell Condo Towers
-  '40,-40',
-  '-120,-120',
-  '120,-120',
-  '200,-280',
-  '1080,-200',
-  '1240,200',
-  '2040,-200',
-  // Downtown / Midtown Historic Brick Lofts, Parking Garages & Corner Gas Stations
-  '-40,-40',
-  '-40,40',
-  '40,120',
-  '120,40',
-  '-40,-120',
-  '200,200',
-  // West Mainland Commercial Anchors
-  '-1240,40',
-  '-1400,40',
-  '-1720,-440',
-  '-1320,-120',
-]);
+/**
+ * Deterministic spatial hash in [0, 1) for `(bx, bz)` so `getCustomNeighborhoodBlockInfo`
+ * and `buildDiverseBuildingsAndNeighborhoods` agree 100% on sporadic block selection!
+ */
+export function blockSporadicHash(bx: number, bz: number, salt = 0): number {
+  let h = Math.imul(bx * 374761393 + salt * 1013904223, 668265263) ^ Math.imul(bz, 2147483647);
+  h = (h ^ (h >>> 13)) >>> 0;
+  h = Math.imul(h, 1274126177) >>> 0;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
 
-const STAR_ISLAND_GATED_Z = new Set<number>([-600, -440, -280, -120, 120, 280, 520, 680]);
+export type CustomBlockKind =
+  | 'none'
+  | 'cyl_condo'
+  | 'brick_alley'
+  | 'parking_garage'
+  | 'gas_station'
+  | 'motel'
+  | 'strip_mall'
+  | 'rundown_hood_alley'
+  | 'blighted_tenement_alley'
+  | 'industrial_plant'
+  | 'industrial_warehouse_alley'
+  | 'gated_estate'
+  | 'fenced_suburb';
 
 /**
- * Single source of truth telling `landmarksAndDistricts.ts` whether `(bx, bz)` is populated
- * by `buildDiverseBuildingsAndNeighborhoods` and whether it needs a green grass lawn pad.
+ * Single source of truth deciding which sporadic archetype occupies `(bx, bz)`.
+ * Ensures organic block-by-block variety (no rigid uniform cookie-cutter grids!)
+ * while anchoring recognizable GTA 6 neighborhoods close to spawn `(0, 0, 16)`:
+ * - Southwest (`bx = -680..-120, bz = +120..+760`): Bad Part of Town (run-down shotgun houses, crooked/open gates & walkable alleys)
+ * - Northwest (`bx = -920..-200, bz = -680..-40`): Walkable Industrial Plants, Smokestacks, Tank Farms & Factory Alleys
+ * - Downtown / Midtown / North / Star Island / West Mainland: Sporadic mix of skyscrapers, cylindrical condos, brick lofts, garages, motels, gas stations, gated estates & fenced homes!
  */
 export function getCustomNeighborhoodBlockInfo(
   bx: number,
   bz: number,
-): { occupied: boolean; needsLawnPad: boolean } {
-  if (isReservedCorridorBlock(bx, bz)) {
-    return { occupied: false, needsLawnPad: false };
+): { occupied: boolean; needsLawnPad: boolean; needsDirtYard: boolean; kind: CustomBlockKind } {
+  const none = { occupied: false, needsLawnPad: false, needsDirtYard: false, kind: 'none' as const };
+  if (isReservedCorridorBlock(bx, bz)) return none;
+  // Keep Vice Port container terminal clear on East Peninsula south-east
+  if (bx >= -920 && bx <= 280 && bz >= 840) return none;
+  // Keep Ocean Drive beachfront row predominantly Art-Deco with sporadic motels/garages
+  if (bx === 280 && bz >= -1880 && bz <= 760) {
+    const rOcean = blockSporadicHash(bx, bz, 11);
+    if (rOcean < 0.14) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'motel' };
+    if (rOcean < 0.22) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'cyl_condo' };
+    return none;
   }
-  if (EXPLICIT_CUSTOM_BLOCKS.has(`${bx},${bz}`)) {
-    return { occupied: true, needsLawnPad: false };
+
+  const r = blockSporadicHash(bx, bz, 1);
+  const r2 = blockSporadicHash(bx, bz, 2);
+
+  // 1. Immediate Spawn Showcase Ring (`|bx| <= 120, |bz| <= 120`) — Instant sporadic urban variety right around `(0, 0, 16)`!
+  if (bx === 40 && bz === -40) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'cyl_condo' };
+  if (bx === -40 && bz === -40) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'brick_alley' };
+  if (bx === -40 && bz === 40) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'parking_garage' };
+  if (bx === -40 && bz === -120) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'gas_station' };
+  if (bx === -120 && bz === 40) return { occupied: true, needsLawnPad: false, needsDirtYard: true, kind: 'blighted_tenement_alley' };
+  if (bx === -120 && bz === 120) return { occupied: true, needsLawnPad: false, needsDirtYard: true, kind: 'rundown_hood_alley' };
+  if (bx === -200 && bz === -120) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'industrial_plant' };
+
+  // 2. BAD PART OF TOWN: South-West / Little Haiti Blighted Hood & Walkable Alleys (`bx = -680..-120, bz = 120..760`)
+  if (bx >= -680 && bx <= -120 && bz >= 120 && bz <= 760) {
+    if (r < 0.46) return { occupied: true, needsLawnPad: false, needsDirtYard: true, kind: 'rundown_hood_alley' };
+    if (r < 0.72) return { occupied: true, needsLawnPad: false, needsDirtYard: true, kind: 'blighted_tenement_alley' };
+    if (r < 0.83) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'strip_mall' };
+    if (r < 0.91) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'motel' };
+    if (r < 0.96) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'gas_station' };
+    return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'industrial_warehouse_alley' };
   }
-  // Coral Gables / North Midtown Gated Luxury Mansion Estates (2.5 blocks north of spawn)
-  if (bx >= -200 && bx <= 120 && bz >= -600 && bz <= -280) {
-    return { occupied: true, needsLawnPad: true };
+
+  // 3. INDUSTRIAL PART OF TOWN: Walkable Chemical/Refinery Plants & Factory Alleys (`bx = -1000..-200, bz = -760..-40`)
+  if (bx >= -1000 && bx <= -200 && bz >= -760 && bz <= -40) {
+    if (r < 0.46) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'industrial_plant' };
+    if (r < 0.74) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'industrial_warehouse_alley' };
+    if (r < 0.83) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'gas_station' };
+    if (r < 0.91) return { occupied: true, needsLawnPad: false, needsDirtYard: true, kind: 'blighted_tenement_alley' };
+    return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'motel' };
   }
-  // Star Island Waterfront Gated Mansion Estates
-  if ((bx === 840 || bx === 1480) && STAR_ISLAND_GATED_Z.has(bz)) {
-    return { occupied: true, needsLawnPad: true };
+
+  // 4. Transition Corridor (`bx = -1000..-200, bz = 40`) — Gritty Calle Ocho / Industrial-to-Hood Strip!
+  if (bx >= -1000 && bx <= -200 && bz === 40) {
+    if (r < 0.28) return { occupied: true, needsLawnPad: false, needsDirtYard: true, kind: 'blighted_tenement_alley' };
+    if (r < 0.52) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'strip_mall' };
+    if (r < 0.72) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'motel' };
+    if (r < 0.88) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'gas_station' };
+    return { occupied: true, needsLawnPad: false, needsDirtYard: true, kind: 'rundown_hood_alley' };
   }
-  // Close-In Little Havana, Motels, Brick Walk-Ups, Strip Malls, Stockyard Warehouses & Fenced Suburban Homes
-  if (bx >= -920 && bx <= -200 && bz >= -520 && bz <= 680 && !(bx === -200 && bz <= -280)) {
-    const isUrbanTransition = bx >= -360 && Math.abs(bz) <= 120;
-    const isStockyardIndustrial = bx <= -600 && bz < -120;
-    const isCalleOchoCommercial = Math.abs(bz) <= 40;
-    const isFencedResidential = !isUrbanTransition && !isStockyardIndustrial && !isCalleOchoCommercial;
-    return { occupied: true, needsLawnPad: isFencedResidential };
+
+  // 5. Downtown, Midtown & Coral Gables Sporadic Mix (`bx = -120..200, bz = -1400..760`)
+  // Mixes skyscrapers (`none` -> handled by 5-silhouette glassTowers) sporadically with brick lofts, cylindrical condos,
+  // parking garages, gas stations, motels, gated estates & fenced homes!
+  if (bx >= -120 && bx <= 200 && bz >= -1400 && bz <= 760) {
+    // North Midtown / Coral Gables (`bz = -760..-280`): sporadic mix of Gated Mansions, Condos, Brick Apartments &Fenced Homes!
+    if (bz <= -280 && bz >= -760) {
+      if (r < 0.36) return { occupied: true, needsLawnPad: true, needsDirtYard: false, kind: 'gated_estate' };
+      if (r < 0.54) return { occupied: true, needsLawnPad: true, needsDirtYard: false, kind: 'fenced_suburb' };
+      if (r < 0.68) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'brick_alley' };
+      if (r < 0.78) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'cyl_condo' };
+      if (r < 0.85) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'motel' };
+      if (r < 0.90) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'gas_station' };
+      return none; // ~10% high-rise tower accent!
+    }
+
+    // Core Downtown & South Midtown (`bz = -200..760`): ~48% skyscrapers, ~52% sporadic diverse buildings!
+    if (r < 0.14) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'cyl_condo' };
+    if (r < 0.28) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'brick_alley' };
+    if (r < 0.37) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'parking_garage' };
+    if (r < 0.43) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'gas_station' };
+    if (r < 0.49) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'strip_mall' };
+    if (r < 0.54 && Math.abs(bz) > 120) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'motel' };
+    return none;
   }
-  return { occupied: false, needsLawnPad: false };
+
+  // 6. Outer North Peninsula (`bx = -1000..-200, bz < -760`) — Sporadic Fenced Suburbs, Gated Estates, Motels & Industrial Pockets
+  if (bx >= -1000 && bx <= -200 && bz < -760 && bz >= -1560) {
+    if (r < 0.42) return { occupied: true, needsLawnPad: true, needsDirtYard: false, kind: 'fenced_suburb' };
+    if (r < 0.58) return { occupied: true, needsLawnPad: true, needsDirtYard: false, kind: 'gated_estate' };
+    if (r < 0.70) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'brick_alley' };
+    if (r < 0.80) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'motel' };
+    if (r < 0.88) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'gas_station' };
+    return none;
+  }
+
+  // 7. Star Island (`bx = 840..1480, bz = -840..840`) — Sporadic Waterfront Gated Estates & Cylindrical Towers
+  if (bx >= 840 && bx <= 1480 && Math.abs(bz) <= 760 && Math.abs(bz) >= 100 && Math.abs(bz - -640) >= 38) {
+    if (bx === 840 || bx === 1480) {
+      if (r2 < 0.68) return { occupied: true, needsLawnPad: true, needsDirtYard: false, kind: 'gated_estate' };
+      return none;
+    }
+    if (r < 0.28) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'cyl_condo' };
+    return none;
+  }
+
+  // 8. West Mainland Port Gellhorn (`bx = -2440..-1160, bz = -1400..840`) — Sporadic Fenced Homes, Run-Down Pockets, Plants & Motels
+  if (bx >= -2440 && bx <= -1160 && bz >= -1400 && bz <= 840) {
+    if (r < 0.22) return { occupied: true, needsLawnPad: true, needsDirtYard: false, kind: 'fenced_suburb' };
+    if (r < 0.34) return { occupied: true, needsLawnPad: false, needsDirtYard: true, kind: 'rundown_hood_alley' };
+    if (r < 0.42) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'industrial_plant' };
+    if (r < 0.48) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'motel' };
+    if (r < 0.53) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'gas_station' };
+    if (r < 0.57) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'parking_garage' };
+    return none;
+  }
+
+  return none;
 }
 
 /**
- * Photorealistic World-Space Red/Brown Clay Brick Masonry & Recessed Window PBR Material
- * (for historic mid-rises, Little Havana walk-up apartments, warehouses & gate pillars).
+ * Photorealistic World-Space Red/Brown Clay Brick Masonry & Recessed Window PBR Material.
  */
 export function createRedBrickMasonryMaterial(texLoader?: THREE.TextureLoader): THREE.MeshPhysicalMaterial {
   const detail = getSharedDetailMaps(texLoader);
@@ -85,8 +175,6 @@ export function createRedBrickMasonryMaterial(texLoader?: THREE.TextureLoader): 
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uStoneDiff = { value: detail.diff };
-    shader.uniforms.uStoneNor = { value: detail.nor };
-
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vBrickWorld;\nvarying vec3 vBrickNorm;')
       .replace(
@@ -111,7 +199,6 @@ export function createRedBrickMasonryMaterial(texLoader?: THREE.TextureLoader): 
         '#include <common>',
         `#include <common>
          uniform sampler2D uStoneDiff;
-         uniform sampler2D uStoneNor;
          varying vec3 vBrickWorld;
          varying vec3 vBrickNorm;
          float hashBrick(vec2 p) {
@@ -130,10 +217,8 @@ export function createRedBrickMasonryMaterial(texLoader?: THREE.TextureLoader): 
          vec3 grainB = texture2D(uStoneDiff, vec2(hCoordB, vBrickWorld.y) / 3.5).rgb;
 
          if (isRoofB > 0.5) {
-           // Tar & gravel flat urban roof with dark parapet edge grime
            diffuseColor.rgb = vec3(0.16, 0.16, 0.17) * (0.75 + 0.5 * grainB.r);
          } else {
-           // Running-bond brick courses (0.24m x 0.085m real brick scale)
            float row = floor(vBrickWorld.y / 0.09);
            float brickX = (hCoordB + mod(row, 2.0) * 0.13) / 0.26;
            vec2 bCell = vec2(floor(brickX), row);
@@ -144,12 +229,10 @@ export function createRedBrickMasonryMaterial(texLoader?: THREE.TextureLoader): 
            vec3 mortarCol = vec3(0.62, 0.59, 0.54) * (0.8 + 0.35 * grainB.g);
            vec3 wallCol = mix(brickCol, mortarCol, clamp(mortar, 0.0, 1.0));
 
-           // Limestone belt-course cornice every 3.6m floor + 1.1m stone water-table base
            float storyY = mod(vBrickWorld.y, 3.6);
            float stoneBand = step(3.38, storyY) + step(vBrickWorld.y, 0.95);
            wallCol = mix(wallCol, vec3(0.76, 0.72, 0.65) * (0.82 + 0.35 * grainB.r), clamp(stoneBand, 0.0, 1.0));
 
-           // Recessed double-hung sash windows on upper stories & storefront glass on ground floor
            float winBay = fract(hCoordB / 3.1);
            float inWinX = step(0.22, winBay) * step(winBay, 0.78);
            float inWinY = vBrickWorld.y > 3.7 ? step(0.75, storyY) * step(storyY, 2.65) : step(0.35, vBrickWorld.y) * step(vBrickWorld.y, 2.75);
@@ -159,14 +242,11 @@ export function createRedBrickMasonryMaterial(texLoader?: THREE.TextureLoader): 
            vec3 winCol = litSeed > 0.68
              ? mix(vec3(0.88, 0.72, 0.46), vec3(0.35, 0.24, 0.14), fract(storyY))
              : vec3(0.06, 0.09, 0.13);
-           // White limestone window lintel & sill
            float lintel = step(0.18, winBay) * step(winBay, 0.82) * (step(2.65, storyY) * step(storyY, 2.86) + step(0.58, storyY) * step(storyY, 0.75)) * step(3.7, vBrickWorld.y);
            wallCol = mix(wallCol, vec3(0.80, 0.77, 0.71), clamp(lintel, 0.0, 1.0));
            vec3 finalWin = mix(winCol, vec3(0.84, 0.83, 0.80), clamp(sash, 0.0, 1.0));
            diffuseColor.rgb = mix(wallCol, finalWin, winMask);
-
-           // Ground-contact soot & rainwater AO
-           diffuseColor.rgb *= mix(0.48, 1.0, smoothstep(0.0, 3.6, vBrickWorld.y));
+           diffuseColor.rgb *= mix(0.46, 1.0, smoothstep(0.0, 3.6, vBrickWorld.y));
          }
         `,
       )
@@ -178,7 +258,7 @@ export function createRedBrickMasonryMaterial(texLoader?: THREE.TextureLoader): 
            float sYB = mod(vBrickWorld.y, 3.6);
            float wBX = fract(hCB / 3.1);
            float wM = step(0.22, wBX) * step(wBX, 0.78) * (vBrickWorld.y > 3.7 ? step(0.75, sYB) * step(sYB, 2.65) : step(0.35, vBrickWorld.y) * step(vBrickWorld.y, 2.75));
-           roughnessFactor = mix(0.88, 0.05, wM);
+           roughnessFactor = mix(0.88, 0.08, wM);
          }
         `,
       );
@@ -188,8 +268,172 @@ export function createRedBrickMasonryMaterial(texLoader?: THREE.TextureLoader): 
 }
 
 /**
- * Alpha-tested Ornamental Black Wrought-Iron Picket Fence & Gate Grille Material!
- * Renders crisp vertical spear-tipped iron bars + top/bottom rails in 1 quad per gate/panel!
+ * Gritty Weathered Cinderblock, Peeling Stucco, Water-Stain & Boarded-Plywood Window Material
+ * for the "Bad Part of Town" (run-down shotgun houses, blighted tenements & back alleys).
+ */
+export function createRunDownBlightMaterial(texLoader?: THREE.TextureLoader): THREE.MeshStandardMaterial {
+  const detail = getSharedDetailMaps(texLoader);
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.92,
+    metalness: 0.02,
+  });
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uStoneDiff = { value: detail.diff };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vBlightWorld;\nvarying vec3 vBlightNorm;')
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+         vec4 wpR = vec4(transformed, 1.0);
+         #ifdef USE_INSTANCING
+           wpR = instanceMatrix * wpR;
+         #endif
+         wpR = modelMatrix * wpR;
+         vBlightWorld = wpR.xyz;
+         mat3 nMR = mat3(modelMatrix);
+         #ifdef USE_INSTANCING
+           nMR = nMR * mat3(instanceMatrix);
+         #endif
+         vBlightNorm = normalize(nMR * normal);
+        `,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         uniform sampler2D uStoneDiff;
+         varying vec3 vBlightWorld;
+         varying vec3 vBlightNorm;
+         float hashBlight(vec2 p) {
+           p = fract(p * vec2(233.34, 851.73));
+           p += dot(p, p + 23.45);
+           return fract(p.x * p.y);
+         }
+        `,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         vec3 basePaint = diffuseColor.rgb;
+         float hC = abs(vBlightNorm.x) > 0.5 ? vBlightWorld.z : vBlightWorld.x;
+         vec3 stoneG = texture2D(uStoneDiff, vec2(hC, vBlightWorld.y) / 2.8).rgb;
+
+         if (abs(vBlightNorm.y) > 0.7) {
+           // Stained tar-paper & rusted patching roof
+           diffuseColor.rgb = vec3(0.18, 0.16, 0.15) * (0.7 + 0.55 * stoneG.r);
+         } else {
+           // Underlying 0.40m x 0.20m raw concrete cinderblock courses showing through peeling paint!
+           float cRow = floor(vBlightWorld.y / 0.20);
+           float cCol = (hC + mod(cRow, 2.0) * 0.20) / 0.40;
+           vec2 cFrac = fract(vec2(cCol, vBlightWorld.y / 0.20));
+           float blockJoint = step(cFrac.x, 0.06) + step(cFrac.y, 0.10);
+           vec3 rawCinder = vec3(0.42, 0.41, 0.39) * (0.78 + 0.45 * stoneG.r) * (1.0 - 0.25 * clamp(blockJoint, 0.0, 1.0));
+
+           // Peeling paint blotches + vertical rust/mold water-damage streaks
+           float peelPatch = smoothstep(0.44, 0.66, stoneG.r * 0.7 + 0.3 * sin(hC * 1.9 + vBlightWorld.y * 1.3));
+           vec3 wall = mix(basePaint * (0.76 + 0.38 * stoneG.g), rawCinder, peelPatch * 0.68);
+           float leakStreak = pow(0.5 + 0.5 * sin(hC * 5.3 + sin(hC * 1.7) * 2.0), 6.0) * smoothstep(0.5, 3.2, vBlightWorld.y);
+           wall *= 1.0 - leakStreak * 0.36;
+
+           // Windows every 3.4m: ~38% boarded up with weathered OSB plywood, ~24% dim yellow bulb, ~38% dark burglar-bar glass!
+           float storyY = mod(vBlightWorld.y, 3.2);
+           float wBay = fract(hC / 3.4);
+           float winMask = step(0.26, wBay) * step(wBay, 0.74) * step(0.85, storyY) * step(storyY, 2.35);
+           float cellSeed = hashBlight(vec2(floor(hC / 3.4), floor(vBlightWorld.y / 3.2)));
+
+           vec3 winVisual;
+           if (cellSeed < 0.38) {
+             // Nailed plywood / OSB boards over broken window!
+             float plank = step(0.86, fract(storyY * 4.5));
+             winVisual = vec3(0.54, 0.41, 0.26) * (0.75 + 0.4 * stoneG.r) * (1.0 - 0.35 * plank);
+           } else if (cellSeed < 0.62) {
+             // Grimy bare-bulb lit tenement room with iron security bars
+             float bars = step(abs(fract(wBay * 14.0) - 0.5), 0.12);
+             winVisual = mix(vec3(0.76, 0.58, 0.30), vec3(0.10, 0.10, 0.11), bars);
+           } else {
+             // Dark broken/dusty glass with iron security bars
+             float bars = step(abs(fract(wBay * 14.0) - 0.5), 0.12);
+             winVisual = mix(vec3(0.05, 0.07, 0.09), vec3(0.16, 0.16, 0.17), bars);
+           }
+
+           diffuseColor.rgb = mix(wall, winVisual, winMask);
+           // Heavy alley mud, splash & soot grime along lower 2.2m
+           diffuseColor.rgb *= mix(0.34, 1.0, smoothstep(0.0, 2.2, vBlightWorld.y));
+         }
+        `,
+      );
+  };
+
+  return mat;
+}
+
+/**
+ * Industrial Corrugated Galvanized / Rust-Stained Steel Material
+ * for chemical plant boiler halls, refineries, storage tanks, silos & factory sheds.
+ */
+export function createIndustrialCorrugatedMaterial(texLoader?: THREE.TextureLoader): THREE.MeshStandardMaterial {
+  const detail = getSharedDetailMaps(texLoader);
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.54,
+    metalness: 0.68,
+  });
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uStoneDiff = { value: detail.diff };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vIndWorld;\nvarying vec3 vIndNorm;')
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+         vec4 wpI = vec4(transformed, 1.0);
+         #ifdef USE_INSTANCING
+           wpI = instanceMatrix * wpI;
+         #endif
+         wpI = modelMatrix * wpI;
+         vIndWorld = wpI.xyz;
+         mat3 nMI = mat3(modelMatrix);
+         #ifdef USE_INSTANCING
+           nMI = nMI * mat3(instanceMatrix);
+         #endif
+         vIndNorm = normalize(nMI * normal);
+        `,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         uniform sampler2D uStoneDiff;
+         varying vec3 vIndWorld;
+         varying vec3 vIndNorm;
+        `,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         float hCI = abs(vIndNorm.x) > 0.5 ? vIndWorld.z : vIndWorld.x;
+         vec3 grimeI = texture2D(uStoneDiff, vec2(hCI, vIndWorld.y) / 4.2).rgb;
+         // Vertical corrugated steel ribs + horizontal bolted panel seams every 2.6m
+         float rib = 0.84 + 0.16 * sin(hCI * 38.0);
+         float seamY = fract(vIndWorld.y / 2.6);
+         float seamMask = step(seamY, 0.045);
+         vec3 steel = diffuseColor.rgb * rib * (0.80 + 0.36 * grimeI.r);
+         // Rust oxidation bleeding down from horizontal panel seams & base!
+         float rust = clamp(seamMask * 0.75 + exp(-seamY * 7.0) * 0.42 * grimeI.r + (1.0 - smoothstep(0.0, 2.4, vIndWorld.y)) * 0.55, 0.0, 0.85);
+         diffuseColor.rgb = mix(steel, vec3(0.38, 0.19, 0.11) * (0.7 + 0.5 * grimeI.g), rust);
+        `,
+      );
+  };
+
+  return mat;
+}
+
+/**
+ * Alpha-tested Ornamental / Rusted Black Wrought-Iron Picket Fence & Gate Grille Material.
  */
 export function createWroughtIronGateMaterial(): THREE.MeshStandardMaterial {
   const w = 256;
@@ -200,14 +444,12 @@ export function createWroughtIronGateMaterial(): THREE.MeshStandardMaterial {
   const ctx = c.getContext('2d')!;
   ctx.clearRect(0, 0, w, h);
 
-  ctx.fillStyle = '#141619';
-  // Top & bottom horizontal iron rails + middle decorative lock rail
+  ctx.fillStyle = '#16181c';
   ctx.fillRect(0, 14, w, 12);
   ctx.fillRect(0, 42, w, 8);
   ctx.fillRect(0, h - 22, w, 14);
   ctx.fillRect(0, Math.floor(h * 0.54), w, 8);
 
-  // Vertical iron pickets + spear finials along top + decorative rings between top rails
   for (let x = 8; x < w; x += 16) {
     ctx.fillRect(x - 3, 16, 6, h - 24);
     ctx.beginPath();
@@ -217,13 +459,12 @@ export function createWroughtIronGateMaterial(): THREE.MeshStandardMaterial {
     ctx.closePath();
     ctx.fill();
 
-    ctx.strokeStyle = '#1d2026';
+    ctx.strokeStyle = '#1f2228';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.arc(x + 8, 30, 6, 0, Math.PI * 2);
     ctx.stroke();
   }
-  // Outer heavy gate stile frame
   ctx.fillRect(0, 8, 9, h - 14);
   ctx.fillRect(w - 9, 8, 9, h - 14);
 
@@ -237,15 +478,14 @@ export function createWroughtIronGateMaterial(): THREE.MeshStandardMaterial {
     alphaMap: tex,
     map: tex,
     alphaTest: 0.42,
-    roughness: 0.38,
-    metalness: 0.84,
+    roughness: 0.42,
+    metalness: 0.82,
     side: THREE.DoubleSide,
   });
 }
 
 /**
- * Alpha-tested Galvanized Diamond-Mesh Chain-Link Security Fence & Gate Material
- * (for Stockyard warehouses, alleys, parking lots, and industrial yards).
+ * Alpha-tested Galvanized Diamond-Mesh Chain-Link Security Fence & Gate Material.
  */
 export function createChainLinkFenceMaterial(): THREE.MeshStandardMaterial {
   const s = 256;
@@ -255,13 +495,13 @@ export function createChainLinkFenceMaterial(): THREE.MeshStandardMaterial {
   const ctx = c.getContext('2d')!;
   ctx.clearRect(0, 0, s, s);
 
-  // Top & bottom galvanized steel pipe rails
-  ctx.fillStyle = '#9aa3ad';
+  ctx.fillStyle = '#8f98a2';
   ctx.fillRect(0, 4, s, 9);
   ctx.fillRect(0, s - 10, s, 9);
+  ctx.fillRect(0, 0, 7, s);
+  ctx.fillRect(s - 7, 0, 7, s);
 
-  // Criss-cross diamond chain-link wire mesh
-  ctx.strokeStyle = 'rgba(175, 184, 194, 0.88)';
+  ctx.strokeStyle = 'rgba(168, 177, 186, 0.90)';
   ctx.lineWidth = 3.2;
   const step = 22;
   for (let d = -s; d < s * 2; d += step) {
@@ -279,19 +519,16 @@ export function createChainLinkFenceMaterial(): THREE.MeshStandardMaterial {
   tex.repeat.set(3, 1);
 
   return new THREE.MeshStandardMaterial({
-    color: 0xaab4bf,
+    color: 0x9da7b2,
     map: tex,
     alphaMap: tex,
     alphaTest: 0.35,
-    roughness: 0.42,
-    metalness: 0.78,
+    roughness: 0.48,
+    metalness: 0.74,
     side: THREE.DoubleSide,
   });
 }
 
-/**
- * Procedural Cedar / White-Painted Wooden Plank Privacy Fence Material.
- */
 function createWoodPrivacyFenceMaterial(): THREE.MeshStandardMaterial {
   const s = 256;
   const c = document.createElement('canvas');
@@ -302,19 +539,18 @@ function createWoodPrivacyFenceMaterial(): THREE.MeshStandardMaterial {
   ctx.fillRect(0, 0, s, s);
 
   for (let x = 0; x < s; x += 16) {
-    const shade = 175 + ((x * 37) % 38);
-    ctx.fillStyle = `rgb(${shade}, ${Math.round(shade * 0.91)}, ${Math.round(shade * 0.79)})`;
+    const shade = 170 + ((x * 37) % 42);
+    ctx.fillStyle = `rgb(${shade}, ${Math.round(shade * 0.90)}, ${Math.round(shade * 0.77)})`;
     ctx.fillRect(x + 1, 0, 14, s);
-    ctx.fillStyle = '#383028';
+    ctx.fillStyle = '#332b23';
     ctx.fillRect(x, 0, 1.5, s);
   }
-  // Horizontal stringer rails & bottom soil weathering AO
-  ctx.fillStyle = 'rgba(72, 58, 44, 0.45)';
+  ctx.fillStyle = 'rgba(68, 54, 40, 0.48)';
   ctx.fillRect(0, 36, s, 9);
   ctx.fillRect(0, s - 48, s, 9);
   const aoGrad = ctx.createLinearGradient(0, s - 46, 0, s);
   aoGrad.addColorStop(0, 'rgba(0,0,0,0)');
-  aoGrad.addColorStop(1, 'rgba(20,18,14,0.58)');
+  aoGrad.addColorStop(1, 'rgba(18,16,12,0.62)');
   ctx.fillStyle = aoGrad;
   ctx.fillRect(0, s - 46, s, 46);
 
@@ -327,36 +563,32 @@ function createWoodPrivacyFenceMaterial(): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: tex,
-    roughness: 0.88,
+    roughness: 0.89,
     metalness: 0.02,
   });
 }
 
-/**
- * Paneled Residential Sectional Garage Door & Commercial Roll-Up Bay Door Material.
- */
 function createSectionalGarageDoorMaterial(): THREE.MeshStandardMaterial {
   const s = 256;
   const c = document.createElement('canvas');
   c.width = s;
   c.height = s;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#e5e2dc';
+  ctx.fillStyle = '#dbd7cf';
   ctx.fillRect(0, 0, s, s);
 
-  // 4 horizontal sectional panels + top row of dark tinted garage windows
   for (let row = 0; row < 4; row++) {
     const y = row * 62 + 6;
-    ctx.strokeStyle = '#9b968e';
+    ctx.strokeStyle = '#8f8a82';
     ctx.lineWidth = 4;
     ctx.strokeRect(8, y, s - 16, 52);
     for (let col = 0; col < 4; col++) {
       const px = 16 + col * 58;
       if (row === 0) {
-        ctx.fillStyle = '#1a2430';
+        ctx.fillStyle = '#18222d';
         ctx.fillRect(px, y + 10, 48, 30);
       } else {
-        ctx.strokeStyle = '#b8b3aa';
+        ctx.strokeStyle = '#aca79e';
         ctx.lineWidth = 3;
         ctx.strokeRect(px, y + 9, 48, 34);
       }
@@ -367,8 +599,8 @@ function createSectionalGarageDoorMaterial(): THREE.MeshStandardMaterial {
   tex.colorSpace = THREE.SRGBColorSpace;
   return new THREE.MeshStandardMaterial({
     map: tex,
-    roughness: 0.56,
-    metalness: 0.18,
+    roughness: 0.58,
+    metalness: 0.22,
   });
 }
 
@@ -391,24 +623,23 @@ interface PlaneItem {
   w: number;
   h: number;
   rotY: number;
+  rotZ?: number;
+}
+
+interface CylItem {
+  x: number;
+  y: number;
+  z: number;
+  rTop: number;
+  rBot: number;
+  h: number;
+  color: THREE.Color;
 }
 
 export interface DiverseWorldAdditions {
   extraDriveways: Array<{ x: number; z: number; rotY: number }>;
 }
 
-/**
- * Populates Greater Leonida (starting RIGHT within 1–3 blocks of spawn `(0, 0, 16)`) with
- * rich GTA 6 architectural diversity & authentic gated neighborhoods:
- * - Cylindrical Marina Condo Towers with 3D wraparound projecting balcony rings
- * - Red/Brown Brick Historic Lofts & Walk-Up Apartments with exterior wrought-iron balconies
- * - Multi-Story Open-Deck Concrete Parking Garages
- * - Corner Gas Stations with glowing canopies, fuel pump islands & price monolith signs
- * - 2-Story U-Shaped Roadside Florida Motels with exterior 2nd-floor walkways & courtyard pools
- * - Strip Malls, Bodegas & Auto-Repair Garages with roll-up bays & chain-link yard gates
- * - Gated Mansion Estates (coral-stone walls, lantern pillars, wrought-iron double driveway gates, guardhouses)
- * - Fenced Suburban Homes (L-wing garages, sectional garage doors, front porches, driveways, wood privacy fences, hedges, pools & mailboxes)
- */
 export function buildDiverseBuildingsAndNeighborhoods(
   scene: THREE.Scene,
   physicsWorld: CANNON.World,
@@ -421,6 +652,8 @@ export function buildDiverseBuildingsAndNeighborhoods(
   const extraDriveways: Array<{ x: number; z: number; rotY: number }> = [];
 
   const brickBoxes: BoxItem[] = [];
+  const blightBoxes: BoxItem[] = [];
+  const industrialBoxes: BoxItem[] = [];
   const concreteBoxes: BoxItem[] = [];
   const stuccoBoxes: BoxItem[] = [];
   const houseWings: BoxItem[] = [];
@@ -429,29 +662,46 @@ export function buildDiverseBuildingsAndNeighborhoods(
   const hedgeBoxes: BoxItem[] = [];
   const poolBoxes: BoxItem[] = [];
   const hvacBoxes: BoxItem[] = [];
+  const dumpsterBoxes: BoxItem[] = [];
   const lanternGlowBoxes: BoxItem[] = [];
   const garageDoorPlanes: PlaneItem[] = [];
   const wroughtIronPlanes: PlaneItem[] = [];
   const chainLinkPlanes: PlaneItem[] = [];
   const aoFootprints: Array<[number, number, number, number]> = [];
 
-  const cylTowers: Array<{ x: number; z: number; r: number; h: number; tint: THREE.Color; addPhys: boolean }> = [];
+  const cylTowers: Array<{ x: number; z: number; r: number; h: number; tint: THREE.Color }> = [];
   const balconyRings: Array<{ x: number; y: number; z: number; r: number }> = [];
   const rectBalconies: BoxItem[] = [];
+  const industrialCylinders: CylItem[] = [];
 
   const brickPalette = [
-    new THREE.Color(0x8f4334), // Classic Miami / Little Havana Red Clay Brick
-    new THREE.Color(0x784438), // Aged Brownstone Brick
-    new THREE.Color(0x9e5842), // Terracotta Kiln Brick
-    new THREE.Color(0x6b4c42), // Smoked Warehouse Brick
-    new THREE.Color(0xa87c5f), // Tan Buff Pre-War Brick
+    new THREE.Color(0x8f4334),
+    new THREE.Color(0x784438),
+    new THREE.Color(0x9e5842),
+    new THREE.Color(0x66483e),
+    new THREE.Color(0xa67a5d),
+  ];
+
+  const blightPalette = [
+    new THREE.Color(0x8e8c84), // Dingy peeling grey stucco
+    new THREE.Color(0x8b8372), // Water-stained nicotine tan
+    new THREE.Color(0x758074), // Faded mildew olive-grey
+    new THREE.Color(0x8f7a6e), // Sun-bleached dirty ochre-pink
+    new THREE.Color(0x747980), // Weathered raw cinderblock slate
+  ];
+
+  const industrialPalette = [
+    new THREE.Color(0x7d858d), // Galvanized mill steel
+    new THREE.Color(0x646e78), // Slate refinery cladding
+    new THREE.Color(0x8a7f73), // Dusty beige warehouse tin
+    new THREE.Color(0x5b676d), // Industrial teal-slate
   ];
 
   const estateWallPalette = [
-    new THREE.Color(0xe6dfd3), // Bleached Coral Stone
-    new THREE.Color(0xdccbb8), // Warm Coconut-Grove Travertine
-    new THREE.Color(0xd5c7ba), // Mediterranean Sand Stucco
-    new THREE.Color(0xe2ddd5), // Crisp Modern White Stucco
+    new THREE.Color(0xe6dfd3),
+    new THREE.Color(0xdccbb8),
+    new THREE.Color(0xd5c7ba),
+    new THREE.Color(0xe2ddd5),
   ];
 
   const houseWallPalette = [
@@ -470,15 +720,39 @@ export function buildDiverseBuildingsAndNeighborhoods(
     new THREE.Color(0x5e5146),
   ];
 
-  const woodTints = [
-    new THREE.Color(0xb89b78), // Warm Cedar
-    new THREE.Color(0x9c8265), // Weathered Cypress
-    new THREE.Color(0xe6e3dc), // Painted White Privacy Fence
+  const rustedRoofPalette = [
+    new THREE.Color(0x5c3a28), // Rusted corrugated tin
+    new THREE.Color(0x3b3936), // Patched tar-paper shingle
+    new THREE.Color(0x4d433b), // Weathered brown shingle
   ];
 
-  // Helper: Cylindrical Brickell / Marina Luxury Glass Condo Tower with 3D projecting balcony rings!
+  const woodTints = [
+    new THREE.Color(0xb89b78),
+    new THREE.Color(0x8f785d),
+    new THREE.Color(0xdcd8cf),
+    new THREE.Color(0x6e5d4a), // Dark weathered alley wood
+  ];
+
+  const dumpsterColors = [
+    new THREE.Color(0x1f472a), // Grimy municipal green dumpster
+    new THREE.Color(0x283b52), // Industrial blue dumpster
+    new THREE.Color(0x4a3525), // Rusted brown steel bin
+  ];
+
+  const addStaticPhysBox = (x: number, y: number, z: number, w: number, h: number, d: number, enabled: boolean) => {
+    if (!enabled) return;
+    physicsWorld.addBody(
+      new CANNON.Body({
+        mass: 0,
+        shape: new CANNON.Box(new CANNON.Vec3(w * 0.5, h * 0.5, d * 0.5)),
+        position: new CANNON.Vec3(x, y, z),
+      }),
+    );
+  };
+
+  // 1. Cylindrical Luxury Marina / Brickell Condo Tower with 3D Wraparound Balcony Rings
   const addCylindricalCondoTower = (x: number, z: number, radius: number, height: number, addPhys: boolean) => {
-    const podW = radius * 2.35;
+    const podW = radius * 2.3;
     concreteBoxes.push({ x, y: 4.6, z, w: podW, h: 9.2, d: podW, color: new THREE.Color(0xd8d2c6) });
     cylTowers.push({
       x,
@@ -486,115 +760,321 @@ export function buildDiverseBuildingsAndNeighborhoods(
       r: radius,
       h: height,
       tint: new THREE.Color(rand() > 0.5 ? 0xb4cbd2 : 0xc2d2de),
-      addPhys,
     });
     for (let by = 12.5; by < height - 2.5; by += 3.8) {
       balconyRings.push({ x, y: by, z, r: radius + 1.15 });
     }
-    // Rooftop mechanical penthouse & HVAC chillers
     hvacBoxes.push({ x: x - 2.4, y: height + 1.6, z: z + 1.5, w: 4.6, h: 3.2, d: 4.6 });
     hvacBoxes.push({ x: x + 2.8, y: height + 1.1, z: z - 2.0, w: 3.2, h: 2.2, d: 2.8 });
-    aoFootprints.push([x, z, podW + 4.5, podW + 4.5]);
+    aoFootprints.push([x, z, podW + 4.2, podW + 4.2]);
     registerCollider({ minX: x - podW * 0.5, maxX: x + podW * 0.5, minZ: z - podW * 0.5, maxZ: z + podW * 0.5, roofY: height });
-    if (addPhys) {
-      physicsWorld.addBody(
-        new CANNON.Body({
-          mass: 0,
-          shape: new CANNON.Box(new CANNON.Vec3(podW * 0.5, height * 0.5, podW * 0.5)),
-          position: new CANNON.Vec3(x, height * 0.5, z),
-        }),
-      );
-    }
+    addStaticPhysBox(x, height * 0.5, z, podW, height, podW, addPhys);
   };
 
-  // Helper: Red/Brown Brick Historic Loft / Apartment Walk-Up with exterior wrought-iron balconies & rooftop water tank!
-  const addBrickApartmentOrLoft = (x: number, z: number, w: number, h: number, d: number, addPhys: boolean) => {
-    const col = brickPalette[Math.floor(rand() * brickPalette.length)];
-    brickBoxes.push({ x, y: h * 0.5, z, w, h, d, color: col });
-    // Projecting stone cornice at roofline
-    concreteBoxes.push({ x, y: h + 0.35, z, w: w + 0.9, h: 0.7, d: d + 0.9, color: new THREE.Color(0xd2cbc0) });
-    // Exterior wrought-iron balconies on front & back facades
-    for (let fy = 4.2; fy < h - 2.2; fy += 3.6) {
-      for (const sideZ of [-1, 1]) {
-        for (const offX of [-w * 0.24, w * 0.24]) {
-          const bz = z + sideZ * (d * 0.5 + 0.75);
-          rectBalconies.push({ x: x + offX, y: fy, z: bz, w: 4.4, h: 0.22, d: 1.5 });
-          wroughtIronPlanes.push({ x: x + offX, y: fy + 0.62, z: bz + sideZ * 0.72, w: 4.4, h: 1.05, rotY: 0 });
-        }
+  // 2. Historic Red/Brown Brick Twin Loft / Apartment Buildings with a 7.5m WALKABLE ALLEY down the middle!
+  const addBrickLoftsWithWalkableAlley = (x: number, z: number, addPhys: boolean) => {
+    const hL = 18 + rand() * 16;
+    const hR = 14 + rand() * 14;
+    const wL = 16.5;
+    const wR = 16.5;
+    const d = 38;
+    const xL = x - 12.2; // spans [x - 20.45, x - 3.95]
+    const xR = x + 12.2; // spans [x + 3.95, x + 20.45] -> 7.9m WIDE WALKABLE BRICK ALLEY in center!
+
+    for (const [bxC, bh, bw] of [
+      [xL, hL, wL],
+      [xR, hR, wR],
+    ] as const) {
+      const col = brickPalette[Math.floor(rand() * brickPalette.length)];
+      brickBoxes.push({ x: bxC, y: bh * 0.5, z, w: bw, h: bh, d, color: col });
+      concreteBoxes.push({ x: bxC, y: bh + 0.35, z, w: bw + 0.7, h: 0.65, d: d + 0.7, color: new THREE.Color(0xd2cbc0) });
+      // Exterior wrought-iron fire-escape balconies overlooking both the street AND the center alley!
+      for (let fy = 4.2; fy < bh - 2.2; fy += 3.6) {
+        const alleySign = bxC < x ? 1 : -1;
+        const balX = bxC + alleySign * (bw * 0.5 + 0.65);
+        rectBalconies.push({ x: balX, y: fy, z: z - 6, w: 1.3, h: 0.2, d: 4.8 });
+        wroughtIronPlanes.push({ x: balX + alleySign * 0.62, y: fy + 0.55, z: z - 6, w: 4.8, h: 1.0, rotY: Math.PI / 2 });
+      }
+      hvacBoxes.push({ x: bxC, y: bh + 1.3, z: z + 6, w: 3.4, h: 2.4, d: 3.2 });
+      aoFootprints.push([bxC, z, bw + 2.6, d + 3.0]);
+      registerCollider({ minX: bxC - bw * 0.5, maxX: bxC + bw * 0.5, minZ: z - d * 0.5, maxZ: z + d * 0.5, roofY: bh + 0.65 });
+      addStaticPhysBox(bxC, bh * 0.5, z, bw, bh, d, addPhys);
+    }
+
+    // Walkable paved dark-asphalt alley floor + dumpster tucked against wall + swung-open wrought-iron alley gate!
+    concreteBoxes.push({ x, y: 0.062, z, w: 7.8, h: 0.03, d: 48, color: new THREE.Color(0x27282b) });
+    dumpsterBoxes.push({ x: x - 2.9, y: 0.68, z: z + 7, w: 1.5, h: 1.35, d: 2.4, color: dumpsterColors[0] });
+    wroughtIronPlanes.push({ x: x - 2.5, y: 1.15, z: z + 18.6, w: 2.8, h: 2.2, rotY: 0.95 }); // Swung open!
+    lanternGlowBoxes.push({ x: x - 3.85, y: 3.8, z: z - 2, w: 0.22, h: 0.32, d: 0.45, color: new THREE.Color(0xffc978) });
+  };
+
+  // 3. BAD PART OF TOWN: 4 Run-Down Shotgun Houses / Blighted Duplexes with Intersecting Walkable Alleys & Crooked/Open Gates!
+  const addRunDownHoodAlleyBlock = (x: number, z: number, addPhys: boolean) => {
+    // Cracked gravel/asphalt N-S back alley (7.2m wide) & E-W cross alley (6.6m wide) right through the block!
+    concreteBoxes.push({ x, y: 0.062, z, w: 7.2, h: 0.03, d: 49, color: new THREE.Color(0x363430) });
+    concreteBoxes.push({ x, y: 0.064, z, w: 49, h: 0.03, d: 6.6, color: new THREE.Color(0x3a3732) });
+
+    // Alley utility pole + warm sodium security light + dumpsters tucked along alley edge
+    concreteBoxes.push({ x: x - 3.3, y: 4.1, z: z - 3.6, w: 0.28, h: 8.2, d: 0.28, color: new THREE.Color(0x4a3b2c) });
+    lanternGlowBoxes.push({ x: x - 2.9, y: 7.6, z: z - 3.6, w: 0.65, h: 0.18, d: 0.32, color: new THREE.Color(0xffb35c) });
+    dumpsterBoxes.push({ x: x + 2.85, y: 0.65, z: z - 9.5, w: 1.4, h: 1.3, d: 2.2, color: dumpsterColors[2] });
+
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const qx = x + sx * 13.6; // center of quadrant yard
+        const qz = z + sz * 13.4;
+        const hw = 12.2 + rand() * 2.2;
+        const hd = 10.4 + rand() * 2.0;
+        const hh = rand() > 0.32 ? 3.8 + rand() * 0.8 : 6.4; // 1-story shotgun house or 2-story blighted duplex
+        const wallCol = blightPalette[Math.floor(rand() * blightPalette.length)];
+        const roofCol = rustedRoofPalette[Math.floor(rand() * rustedRoofPalette.length)];
+
+        blightBoxes.push({ x: qx, y: hh * 0.5, z: qz, w: hw, h: hh, d: hd, color: wallCol });
+        roofPyramids.push({ x: qx, y: hh + 0.85, z: qz, w: hw + 1.1, h: 1.7, d: hd + 1.1, color: roofCol });
+
+        // Sagging concrete cinderblock front stoop + window AC box sticking out!
+        concreteBoxes.push({ x: qx - sx * 1.2, y: 0.28, z: qz + sz * (hd * 0.5 + 1.1), w: 3.6, h: 0.55, d: 2.2, color: new THREE.Color(0x6c6963) });
+        hvacBoxes.push({ x: qx + sx * (hw * 0.5 + 0.28), y: 1.85, z: qz, w: 0.62, h: 0.48, d: 0.68 });
+
+        // Crooked/sagging wood plank & chain-link yard fences with WIDE-OPEN swung gates (walk right in!)
+        const streetZ = qz + sz * 9.8;
+        const alleyX = x + sx * 3.85;
+        const tilt = (rand() - 0.5) * 0.11; // crooked leaning fence!
+        // Partial front chain-link fence leaving a 4.2m open walkway + swung-open rusted gate leaf!
+        chainLinkPlanes.push({ x: qx - sx * 4.6, y: 0.82, z: streetZ, w: 7.4, h: 1.65, rotY: 0, rotZ: tilt });
+        wroughtIronPlanes.push({ x: qx + sx * 1.8, y: 0.82, z: streetZ - sz * 1.1, w: 2.6, h: 1.6, rotY: sz * sx * 0.88 });
+        // Partial back-alley weathered board fence leaving open alley yard entry!
+        woodFenceBoxes.push({
+          x: alleyX,
+          y: 0.88,
+          z: qz - sz * 3.6,
+          w: 0.14,
+          h: 1.76,
+          d: 9.2,
+          rotZ: tilt * 0.8,
+          color: woodTints[3],
+        });
+
+        aoFootprints.push([qx, qz, hw + 2.4, hd + 2.4]);
+        registerCollider({
+          minX: qx - hw * 0.5,
+          maxX: qx + hw * 0.5,
+          minZ: qz - hd * 0.5,
+          maxZ: qz + hd * 0.5,
+          roofY: hh + 1.2,
+        });
+        addStaticPhysBox(qx, hh * 0.5, qz, hw, hh, hd, addPhys);
       }
     }
-    // Rooftop HVAC & classic wooden/steel water tank bulkhead
-    hvacBoxes.push({ x: x + w * 0.22, y: h + 1.4, z: z - d * 0.18, w: 4.2, h: 2.8, d: 3.6 });
-    hvacBoxes.push({ x: x - w * 0.24, y: h + 2.1, z: z + d * 0.2, w: 3.0, h: 3.6, d: 3.0 });
-    // Rear/side wrought-iron courtyard fence & gate
-    wroughtIronPlanes.push({ x: x - w * 0.5 - 2.6, y: 1.05, z, w: d * 0.75, h: 2.1, rotY: Math.PI / 2 });
-    aoFootprints.push([x, z, w + 4.0, d + 4.0]);
-    registerCollider({ minX: x - w * 0.5, maxX: x + w * 0.5, minZ: z - d * 0.5, maxZ: z + d * 0.5, roofY: h + 0.7 });
-    if (addPhys) {
-      physicsWorld.addBody(
-        new CANNON.Body({
-          mass: 0,
-          shape: new CANNON.Box(new CANNON.Vec3(w * 0.5, h * 0.5, d * 0.5)),
-          position: new CANNON.Vec3(x, h * 0.5, z),
-        }),
-      );
-    }
   };
 
-  // Helper: Multi-Story Open-Deck Concrete Parking Garage (stacked open horizontal decks + stair core!)
+  // 4. BAD PART OF TOWN: Blighted 3-to-5 Story Tenement Projects + Narrow Walkable Back-Alley Canyon & Open Chain-Link Gate!
+  const addBlightedTenementAlleyBlock = (x: number, z: number, addPhys: boolean) => {
+    const hWest = 10.2 + rand() * 6.8;
+    const hEast = 9.6 + rand() * 6.2;
+    const xW = x - 12.6; // [x - 20.6, x - 4.6]
+    const xE = x + 12.6; // [x + 4.6, x + 20.6] -> 9.2m wall-to-wall walkable tenement alley!
+
+    blightBoxes.push({ x: xW, y: hWest * 0.5, z: z - 2, w: 16, h: hWest, d: 38, color: blightPalette[Math.floor(rand() * blightPalette.length)] });
+    brickBoxes.push({ x: xE, y: hEast * 0.5, z: z + 2, w: 16, h: hEast, d: 36, color: brickPalette[3] });
+
+    // Rusted iron balconies & window AC units inside the tenement alley
+    for (let by = 3.8; by < Math.min(hWest, hEast) - 1.5; by += 3.2) {
+      rectBalconies.push({ x: x - 3.9, y: by, z: z - 5, w: 1.35, h: 0.18, d: 5.2 });
+      wroughtIronPlanes.push({ x: x - 3.25, y: by + 0.52, z: z - 5, w: 5.2, h: 0.98, rotY: Math.PI / 2 });
+      hvacBoxes.push({ x: x + 4.3, y: by + 0.8, z: z + 4, w: 0.65, h: 0.52, d: 0.72 });
+    }
+
+    // Overhead steel pipe/fire-escape crossover bridge at y = 6.2m (`minY: 5.8` so player walks right underneath!)
+    hvacBoxes.push({ x, y: 6.1, z: z - 2, w: 9.2, h: 0.55, d: 1.8 });
+    registerCollider({ minX: x - 4.5, maxX: x + 4.5, minZ: z - 2.9, maxZ: z - 1.1, minY: 5.8, roofY: 6.4 });
+
+    // Paved alley floor + dumpsters flush to walls + swung-open chain-link alley security gate!
+    concreteBoxes.push({ x, y: 0.062, z, w: 9.0, h: 0.03, d: 48, color: new THREE.Color(0x262729) });
+    dumpsterBoxes.push({ x: x - 3.6, y: 0.68, z: z + 9, w: 1.5, h: 1.35, d: 2.5, color: dumpsterColors[0] });
+    dumpsterBoxes.push({ x: x + 3.6, y: 0.68, z: z - 11, w: 1.5, h: 1.35, d: 2.5, color: dumpsterColors[1] });
+    chainLinkPlanes.push({ x: x - 2.6, y: 1.2, z: z - 19.5, w: 3.8, h: 2.4, rotY: 0 });
+    chainLinkPlanes.push({ x: x + 2.4, y: 1.2, z: z - 18.0, w: 3.8, h: 2.4, rotY: -1.05 }); // Swung open!
+
+    aoFootprints.push([xW, z - 2, 18.5, 40.5], [xE, z + 2, 18.5, 38.5]);
+    registerCollider({ minX: xW - 8, maxX: xW + 8, minZ: z - 21, maxZ: z + 17, roofY: hWest });
+    registerCollider({ minX: xE - 8, maxX: xE + 8, minZ: z - 16, maxZ: z + 20, roofY: hEast });
+    addStaticPhysBox(xW, hWest * 0.5, z - 2, 16, hWest, 38, addPhys);
+    addStaticPhysBox(xE, hEast * 0.5, z + 2, 16, hEast, 36, addPhys);
+  };
+
+  // 5. WALKABLE INDUSTRIAL PLANT COMPOUND (Boiler Hall + Towering Smokestack + Walkable Chemical Silo/Tank Farm + Overhead Pipe Bridges + Open Chain-Link Gates on ALL 4 Sides!)
+  const addWalkableIndustrialPlant = (x: number, z: number, addPhys: boolean) => {
+    // Weathered oil-stained concrete plant yard slab (y = 0.032, top 0.050)
+    concreteBoxes.push({ x, y: 0.032, z, w: 48, h: 0.036, d: 48, color: new THREE.Color(0x525458) });
+
+    // Perimeter 2.6m Galvanized Chain-Link Security Fence with WIDE 9m OPEN TRUCK GATES on all 4 sides!
+    for (const s of [-1, 1]) {
+      // North & South fence wings flanking a 9m wide open center entrance
+      chainLinkPlanes.push({ x: x + s * 14.2, y: 1.3, z: z + 23.5, w: 19.0, h: 2.6, rotY: 0 });
+      chainLinkPlanes.push({ x: x + s * 14.2, y: 1.3, z: z - 23.5, w: 19.0, h: 2.6, rotY: 0 });
+      // East & West fence wings flanking a 9m wide open side entrance
+      chainLinkPlanes.push({ x: x + 23.5, y: 1.3, z: z + s * 14.2, w: 19.0, h: 2.6, rotY: Math.PI / 2 });
+      chainLinkPlanes.push({ x: x - 23.5, y: 1.3, z: z + s * 14.2, w: 19.0, h: 2.6, rotY: Math.PI / 2 });
+    }
+    // Rolled-back sliding chain-link truck gates + amber hazard beacon pillars at plant entrance!
+    chainLinkPlanes.push({ x: x + 7.2, y: 1.3, z: z + 23.2, w: 8.4, h: 2.6, rotY: 0 });
+    lanternGlowBoxes.push({ x: x - 4.6, y: 2.75, z: z + 23.5, w: 0.32, h: 0.36, d: 0.32, color: new THREE.Color(0xf59e0b) });
+    lanternGlowBoxes.push({ x: x + 4.6, y: 2.75, z: z + 23.5, w: 0.32, h: 0.36, d: 0.32, color: new THREE.Color(0xf59e0b) });
+
+    // A) NW Quadrant (`x - 12.5, z - 12.5`): Corrugated Steel Boiler / Turbine Plant Hall
+    const hallH = 10.5 + rand() * 3.5;
+    industrialBoxes.push({
+      x: x - 12.5,
+      y: hallH * 0.5,
+      z: z - 12.5,
+      w: 16,
+      h: hallH,
+      d: 15,
+      color: industrialPalette[Math.floor(rand() * industrialPalette.length)],
+    });
+    garageDoorPlanes.push({ x: x - 12.5, y: 1.85, z: z - 4.92, w: 4.8, h: 3.6, rotY: 0 });
+    hvacBoxes.push({ x: x - 12.5, y: hallH + 1.2, z: z - 12.5, w: 5.2, h: 2.4, d: 4.6 });
+    aoFootprints.push([x - 12.5, z - 12.5, 18.5, 17.5]);
+    registerCollider({ minX: x - 20.5, maxX: x - 4.5, minZ: z - 20, maxZ: z - 5, roofY: hallH });
+    addStaticPhysBox(x - 12.5, hallH * 0.5, z - 12.5, 16, hallH, 15, addPhys);
+
+    // B) NE Quadrant (`x + 13.5, z - 13.5`): Towering Industrial Refinery Smokestack (42m-54m!) + Transformer Cage!
+    const stackH = 42 + rand() * 13;
+    industrialCylinders.push({
+      x: x + 14.5,
+      y: stackH * 0.5,
+      z: z - 14.5,
+      rTop: 1.75,
+      rBot: 2.85,
+      h: stackH,
+      color: new THREE.Color(0x9a958d),
+    });
+    // Red aviation warning band & beacon at top of smokestack!
+    industrialCylinders.push({
+      x: x + 14.5,
+      y: stackH - 2.4,
+      z: z - 14.5,
+      rTop: 1.82,
+      rBot: 1.92,
+      h: 3.2,
+      color: new THREE.Color(0xc82828),
+    });
+    lanternGlowBoxes.push({ x: x + 14.5, y: stackH + 0.4, z: z - 14.5, w: 0.45, h: 0.45, d: 0.45, color: new THREE.Color(0xff1e1e) });
+    registerCollider({ minX: x + 11.5, maxX: x + 17.5, minZ: z - 17.5, maxZ: z - 11.5, roofY: stackH });
+
+    // Walkable Electrical Transformer Yard next to Smokestack (`x + 12, z - 5`)
+    hvacBoxes.push({ x: x + 12.5, y: 1.6, z: z - 5.5, w: 4.2, h: 3.2, d: 3.4 });
+    registerCollider({ minX: x + 10.4, maxX: x + 14.6, minZ: z - 7.2, maxZ: z - 3.8, roofY: 3.2 });
+
+    // C) SW Quadrant (`x - 13, z + 13`): Walkable 3-Tank Chemical Silo Farm (9m spacing so you walk right between tanks!)
+    const tankOffsets: Array<[number, number, number, number]> = [
+      [-15.5, 9.5, 3.4, 11.5],
+      [-15.5, 18.2, 3.4, 11.5],
+      [-6.8, 14.0, 3.8, 13.8],
+    ];
+    for (const [txOff, tzOff, tr, th] of tankOffsets) {
+      industrialCylinders.push({
+        x: x + txOff,
+        y: th * 0.5,
+        z: z + tzOff,
+        rTop: tr,
+        rBot: tr,
+        h: th,
+        color: new THREE.Color(0xc8cfd6),
+      });
+      registerCollider({
+        minX: x + txOff - tr,
+        maxX: x + txOff + tr,
+        minZ: z + tzOff - tr,
+        maxZ: z + tzOff + tr,
+        roofY: th,
+      });
+    }
+
+    // D) SE Quadrant (`x + 13, z + 13`): Smoked-Brick Pump Control House + Dumpster
+    brickBoxes.push({ x: x + 13, y: 3.1, z: z + 13, w: 12, h: 6.2, d: 11, color: brickPalette[3] });
+    garageDoorPlanes.push({ x: x + 13, y: 1.5, z: z + 7.42, w: 4.0, h: 2.8, rotY: Math.PI });
+    dumpsterBoxes.push({ x: x + 5.8, y: 0.68, z: z + 15.5, w: 1.5, h: 1.35, d: 2.4, color: dumpsterColors[1] });
+    aoFootprints.push([x + 13, z + 13, 14.5, 13.5]);
+    registerCollider({ minX: x + 7, maxX: x + 19, minZ: z + 7.5, maxZ: z + 18.5, roofY: 6.2 });
+
+    // E) Overhead Steel Refinery Pipe-Rack & Walkable Catwalk Bridges (`minY: 4.3, roofY: 5.0` — walk right underneath!)
+    hvacBoxes.push({ x: x - 11.5, y: 4.65, z, w: 2.2, h: 0.65, d: 14.5 });
+    hvacBoxes.push({ x: x + 0.5, y: 4.65, z: z + 13, w: 15.0, h: 0.65, d: 2.2 });
+    registerCollider({ minX: x - 12.6, maxX: x - 10.4, minZ: z - 7, maxZ: z + 7, minY: 4.3, roofY: 5.0 });
+    registerCollider({ minX: x - 7, maxX: x + 8, minZ: z + 11.9, maxZ: z + 14.1, minY: 4.3, roofY: 5.0 });
+  };
+
+  // 6. INDUSTRIAL TWIN WAREHOUSES WITH WALKABLE 8.4m LOADING-DOCK ALLEY & OPEN CHAIN-LINK GATES!
+  const addTwinWarehouseAlley = (x: number, z: number, addPhys: boolean) => {
+    const w = 15.5;
+    const d = 38;
+    const hL = 8.4;
+    const hR = 9.2;
+    const xL = x - 12.2; // [x - 19.95, x - 4.45]
+    const xR = x + 12.2; // [x + 4.45, x + 19.95] -> 8.9m wide walkable loading-bay alley!
+
+    brickBoxes.push({ x: xL, y: hL * 0.5, z, w, h: hL, d, color: brickPalette[3] });
+    industrialBoxes.push({ x: xR, y: hR * 0.5, z, w, h: hR, d, color: industrialPalette[0] });
+
+    // Roll-up truck bay doors facing INTO the walkable center alley!
+    for (const bzOff of [-10, 2, 12]) {
+      garageDoorPlanes.push({ x: xL + w * 0.5 + 0.08, y: 1.75, z: z + bzOff, w: 4.2, h: 3.4, rotY: Math.PI / 2 });
+      garageDoorPlanes.push({ x: xR - w * 0.5 - 0.08, y: 1.75, z: z - bzOff, w: 4.2, h: 3.4, rotY: -Math.PI / 2 });
+    }
+
+    // Paved industrial alley + open sliding chain-link gates at ends + dumpsters
+    concreteBoxes.push({ x, y: 0.062, z, w: 9.0, h: 0.03, d: 48, color: new THREE.Color(0x2d2f33) });
+    dumpsterBoxes.push({ x: x - 3.5, y: 0.68, z: z - 4, w: 1.5, h: 1.35, d: 2.5, color: dumpsterColors[2] });
+    chainLinkPlanes.push({ x: x + 5.8, y: 1.25, z: z + 21, w: 8.6, h: 2.5, rotY: 0 }); // Rolled open!
+
+    aoFootprints.push([xL, z, w + 2.8, d + 2.8], [xR, z, w + 2.8, d + 2.8]);
+    registerCollider({ minX: xL - w * 0.5, maxX: xL + w * 0.5, minZ: z - d * 0.5, maxZ: z + d * 0.5, roofY: hL });
+    registerCollider({ minX: xR - w * 0.5, maxX: xR + w * 0.5, minZ: z - d * 0.5, maxZ: z + d * 0.5, roofY: hR });
+    addStaticPhysBox(xL, hL * 0.5, z, w, hL, d, addPhys);
+    addStaticPhysBox(xR, hR * 0.5, z, w, hR, d, addPhys);
+  };
+
+  // 7. Multi-Story Open-Deck Concrete Parking Garage
   const addParkingGarage = (x: number, z: number, levels: number, addPhys: boolean) => {
-    const w = 40;
-    const d = 36;
+    const w = 39;
+    const d = 35;
     const levelH = 3.5;
     const totalH = levels * levelH;
     const concCol = new THREE.Color(0xcbc6bc);
     for (let lv = 1; lv <= levels; lv++) {
       const y = lv * levelH;
-      // Floor slab
       concreteBoxes.push({ x, y: y - 0.22, z, w, h: 0.44, d, color: concCol });
-      // Perimeter concrete spandrel crash-barriers (open gap above for air/light!)
       concreteBoxes.push({ x, y: y + 0.58, z: z + d * 0.5 - 0.25, w, h: 1.16, d: 0.5, color: concCol });
       concreteBoxes.push({ x, y: y + 0.58, z: z - d * 0.5 + 0.25, w, h: 1.16, d: 0.5, color: concCol });
       concreteBoxes.push({ x: x + w * 0.5 - 0.25, y: y + 0.58, z, w: 0.5, h: 1.16, d, color: concCol });
       concreteBoxes.push({ x: x - w * 0.5 + 0.25, y: y + 0.58, z, w: 0.5, h: 1.16, d, color: concCol });
     }
-    // Corner structural columns
     for (const cx of [-w * 0.46, 0, w * 0.46]) {
       for (const cz of [-d * 0.45, d * 0.45]) {
         concreteBoxes.push({ x: x + cx, y: totalH * 0.5, z: z + cz, w: 1.1, h: totalH, d: 1.1, color: concCol });
       }
     }
-    // Brick/Concrete Elevator & Stairwell Tower at corner
     brickBoxes.push({
       x: x + w * 0.42,
       y: (totalH + 3.2) * 0.5,
       z: z + d * 0.4,
-      w: 6.4,
+      w: 6.2,
       h: totalH + 3.2,
-      d: 6.4,
+      d: 6.2,
       color: new THREE.Color(0x884739),
     });
-    // Entry security gate arm at ground entrance
-    lanternGlowBoxes.push({ x: x - 6, y: 1.15, z: z + d * 0.5 + 1.2, w: 4.2, h: 0.14, d: 0.14, color: new THREE.Color(0xef4444) });
-    aoFootprints.push([x, z, w + 4.0, d + 4.0]);
+    lanternGlowBoxes.push({ x: x - 6, y: 2.35, z: z + d * 0.5 + 1.2, w: 4.2, h: 0.14, d: 0.14, rotZ: 0.65, color: new THREE.Color(0xef4444) });
+    aoFootprints.push([x, z, w + 3.6, d + 3.6]);
     registerCollider({ minX: x - w * 0.5, maxX: x + w * 0.5, minZ: z - d * 0.5, maxZ: z + d * 0.5, roofY: totalH });
-    if (addPhys) {
-      physicsWorld.addBody(
-        new CANNON.Body({
-          mass: 0,
-          shape: new CANNON.Box(new CANNON.Vec3(w * 0.5, totalH * 0.5, d * 0.5)),
-          position: new CANNON.Vec3(x, totalH * 0.5, z),
-        }),
-      );
-    }
+    addStaticPhysBox(x, totalH * 0.5, z, w, totalH, d, addPhys);
   };
 
-  // Helper: GTA 6 Corner Gas Station & Convenience Store Mart (canopy + 4 pump islands + mart + price sign)
+  // 8. Corner Gas Station & Convenience Mart (`minY: 4.8` on canopy so player walks freely under the pumps!)
   const addCornerGasStation = (x: number, z: number) => {
-    // 1-story convenience mart at back of lot
-    stuccoBoxes.push({ x, y: 2.3, z: z - 12, w: 22, h: 4.6, d: 11, color: new THREE.Color(0xe6e1d6) });
-    hvacBoxes.push({ x: x + 5, y: 5.1, z: z - 12, w: 2.8, h: 1.1, d: 2.4 });
-    // High-clearance fuel canopy (y = 5.4m) with glowing fascia band & 4 steel columns
+    stuccoBoxes.push({ x, y: 2.3, z: z - 13, w: 22, h: 4.6, d: 10.5, color: new THREE.Color(0xe6e1d6) });
+    hvacBoxes.push({ x: x + 5, y: 5.1, z: z - 13, w: 2.8, h: 1.1, d: 2.4 });
     concreteBoxes.push({ x, y: 5.4, z: z + 5, w: 24, h: 0.75, d: 14, color: new THREE.Color(0xf4f4f0) });
     lanternGlowBoxes.push({ x, y: 5.45, z: z + 12.05, w: 24.2, h: 0.42, d: 0.18, color: new THREE.Color(0xe11d48) });
     lanternGlowBoxes.push({ x, y: 5.0, z: z + 5, w: 21, h: 0.08, d: 11, color: new THREE.Color(0xfffbeb) });
@@ -603,73 +1083,58 @@ export function buildDiverseBuildingsAndNeighborhoods(
         concreteBoxes.push({ x: x + px, y: 2.7, z: pz, w: 0.65, h: 5.4, d: 0.65, color: new THREE.Color(0xd4d4d8) });
       }
     }
-    // 4 Fuel Pump Islands
     for (const px of [-5.2, 5.2]) {
       for (const pz of [z + 2.5, z + 7.5]) {
         concreteBoxes.push({ x: x + px, y: 0.12, z: pz, w: 3.4, h: 0.24, d: 1.2, color: new THREE.Color(0xa8a29e) });
         hvacBoxes.push({ x: x + px, y: 1.15, z: pz, w: 1.05, h: 1.9, d: 0.68 });
       }
     }
-    // Tall corner price monolith pylon sign + rear privacy fence
     concreteBoxes.push({ x: x + 16, y: 4.2, z: z + 15, w: 2.4, h: 8.4, d: 0.55, color: new THREE.Color(0x1e293b) });
     lanternGlowBoxes.push({ x: x + 16, y: 6.2, z: z + 15.32, w: 2.1, h: 2.8, d: 0.1, color: new THREE.Color(0xef4444) });
-    woodFenceBoxes.push({ x, y: 0.95, z: z - 20, w: 36, h: 1.9, d: 0.18, color: woodTints[0] });
-    aoFootprints.push([x, z - 12, 25, 14]);
-    registerCollider({ minX: x - 11, maxX: x + 11, minZ: z - 17.5, maxZ: z - 6.5, roofY: 4.6 });
-    registerCollider({ minX: x - 12, maxX: x + 12, minZ: z - 2, maxZ: z + 12, roofY: 5.8 });
+    dumpsterBoxes.push({ x: x - 13.5, y: 0.68, z: z - 14.5, w: 1.5, h: 1.35, d: 2.2, color: dumpsterColors[0] });
+    aoFootprints.push([x, z - 13, 24.5, 13]);
+    registerCollider({ minX: x - 11, maxX: x + 11, minZ: z - 18.2, maxZ: z - 7.8, roofY: 4.6 });
+    // Overhead canopy collider has `minY: 4.8` so APEX walks straight underneath the canopy!
+    registerCollider({ minX: x - 12, maxX: x + 12, minZ: z - 2, maxZ: z + 12, minY: 4.8, roofY: 5.8 });
   };
 
-  // Helper: 2-Story U-Shaped GTA 6 Florida Roadside Motel with Exterior 2nd-Floor Walkway, Iron Railings & Pool!
+  // 9. 2-Story U-Shaped Florida Roadside Motel with Walkable Courtyard & Pool
   const addRoadsideMotel = (x: number, z: number) => {
     const col = houseWallPalette[Math.floor(rand() * houseWallPalette.length)];
-    // Back main wing + left & right side wings (2 stories = 6.8m)
-    stuccoBoxes.push({ x, y: 3.4, z: z - 12, w: 40, h: 6.8, d: 9.5, color: col });
-    stuccoBoxes.push({ x: x - 15.2, y: 3.4, z: z + 3, w: 9.5, h: 6.8, d: 22, color: col });
-    stuccoBoxes.push({ x: x + 15.2, y: 3.4, z: z + 3, w: 9.5, h: 6.8, d: 22, color: col });
-    // Exterior 2nd-floor concrete walkway balcony + wrought-iron safety railings
-    concreteBoxes.push({ x, y: 3.45, z: z - 6.3, w: 22, h: 0.28, d: 1.9, color: new THREE.Color(0xd6d3cd) });
-    wroughtIronPlanes.push({ x, y: 4.1, z: z - 5.4, w: 21.5, h: 1.05, rotY: 0 });
-    // Courtyard turquoise swimming pool enclosed by wrought-iron safety fence & gate!
-    poolBoxes.push({ x, y: 0.14, z: z + 4, w: 11.5, h: 0.22, d: 15 });
-    wroughtIronPlanes.push({ x, y: 0.65, z: z + 12.6, w: 13.5, h: 1.3, rotY: 0 });
-    wroughtIronPlanes.push({ x: x - 6.8, y: 0.65, z: z + 4, w: 17, h: 1.3, rotY: Math.PI / 2 });
-    wroughtIronPlanes.push({ x: x + 6.8, y: 0.65, z: z + 4, w: 17, h: 1.3, rotY: Math.PI / 2 });
-    aoFootprints.push([x, z - 12, 43, 12.5]);
-    registerCollider({ minX: x - 20, maxX: x + 20, minZ: z - 17, maxZ: z - 7, roofY: 6.8 });
-    registerCollider({ minX: x - 20, maxX: x - 10.4, minZ: z - 8, maxZ: z + 14, roofY: 6.8 });
-    registerCollider({ minX: x + 10.4, maxX: x + 20, minZ: z - 8, maxZ: z + 14, roofY: 6.8 });
+    stuccoBoxes.push({ x, y: 3.4, z: z - 13, w: 40, h: 6.8, d: 9.2, color: col });
+    stuccoBoxes.push({ x: x - 15.4, y: 3.4, z: z + 2.5, w: 9.2, h: 6.8, d: 21, color: col });
+    stuccoBoxes.push({ x: x + 15.4, y: 3.4, z: z + 2.5, w: 9.2, h: 6.8, d: 21, color: col });
+    concreteBoxes.push({ x, y: 3.45, z: z - 7.4, w: 22, h: 0.28, d: 1.9, color: new THREE.Color(0xd6d3cd) });
+    wroughtIronPlanes.push({ x, y: 4.1, z: z - 6.5, w: 21.5, h: 1.05, rotY: 0 });
+    poolBoxes.push({ x, y: 0.11, z: z + 4, w: 10.5, h: 0.14, d: 14 });
+    wroughtIronPlanes.push({ x: x - 5.8, y: 0.65, z: z + 4, w: 15, h: 1.3, rotY: Math.PI / 2 });
+    wroughtIronPlanes.push({ x: x + 5.8, y: 0.65, z: z + 4, w: 15, h: 1.3, rotY: Math.PI / 2 });
+    aoFootprints.push([x, z - 13, 42.5, 11.8]);
+    registerCollider({ minX: x - 20, maxX: x + 20, minZ: z - 17.6, maxZ: z - 8.4, roofY: 6.8 });
+    registerCollider({ minX: x - 20, maxX: x - 10.8, minZ: z - 8, maxZ: z + 13, roofY: 6.8 });
+    registerCollider({ minX: x + 10.8, maxX: x + 20, minZ: z - 8, maxZ: z + 13, roofY: 6.8 });
   };
 
-  // Helper: Strip Mall / Auto-Body Garage / Warehouse with Roll-Up Bay Doors & Chain-Link Yard Fence + Gate!
-  const addStripMallOrAutoShop = (x: number, z: number, industrial: boolean) => {
-    const w = 36;
-    const d = 16;
-    const h = industrial ? 7.8 : 5.2;
-    if (industrial) {
-      brickBoxes.push({ x, y: h * 0.5, z: z - 6, w, h, d, color: brickPalette[3] });
-    } else {
-      stuccoBoxes.push({ x, y: h * 0.5, z: z - 6, w, h, d, color: new THREE.Color(0xded8cc) });
-      // Parapet sign fascia
-      concreteBoxes.push({ x, y: h + 0.45, z: z + 2.1, w: w + 0.6, h: 0.9, d: 0.8, color: new THREE.Color(0x475569) });
+  // 10. Strip Mall / Pawn & Chop-Shop Auto Garage with Walkable Back Alley & Open Chain-Link Yard!
+  const addStripMallOrAutoShop = (x: number, z: number) => {
+    const w = 34;
+    const d = 14;
+    const h = 5.2;
+    stuccoBoxes.push({ x, y: h * 0.5, z: z - 6, w, h, d, color: new THREE.Color(0xd8d1c4) });
+    concreteBoxes.push({ x, y: h + 0.45, z: z + 1.1, w: w + 0.6, h: 0.9, d: 0.8, color: new THREE.Color(0x334155) });
+    for (const bxOff of [-9.5, 0, 9.5]) {
+      garageDoorPlanes.push({ x: x + bxOff, y: 1.65, z: z + 1.08, w: 4.4, h: 3.2, rotY: 0 });
     }
-    // 3 Sectional / Roll-up mechanic & loading bay doors
-    for (const bxOff of [-10, 0, 10]) {
-      garageDoorPlanes.push({ x: x + bxOff, y: 1.65, z: z + 2.08, w: 4.4, h: 3.2, rotY: 0 });
-    }
-    hvacBoxes.push({ x: x - 9, y: h + 0.8, z: z - 6, w: 3.0, h: 1.5, d: 2.6 });
-    hvacBoxes.push({ x: x + 8, y: h + 0.8, z: z - 6, w: 2.6, h: 1.4, d: 2.4 });
-    // Chain-link fenced yard in front/rear with open sliding truck gate!
-    chainLinkPlanes.push({ x: x - 11, y: 1.25, z: z + 17, w: 14, h: 2.5, rotY: 0 });
-    chainLinkPlanes.push({ x: x + 11, y: 1.25, z: z + 17, w: 14, h: 2.5, rotY: 0 });
-    // Sliding gate partially rolled open (offset by +3.5m!)
-    chainLinkPlanes.push({ x: x + 3.6, y: 1.25, z: z + 16.7, w: 7.8, h: 2.5, rotY: 0 });
-    chainLinkPlanes.push({ x: x - 18, y: 1.25, z: z + 5, w: 24, h: 2.5, rotY: Math.PI / 2 });
-    chainLinkPlanes.push({ x: x + 18, y: 1.25, z: z + 5, w: 24, h: 2.5, rotY: Math.PI / 2 });
-    aoFootprints.push([x, z - 6, w + 3.5, d + 3.5]);
-    registerCollider({ minX: x - w * 0.5, maxX: x + w * 0.5, minZ: z - 6 - d * 0.5, maxZ: z - 6 + d * 0.5, roofY: h });
+    // Walkable rear service alley (`z - 19..z - 13`) with dumpsters + open chain-link side yard!
+    concreteBoxes.push({ x, y: 0.062, z: z - 17.5, w: 44, h: 0.03, d: 7.0, color: new THREE.Color(0x2b2c2f) });
+    dumpsterBoxes.push({ x: x + 11, y: 0.68, z: z - 14.5, w: 1.5, h: 1.35, d: 2.4, color: dumpsterColors[0] });
+    chainLinkPlanes.push({ x: x - 12, y: 1.2, z: z + 16.5, w: 12, h: 2.4, rotY: 0 });
+    chainLinkPlanes.push({ x: x + 12, y: 1.2, z: z + 16.5, w: 12, h: 2.4, rotY: 0 });
+    aoFootprints.push([x, z - 6, w + 3.0, d + 3.0]);
+    registerCollider({ minX: x - w * 0.5, maxX: x + w * 0.5, minZ: z - 13, maxZ: z + 1, roofY: h });
   };
 
-  // Helper: Gated Luxury Estate / Mansion (Perimeter Stucco Walls + Stone Lantern Pillars + Double Wrought-Iron Gates + Multi-Wing Villa + Garage + Driveway + Pool!)
+  // 11. Gated Luxury Estate / Mansion (with swung-open wrought-iron driveway gates so you can walk inside!)
   const addGatedLuxuryEstate = (x: number, z: number, facingSignZ = 1) => {
     const lotW = 46;
     const lotD = 46;
@@ -679,75 +1144,51 @@ export function buildDiverseBuildingsAndNeighborhoods(
     const gateZ = z + facingSignZ * (lotD * 0.5);
     const backZ = z - facingSignZ * (lotD * 0.5);
 
-    // Back & left/right masonry perimeter property walls
     concreteBoxes.push({ x, y: wallH * 0.5, z: backZ, w: lotW, h: wallH, d: 0.42, color: wallCol });
     concreteBoxes.push({ x: x - lotW * 0.5, y: wallH * 0.5, z, w: 0.42, h: wallH, d: lotD, color: wallCol });
     concreteBoxes.push({ x: x + lotW * 0.5, y: wallH * 0.5, z, w: 0.42, h: wallH, d: lotD, color: wallCol });
 
-    // Front wall flanking a 7.6m gated driveway opening + wrought-iron view grilles set into upper wall!
-    const flankW = (lotW - 7.6) * 0.5;
+    const flankW = (lotW - 7.8) * 0.5;
     for (const s of [-1, 1]) {
-      const fx = x + s * (3.8 + flankW * 0.5);
+      const fx = x + s * (3.9 + flankW * 0.5);
       concreteBoxes.push({ x: fx, y: 0.55, z: gateZ, w: flankW, h: 1.1, d: 0.42, color: wallCol });
       wroughtIronPlanes.push({ x: fx, y: 1.58, z: gateZ, w: flankW - 0.8, h: 1.05, rotY: 0 });
-      // Heavy Stone Gate Pillar (2.65m tall) + glowing warm coach lantern on top!
-      const pilX = x + s * 3.85;
+      const pilX = x + s * 3.95;
       brickBoxes.push({ x: pilX, y: 1.32, z: gateZ, w: 0.92, h: 2.64, d: 0.92, color: brickPalette[0] });
       concreteBoxes.push({ x: pilX, y: 2.72, z: gateZ, w: 1.12, h: 0.18, d: 1.12, color: wallCol });
       lanternGlowBoxes.push({ x: pilX, y: 2.98, z: gateZ, w: 0.34, h: 0.42, d: 0.34, color: new THREE.Color(0xffd28a) });
     }
 
-    // Twin Ornamental Wrought-Iron Driveway Security Gates (some closed, some swung open 35°-55° into the driveway!)
-    const swingOpen = rand() > 0.45 ? (0.55 + rand() * 0.38) * -facingSignZ : 0;
-    const leafW = 3.55;
+    const swingOpen = rand() > 0.28 ? (0.65 + rand() * 0.35) * -facingSignZ : 0;
+    const leafW = 3.6;
     for (const s of [-1, 1]) {
-      const hingeX = x + s * 3.65;
+      const hingeX = x + s * 3.75;
       const angle = s * swingOpen;
       const cx = hingeX - s * Math.cos(angle) * (leafW * 0.5);
       const cz = gateZ - Math.sin(Math.abs(angle)) * (leafW * 0.5) * facingSignZ;
       wroughtIronPlanes.push({ x: cx, y: 1.18, z: cz, w: leafW, h: 2.28, rotY: angle });
     }
 
-    // Paved Travertine Driveway connecting road curb -> through gate -> into 2-car garage!
-    concreteBoxes.push({
-      x,
-      y: 0.088,
-      z: z + facingSignZ * 14.5,
-      w: 6.4,
-      h: 0.06,
-      d: 24,
-      color: new THREE.Color(0xb8b2a6),
-    });
+    concreteBoxes.push({ x, y: 0.068, z: z + facingSignZ * 14.5, w: 6.4, h: 0.032, d: 24, color: new THREE.Color(0xb8b2a6) });
     extraDriveways.push({ x, z: z + facingSignZ * 12, rotY: facingSignZ > 0 ? 0 : Math.PI });
 
-    // Multi-Wing Mansion: 2-story central villa + 1-story garage wing + columned front portico!
     const mainZ = z - facingSignZ * 3.5;
     houseWings.push({ x: x - 3.0, y: 3.9, z: mainZ, w: 20, h: 7.8, d: 15, color: wallCol });
     roofPyramids.push({ x: x - 3.0, y: 7.8 + 1.35, z: mainZ, w: 21.6, h: 2.7, d: 16.6, color: roofCol });
 
-    // Attached 2-Car Side Garage Wing + Sectional Garage Door
     const garX = x + 11.5;
     const garZ = z + facingSignZ * 1.5;
     houseWings.push({ x: garX, y: 2.2, z: garZ, w: 9.5, h: 4.4, d: 11, color: wallCol });
     roofPyramids.push({ x: garX, y: 4.4 + 0.95, z: garZ, w: 10.6, h: 1.9, d: 12.2, color: roofCol });
-    garageDoorPlanes.push({
-      x: garX,
-      y: 1.45,
-      z: garZ + facingSignZ * 5.56,
-      w: 5.6,
-      h: 2.65,
-      rotY: facingSignZ > 0 ? 0 : Math.PI,
-    });
+    garageDoorPlanes.push({ x: garX, y: 1.45, z: garZ + facingSignZ * 5.56, w: 5.6, h: 2.65, rotY: facingSignZ > 0 ? 0 : Math.PI });
 
-    // Covered Front Portico Roof + Twin Classical Columns
     const porchZ = mainZ + facingSignZ * 8.9;
     concreteBoxes.push({ x: x - 3.0, y: 3.65, z: porchZ, w: 7.4, h: 0.35, d: 3.2, color: wallCol });
     for (const colSide of [-2.8, 2.8]) {
       concreteBoxes.push({ x: x - 3.0 + colSide, y: 1.8, z: porchZ + facingSignZ * 1.2, w: 0.44, h: 3.6, d: 0.44, color: new THREE.Color(0xf2efe9) });
     }
 
-    // Backyard Turquoise Swimming Pool + Manicured Privacy Hedges
-    poolBoxes.push({ x: x - 2, y: 0.14, z: z - facingSignZ * 16.5, w: 12, h: 0.18, d: 6.8 });
+    poolBoxes.push({ x: x - 2, y: 0.11, z: z - facingSignZ * 16.5, w: 12, h: 0.14, d: 6.8 });
     hedgeBoxes.push({ x: x - lotW * 0.5 + 1.1, y: 0.85, z, w: 1.4, h: 1.7, d: lotD - 4 });
     hedgeBoxes.push({ x: x + lotW * 0.5 - 1.1, y: 0.85, z, w: 1.4, h: 1.7, d: lotD - 4 });
 
@@ -755,78 +1196,53 @@ export function buildDiverseBuildingsAndNeighborhoods(
     registerCollider({ minX: x - 13, maxX: x + 16.3, minZ: Math.min(mainZ - 7.5, garZ - 5.5), maxZ: Math.max(mainZ + 7.5, garZ + 5.5), roofY: 9.2 });
   };
 
-  // Helper: Real Fenced Single-Family Suburban Lot (L-Wing House + Garage + Porch + Driveway + Wood Privacy Fence + Side Gate + Hedges + Mailbox!)
+  // 12. Fenced Single-Family Suburban Block (with a 4.5m walkable back-alley easement between the two homes!)
   const addFencedSuburbanHome = (x: number, z: number, facingSignZ: number) => {
     const wallCol = houseWallPalette[Math.floor(rand() * houseWallPalette.length)];
     const roofCol = houseRoofPalette[Math.floor(rand() * houseRoofPalette.length)];
-    const fenceCol = woodTints[Math.floor(rand() * woodTints.length)];
+    const fenceCol = woodTints[Math.floor(rand() * 3)];
     const h = rand() > 0.38 ? 4.2 : 6.4;
 
-    // Main residential body
-    houseWings.push({ x: x - 2.6, y: h * 0.5, z, w: 13.5, h, d: 10.5, color: wallCol });
-    roofPyramids.push({ x: x - 2.6, y: h + 1.05, z, w: 14.8, h: 2.1, d: 11.8, color: roofCol });
+    houseWings.push({ x: x - 2.6, y: h * 0.5, z, w: 13.5, h, d: 10.2, color: wallCol });
+    roofPyramids.push({ x: x - 2.6, y: h + 1.05, z, w: 14.8, h: 2.1, d: 11.5, color: roofCol });
 
-    // Protruding L-Wing Single/Double Garage + Garage Door + Concrete Driveway to Street!
     const gx = x + 6.2;
-    const gz = z + facingSignZ * 2.2;
-    houseWings.push({ x: gx, y: 1.95, z: gz, w: 6.8, h: 3.9, d: 8.6, color: wallCol });
-    roofPyramids.push({ x: gx, y: 3.9 + 0.8, z: gz, w: 7.8, h: 1.6, d: 9.6, color: roofCol });
-    garageDoorPlanes.push({
-      x: gx,
-      y: 1.32,
-      z: gz + facingSignZ * 4.35,
-      w: 4.5,
-      h: 2.4,
-      rotY: facingSignZ > 0 ? 0 : Math.PI,
-    });
-    concreteBoxes.push({
-      x: gx,
-      y: 0.088,
-      z: gz + facingSignZ * 8.4,
-      w: 4.8,
-      h: 0.06,
-      d: 8.2,
-      color: new THREE.Color(0xa8a49c),
-    });
+    const gz = z + facingSignZ * 2.0;
+    houseWings.push({ x: gx, y: 1.95, z: gz, w: 6.8, h: 3.9, d: 8.4, color: wallCol });
+    roofPyramids.push({ x: gx, y: 3.9 + 0.8, z: gz, w: 7.8, h: 1.6, d: 9.4, color: roofCol });
+    garageDoorPlanes.push({ x: gx, y: 1.32, z: gz + facingSignZ * 4.25, w: 4.5, h: 2.4, rotY: facingSignZ > 0 ? 0 : Math.PI });
+    concreteBoxes.push({ x: gx, y: 0.068, z: gz + facingSignZ * 8.2, w: 4.8, h: 0.032, d: 8.0, color: new THREE.Color(0xa8a49c) });
 
-    // Covered Front Porch + Mailbox at curb
-    concreteBoxes.push({ x: x - 2.6, y: 2.85, z: z + facingSignZ * 6.2, w: 5.4, h: 0.24, d: 2.2, color: wallCol });
-    hvacBoxes.push({ x: gx - 3.0, y: 0.62, z: gz + facingSignZ * 11.8, w: 0.36, h: 1.15, d: 0.52 });
+    concreteBoxes.push({ x: x - 2.6, y: 2.85, z: z + facingSignZ * 6.0, w: 5.4, h: 0.24, d: 2.2, color: wallCol });
+    hvacBoxes.push({ x: gx - 3.0, y: 0.62, z: gz + facingSignZ * 11.4, w: 0.36, h: 1.15, d: 0.52 });
 
-    // Wooden Backyard Privacy Fence (1.85m tall) + Side-Yard Wood Gate + Front Low Wrought-Iron / Hedge Border!
-    const backZ = z - facingSignZ * 10.2;
+    const backZ = z - facingSignZ * 9.8;
     woodFenceBoxes.push({ x: x + 0.8, y: 0.92, z: backZ, w: 22.4, h: 1.84, d: 0.14, color: fenceCol });
-    woodFenceBoxes.push({ x: x - 10.4, y: 0.92, z: z - facingSignZ * 2.6, w: 0.14, h: 1.84, d: 15.2, color: fenceCol });
-    woodFenceBoxes.push({ x: x + 12.0, y: 0.92, z: z - facingSignZ * 2.6, w: 0.14, h: 1.84, d: 15.2, color: fenceCol });
-    // Side-yard wood fence return + hinged side gate next to house
-    woodFenceBoxes.push({ x: x - 9.9, y: 0.92, z: z + facingSignZ * 4.8, w: 1.2, h: 1.84, d: 0.14, color: fenceCol });
-    // Front yard low wrought-iron fence & green shrub hedge framing the lawn!
-    wroughtIronPlanes.push({ x: x - 4.2, y: 0.52, z: z + facingSignZ * 11.6, w: 11.5, h: 1.0, rotY: 0 });
-    hedgeBoxes.push({ x: x - 2.6, y: 0.55, z: z + facingSignZ * 5.0, w: 6.5, h: 1.0, d: 0.9 });
+    woodFenceBoxes.push({ x: x - 10.4, y: 0.92, z: z - facingSignZ * 2.4, w: 0.14, h: 1.84, d: 14.8, color: fenceCol });
+    woodFenceBoxes.push({ x: x + 12.0, y: 0.92, z: z - facingSignZ * 2.4, w: 0.14, h: 1.84, d: 14.8, color: fenceCol });
+    wroughtIronPlanes.push({ x: x - 4.2, y: 0.52, z: z + facingSignZ * 11.2, w: 11.5, h: 1.0, rotY: 0 });
+    hedgeBoxes.push({ x: x - 2.6, y: 0.55, z: z + facingSignZ * 4.8, w: 6.5, h: 1.0, d: 0.9 });
 
     if (rand() > 0.58) {
-      poolBoxes.push({ x: x - 2.0, y: 0.14, z: z - facingSignZ * 7.2, w: 6.8, h: 0.16, d: 3.8 });
+      poolBoxes.push({ x: x - 2.0, y: 0.11, z: z - facingSignZ * 6.8, w: 6.4, h: 0.14, d: 3.4 });
     }
 
-    aoFootprints.push([x + 1.0, z, 21, 13]);
+    aoFootprints.push([x + 1.0, z, 21, 12.5]);
     registerCollider({
       minX: x - 9.4,
       maxX: x + 9.6,
-      minZ: Math.min(z - 5.3, gz - 4.4),
-      maxZ: Math.max(z + 5.3, gz + 4.4),
+      minZ: Math.min(z - 5.2, gz - 4.3),
+      maxZ: Math.max(z + 5.2, gz + 4.3),
       roofY: h + 1.4,
     });
   };
 
-  // Helper: Gated-Community Entrance Guardhouse + Raised Security Barrier Arms (on avenue medians entering gated districts!)
   const addNeighborhoodGuardhouse = (x: number, z: number, alongEastWest = false) => {
     const bw = alongEastWest ? 4.6 : 2.5;
     const bd = alongEastWest ? 2.5 : 4.6;
     stuccoBoxes.push({ x, y: 1.65, z, w: bw, h: 3.3, d: bd, color: estateWallPalette[0] });
     roofPyramids.push({ x, y: 3.3 + 0.65, z, w: bw + 0.8, h: 1.3, d: bd + 0.8, color: houseRoofPalette[0] });
     lanternGlowBoxes.push({ x, y: 2.1, z, w: bw * 0.78, h: 0.9, d: bd * 0.78, color: new THREE.Color(0xffe4b5) });
-
-    // Raised (42°) incoming/outgoing security boom-barrier arms so live Ferraris pass cleanly underneath!
     if (!alongEastWest) {
       lanternGlowBoxes.push({ x: x - 3.1, y: 2.85, z: z + 1.2, w: 4.8, h: 0.14, d: 0.14, rotZ: -0.74, color: new THREE.Color(0xef4444) });
       lanternGlowBoxes.push({ x: x + 3.1, y: 2.85, z: z - 1.2, w: 4.8, h: 0.14, d: 0.14, rotZ: 0.74, color: new THREE.Color(0xef4444) });
@@ -837,103 +1253,81 @@ export function buildDiverseBuildingsAndNeighborhoods(
   };
 
   // ============================================================================
-  // PLACE DIVERSE BUILDINGS & REAL GATED NEIGHBORHOODS RIGHT AROUND SPAWN & ACROSS LEONIDA!
+  // POPULATE ALL SPORADIC BLOCKS USING THE SINGLE-SOURCE-OF-TRUTH CLASSIFIER!
   // ============================================================================
+  const dispatchBlock = (bx: number, bz: number) => {
+    const info = getCustomNeighborhoodBlockInfo(bx, bz);
+    if (!info.occupied) return;
+    const nearCore = Math.abs(bx) <= 360 && Math.abs(bz) <= 360;
 
-  // 1. Immediate Mixed Downtown / Brickell Variety (within 40m–200m of spawn `(0, 0, 16)`!)
-  addCylindricalCondoTower(40, -40, 14.5, 168, true);
-  addCylindricalCondoTower(-120, -120, 15.5, 192, true);
-  addCylindricalCondoTower(120, -120, 13.8, 146, true);
-  addCylindricalCondoTower(200, -280, 14.2, 134, false);
-  addCylindricalCondoTower(1080, -200, 14.5, 142, false);
-  addCylindricalCondoTower(1240, 200, 15.0, 158, false);
-  addCylindricalCondoTower(2040, -200, 14.0, 128, false);
+    switch (info.kind) {
+      case 'cyl_condo':
+        addCylindricalCondoTower(bx, bz, 13.5 + rand() * 2.5, 95 + rand() * 95, nearCore);
+        break;
+      case 'brick_alley':
+        addBrickLoftsWithWalkableAlley(bx, bz, nearCore);
+        break;
+      case 'parking_garage':
+        addParkingGarage(bx, bz, 4 + Math.floor(rand() * 3), nearCore);
+        break;
+      case 'gas_station':
+        addCornerGasStation(bx, bz);
+        break;
+      case 'motel':
+        addRoadsideMotel(bx, bz);
+        break;
+      case 'strip_mall':
+        addStripMallOrAutoShop(bx, bz);
+        break;
+      case 'rundown_hood_alley':
+        addRunDownHoodAlleyBlock(bx, bz, nearCore);
+        break;
+      case 'blighted_tenement_alley':
+        addBlightedTenementAlleyBlock(bx, bz, nearCore);
+        break;
+      case 'industrial_plant':
+        addWalkableIndustrialPlant(bx, bz, nearCore);
+        break;
+      case 'industrial_warehouse_alley':
+        addTwinWarehouseAlley(bx, bz, nearCore);
+        break;
+      case 'gated_estate':
+        addGatedLuxuryEstate(bx, bz, bz > 0 ? -1 : 1);
+        break;
+      case 'fenced_suburb':
+        addFencedSuburbanHome(bx, bz - 15.0, -1);
+        addFencedSuburbanHome(bx, bz + 15.0, 1);
+        break;
+    }
+  };
 
-  // Historic Brick Mid-Rises & Parking Garages right in Downtown/Midtown!
-  addBrickApartmentOrLoft(-40, -40, 36, 32, 34, true);
-  addParkingGarage(-40, 40, 5, true);
-  addBrickApartmentOrLoft(40, 120, 38, 26, 36, true);
-  addParkingGarage(120, 40, 6, true);
-  addCornerGasStation(-40, -120);
-  addCornerGasStation(200, 200);
-
-  // 2. Coral Gables / North Midtown Gated Luxury Mansion Estates — JUST 2.5 BLOCKS NORTH OF SPAWN (`bz = -280..-600`)!
-  addNeighborhoodGuardhouse(0, -222, false);
-  addNeighborhoodGuardhouse(-160, -222, false);
-  for (let bx = -200; bx <= 120; bx += 80) {
-    for (let bz = -600; bz <= -280; bz += 80) {
-      addGatedLuxuryEstate(bx, bz, 1);
+  // East Peninsula
+  for (let bx = -1000; bx <= 280; bx += 80) {
+    for (let bz = -2440; bz <= 1960; bz += 80) {
+      dispatchBlock(bx, bz);
     }
   }
-
-  // Also place Gated Luxury Mansion Estates on Star Island waterfront (`sx = 840..1480`)!
+  // West Mainland Port Gellhorn
+  for (let bx = -2520; bx <= -1160; bx += 80) {
+    for (let bz = -2200; bz <= 1720; bz += 80) {
+      dispatchBlock(bx, bz);
+    }
+  }
+  // Star Island
   addNeighborhoodGuardhouse(806, 0, true);
   for (let sx = 840; sx <= 1480; sx += 80) {
-    for (const sz of [-600, -440, -280, -120, 120, 280, 520, 680]) {
-      if (sx === 840 || sx === 1480) {
-        addGatedLuxuryEstate(sx, sz, sz > 0 ? -1 : 1);
-      }
-    }
-  }
-
-  // 3. Close-In Little Havana, Roadside Motels, Brick Walk-Ups, Strip Malls & Fenced Neighborhoods (`bx = -920..-200`)!
-  for (let bx = -920; bx <= -200; bx += 80) {
-    for (let bz = -520; bz <= 680; bz += 80) {
-      if (bx === -200 && bz <= -280) continue; // Already populated by Coral Gables Gated Estates above!
-      if (isReservedCorridorBlock(bx, bz)) continue;
-
-      const roll = ((Math.abs(bx * 7 + bz * 13)) % 100) / 100;
-      if (bx >= -360 && Math.abs(bz) <= 120) {
-        // Urban transition: Brick walk-ups with iron balconies, motels, strip malls & corner gas stations!
-        if (bx === -200 && bz === -40) {
-          addRoadsideMotel(bx, bz);
-        } else if (bx === -280 && bz === 40) {
-          addCornerGasStation(bx, bz);
-        } else if (roll < 0.45) {
-          addBrickApartmentOrLoft(bx, bz, 36, 15 + (roll * 18), 32, Math.abs(bx) <= 280);
-        } else if (roll < 0.75) {
-          addStripMallOrAutoShop(bx, bz, false);
-        } else {
-          addRoadsideMotel(bx, bz);
-        }
-      } else if (bx <= -600 && bz < -120) {
-        // Stockyard Industrial Warehouses with Chain-Link Security Fences & Sliding Truck Gates!
-        addStripMallOrAutoShop(bx, bz, true);
-      } else if (Math.abs(bz) <= 40) {
-        // Calle Ocho Commercial Corridor (Motels, Gas Stations, Strip Malls, Brick Bodega Walk-Ups)
-        if (bx === -520) addCornerGasStation(bx, bz);
-        else if (bx === -680) addRoadsideMotel(bx, bz);
-        else if (roll < 0.5) addStripMallOrAutoShop(bx, bz, false);
-        else addBrickApartmentOrLoft(bx, bz, 36, 12.5, 32, false);
-      } else {
-        // Real Fenced Single-Family Residential Neighborhoods (2 fenced homes per 80m block, back-to-back!)
-        addFencedSuburbanHome(bx, bz - 14.5, -1);
-        addFencedSuburbanHome(bx, bz + 14.5, 1);
-      }
-    }
-  }
-
-  // 4. Upgrade West Mainland Port Gellhorn (`bx = -2200..-1160`) with Motels, Gas Stations & Wood Privacy Fences!
-  addCornerGasStation(-1240, 40);
-  addRoadsideMotel(-1400, 40);
-  addRoadsideMotel(-1720, -440);
-  addParkingGarage(-1320, -120, 4, false);
-  for (let bx = -2120; bx <= -1160; bx += 160) {
-    for (let bz = -1080; bz <= 760; bz += 160) {
-      if (Math.abs(bz) <= 60 || Math.abs(bz - -440) <= 50) continue;
-      // Add wooden privacy fences & front wrought-iron gates around existing West Mainland residential blocks!
-      woodFenceBoxes.push({ x: bx, y: 0.92, z: bz, w: 44, h: 1.84, d: 0.16, color: woodTints[0] });
-      wroughtIronPlanes.push({ x: bx - 12, y: 0.55, z: bz + 24.5, w: 16, h: 1.05, rotY: 0 });
-      wroughtIronPlanes.push({ x: bx - 12, y: 0.55, z: bz - 24.5, w: 16, h: 1.05, rotY: 0 });
+    for (let sz = -840; sz <= 840; sz += 80) {
+      dispatchBlock(sx, sz);
     }
   }
 
   // ============================================================================
-  // BATCH ALL NEW ARCHITECTURAL TYPES, GATES & FENCES INTO LOW-DRAW-CALL INSTANCED MESHES!
+  // BATCH ALL GEOMETRY INTO FRUSTUM-SAFE LOW-DRAW-CALL INSTANCED MESHES!
   // ============================================================================
   const addBoxBatch = (items: BoxItem[], mat: THREE.Material, castShadow = true) => {
     if (items.length === 0) return;
     const inst = new THREE.InstancedMesh(unitBox, mat, items.length);
+    inst.frustumCulled = false;
     inst.castShadow = castShadow;
     inst.receiveShadow = true;
     const defaultWhite = new THREE.Color(0xffffff);
@@ -953,11 +1347,12 @@ export function buildDiverseBuildingsAndNeighborhoods(
   const addPlaneBatch = (items: PlaneItem[], mat: THREE.Material, castShadow = false) => {
     if (items.length === 0) return;
     const inst = new THREE.InstancedMesh(unitPlane, mat, items.length);
+    inst.frustumCulled = false;
     inst.castShadow = castShadow;
     inst.receiveShadow = true;
     items.forEach((it, idx) => {
       dummy.position.set(it.x, it.y, it.z);
-      dummy.rotation.set(0, it.rotY, 0);
+      dummy.rotation.set(0, it.rotY, it.rotZ ?? 0);
       dummy.scale.set(it.w, it.h, 1);
       dummy.updateMatrix();
       inst.setMatrixAt(idx, dummy.matrix);
@@ -966,17 +1361,47 @@ export function buildDiverseBuildingsAndNeighborhoods(
   };
 
   addBoxBatch(brickBoxes, createRedBrickMasonryMaterial(texLoader), true);
+  addBoxBatch(blightBoxes, createRunDownBlightMaterial(texLoader), true);
+  addBoxBatch(industrialBoxes, createIndustrialCorrugatedMaterial(texLoader), true);
   addBoxBatch(concreteBoxes, createWeatheredConcreteMaterial(texLoader, 0xffffff), true);
   addBoxBatch(stuccoBoxes, createArtDecoStuccoMaterial(texLoader), true);
   addBoxBatch(houseWings, createSuburbanHouseMaterial(texLoader), true);
+  addBoxBatch(
+    dumpsterBoxes,
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.72, metalness: 0.45 }),
+    true,
+  );
 
-  // Pitched Hip Roofs for Villas, Guardhouses & Suburban Homes
+  // Industrial Smokestacks & Chemical Refinery Silos/Tanks
+  if (industrialCylinders.length > 0) {
+    const indCylGeo = new THREE.CylinderGeometry(0.85, 1.0, 1, 20);
+    const indCylInst = new THREE.InstancedMesh(
+      indCylGeo,
+      createIndustrialCorrugatedMaterial(texLoader),
+      industrialCylinders.length,
+    );
+    indCylInst.frustumCulled = false;
+    indCylInst.castShadow = true;
+    indCylInst.receiveShadow = true;
+    industrialCylinders.forEach((ic, idx) => {
+      dummy.position.set(ic.x, ic.y, ic.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(ic.rBot, ic.h, ic.rBot);
+      dummy.updateMatrix();
+      indCylInst.setMatrixAt(idx, dummy.matrix);
+      indCylInst.setColorAt(idx, ic.color);
+    });
+    if (indCylInst.instanceColor) indCylInst.instanceColor.needsUpdate = true;
+    scene.add(indCylInst);
+  }
+
   if (roofPyramids.length > 0) {
     const pyrGeo = new THREE.ConeGeometry(0.75, 1, 4);
     pyrGeo.rotateY(Math.PI / 4);
     const roofMat = createWeatheredConcreteMaterial(texLoader, 0xffffff);
-    roofMat.roughness = 0.82;
+    roofMat.roughness = 0.85;
     const rInst = new THREE.InstancedMesh(pyrGeo, roofMat, roofPyramids.length);
+    rInst.frustumCulled = false;
     rInst.castShadow = true;
     roofPyramids.forEach((rp, idx) => {
       dummy.position.set(rp.x, rp.y, rp.z);
@@ -990,10 +1415,10 @@ export function buildDiverseBuildingsAndNeighborhoods(
     scene.add(rInst);
   }
 
-  // Cylindrical Glass Condo Towers + Wraparound 3D Balcony Slab Rings
   if (cylTowers.length > 0) {
     const cylGeo = new THREE.CylinderGeometry(1, 1, 1, 28);
     const cylInst = new THREE.InstancedMesh(cylGeo, createUltraHDGlassTowerMaterial(texLoader), cylTowers.length);
+    cylInst.frustumCulled = false;
     cylInst.castShadow = true;
     cylInst.receiveShadow = true;
     cylTowers.forEach((ct, idx) => {
@@ -1017,6 +1442,7 @@ export function buildDiverseBuildingsAndNeighborhoods(
       clearcoat: 0.5,
     });
     const ringInst = new THREE.InstancedMesh(ringGeo, ringMat, balconyRings.length);
+    ringInst.frustumCulled = false;
     ringInst.castShadow = true;
     ringInst.receiveShadow = true;
     balconyRings.forEach((br, idx) => {
@@ -1029,27 +1455,11 @@ export function buildDiverseBuildingsAndNeighborhoods(
     scene.add(ringInst);
   }
 
-  addBoxBatch(
-    rectBalconies,
-    new THREE.MeshStandardMaterial({ color: 0x262930, roughness: 0.55, metalness: 0.65 }),
-    true,
-  );
+  addBoxBatch(rectBalconies, new THREE.MeshStandardMaterial({ color: 0x262930, roughness: 0.62, metalness: 0.65 }), true);
   addBoxBatch(woodFenceBoxes, createWoodPrivacyFenceMaterial(), true);
-  addBoxBatch(
-    hedgeBoxes,
-    new THREE.MeshStandardMaterial({ color: 0x2d4c2b, roughness: 0.92, metalness: 0.0 }),
-    true,
-  );
-  addBoxBatch(
-    poolBoxes,
-    new THREE.MeshPhysicalMaterial({ color: 0x12788a, roughness: 0.04, metalness: 0.08, clearcoat: 1.0 }),
-    false,
-  );
-  addBoxBatch(
-    hvacBoxes,
-    new THREE.MeshStandardMaterial({ color: 0x646b73, roughness: 0.58, metalness: 0.52 }),
-    true,
-  );
+  addBoxBatch(hedgeBoxes, new THREE.MeshStandardMaterial({ color: 0x2d4c2b, roughness: 0.92, metalness: 0.0 }), true);
+  addBoxBatch(poolBoxes, new THREE.MeshPhysicalMaterial({ color: 0x12788a, roughness: 0.04, metalness: 0.08, clearcoat: 1.0 }), false);
+  addBoxBatch(hvacBoxes, new THREE.MeshStandardMaterial({ color: 0x5c636b, roughness: 0.62, metalness: 0.55 }), true);
   addBoxBatch(
     lanternGlowBoxes,
     new THREE.MeshStandardMaterial({
@@ -1068,9 +1478,14 @@ export function buildDiverseBuildingsAndNeighborhoods(
   if (aoFootprints.length > 0) {
     const aoGeo = new THREE.PlaneGeometry(1, 1);
     aoGeo.rotateX(-Math.PI / 2);
-    const aoInst = new THREE.InstancedMesh(aoGeo, createGroundContactShadowMaterial('building'), aoFootprints.length);
+    const aoMat = createGroundContactShadowMaterial('building');
+    aoMat.polygonOffset = true;
+    aoMat.polygonOffsetFactor = -3;
+    aoMat.polygonOffsetUnits = -3;
+    const aoInst = new THREE.InstancedMesh(aoGeo, aoMat, aoFootprints.length);
+    aoInst.frustumCulled = false;
     aoFootprints.forEach(([ax, az, aw, ad], idx) => {
-      dummy.position.set(ax, 0.096, az);
+      dummy.position.set(ax, 0.086, az);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(aw, 1, ad);
       dummy.updateMatrix();

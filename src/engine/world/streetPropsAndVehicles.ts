@@ -1726,7 +1726,7 @@ export function buildStreetPropsAndAtmosphere(
       bulbIdx++;
     }
 
-    dummy.position.set(lp.x + lp.dir * 3.2, lp.y + 0.05, lp.z);
+    dummy.position.set(lp.x + lp.dir * 3.2, lp.y + 0.082, lp.z);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
@@ -1793,10 +1793,6 @@ export function buildStreetPropsAndAtmosphere(
     side: THREE.DoubleSide,
   });
   const bbLocations: Array<[number, number, number, number]> = [
-    [-40, 22, -21.2, Math.PI],
-    [40, 22, -21.2, Math.PI],
-    [40, 22, 21.2, 0],
-    [-40, 22, 21.2, 0],
     [280, 24, -120, -Math.PI / 2],
     [280, 24, 120, -Math.PI / 2],
     [-1062, 24, -320, Math.PI / 2],

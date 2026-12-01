@@ -1099,6 +1099,263 @@ function sculptRuggedApexHeadGeometry(srcGeo: THREE.BufferGeometry): THREE.Buffe
   return geo;
 }
 
+/**
+ * Sculpts dense, striated superhero musculature & anatomical muscle separation directly onto
+ * APEX's 35,000-triangle SkinnedMesh (`Wolf3D_Outfit_Top`, `Wolf3D_Outfit_Bottom`, `Wolf3D_Body`),
+ * storing per-vertex `aMuscleCrest` (`-1` = carved anatomical groove, `+1` = taut muscle crown)
+ * for PBR cavity AO & compression-suit sheen!
+ */
+function sculptMuscularApexPhysique(
+  srcGeo: THREE.BufferGeometry,
+  part: 'top' | 'bottom' | 'body',
+): THREE.BufferGeometry {
+  const geo = srcGeo.clone();
+  const pos = geo.attributes.position;
+  if (!geo.attributes.normal) {
+    geo.computeVertexNormals();
+  }
+  const norm = geo.attributes.normal;
+  const crests = new Float32Array(pos.count);
+
+  const bell = (v: number, lo: number, hi: number): number => {
+    if (v <= lo || v >= hi) return 0;
+    return Math.sin(((v - lo) / (hi - lo)) * Math.PI);
+  };
+
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i);
+    let y = pos.getY(i);
+    let z = pos.getZ(i);
+    const nx = norm.getX(i);
+    const ny = norm.getY(i);
+    const nz = norm.getZ(i);
+    const ax = Math.abs(x);
+    const sx = x >= 0 ? 1 : -1;
+
+    let normalPush = 0;
+    let crest = 0;
+
+    if (part === 'top' || part === 'body') {
+      // 1. Thick Masculine Neck & Sloping Upper Trapezius (y = 1.44..1.60)
+      if (y > 1.44 && y < 1.57 && ax > 0.048 && ax < 0.178) {
+        const trap = bell(y, 1.44, 1.57) * bell(ax, 0.048, 0.178);
+        normalPush += 0.018 * trap;
+        y += 0.012 * trap;
+        crest += 0.65 * trap;
+      }
+      if (y > 1.50 && y < 1.61 && ax < 0.085) {
+        normalPush += 0.008 * bell(y, 1.50, 1.61);
+      }
+
+      // 2. Broad V-Taper Latissimus Dorsi ("Wings") & Sculpted Back Erectors (y = 1.13..1.46)
+      if (y > 1.13 && y < 1.46 && ax < 0.215) {
+        const latV = bell(y, 1.13, 1.46);
+        if (ax > 0.095) {
+          const latWing = latV * bell(ax, 0.095, 0.215);
+          x += sx * 0.028 * latWing;
+          normalPush += 0.015 * latWing;
+          crest += 0.6 * latWing;
+        }
+        if (z < -0.04) {
+          if (ax < 0.016) {
+            // Deep central spinal erector furrow
+            const spineGroove = latV * (1 - ax / 0.016);
+            normalPush -= 0.006 * spineGroove;
+            crest -= 0.85 * spineGroove;
+          } else if (ax < 0.14) {
+            const backSlab = latV * bell(ax, 0.016, 0.14);
+            normalPush += 0.016 * backSlab;
+            crest += 0.55 * backSlab;
+          }
+        }
+      }
+
+      // 3. Heavy Split Shelf Pectorals + Sternal Cleavage + Lower-Pec Undercut (y = 1.285..1.465, z > 0.03)
+      if (y > 1.275 && y < 1.468 && z > 0.03 && ax < 0.162) {
+        const pecY = bell(y, 1.285, 1.465);
+        if (ax < 0.014) {
+          // Carved central sternal cleavage split!
+          const sternal = pecY * (1 - ax / 0.014);
+          z -= 0.0055 * sternal;
+          crest -= 0.95 * sternal;
+        } else {
+          const pecX = bell(ax, 0.013, 0.156);
+          // Asymmetric lower-pec shelf fullness
+          const shelfBoost = y < 1.35 ? 1.22 : 1.0;
+          const pecBelly = pecX * pecY * shelfBoost;
+          z += 0.025 * pecBelly;
+          normalPush += 0.009 * pecBelly;
+          crest += 0.95 * pecBelly;
+        }
+        // Sharp lower-pectoral undercut crease at y ≈ 1.288
+        const underCut = Math.exp(-Math.pow((y - 1.288) * 145, 2)) * bell(ax, 0.012, 0.148);
+        z -= 0.005 * underCut;
+        crest -= 0.95 * underCut;
+      }
+
+      // 4. Chiseled 6-Pack Rectus Abdominis + Serratus Anterior + Obliques (y = 1.02..1.285, z > 0.035)
+      if (y > 1.02 && y <= 1.285 && z > 0.035 && ax < 0.165) {
+        const abZoneY = bell(y, 1.01, 1.29);
+        if (ax < 0.010) {
+          // Central linea alba vertical groove
+          const linea = abZoneY * (1 - ax / 0.010);
+          z -= 0.0045 * linea;
+          crest -= 0.9 * linea;
+        } else if (ax < 0.072) {
+          // 3 stacked pairs of rectus abdominis muscle blocks separated by horizontal tendinous grooves!
+          const abRowWave = Math.sin(((y - 1.035) / 0.078) * Math.PI);
+          const abHoriz = bell(ax, 0.010, 0.072);
+          if (abRowWave > 0.15) {
+            const block = Math.pow(abRowWave, 0.75) * abHoriz * abZoneY;
+            z += 0.0145 * block;
+            normalPush += 0.005 * block;
+            crest += 0.88 * block;
+          } else {
+            const groove = (1 - Math.max(0, abRowWave) / 0.15) * abHoriz * abZoneY;
+            z -= 0.0035 * groove;
+            crest -= 0.85 * groove;
+          }
+        } else {
+          // Semilunaris groove at ax ≈ 0.075 + Diagonal Serratus Anterior & External Oblique ribs!
+          const semiGroove = Math.exp(-Math.pow((ax - 0.075) * 130, 2)) * abZoneY;
+          z -= 0.004 * semiGroove;
+          crest -= 0.8 * semiGroove;
+
+          const serratusWave = Math.sin(y * 78.0 + ax * 46.0);
+          const flankMask = bell(ax, 0.080, 0.160) * abZoneY;
+          normalPush += (0.007 + 0.0045 * serratusWave) * flankMask;
+          crest += 0.65 * serratusWave * flankMask;
+        }
+      }
+
+      // 5. 3D Capped Deltoids, Peaked Biceps, Horseshoe Triceps & Thick Forearms (along A-pose arms!)
+      if (ax > 0.152) {
+        const armS = Math.hypot(ax - 0.152, Math.max(0, 1.468 - y));
+        if (armS < 0.145) {
+          // Round 3-head Capped Superhero Deltoid!
+          const delt = bell(armS, 0.0, 0.148);
+          normalPush += 0.024 * delt;
+          y += 0.006 * delt * Math.max(0, ny);
+          crest += 0.85 * delt;
+        } else if (armS >= 0.135 && armS < 0.162) {
+          // Crisp Deltoid-Bicep tie-in separation groove!
+          const tieGroove = bell(armS, 0.135, 0.162);
+          normalPush -= 0.0035 * tieGroove;
+          crest -= 0.85 * tieGroove;
+        } else if (armS >= 0.158 && armS < 0.32) {
+          // Peaked Bicep Brachii (anterior/inner) + Horseshoe Tricep (posterior/outer)!
+          const upperArm = bell(armS, 0.155, 0.32);
+          const isBicep = z > 0.005 ? 1.15 : 0.95;
+          normalPush += 0.021 * upperArm * isBicep;
+          crest += 0.82 * upperArm;
+          // Lateral bicep-tricep brachial groove along side of arm (z ≈ 0)
+          const brachGroove = Math.exp(-Math.pow(z * 65, 2)) * upperArm;
+          normalPush -= 0.004 * brachGroove;
+          crest -= 0.75 * brachGroove;
+        } else if (armS >= 0.33 && armS < 0.52) {
+          // Meaty Brachioradialis & Forearm Flexors tapering cleanly to wrist
+          const fore = bell(armS, 0.32, 0.53);
+          normalPush += 0.015 * fore;
+          crest += 0.55 * fore;
+        }
+      }
+    }
+
+    if (part === 'bottom' || (part === 'body' && y < 1.05)) {
+      // 6. Powerhouse Quadriceps Sweep, Vastus Medialis Teardrop, Glutes & Hamstrings (y = 0.55..1.03)
+      if (y > 0.55 && y < 1.03) {
+        const thighY = bell(y, 0.55, 1.02);
+        // Outer Vastus Lateralis quad sweep
+        if (ax > 0.105) {
+          const sweep = thighY * bell(ax, 0.105, 0.21);
+          x += sx * 0.019 * sweep;
+          normalPush += 0.015 * sweep;
+          crest += 0.75 * sweep;
+        }
+        // Anterior Rectus Femoris & Inner Vastus Medialis Teardrop above knee
+        if (z > 0.02) {
+          const quadFront = thighY;
+          normalPush += 0.016 * quadFront;
+          crest += 0.7 * quadFront;
+          if (y > 0.56 && y < 0.72 && ax < 0.095) {
+            const teardrop = bell(y, 0.56, 0.72) * (1 - ax / 0.095);
+            normalPush += 0.012 * teardrop;
+            crest += 0.65 * teardrop;
+          }
+        }
+        // Glutes & Hamstrings posterior drive
+        if (z < -0.02) {
+          normalPush += 0.017 * bell(y, 0.58, 1.03);
+          crest += 0.5 * thighY;
+        }
+        // Lateral IT-band muscle separation groove!
+        if (ax > 0.135 && Math.abs(z) < 0.022) {
+          const itGroove = thighY * (1 - Math.abs(z) / 0.022);
+          normalPush -= 0.0045 * itGroove;
+          crest -= 0.85 * itGroove;
+        }
+      }
+
+      // 7. High-Inserted Diamond Gastrocnemius Calves (y = 0.23..0.51)
+      if (y > 0.23 && y < 0.51 && z < 0.025) {
+        const calf = bell(y, 0.25, 0.50);
+        normalPush += 0.016 * calf;
+        crest += 0.65 * calf;
+      }
+    }
+
+    pos.setXYZ(i, x + nx * normalPush, y + ny * normalPush, z + nz * normalPush);
+    crests[i] = THREE.MathUtils.clamp(crest, -1, 1);
+  }
+
+  geo.setAttribute('aMuscleCrest', new THREE.BufferAttribute(crests, 1));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Enhances APEX's dark matte-obsidian compression armor with per-muscle cavity AO in anatomical grooves
+ * and taut titanium-kevlar highlight definition across muscle bellies + micro fiber striations.
+ */
+function attachMuscleDefinitionShader(mat: THREE.MeshPhysicalMaterial): void {
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nattribute float aMuscleCrest;\nvarying float vMuscleCrest;\nvarying vec3 vSuitBindPos;',
+      )
+      .replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvMuscleCrest = aMuscleCrest;\nvSuitBindPos = position;',
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying float vMuscleCrest;\nvarying vec3 vSuitBindPos;',
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         float groove = clamp(-vMuscleCrest, 0.0, 1.0);
+         float crown = clamp(vMuscleCrest, 0.0, 1.0);
+         // Subtle anatomical muscle-fiber striation micro-weave across chest & deltoids
+         float striation = 0.96 + 0.04 * sin(vSuitBindPos.y * 260.0 + abs(vSuitBindPos.x) * 180.0);
+         // Deep cavity AO in sternal split, lower-pec crease, 6-pack abs & bicep/quad grooves!
+         diffuseColor.rgb *= mix(1.0, 0.36, groove) * striation;
+         // Taut stretched gunmetal-kevlar highlight across muscle peaks
+         diffuseColor.rgb += vec3(0.036, 0.042, 0.055) * pow(crown, 1.25);
+        `,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+         roughnessFactor = clamp(roughnessFactor + (-vMuscleCrest) * 0.22 - max(0.0, vMuscleCrest) * 0.18, 0.36, 0.90);
+        `,
+      );
+  };
+}
+
 export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
   const root = new THREE.Group();
 
@@ -1110,9 +1367,9 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
   root.add(modelPivot);
 
   const cloned = SkeletonUtils.clone(readyPlayerGltf.scene);
-  // True-to-life 6'2" (1.88 m) athletic build: height-locked Y, realistic lean-powerful shoulders.
+  // True-to-life 6'2" (1.88 m) powerhouse build: exact 1.88m Y height with broad muscular V-taper frame!
   const heightScale = APEX_HEIGHT_METERS / RPM_UNSCALED_HAIR_TOP;
-  cloned.scale.set(heightScale * 1.02, heightScale, heightScale * 1.015);
+  cloned.scale.set(heightScale * 1.06, heightScale, heightScale * 1.05);
   modelPivot.add(cloned);
 
   const bones = calibrateHumanSkeleton(cloned);
@@ -1236,15 +1493,15 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
           obj.material = darkBeardMat;
         }
       } else if (obj.name === 'Wolf3D_Outfit_Top' || obj.name === 'Wolf3D_Outfit_Bottom') {
-        // Preserve baked 3D seam/fold normalMap from GLB so the suit has real anatomical creases!
+        const isTop = obj.name === 'Wolf3D_Outfit_Top';
+        obj.geometry = sculptMuscularApexPhysique(obj.geometry, isTop ? 'top' : 'bottom');
+        const pieceSuit = suitMaterial.clone();
         if (origMat && origMat.normalMap) {
-          const pieceSuit = suitMaterial.clone();
           pieceSuit.normalMap = origMat.normalMap;
           pieceSuit.normalScale = new THREE.Vector2(1.75, 1.75);
-          obj.material = pieceSuit;
-        } else {
-          obj.material = suitMaterial;
         }
+        attachMuscleDefinitionShader(pieceSuit);
+        obj.material = pieceSuit;
       } else if (obj.name === 'Wolf3D_Outfit_Footwear') {
         if (origMat && origMat.normalMap) {
           const pieceBoot = bootArmorMat.clone();
@@ -1260,6 +1517,7 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
           obj.material = createGrittyApexFaceMaterial(origMat);
         }
       } else if (obj.name === 'Wolf3D_Body') {
+        obj.geometry = sculptMuscularApexPhysique(obj.geometry, 'body');
         if (origMat) {
           const skinClone = origMat.clone();
           skinClone.color.setHex(0xc4a898);
@@ -1410,87 +1668,50 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
     headBoneObj.add(stacheMesh);
   }
 
-  // Segmented Matte-Obsidian Pectoral & Abdominal Tactical Plates + Brushed Gunmetal Trim (matching apex_hero.jpg, NO chest bolt!)
+  // Brushed Gunmetal Shoulder Cloak Clasps (lets the sculpted 35k-triangle pectoral & 6-pack muscles show cleanly without boxy plates!)
   if (spine2Bone) {
     for (const side of [-1, 1]) {
       const clasp = new THREE.Mesh(
         new THREE.BoxGeometry(0.06, 0.024, 0.045),
         darkTitaniumMat,
       );
-      clasp.position.set(side * 0.145, 0.145, -0.06);
+      clasp.position.set(side * 0.155, 0.148, -0.065);
       spine2Bone.add(clasp);
-
-      // Sculpted pectoral armor plate
-      const pecGeo = new THREE.BoxGeometry(0.118, 0.115, 0.028, 6, 6, 2);
-      const pAttr = pecGeo.attributes.position;
-      for (let i = 0; i < pAttr.count; i++) {
-        const px = pAttr.getX(i);
-        const py = pAttr.getY(i);
-        const pz = pAttr.getZ(i);
-        const bevel = 1.0 - 0.12 * (Math.pow(px / 0.059, 2) + Math.pow(py / 0.058, 2));
-        pAttr.setZ(i, pz * bevel - Math.pow(px / 0.059, 2) * 0.008);
-      }
-      pecGeo.computeVertexNormals();
-      const pecPlate = new THREE.Mesh(pecGeo, suitMaterial);
-      pecPlate.position.set(side * 0.066, 0.048, 0.128);
-      pecPlate.rotation.y = side * -0.14;
-      pecPlate.castShadow = true;
-      spine2Bone.add(pecPlate);
     }
   }
-  if (spine1Bone) {
-    for (let row = 0; row < 3; row++) {
-      for (const side of [-1, 1]) {
-        const abPlate = new THREE.Mesh(
-          new THREE.BoxGeometry(0.052, 0.042, 0.02),
-          suitMaterial,
-        );
-        abPlate.position.set(side * 0.032, 0.075 - row * 0.05, 0.118 - row * 0.004);
-        spine1Bone.add(abPlate);
-      }
-    }
-  }
-  for (const armBone of [leftArmBone, rightArmBone]) {
-    if (!armBone) continue;
-    const pauldron = new THREE.Mesh(
-      new THREE.SphereGeometry(0.068, 14, 12, 0, Math.PI * 2, 0, Math.PI * 0.62),
-      darkTitaniumMat,
-    );
-    pauldron.scale.set(1.12, 0.85, 1.05);
-    pauldron.position.set(0, 0.02, 0);
-    pauldron.castShadow = true;
-    armBone.add(pauldron);
-  }
+  void spine1Bone;
 
-  // Sleek Scarred Gunmetal Tactical Belt
+  // Sleek Scarred Gunmetal Tactical Belt fitted around athletic muscular waist
   if (hipsBone) {
     const belt = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.175, 0.18, 0.06, 24),
+      new THREE.CylinderGeometry(0.182, 0.186, 0.056, 24),
       darkTitaniumMat,
     );
-    belt.scale.set(1.08, 1, 0.8);
-    belt.position.set(0, 0.04, 0.01);
+    belt.scale.set(1.08, 1, 0.82);
+    belt.position.set(0, 0.04, 0.012);
     hipsBone.add(belt);
   }
+  void leftArmBone;
+  void rightArmBone;
 
   // Gunmetal-and-Cobalt Bracers + Crackling Electric NEON-BLUE Plasma Arcs!
   const fistArcs: THREE.Line[] = [];
   for (const fa of [leftForeArm, rightForeArm]) {
     if (!fa) continue;
     const bracer = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.053, 0.044, 0.185, 18),
+      new THREE.CylinderGeometry(0.048, 0.062, 0.165, 20),
       darkTitaniumMat,
     );
-    bracer.position.set(0, 0.14, 0);
+    bracer.position.set(0, 0.145, 0);
     bracer.castShadow = true;
     fa.add(bracer);
 
     // Glowing neon-blue conduit strip on gauntlet
     const conduit = new THREE.Mesh(
-      new THREE.BoxGeometry(0.014, 0.16, 0.095),
+      new THREE.BoxGeometry(0.015, 0.145, 0.112),
       neonBlueGlowMat,
     );
-    conduit.position.set(0, 0.14, 0);
+    conduit.position.set(0, 0.145, 0);
     fa.add(conduit);
 
     const pts = Array.from({ length: 13 }, () => new THREE.Vector3(0, 0.24, 0));
@@ -1543,8 +1764,8 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
       side: THREE.DoubleSide,
     }),
   );
-  // Collar sits on the shoulder blades, ~0.4 m below the top of the head
-  capeMesh.position.set(0, shoulderY + 0.02, -0.11);
+  // Collar sits cleanly behind the thicker muscular upper back / traps (zero back-clipping!)
+  capeMesh.position.set(0, shoulderY + 0.024, -0.132);
   capeMesh.castShadow = true;
   modelPivot.add(capeMesh);
 

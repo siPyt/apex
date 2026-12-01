@@ -692,7 +692,7 @@ export function buildLandmarksAndDistricts(
   const glassTowers: GlassTowerSpec[] = [];
   const decoBlocks: DecoBlockSpec[] = [];
   const suburbanHouses: SuburbanHouseSpec[] = [];
-  const lawnPads: Array<[number, number, number, number]> = [];
+  const lawnPads: Array<[number, number, number, number, boolean?]> = [];
   const storefrontAnchorBlocks: DistrictBuildOutput['storefrontAnchorBlocks'] = [];
   const suburbanDriveways: DistrictBuildOutput['suburbanDriveways'] = [];
 
@@ -751,8 +751,8 @@ export function buildLandmarksAndDistricts(
 
       const customInfo = getCustomNeighborhoodBlockInfo(bx, bz);
       if (customInfo.occupied) {
-        if (customInfo.needsLawnPad) {
-          lawnPads.push([bx, bz, 50, 50]);
+        if (customInfo.needsLawnPad || customInfo.needsDirtYard) {
+          lawnPads.push([bx, bz, 50, 50, customInfo.needsDirtYard]);
         }
         continue;
       }
@@ -861,7 +861,9 @@ export function buildLandmarksAndDistricts(
     for (let bz = -2200; bz <= 1720; bz += 80) {
       const customWest = getCustomNeighborhoodBlockInfo(bx, bz);
       if (customWest.occupied) {
-        if (customWest.needsLawnPad) lawnPads.push([bx, bz, 50, 50]);
+        if (customWest.needsLawnPad || customWest.needsDirtYard) {
+          lawnPads.push([bx, bz, 50, 50, customWest.needsDirtYard]);
+        }
         continue;
       }
       // Skip outer corners slightly for organic urban edge
@@ -1049,18 +1051,22 @@ export function buildLandmarksAndDistricts(
     }
   }
 
-  // Render Grassy Residential & Estate Lawn Pads with world-space turf micro-grain (1 Draw Call)
-  const lawnMat = createWeatheredConcreteMaterial(texLoader, 0x4d6338);
+  // Render Grassy Residential Lawns & Run-Down Patchy Dirt/Scrub Hood Yards (1 Draw Call, non-overlapping Y!)
+  const lawnMat = createWeatheredConcreteMaterial(texLoader, 0xffffff);
   lawnMat.roughness = 0.94;
   lawnMat.metalness = 0.0;
+  const lushGrassColor = new THREE.Color(0x4d6338);
+  const patchyHoodDirtColor = new THREE.Color(0x635b46);
   const lawnInst = new THREE.InstancedMesh(unitBox, lawnMat, lawnPads.length);
-  lawnPads.forEach(([lx, lz, lw, ld], idx) => {
-    dummy.position.set(lx, 0.04, lz);
+  lawnPads.forEach(([lx, lz, lw, ld, isDirt], idx) => {
+    dummy.position.set(lx, 0.030, lz);
     dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(lw, 0.08, ld);
+    dummy.scale.set(lw, 0.036, ld);
     dummy.updateMatrix();
     lawnInst.setMatrixAt(idx, dummy.matrix);
+    lawnInst.setColorAt(idx, isDirt ? patchyHoodDirtColor : lushGrassColor);
   });
+  if (lawnInst.instanceColor) lawnInst.instanceColor.needsUpdate = true;
   lawnInst.receiveShadow = true;
   scene.add(lawnInst);
 
@@ -1068,10 +1074,14 @@ export function buildLandmarksAndDistricts(
   const totalBuildingAOs = glassTowers.length + decoBlocks.length + suburbanHouses.length;
   const buildingAOGeo = new THREE.PlaneGeometry(1, 1);
   buildingAOGeo.rotateX(-Math.PI / 2);
+  const buildingAOMat = createGroundContactShadowMaterial('building');
+  buildingAOMat.polygonOffset = true;
+  buildingAOMat.polygonOffsetFactor = -3;
+  buildingAOMat.polygonOffsetUnits = -3;
   const buildingAOInst = new THREE.InstancedMesh(
     buildingAOGeo,
-    createGroundContactShadowMaterial('building'),
-    totalBuildingAOs,
+    buildingAOMat,
+    Math.max(1, totalBuildingAOs),
   );
   let bAoIdx = 0;
 
@@ -1138,7 +1148,7 @@ export function buildLandmarksAndDistricts(
     podiumInst.setMatrixAt(i, dummy.matrix);
 
     // Building footprint Ground-Contact AO shadow skirt
-    dummy.position.set(t.x, 0.045, t.z);
+    dummy.position.set(t.x, 0.088, t.z);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(t.podiumW + 4.4, 1, t.podiumD + 4.4);
     dummy.updateMatrix();

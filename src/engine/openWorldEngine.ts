@@ -174,6 +174,8 @@ export class ApexOpenWorldEngine {
   private castAnimTimer = 0;
   private castHandSide = 1;
   private adaptiveDprScale = 1.0;
+  private lowFpsStreak = 0;
+  private camOcclusionFrac = 1.0;
   // Spawn grounded on the street at true 6'2" (1.88 m) eye level (press F or hold Space to fly!)
   private playerPos = new THREE.Vector3(0, 0, 16);
   private playerVel = new THREE.Vector3();
@@ -1582,18 +1584,36 @@ export class ApexOpenWorldEngine {
     let nextY = Math.min(WORLD_BOUNDS.maxAltitude, this.playerPos.y + this.playerVel.y * dt);
 
     let supportFloor = this.getGroundSupportHeight(nextX, nextZ);
-    const bHit: BuildingCollider | null = this.worldEnv.queryBuildingAt(nextX, nextZ, 0.55);
+    const playerRadius = 0.42;
+    const bHit: BuildingCollider | null = this.worldEnv.queryBuildingAt(
+      nextX,
+      nextZ,
+      playerRadius,
+      this.playerPos.y,
+    );
 
     if (bHit) {
-      if (this.playerPos.y >= bHit.roofY - 1.2) {
-        supportFloor = bHit.roofY;
+      if (this.playerPos.y >= bHit.roofY - 1.1) {
+        supportFloor = Math.max(supportFloor, bHit.roofY);
         this.playerPos.x = nextX;
         this.playerPos.z = nextZ;
       } else {
-        if (!this.worldEnv.queryBuildingAt(nextX, this.playerPos.z, 0.55)) {
+        const xHit = this.worldEnv.queryBuildingAt(
+          nextX,
+          this.playerPos.z,
+          playerRadius,
+          this.playerPos.y,
+        );
+        if (!xHit || this.playerPos.y >= xHit.roofY - 1.1) {
           this.playerPos.x = nextX;
         }
-        if (!this.worldEnv.queryBuildingAt(this.playerPos.x, nextZ, 0.55)) {
+        const zHit = this.worldEnv.queryBuildingAt(
+          this.playerPos.x,
+          nextZ,
+          playerRadius,
+          this.playerPos.y,
+        );
+        if (!zHit || this.playerPos.y >= zHit.roofY - 1.1) {
           this.playerPos.z = nextZ;
         }
       }
@@ -1838,9 +1858,14 @@ export class ApexOpenWorldEngine {
   }
 
   private isPlayerGrounded(): boolean {
-    const b = this.worldEnv.queryBuildingAt(this.playerPos.x, this.playerPos.z, 0.45);
+    const b = this.worldEnv.queryBuildingAt(
+      this.playerPos.x,
+      this.playerPos.z,
+      0.42,
+      this.playerPos.y,
+    );
     const floor =
-      b && this.playerPos.y >= b.roofY - 0.6
+      b && this.playerPos.y >= b.roofY - 0.65
         ? b.roofY
         : this.getGroundSupportHeight(this.playerPos.x, this.playerPos.z);
     return Math.abs(this.playerPos.y - floor) < 0.22;
@@ -2983,10 +3008,32 @@ export class ApexOpenWorldEngine {
       ? 1.88
       : THREE.MathUtils.lerp(1.46, 1.66, closeBlend);
 
+    const anchorY = this.playerPos.y + heightOffset;
+    const rawCamX = this.playerPos.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * followDist;
+    const rawCamY = Math.max(
+      this.getGroundSupportHeight(this.playerPos.x, this.playerPos.z) + 0.55,
+      anchorY + Math.sin(this.camPitch) * followDist,
+    );
+    const rawCamZ = this.playerPos.z + Math.cos(this.camYaw) * Math.cos(this.camPitch) * followDist;
+
+    // Spring-arm camera obstruction check so walking through narrow alleys & industrial plants never clips inside walls!
+    const safeFrac = this.worldEnv.queryCameraSafeFraction(
+      this.playerPos.x,
+      anchorY,
+      this.playerPos.z,
+      rawCamX,
+      rawCamY,
+      rawCamZ,
+    );
+    this.camOcclusionFrac =
+      safeFrac < this.camOcclusionFrac
+        ? THREE.MathUtils.lerp(this.camOcclusionFrac, safeFrac, Math.min(1, dt * 28))
+        : THREE.MathUtils.lerp(this.camOcclusionFrac, safeFrac, Math.min(1, dt * 8));
+
     const desiredCamPos = new THREE.Vector3(
-      this.playerPos.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * followDist,
-      Math.max(0.75, this.playerPos.y + heightOffset + Math.sin(this.camPitch) * followDist),
-      this.playerPos.z + Math.cos(this.camYaw) * Math.cos(this.camPitch) * followDist,
+      this.playerPos.x + (rawCamX - this.playerPos.x) * this.camOcclusionFrac,
+      anchorY + (rawCamY - anchorY) * this.camOcclusionFrac,
+      this.playerPos.z + (rawCamZ - this.playerPos.z) * this.camOcclusionFrac,
     );
 
     if (this.cameraShake > 0.01) {
@@ -2996,7 +3043,8 @@ export class ApexOpenWorldEngine {
       this.cameraShake = Math.max(0, this.cameraShake - dt * 2.8);
     }
 
-    this.camera.position.lerp(desiredCamPos, Math.min(1, dt * 16));
+    // Lock camera directly to the spring-arm position (zero decoupled lerp lag vs lookTarget -> zero character jitter!)
+    this.camera.position.copy(desiredCamPos);
     const lookTarget = new THREE.Vector3(
       this.playerPos.x - Math.sin(this.camYaw) * Math.cos(this.camPitch) * 12,
       this.playerPos.y + lookAnchorY - Math.sin(this.camPitch) * 12,
@@ -3013,14 +3061,17 @@ export class ApexOpenWorldEngine {
       this.frameCounter = 0;
       this.fpsAccum = 0;
 
-      // Automatic Adaptive Resolution Governor: keeps all devices locked near 60 FPS!
+      // Non-oscillating resolution safeguard: NEVER thrash HalfFloat MSAA framebuffers back and forth!
       if (this.glbs && this.pendingSpawnQueue.length === 0) {
-        if (this.currentFps < 46 && this.adaptiveDprScale > 0.65) {
-          this.adaptiveDprScale = Math.max(0.65, this.adaptiveDprScale - 0.12);
-          this.handleResize();
-        } else if (this.currentFps >= 58 && this.adaptiveDprScale < 1.0) {
-          this.adaptiveDprScale = Math.min(1.0, this.adaptiveDprScale + 0.06);
-          this.handleResize();
+        if (this.currentFps < 36 && this.adaptiveDprScale > 0.72) {
+          this.lowFpsStreak++;
+          if (this.lowFpsStreak >= 5) {
+            this.lowFpsStreak = 0;
+            this.adaptiveDprScale = Math.max(0.72, this.adaptiveDprScale - 0.14);
+            this.handleResize();
+          }
+        } else {
+          this.lowFpsStreak = 0;
         }
       }
     }

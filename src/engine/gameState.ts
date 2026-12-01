@@ -81,11 +81,12 @@ export function resolveDistrictName(x: number, z: number, altitude = 0): string 
   if (x > 345 && x < 760 && z > 540 && z <= 1200) return 'VICE MARINA & YACHT BASIN';
   if (z > 920 && x >= -680 && x <= 345) return 'VICE PORT CONTAINER TERMINAL';
 
-  // Core Vice Metropolis & Gated Neighborhood Districts
+  // Core Vice Metropolis, Bad Part of Town (Hood Alleys), Industrial Plants & Gated Districts
   if (x > 220 && x < 520) return 'OCEAN DRIVE & SOUTH BEACH';
   if (x >= 520) return 'STAR ISLAND BAY & ATLANTIC';
-  if (x >= -240 && x <= 160 && z <= -220 && z >= -640) return 'CORAL GABLES GATED ESTATES';
-  if (x >= -460 && x <= -185 && Math.abs(z) <= 680) return 'LITTLE HAVANA & GATED SUBURBS';
+  if (x >= -680 && x <= -120 && z >= 100 && z <= 760) return 'SOUTHSIDE HOOD & BACK ALLEYS';
+  if (x >= -680 && x <= -190 && z <= -60 && z >= -760) return 'STOCKYARD INDUSTRIAL PLANTS';
+  if (x >= -160 && x <= 180 && z <= -240 && z >= -760) return 'CORAL GABLES GATED ESTATES';
   if (x < -340) return 'WEST VICE INDUSTRIAL & BAY';
   if (z < -300) return 'NORTH BEACH CONDOS';
   if (z > 300) return 'VICE PORT & HARBOR';

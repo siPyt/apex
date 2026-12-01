@@ -34,6 +34,8 @@ export interface BuildingCollider {
   minZ: number;
   maxZ: number;
   roofY: number;
+  /** Optional underside clearance (e.g. gas canopies & overhead industrial pipe bridges you can walk under). */
+  minY?: number;
 }
 
 export interface WorldVehicle {
@@ -72,7 +74,15 @@ export interface ViceCityEnvironment {
   yachts: THREE.Group[];
   roadAvenuesX: number[];
   roadAvenuesZ: number[];
-  queryBuildingAt: (x: number, z: number, pad?: number) => BuildingCollider | null;
+  queryBuildingAt: (x: number, z: number, pad?: number, actorFootY?: number) => BuildingCollider | null;
+  queryCameraSafeFraction: (
+    ax: number,
+    ay: number,
+    az: number,
+    cx: number,
+    cy: number,
+    cz: number,
+  ) => number;
   getGroundHeightAt: (x: number, z: number, currentY?: number) => number;
   worldBounds: WorldBounds;
 }
@@ -111,15 +121,79 @@ export function buildViceCityWorld(
     }
   };
 
-  const queryBuildingAt = (x: number, z: number, pad = 0.6): BuildingCollider | null => {
+  const queryBuildingAt = (
+    x: number,
+    z: number,
+    pad = 0.45,
+    actorFootY?: number,
+  ): BuildingCollider | null => {
     const list = spatialCells.get(`${Math.floor(x / cellSize)}:${Math.floor(z / cellSize)}`);
     if (!list) return null;
+
+    let bestWallBlocker: BuildingCollider | null = null;
+    let bestRoofSupport: BuildingCollider | null = null;
+
     for (const b of list) {
       if (x > b.minX - pad && x < b.maxX + pad && z > b.minZ - pad && z < b.maxZ + pad) {
-        return b;
+        if (actorFootY !== undefined) {
+          // Walk cleanly underneath elevated canopies, catwalks & industrial pipe racks!
+          if (b.minY !== undefined && actorFootY + 1.72 < b.minY) {
+            continue;
+          }
+          if (actorFootY < b.roofY - 1.1) {
+            if (!bestWallBlocker || b.roofY > bestWallBlocker.roofY) {
+              bestWallBlocker = b;
+            }
+          } else {
+            if (!bestRoofSupport || b.roofY > bestRoofSupport.roofY) {
+              bestRoofSupport = b;
+            }
+          }
+        } else {
+          if (!bestWallBlocker || b.roofY > bestWallBlocker.roofY) {
+            bestWallBlocker = b;
+          }
+        }
       }
     }
-    return null;
+    return bestWallBlocker ?? bestRoofSupport;
+  };
+
+  /**
+   *Sweeps from the player shoulder anchor `(ax, ay, az)` to desired camera `(cx, cy, cz)`
+   * so the 3rd-person camera never clips inside buildings when walking narrow alleys or industrial plants!
+   */
+  const queryCameraSafeFraction = (
+    ax: number,
+    ay: number,
+    az: number,
+    cx: number,
+    cy: number,
+    cz: number,
+  ): number => {
+    const steps = 12;
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const sx = ax + (cx - ax) * t;
+      const sy = ay + (cy - ay) * t;
+      const sz = az + (cz - az) * t;
+      const list = spatialCells.get(`${Math.floor(sx / cellSize)}:${Math.floor(sz / cellSize)}`);
+      if (!list) continue;
+      for (const b of list) {
+        const minY = b.minY ?? -1;
+        if (
+          sy > minY - 0.25 &&
+          sy < b.roofY + 0.25 &&
+          sx > b.minX - 0.32 &&
+          sx < b.maxX + 0.32 &&
+          sz > b.minZ - 0.32 &&
+          sz < b.maxZ + 0.32
+        ) {
+          return Math.max(0.22, (i - 1) / steps);
+        }
+      }
+    }
+    return 1.0;
   };
 
   let seed = 42;
@@ -220,6 +294,14 @@ export function buildViceCityWorld(
     rand,
   );
 
+  // CRITICAL ANTI-GLITCH FIX: Three.js InstancedMesh defaults its frustum-culling sphere to unit geometry
+  // at (0,0,0), causing whole city batches to blink out when looking away from origin unless disabled/computed!
+  scene.traverse((obj) => {
+    if (obj instanceof THREE.InstancedMesh) {
+      obj.frustumCulled = false;
+    }
+  });
+
   return {
     waterNormals,
     cloudGroup,
@@ -227,6 +309,7 @@ export function buildViceCityWorld(
     roadAvenuesX: TRAFFIC_AVENUES_X,
     roadAvenuesZ: TRAFFIC_AVENUES_Z,
     queryBuildingAt,
+    queryCameraSafeFraction,
     getGroundHeightAt,
     worldBounds: WORLD_BOUNDS,
   };
