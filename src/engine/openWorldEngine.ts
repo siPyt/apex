@@ -35,6 +35,12 @@ import {
   WorldVehicle,
   AnimatedFlamingo,
   ViceCityEnvironment,
+  WORLD_BOUNDS,
+  TRAFFIC_AVENUES_X,
+  TRAFFIC_AVENUES_Z,
+  HORDE_SPAWN_CONFIGS,
+  RECOMMENDED_FOG_HEX,
+  RECOMMENDED_FOG_DENSITY,
   buildViceCityWorld,
   spawnFerrariVehicle,
   spawnSouthBeachFlamingos,
@@ -43,8 +49,17 @@ import {
   applyPhotorealisticHDRI,
   createUltraHDSharpenPass,
 } from './hdriEnvironment';
+import { createLeonidaColorGradePass } from './leonidaColorGradePass';
 import { loadCoreGLBAssets, LoadedGameGLBs } from './glbAssetLoader';
 import { soundFX } from './audioSynth';
+import { GrittyLightningSystem } from './lightningFX';
+
+/** One-handed car lift state machine (realistic body mechanics). */
+type CarLiftPhase = 'none' | 'reach' | 'press' | 'hold' | 'windup' | 'follow';
+const LIFT_REACH_TIME = 0.34; // Crouch, plant feet, hand slides under the sill (car yanked in by lightning)
+const LIFT_PRESS_TIME = 0.62; // Leg drive -> shoulder rack -> one-arm overhead press lockout
+const LIFT_WINDUP_TIME = 0.24; // Elbow cocks back behind head, torso arches
+const LIFT_FOLLOW_TIME = 0.34; // Release + follow-through
 
 type ZombieBehaviorRole = 'roving_horde' | 'lone_prowler';
 
@@ -150,19 +165,34 @@ export class ApexOpenWorldEngine {
   private castHandSide = 1;
   private clapAnimTimer = 0;
   private adaptiveDprScale = 1.0;
-  private playerPos = new THREE.Vector3(0, 1.8, 16);
+  // Spawn grounded on the street at true 6'2" (1.88 m) eye level (press F or hold Space to fly!)
+  private playerPos = new THREE.Vector3(0, 0, 16);
   private playerVel = new THREE.Vector3();
   private playerYaw = Math.PI;
   private camYaw = 0;
-  private camPitch = 0.16;
+  private camPitch = 0.12;
   private cameraShake = 0;
 
-  private isFlying = true;
+  private isFlying = false;
+  private wasGrounded = true;
+  private landingTimer = 0;
+  private landingImpact = 0;
   private isBoosting = false;
   private isSlamming = false;
   private spaceHoldTime = 0;
 
   private heldVehicle: WorldVehicle | null = null;
+  private liftPhase: CarLiftPhase = 'none';
+  private liftTimer = 0;
+  private liftArcTimer = 0;
+  private liftCarStart = new THREE.Vector3();
+  private liftCarStartQuat = new THREE.Quaternion();
+  private liftCatchPos = new THREE.Vector3();
+  private liftCarQuat = new THREE.Quaternion();
+  private liftSway = new THREE.Vector2();
+  private liftSwayVel = new THREE.Vector2();
+  private lightning!: GrittyLightningSystem;
+  private auraFlickerTimer = 0;
   private holdTetherLine!: THREE.Line;
   private throwAimLine!: THREE.Line;
   private contrailLeft!: THREE.Line;
@@ -216,10 +246,11 @@ export class ApexOpenWorldEngine {
     const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0x1e182e, 0.00016);
+    // GTA 6 Leonida humid golden-hour coastal haze (warm sunset mauve-amber, long draw distance)
+    this.scene.fog = new THREE.FogExp2(RECOMMENDED_FOG_HEX, RECOMMENDED_FOG_DENSITY);
 
-    // Hardware 24/32-bit Early-Z depth buffer (near=0.6, far=12500) — zero custom-shader Z-fighting!
-    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.6, 12500);
+    // Hardware 24/32-bit Early-Z depth buffer (near=0.6, far=22000) — zero custom-shader Z-fighting!
+    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.6, 22000);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -230,7 +261,7 @@ export class ApexOpenWorldEngine {
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(width, height);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 0.96;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -254,24 +285,26 @@ export class ApexOpenWorldEngine {
     this.composer.setSize(width, height);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
 
+    // High HDR threshold (1.18) so ONLY true emissives (lightning, neon) bloom — zero road sun-glare!
     const bloomPass = new UnrealBloomPass(
       new THREE.Vector2(Math.floor(width * dpr), Math.floor(height * dpr)),
-      0.32,
       0.26,
-      0.92,
+      0.24,
+      1.18,
     );
     this.composer.addPass(bloomPass);
 
-    // ACESFilmic OutputPass BEFORE CAS sharpen so HDR >1.0 highlights are tone-mapped cleanly first!
+    // ACESFilmic OutputPass -> GTA 6 Leonida Color Grade -> CAS sharpen!
     this.composer.addPass(new OutputPass());
+    this.composer.addPass(createLeonidaColorGradePass());
     this.sharpenPass = createUltraHDSharpenPass(width, height, dpr);
     this.composer.addPass(this.sharpenPass);
 
-    const hemiLight = new THREE.HemisphereLight(0xffb3c6, 0x1e2f52, 0.88);
+    const hemiLight = new THREE.HemisphereLight(0xffcca8, 0x22384f, 0.92);
     this.scene.add(hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffbe7b, 2.85);
-    this.sunLight.position.set(85, 110, -70);
+    this.sunLight = new THREE.DirectionalLight(0xffb974, 2.25);
+    this.sunLight.position.set(85, 138, -70);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.width = 2048;
     this.sunLight.shadow.mapSize.height = 2048;
@@ -296,15 +329,16 @@ export class ApexOpenWorldEngine {
 
   private initWorldAndEntities(): void {
     this.worldEnv = buildViceCityWorld(this.scene, this.physicsWorld);
+    this.lightning = new GrittyLightningSystem(this.scene);
 
-    this.rovingHordes = [
-      { id: 1, x: 0, z: -85, dirX: 0, dirZ: 1, speed: 10.5 },
-      { id: 2, x: 80, z: 55, dirX: -1, dirZ: 0, speed: 11.0 },
-      { id: 3, x: -80, z: -45, dirX: 1, dirZ: 0, speed: 10.2 },
-      { id: 4, x: 0, z: 110, dirX: 0, dirZ: -1, speed: 11.4 },
-      { id: 5, x: 160, z: -70, dirX: 0, dirZ: 1, speed: 10.8 },
-      { id: 6, x: -160, z: 85, dirX: 1, dirZ: 0, speed: 10.6 },
-    ];
+    this.rovingHordes = HORDE_SPAWN_CONFIGS.map((c) => ({
+      id: c.id,
+      x: c.x,
+      z: c.z,
+      dirX: c.dirX,
+      dirZ: c.dirZ,
+      speed: c.speed,
+    }));
 
     // Electric Neon-Blue Car Tether, Ballistic Throw Arc & Mach Contrails!
     this.holdTetherLine = new THREE.Line(
@@ -375,7 +409,8 @@ export class ApexOpenWorldEngine {
           { axis: 'z', avenue: 0, along: -85, dir: 1 },
         ];
 
-        const avenues = [-240, -160, -80, 0, 80, 160, 240, 320];
+        const coreAvenuesX = [-320, -240, -160, -80, 0, 80, 160, 240, 320];
+        const coreAvenuesZ = [-320, -240, -160, -80, 0, 80, 160, 240, 320];
         for (let i = 0; i < 42; i++) {
           let axis: 'x' | 'z';
           let avenue: number;
@@ -389,9 +424,12 @@ export class ApexOpenWorldEngine {
             dir = immediateConfigs[i].dir;
           } else {
             axis = i % 2 === 0 ? 'z' : 'x';
-            avenue = avenues[i % avenues.length];
+            avenue =
+              axis === 'z'
+                ? coreAvenuesX[i % coreAvenuesX.length]
+                : coreAvenuesZ[i % coreAvenuesZ.length];
             dir = i % 3 === 0 ? 1 : -1;
-            along = -220 + ((i * 37) % 440);
+            along = -240 + ((i * 37) % 480);
             if (Math.abs(along) < 12) along += 22;
           }
 
@@ -414,11 +452,12 @@ export class ApexOpenWorldEngine {
           this.vehicles.push(car);
         }
 
-        // 3. Spawn 18 100% Upright Pedestrians + 6 Roving Hordes (9 each = 54) + 22 Lone Zombies!
+        // 3. Spawn Upright Pedestrians + Roving Hordes across Greater Leonida + Lone Prowlers!
         for (let c = 0; c < 6; c++) {
           this.spawnSidewalkCivilian();
         }
-        for (let h = 1; h <= 6; h++) {
+        const hordeTotal = this.rovingHordes.length;
+        for (let h = 1; h <= Math.min(6, hordeTotal); h++) {
           this.spawnZombie('roving_horde', h);
           this.spawnZombie('roving_horde', h);
         }
@@ -426,8 +465,8 @@ export class ApexOpenWorldEngine {
         for (let c = 0; c < 10; c++) {
           this.pendingSpawnQueue.push(() => this.spawnSidewalkCivilian());
         }
-        for (let h = 1; h <= 6; h++) {
-          for (let m = 0; m < 6; m++) {
+        for (let h = 1; h <= hordeTotal; h++) {
+          for (let m = 0; m < 4; m++) {
             const hordeId = h;
             this.pendingSpawnQueue.push(() => this.spawnZombie('roving_horde', hordeId));
           }
@@ -439,8 +478,8 @@ export class ApexOpenWorldEngine {
         this.flamingos = spawnSouthBeachFlamingos(glbs.flamingo, this.scene);
 
         this.callbacks.onAnnouncement(
-          'APEX ONLINE // NEON-BLUE OVERDRIVE',
-          'Fly to 5,500m [SPACE + SHIFT] • [E] Grab & Hurl Ferraris • [Click] Neon-Blue Chain Lightning',
+          'APEX // GREATER LEONIDA OUTBREAK',
+          `6'2" Street Scale • [E] One-Hand Car Lift • [Click] Forked Lightning • [F / Space] Fly Across 35 km²`,
         );
       })
       .catch((err) => {
@@ -527,7 +566,7 @@ export class ApexOpenWorldEngine {
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
       if (this.heldVehicle) {
-        this.throwHeldVehicle();
+        this.requestCarThrow();
       } else {
         this.fireChainLightning();
       }
@@ -591,7 +630,7 @@ export class ApexOpenWorldEngine {
   public setMobileFiring(active: boolean): void {
     this.mobileFiring = active;
     if (active) {
-      if (this.heldVehicle) this.throwHeldVehicle();
+      if (this.heldVehicle) this.requestCarThrow();
       else this.fireChainLightning();
     }
   }
@@ -650,7 +689,7 @@ export class ApexOpenWorldEngine {
     this.castHandSide *= -1;
     soundFX.playLightningZap();
 
-    const origin = this.playerPos.clone().add(new THREE.Vector3(0, 1.45, 0));
+    const origin = this.getCastingFistPosition();
     const aimDir = this.getAimDirection();
 
     let firstTarget: ActiveZombie | null = null;
@@ -673,15 +712,24 @@ export class ApexOpenWorldEngine {
     }
 
     if (!firstTarget) {
-      const endPt = origin.clone().addScaledVector(aimDir, 44);
-      if (endPt.y < 0.2 && this.playerPos.y < 40) endPt.y = 0.2;
-      this.spawnJaggedLightningArc(
-        origin,
-        endPt,
-        ApexOpenWorldEngine.NEON_BLUE_BOLT,
-        0.22,
-      );
-      this.spawnSparkBurst(endPt, ApexOpenWorldEngine.NEON_BLUE_BOLT, 14);
+      let reach = 44;
+      let hitGround = false;
+      if (aimDir.y < -0.02) {
+        const groundT = (origin.y - 0.05) / -aimDir.y;
+        if (groundT < reach) {
+          reach = groundT;
+          hitGround = true;
+        }
+      }
+      const endPt = origin.clone().addScaledVector(aimDir, reach);
+      if (endPt.y < 0.05) endPt.y = 0.05;
+      this.lightning.strike(origin, endPt, {
+        thickness: 1.0,
+        lifetime: 0.3,
+        branches: 3,
+        restrikes: 1,
+        scorchRadius: hitGround ? 1.3 : 0,
+      });
       return;
     }
 
@@ -692,15 +740,27 @@ export class ApexOpenWorldEngine {
     for (let hop = 0; hop < 6 && current; hop++) {
       hitSet.add(current.id);
       const targetPt = new THREE.Vector3(current.x, current.y + 1.1, current.z);
-      this.spawnJaggedLightningArc(
-        prevPoint,
-        targetPt,
-        hop === 0
-          ? ApexOpenWorldEngine.NEON_BLUE_CORE
-          : ApexOpenWorldEngine.NEON_BLUE_BOLT,
-        0.25,
-      );
-      this.spawnSparkBurst(targetPt, ApexOpenWorldEngine.NEON_BLUE_BOLT, 12);
+      // Primary strike is a fat savage channel; each chained hop gets thinner and meaner-looking
+      this.lightning.strike(prevPoint, targetPt, {
+        thickness: hop === 0 ? 1.25 : Math.max(0.55, 1.0 - hop * 0.1),
+        lifetime: hop === 0 ? 0.34 : 0.28,
+        branches: hop === 0 ? 4 : 2,
+        restrikes: hop === 0 ? 2 : 1,
+        roughness: 0.38,
+      });
+      // Ground the arc: a secondary discharge from the victim into the asphalt
+      if (current.y < 2 && Math.random() < 0.55) {
+        const groundPt = targetPt.clone().add(
+          new THREE.Vector3((Math.random() - 0.5) * 2.5, -targetPt.y + 0.05, (Math.random() - 0.5) * 2.5),
+        );
+        this.lightning.strike(targetPt, groundPt, {
+          thickness: 0.5,
+          lifetime: 0.2,
+          branches: 1,
+          restrikes: 0,
+          scorchRadius: 0.9,
+        });
+      }
 
       const dmg = hop === 0 ? 115 : 80;
       const knockDir = targetPt.clone().sub(origin).setY(0).normalize();
@@ -721,9 +781,35 @@ export class ApexOpenWorldEngine {
     }
   }
 
+  /** World position of the fist that is throwing the current bolt (alternates L/R). */
+  private getCastingFistPosition(): THREE.Vector3 {
+    const hand = this.castHandSide > 0 ? this.hero?.rightHand : this.hero?.leftHand;
+    if (hand && this.hero) {
+      this.hero.root.updateMatrixWorld(true);
+      const p = hand.getWorldPosition(new THREE.Vector3());
+      // Bolt leaves slightly ahead of the knuckles
+      return p.addScaledVector(this.getAimDirection(), 0.25);
+    }
+    return this.playerPos.clone().add(new THREE.Vector3(0, 1.35, 0));
+  }
+
+  /** Palm centre of APEX's right (lifting) hand in world space. */
+  private getRightPalmPosition(target: THREE.Vector3): THREE.Vector3 {
+    const hand = this.hero?.rightHand;
+    if (!hand || !this.hero) {
+      return target.copy(this.playerPos).add(new THREE.Vector3(0.25, 2.25, 0));
+    }
+    this.hero.root.updateMatrixWorld(true);
+    hand.getWorldPosition(target);
+    // Push ~9 cm from the wrist toward the knuckles along the hand bone's +Y axis
+    const q = hand.getWorldQuaternion(new THREE.Quaternion());
+    target.add(new THREE.Vector3(0, 0.09, 0).applyQuaternion(q));
+    return target;
+  }
+
   public triggerCarGrabOrThrow(): void {
     if (this.heldVehicle) {
-      this.throwHeldVehicle();
+      this.requestCarThrow();
       return;
     }
 
@@ -757,17 +843,51 @@ export class ApexOpenWorldEngine {
       closest.isHeld = true;
       closest.isThrown = false;
       closest.body.collisionResponse = false;
-      soundFX.playLightningZap();
-      this.spawnShockwaveRing(
-        new THREE.Vector3(
-          closest.body.position.x,
-          closest.body.position.y,
-          closest.body.position.z,
-        ),
-        ApexOpenWorldEngine.NEON_BLUE_BOLT,
-        4.5,
-        0.28,
+      closest.body.velocity.set(0, 0, 0);
+      closest.body.angularVelocity.set(0, 0, 0);
+
+      // Begin realistic one-handed lift: square up to the car, crouch and reach under the sill
+      this.liftPhase = 'reach';
+      this.liftTimer = 0;
+      this.liftArcTimer = 0;
+      this.liftSway.set(0, 0);
+      this.liftSwayVel.set(0, 0);
+      this.liftCarStart.set(closest.body.position.x, closest.body.position.y, closest.body.position.z);
+      this.liftCarStartQuat.set(
+        closest.body.quaternion.x,
+        closest.body.quaternion.y,
+        closest.body.quaternion.z,
+        closest.body.quaternion.w,
       );
+      const toCarYaw = Math.atan2(
+        closest.body.position.x - this.playerPos.x,
+        closest.body.position.z - this.playerPos.z,
+      );
+      this.playerYaw = toCarYaw;
+      this.prevPlayerYaw = toCarYaw;
+      this.playerVel.x *= 0.2;
+      this.playerVel.z *= 0.2;
+
+      soundFX.playLightningZap();
+      // Lightning lash from the reaching hand that yanks the car in
+      this.lightning.strike(
+        this.playerPos.clone().add(new THREE.Vector3(0, 1.0, 0)),
+        this.liftCarStart.clone(),
+        { thickness: 0.8, lifetime: 0.3, branches: 3, restrikes: 1, scorchRadius: 0 },
+      );
+    }
+  }
+
+  /** Throw button while holding: cock the arm back first (no instant teleport-throws). */
+  private requestCarThrow(): void {
+    if (!this.heldVehicle) return;
+    if (this.liftPhase === 'hold') {
+      this.liftPhase = 'windup';
+      this.liftTimer = 0;
+    } else if (this.liftPhase === 'press' && this.liftTimer > LIFT_PRESS_TIME * 0.7) {
+      // Allow buffering a throw at the very end of the press
+      this.liftPhase = 'windup';
+      this.liftTimer = 0;
     }
   }
 
@@ -775,11 +895,14 @@ export class ApexOpenWorldEngine {
     const car = this.heldVehicle;
     if (!car) return;
     this.heldVehicle = null;
+    this.liftPhase = 'follow';
+    this.liftTimer = 0;
     car.isHeld = false;
     car.isThrown = true;
     car.body.collisionResponse = true;
     this.holdTetherLine.visible = false;
     this.throwAimLine.visible = false;
+    if (this.hero) this.hero.setHandOpen('right', 0);
 
     const aimDir = this.getAimDirection();
     if (!this.isFlying && aimDir.y < 0.06) {
@@ -793,10 +916,21 @@ export class ApexOpenWorldEngine {
       aimDir.y * launchSpeed,
       aimDir.z * launchSpeed,
     );
-    car.body.angularVelocity.set(3.5, 2.0, 4.2);
+    // Overhand release => forward end-over-end tumble around the car's lateral axis
+    const right = new THREE.Vector3(Math.cos(this.playerYaw), 0, -Math.sin(this.playerYaw));
+    car.body.angularVelocity.set(right.x * 4.2, 0.6, right.z * 4.2);
 
     soundFX.playThunderclap();
     this.cameraShake = Math.max(this.cameraShake, 0.45);
+    const carPos = new THREE.Vector3(car.body.position.x, car.body.position.y, car.body.position.z);
+    const palm = this.getRightPalmPosition(new THREE.Vector3());
+    this.lightning.strike(palm, carPos.clone().addScaledVector(aimDir, 2.5), {
+      thickness: 1.1,
+      lifetime: 0.26,
+      branches: 4,
+      restrikes: 1,
+      impact: false,
+    });
   }
 
   public triggerThunderclap(): void {
@@ -924,18 +1058,38 @@ export class ApexOpenWorldEngine {
     this.cameraShake = 1.4;
 
     const strikePos = this.playerPos.clone();
-    const pillar = new THREE.Mesh(
-      new THREE.CylinderGeometry(3.2, 5.2, 600, 20, 1, true),
-      new THREE.MeshBasicMaterial({
-        color: 0x80f8ff,
-        transparent: true,
-        opacity: 0.95,
-        side: THREE.DoubleSide,
-      }),
-    );
-    pillar.position.set(strikePos.x, strikePos.y + 260, strikePos.z);
-    this.scene.add(pillar);
-    this.vfxList.push({ mesh: pillar, age: 0, lifetime: 0.9, fadeOpacity: true });
+    // A storm of savage sky-bolts hammering down around APEX instead of a clean neon tube
+    const groundY = Math.max(0.05, strikePos.y - 0.2);
+    const mainTop = strikePos.clone().add(new THREE.Vector3(0, 320, 0));
+    this.lightning.strike(mainTop, new THREE.Vector3(strikePos.x, groundY, strikePos.z), {
+      thickness: 7.5,
+      lifetime: 0.95,
+      branches: 9,
+      restrikes: 4,
+      roughness: 0.3,
+      scorchRadius: 9,
+      intensity: 1.6,
+    });
+    for (let i = 0; i < 7; i++) {
+      const ang = (i / 7) * Math.PI * 2 + Math.random() * 0.5;
+      const r = 10 + Math.random() * 30;
+      const hit = new THREE.Vector3(
+        strikePos.x + Math.cos(ang) * r,
+        0.05,
+        strikePos.z + Math.sin(ang) * r,
+      );
+      const top = hit.clone().add(
+        new THREE.Vector3((Math.random() - 0.5) * 60, 220 + Math.random() * 120, (Math.random() - 0.5) * 60),
+      );
+      this.lightning.strike(top, hit, {
+        thickness: 2.4 + Math.random() * 1.8,
+        lifetime: 0.6 + Math.random() * 0.4,
+        branches: 5,
+        restrikes: 2,
+        scorchRadius: 3.5,
+        intensity: 1.2,
+      });
+    }
 
     this.spawnShockwaveRing(
       strikePos,
@@ -1085,19 +1239,45 @@ export class ApexOpenWorldEngine {
     let cz = exactZ ?? 0;
 
     if (exactX === undefined || exactZ === undefined) {
-      const baseAveX =
-        Math.round(THREE.MathUtils.clamp(this.playerPos.x, -800, 280) / 80) * 80;
-      const offsetAve = ((this.nextEntityId % 3) - 1) * 80;
-      const sidewalkSide = this.nextEntityId % 2 === 0 ? 15.5 : -15.5;
-      cx = THREE.MathUtils.clamp(baseAveX + offsetAve + sidewalkSide, -1040, 335);
-      cz =
-        THREE.MathUtils.clamp(this.playerPos.z, -1000, 1000) +
-        (Math.random() - 0.5) * 180;
+      let foundLand = false;
+      for (let attempt = 0; attempt < 10; attempt++) {
+        const baseAveX =
+          Math.round(
+            THREE.MathUtils.clamp(
+              this.playerPos.x,
+              WORLD_BOUNDS.minX + 240,
+              WORLD_BOUNDS.maxX - 240,
+            ) / 80,
+          ) * 80;
+        const offsetAve = (((this.nextEntityId + attempt) % 3) - 1) * 80;
+        const sidewalkSide = (this.nextEntityId + attempt) % 2 === 0 ? 15.5 : -15.5;
+        const candX = THREE.MathUtils.clamp(
+          baseAveX + offsetAve + sidewalkSide,
+          WORLD_BOUNDS.minX + 160,
+          WORLD_BOUNDS.maxX - 160,
+        );
+        const candZ =
+          THREE.MathUtils.clamp(
+            this.playerPos.z,
+            WORLD_BOUNDS.minZ + 240,
+            WORLD_BOUNDS.maxZ - 240,
+          ) +
+          (Math.random() - 0.5) * 200;
+        const gh = this.worldEnv.getGroundHeightAt(candX, candZ, 0);
+        if (gh >= -0.05 && gh <= 1.2 && !this.worldEnv.queryBuildingAt(candX, candZ, 1.0)) {
+          cx = candX;
+          cz = candZ;
+          foundLand = true;
+          break;
+        }
+      }
+      if (!foundLand) return;
     }
 
     const id = this.nextEntityId++;
     const rig = this.acquireCivilianRig(id);
-    rig.root.position.set(cx, 0, cz);
+    const groundY = Math.max(0, this.worldEnv.getGroundHeightAt(cx, cz, 0));
+    rig.root.position.set(cx, groundY, cz);
 
     this.civilians.push({
       id,
@@ -1133,15 +1313,29 @@ export class ApexOpenWorldEngine {
       sx = horde.x + hordeOffsetX;
       sz = horde.z + hordeOffsetZ;
     } else {
-      const anchorX = THREE.MathUtils.clamp(this.playerPos.x, -960, 320);
-      const anchorZ = THREE.MathUtils.clamp(this.playerPos.z, -1100, 1100);
-      for (let attempt = 0; attempt < 12; attempt++) {
+      const anchorX = THREE.MathUtils.clamp(
+        this.playerPos.x,
+        WORLD_BOUNDS.minX + 200,
+        WORLD_BOUNDS.maxX - 200,
+      );
+      const anchorZ = THREE.MathUtils.clamp(
+        this.playerPos.z,
+        WORLD_BOUNDS.minZ + 200,
+        WORLD_BOUNDS.maxZ - 200,
+      );
+      let valid = false;
+      for (let attempt = 0; attempt < 14; attempt++) {
         const ang = Math.random() * Math.PI * 2;
-        const dist = 35 + Math.random() * 130;
+        const dist = 35 + Math.random() * 140;
         sx = anchorX + Math.cos(ang) * dist;
         sz = anchorZ + Math.sin(ang) * dist;
-        if (!this.worldEnv.queryBuildingAt(sx, sz, 1.8)) break;
+        const gh = this.worldEnv.getGroundHeightAt(sx, sz, 0);
+        if (gh >= -0.05 && gh <= 1.2 && !this.worldEnv.queryBuildingAt(sx, sz, 1.8)) {
+          valid = true;
+          break;
+        }
       }
+      if (!valid) return;
     }
 
     const id = this.nextEntityId++;
@@ -1231,31 +1425,17 @@ export class ApexOpenWorldEngine {
   private spawnJaggedLightningArc(
     start: THREE.Vector3,
     end: THREE.Vector3,
-    colorHex: number,
+    _colorHex: number,
     lifetime = 0.22,
   ): void {
-    const segments = 10;
-    const pts: THREE.Vector3[] = [];
-    const span = start.distanceTo(end);
-    const jitter = Math.min(1.6, span * 0.08);
-
-    for (let i = 0; i <= segments; i++) {
-      const t = i / segments;
-      const p = new THREE.Vector3().lerpVectors(start, end, t);
-      if (i > 0 && i < segments) {
-        p.x += (Math.random() - 0.5) * jitter * 2;
-        p.y += (Math.random() - 0.5) * jitter * 2;
-        p.z += (Math.random() - 0.5) * jitter * 2;
-      }
-      pts.push(p);
-    }
-
-    const line = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints(pts),
-      new THREE.LineBasicMaterial({ color: colorHex, transparent: true, opacity: 1 }),
-    );
-    this.scene.add(line);
-    this.vfxList.push({ mesh: line, age: 0, lifetime, fadeOpacity: true });
+    // All legacy arcs now route through the gritty forked-bolt renderer
+    this.lightning.strike(start, end, {
+      thickness: THREE.MathUtils.clamp(lifetime * 3.2, 0.6, 1.6),
+      lifetime: Math.max(0.24, lifetime + 0.06),
+      branches: 2,
+      restrikes: 1,
+      scorchRadius: end.y < 1.0 ? 1.1 : 0,
+    });
   }
 
   private spawnShockwaveRing(
@@ -1336,6 +1516,7 @@ export class ApexOpenWorldEngine {
     this.updateRovingHordesAndZombies(dt);
     this.updateFlamingos(dt);
     this.updateVFX(dt);
+    this.lightning.update(dt);
     this.updateCamera(dt);
 
     this.worldEnv.waterNormals.offset.x += dt * 0.022;
@@ -1442,9 +1623,17 @@ export class ApexOpenWorldEngine {
       }
     }
 
-    const nextX = THREE.MathUtils.clamp(this.playerPos.x + this.playerVel.x * dt, -5500, 5500);
-    const nextZ = THREE.MathUtils.clamp(this.playerPos.z + this.playerVel.z * dt, -5500, 5500);
-    let nextY = Math.min(5500, this.playerPos.y + this.playerVel.y * dt);
+    const nextX = THREE.MathUtils.clamp(
+      this.playerPos.x + this.playerVel.x * dt,
+      -WORLD_BOUNDS.clampExtent,
+      WORLD_BOUNDS.clampExtent,
+    );
+    const nextZ = THREE.MathUtils.clamp(
+      this.playerPos.z + this.playerVel.z * dt,
+      -WORLD_BOUNDS.clampExtent,
+      WORLD_BOUNDS.clampExtent,
+    );
+    let nextY = Math.min(WORLD_BOUNDS.maxAltitude, this.playerPos.y + this.playerVel.y * dt);
 
     let supportFloor = this.getGroundSupportHeight(nextX, nextZ);
     const bHit: BuildingCollider | null = this.worldEnv.queryBuildingAt(nextX, nextZ, 0.55);
@@ -1473,12 +1662,24 @@ export class ApexOpenWorldEngine {
       if (this.isSlamming || (impactSpeed > 95 && !this.isFlying)) {
         this.playerPos.y = supportFloor;
         this.executeMeteorImpact(impactSpeed);
+      } else if (!this.wasGrounded && impactSpeed > 3.5) {
+        // Athletic knee-flexion shock absorption when landing on pavement or a rooftop
+        this.landingTimer = 0.24;
+        this.landingImpact = THREE.MathUtils.clamp(impactSpeed / 26, 0.25, 1.0);
+        if (this.isFlying && (this.keys.has('KeyC') || this.keys.has('ControlLeft') || this.mobileAscend < 0)) {
+          this.isFlying = false;
+        }
       }
       this.playerVel.y = Math.max(0, this.playerVel.y);
     }
     this.playerPos.y = nextY;
+    this.wasGrounded = this.isPlayerGrounded();
+    this.landingTimer = Math.max(0, this.landingTimer - dt);
 
-    if (this.heldVehicle || this.mouseDown) {
+    const liftLocked = this.liftPhase === 'reach' || this.liftPhase === 'press';
+    if (liftLocked) {
+      // Feet planted while hoisting: no turning to the camera mid-lift
+    } else if (this.heldVehicle || this.mouseDown) {
       const aimYaw = Math.atan2(-Math.sin(this.camYaw), -Math.cos(this.camYaw));
       this.smoothRotatePlayerYaw(aimYaw, dt * 18);
     } else if (Math.hypot(this.playerVel.x, this.playerVel.z) > 2.0) {
@@ -1490,45 +1691,196 @@ export class ApexOpenWorldEngine {
 
     this.sunLight.position.set(
       this.playerPos.x + 75,
-      this.playerPos.y + 100,
+      this.playerPos.y + 128,
       this.playerPos.z - 60,
     );
     this.sunLight.target.position.copy(this.playerPos);
 
-    if (this.heldVehicle) {
-      const holdPos = this.playerPos
-        .clone()
-        .add(new THREE.Vector3(0, 3.65 + Math.sin(this.elapsedTotal * 5) * 0.12, 0));
-      this.heldVehicle.body.position.set(holdPos.x, holdPos.y, holdPos.z);
-      this.heldVehicle.body.velocity.set(0, 0, 0);
-      this.heldVehicle.body.quaternion.setFromEuler(
-        -this.camPitch * 0.45,
-        this.playerYaw,
-        0,
-      );
+    if (this.heldVehicle || this.liftPhase !== 'none') {
+      this.updateOneHandCarLift(dt);
+    }
+  }
 
-      this.holdTetherLine.visible = true;
-      const tAttr = this.holdTetherLine.geometry.attributes.position as THREE.BufferAttribute;
-      const handPt = this.playerPos.clone().add(new THREE.Vector3(0, 1.85, 0));
-      for (let i = 0; i < tAttr.count; i++) {
-        const t = i / (tAttr.count - 1);
-        tAttr.setXYZ(
-          i,
-          THREE.MathUtils.lerp(handPt.x, holdPos.x, t) + (Math.random() - 0.5) * 0.25,
-          THREE.MathUtils.lerp(handPt.y, holdPos.y, t),
-          THREE.MathUtils.lerp(handPt.z, holdPos.z, t) + (Math.random() - 0.5) * 0.25,
-        );
+  /**
+   * Realistic one-handed car lift.
+   * reach  -> APEX squares up, crouches and slides his right palm under the car's sill while a
+   *           lightning lash drags the car into reach.
+   * press  -> leg drive + shoulder rack, then one-arm overhead lockout; the car pivots on the palm.
+   * hold   -> car balanced on a single open palm; inertia makes it sway/tilt as he moves.
+   * windup -> elbow cocks behind the head before the overhand release.
+   */
+  private updateOneHandCarLift(dt: number): void {
+    this.liftTimer += dt;
+    const car = this.heldVehicle;
+
+    if (!car) {
+      // Follow-through after release (pose only)
+      if (this.liftPhase === 'follow' && this.liftTimer >= LIFT_FOLLOW_TIME) {
+        this.liftPhase = 'none';
       }
-      tAttr.needsUpdate = true;
+      this.holdTetherLine.visible = false;
+      this.throwAimLine.visible = false;
+      return;
+    }
 
-      this.throwAimLine.visible = true;
+    const shape = car.body.shapes[0];
+    const halfH = shape instanceof CANNON.Box ? shape.halfExtents.y : 0.58;
+    const halfW = shape instanceof CANNON.Box ? shape.halfExtents.x : 1.02;
+    // car.mesh has tire bottoms at local y=0 and metal floor pan / rocker sill at y≈0.14m
+    const floorPanY = 0.14;
+
+    const yaw = this.playerYaw;
+    const fwd = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+    const charRight = new THREE.Vector3(-Math.cos(yaw), 0, Math.sin(yaw));
+    const up = new THREE.Vector3(0, 1, 0);
+    const palm = this.getRightPalmPosition(new THREE.Vector3());
+
+    const yawQuat = (y: number) => new THREE.Quaternion().setFromAxisAngle(up, y);
+    const sidewaysQuat = yawQuat(yaw + Math.PI / 2);
+    const alongQuat = yawQuat(yaw);
+
+    const meshPos = new THREE.Vector3();
+    const carQuat = new THREE.Quaternion();
+
+    if (this.hero) {
+      this.hero.setHandOpen('right', this.liftPhase === 'reach' ? Math.min(1, this.liftTimer / 0.15) : 1);
+    }
+
+    if (this.liftPhase === 'reach') {
+      const t = Math.min(1, this.liftTimer / LIFT_REACH_TIME);
+      const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      // Catch point: car side-on right in front of APEX, near rocker sill meeting his low right palm
+      this.liftCatchPos
+        .copy(palm)
+        .addScaledVector(fwd, halfW * 0.85)
+        .addScaledVector(up, -floorPanY);
+      const startMeshPos = this.liftCarStart.clone().add(new THREE.Vector3(0, -halfH, 0));
+      const dist = startMeshPos.distanceTo(this.liftCatchPos);
+      meshPos.lerpVectors(startMeshPos, this.liftCatchPos, e);
+      meshPos.y += Math.sin(Math.PI * e) * Math.min(1.4, dist * 0.1);
+      carQuat.copy(this.liftCarStartQuat).slerp(sidewaysQuat, e);
+
+      // Crackling gritty lightning lash yanking the chassis into APEX's grip
+      this.liftArcTimer -= dt;
+      if (this.liftArcTimer <= 0) {
+        this.liftArcTimer = 0.065;
+        this.lightning.strike(palm, meshPos.clone().addScaledVector(up, floorPanY + 0.12), {
+          thickness: 0.5,
+          lifetime: 0.12,
+          branches: 2,
+          restrikes: 0,
+          impact: false,
+        });
+      }
+
+      if (t >= 1) {
+        this.liftPhase = 'press';
+        this.liftTimer = 0;
+        this.cameraShake = Math.max(this.cameraShake, 0.25);
+        soundFX.playCarStrain();
+        soundFX.playThunderclap();
+        if (this.isPlayerGrounded()) {
+          this.lightning.spawnScorch(this.playerPos, 0.95);
+          this.spawnShockwaveRing(this.playerPos.clone(), 0x3355ff, 3.2, 0.3);
+        }
+      }
+    } else if (this.liftPhase === 'press') {
+      const t = Math.min(1, this.liftTimer / LIFT_PRESS_TIME);
+      // Grip slides from the near rocker sill to dead-centre under the floor pan as he locks out overhead
+      const centreBlend = THREE.MathUtils.smoothstep(t, 0.12, 0.86);
+      const rotBlend = THREE.MathUtils.smoothstep(t, 0.42, 1.0);
+      carQuat.copy(sidewaysQuat).slerp(alongQuat, rotBlend);
+      meshPos
+        .copy(palm)
+        .add(new THREE.Vector3(0, -floorPanY, 0).applyQuaternion(carQuat))
+        .addScaledVector(fwd, (1 - centreBlend) * (halfW * 0.85));
+      const settle = Math.min(1, this.liftTimer / 0.08);
+      if (settle < 1) meshPos.lerp(this.liftCatchPos, 1 - settle);
+
+      if (t >= 1) {
+        this.liftPhase = 'hold';
+        this.liftTimer = 0;
+      }
+    } else {
+      // hold / windup: car balanced on APEX's single open right palm with realistic inertial sway
+      const accelFwd = -(this.playerVel.x * fwd.x + this.playerVel.z * fwd.z);
+      const accelSide = -(this.playerVel.x * charRight.x + this.playerVel.z * charRight.z);
+      const k = 38;
+      const c = 7.5;
+      const targetTiltF = THREE.MathUtils.clamp(accelFwd * 0.004, -0.12, 0.12);
+      const targetTiltS = THREE.MathUtils.clamp(accelSide * 0.004, -0.1, 0.1);
+      this.liftSwayVel.x += (k * (targetTiltF - this.liftSway.x) - c * this.liftSwayVel.x) * dt;
+      this.liftSwayVel.y += (k * (targetTiltS - this.liftSway.y) - c * this.liftSwayVel.y) * dt;
+      this.liftSway.x += this.liftSwayVel.x * dt;
+      this.liftSway.y += this.liftSwayVel.y * dt;
+      const tremble = Math.sin(this.elapsedTotal * 23) * 0.004 + Math.sin(this.elapsedTotal * 7.3) * 0.01;
+
+      const windupTilt =
+        this.liftPhase === 'windup'
+          ? -0.18 * THREE.MathUtils.smoothstep(this.liftTimer / LIFT_WINDUP_TIME, 0, 1)
+          : 0;
+      const tilt = new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(
+          this.liftSway.x - this.camPitch * 0.12 + windupTilt + tremble,
+          0,
+          this.liftSway.y + tremble * 0.6,
+          'XYZ',
+        ),
+      );
+      carQuat.copy(alongQuat).multiply(tilt);
+      // Floor pan (local y = floorPanY) rests flush on APEX's open palm
+      meshPos.copy(palm).add(new THREE.Vector3(0, -floorPanY, 0).applyQuaternion(carQuat));
+
+      const bodyCenter = meshPos.clone().add(new THREE.Vector3(0, halfH, 0).applyQuaternion(carQuat));
+      if (this.liftPhase === 'windup' && this.liftTimer >= LIFT_WINDUP_TIME) {
+        car.body.position.set(bodyCenter.x, bodyCenter.y, bodyCenter.z);
+        car.body.quaternion.set(carQuat.x, carQuat.y, carQuat.z, carQuat.w);
+        this.throwHeldVehicle();
+        return;
+      }
+
+      // Menacing high-voltage arcs crawling across the underside of the chassis from APEX's palm
+      this.liftArcTimer -= dt;
+      if (this.liftArcTimer <= 0) {
+        this.liftArcTimer = 0.09 + Math.random() * 0.15;
+        const contact = palm
+          .clone()
+          .add(
+            new THREE.Vector3(
+              (Math.random() - 0.5) * 1.5,
+              0.08 + Math.random() * 0.15,
+              (Math.random() - 0.5) * 3.0,
+            ).applyQuaternion(carQuat),
+          );
+        this.lightning.strike(palm, contact, {
+          thickness: 0.32,
+          lifetime: 0.11,
+          branches: 1,
+          restrikes: 0,
+          impact: false,
+        });
+      }
+    }
+
+    const bodyPos = meshPos.clone().add(new THREE.Vector3(0, halfH, 0).applyQuaternion(carQuat));
+    car.body.position.set(bodyPos.x, bodyPos.y, bodyPos.z);
+    car.body.velocity.set(0, 0, 0);
+    car.body.angularVelocity.set(0, 0, 0);
+    car.body.quaternion.set(carQuat.x, carQuat.y, carQuat.z, carQuat.w);
+    car.mesh.position.copy(meshPos);
+    car.mesh.quaternion.copy(carQuat);
+
+    this.holdTetherLine.visible = false;
+    const showAim = this.liftPhase === 'hold' || this.liftPhase === 'windup';
+    this.throwAimLine.visible = showAim;
+    if (showAim) {
       const aimDir = this.getAimDirection();
       const aAttr = this.throwAimLine.geometry.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < aAttr.count; i++) {
         const stepT = i * 0.045;
-        const px = holdPos.x + aimDir.x * 84 * stepT;
-        const py = holdPos.y + aimDir.y * 84 * stepT - 0.5 * 24 * stepT * stepT;
-        const pz = holdPos.z + aimDir.z * 84 * stepT;
+        const px = bodyPos.x + aimDir.x * 84 * stepT;
+        const py = bodyPos.y + aimDir.y * 84 * stepT - 0.5 * 24 * stepT * stepT;
+        const pz = bodyPos.z + aimDir.z * 84 * stepT;
         aAttr.setXYZ(i, px, Math.max(0.2, py), pz);
       }
       aAttr.needsUpdate = true;
@@ -1536,12 +1888,7 @@ export class ApexOpenWorldEngine {
   }
 
   private getGroundSupportHeight(x: number, z: number): number {
-    const onPeninsula = x >= -1120 && x <= 415 && Math.abs(z) <= 1280;
-    const onBridge = x >= 320 && x <= 810 && Math.abs(z) <= 13;
-    const onStarIsland = x >= 800 && x <= 1280 && Math.abs(z) <= 480;
-    if (onBridge) return 1.0;
-    if (onPeninsula || onStarIsland) return 0;
-    return 0.1;
+    return this.worldEnv.getGroundHeightAt(x, z, this.playerPos.y);
   }
 
   private isPlayerGrounded(): boolean {
@@ -1686,41 +2033,39 @@ export class ApexOpenWorldEngine {
         THREE.MathUtils.lerp(0.22 + breath * 0.03, 0.02, hoverKneeBlend),
       );
 
-      if (this.heldVehicle) {
-        poseCalibratedBone(b.leftArm, -2.55, -0.15);
-        poseCalibratedBone(b.rightArm, -2.55, 0.15);
-        poseCalibratedBone(b.leftForeArm, -0.2);
-        poseCalibratedBone(b.rightForeArm, -0.2);
-      } else {
-        // Organic air-current arm float in hover -> BOTH clenched fists punching straight forward in Mach!
-        poseCalibratedBone(
-          b.leftArm,
-          THREE.MathUtils.lerp(-0.12 + drift * 0.04 + cruiseRatio * 0.22, -Math.PI, m),
-          THREE.MathUtils.lerp(-0.24 - breath * 0.03, -0.52, m),
-          0.08 * (1 - m),
-        );
-        poseCalibratedBone(
-          b.rightArm,
-          THREE.MathUtils.lerp(-0.16 - drift * 0.04 + cruiseRatio * 0.22, -Math.PI, m),
-          THREE.MathUtils.lerp(0.24 + breath * 0.03, 0.52, m),
-          -0.08 * (1 - m),
-        );
-        poseCalibratedBone(
-          b.leftForeArm,
-          THREE.MathUtils.lerp(-0.42 - breath * 0.04, 0, m),
-          THREE.MathUtils.lerp(-0.06, -0.36, m),
-        );
-        poseCalibratedBone(
-          b.rightForeArm,
-          THREE.MathUtils.lerp(-0.38 - breath * 0.04, 0, m),
-          THREE.MathUtils.lerp(0.06, 0.36, m),
-        );
-      }
+      // Organic air-current arm float in hover -> BOTH clenched fists punching straight forward in Mach!
+      poseCalibratedBone(
+        b.leftArm,
+        THREE.MathUtils.lerp(-0.12 + drift * 0.04 + cruiseRatio * 0.22, -Math.PI, m),
+        THREE.MathUtils.lerp(-0.24 - breath * 0.03, -0.52, m),
+        0.08 * (1 - m),
+      );
+      poseCalibratedBone(
+        b.rightArm,
+        THREE.MathUtils.lerp(-0.16 - drift * 0.04 + cruiseRatio * 0.22, -Math.PI, m),
+        THREE.MathUtils.lerp(0.24 + breath * 0.03, 0.52, m),
+        -0.08 * (1 - m),
+      );
+      poseCalibratedBone(
+        b.leftForeArm,
+        THREE.MathUtils.lerp(-0.42 - breath * 0.04, 0, m),
+        THREE.MathUtils.lerp(-0.06, -0.36, m),
+      );
+      poseCalibratedBone(
+        b.rightForeArm,
+        THREE.MathUtils.lerp(-0.38 - breath * 0.04, 0, m),
+        THREE.MathUtils.lerp(0.06, 0.36, m),
+      );
     } else {
-      // Grounded gritty combat stance, natural walk & weighty leaning sprint!
+      // Grounded gritty combat stance, natural walk, weighty sprint & physical landing compression!
       this.machPoseBlend = 0;
-      const moveIntensity = THREE.MathUtils.clamp(horizSpeed / (boosting ? 26 : 16), 0, 1) * (boosting ? 1.0 : 0.76);
-      const targetGroundLean = isMoving ? (boosting ? 0.2 : 0.1) * moveIntensity : 0;
+      const loadFactor = this.heldVehicle ? 0.78 : 1.0;
+      const moveIntensity =
+        THREE.MathUtils.clamp(horizSpeed / (boosting ? 26 : 16), 0, 1) *
+        (boosting ? 1.0 : 0.76);
+      const targetGroundLean = isMoving
+        ? (boosting ? 0.19 : 0.095) * moveIntensity * loadFactor
+        : 0;
 
       this.hero.modelPivot.rotation.x = THREE.MathUtils.lerp(
         this.hero.modelPivot.rotation.x,
@@ -1730,16 +2075,21 @@ export class ApexOpenWorldEngine {
       this.hero.modelPivot.rotation.z = this.bankRoll;
 
       if (isMoving || horizSpeed > 0.8) {
-        this.heroAnimPhase += dt * (4.5 + horizSpeed * 0.42);
+        this.heroAnimPhase += dt * (4.3 + horizSpeed * 0.42);
       }
       const strideBob =
         horizSpeed > 0.8
-          ? Math.abs(Math.sin(this.heroAnimPhase)) * (boosting ? 0.052 : 0.032)
+          ? Math.abs(Math.sin(this.heroAnimPhase)) * (boosting ? 0.048 : 0.03) * loadFactor
+          : 0;
+      const landComp =
+        this.landingTimer > 0
+          ? Math.sin((this.landingTimer / 0.24) * Math.PI) * this.landingImpact
           : 0;
 
       const appliedPitch = this.hero.modelPivot.rotation.x;
-      this.hero.modelPivot.position.y = 1.1 * (1 - Math.cos(appliedPitch)) + strideBob;
-      this.hero.modelPivot.position.z = -1.1 * Math.sin(appliedPitch);
+      this.hero.modelPivot.position.y =
+        1.02 * (1 - Math.cos(appliedPitch)) + strideBob - 0.16 * landComp;
+      this.hero.modelPivot.position.z = -1.02 * Math.sin(appliedPitch);
 
       animateHumanLocomotion(
         b,
@@ -1751,16 +2101,20 @@ export class ApexOpenWorldEngine {
         relHeadPitch,
       );
 
-      if (this.heldVehicle) {
-        poseCalibratedBone(b.leftArm, -2.55, -0.15);
-        poseCalibratedBone(b.rightArm, -2.55, 0.15);
-        poseCalibratedBone(b.leftForeArm, -0.2);
-        poseCalibratedBone(b.rightForeArm, -0.2);
+      if (landComp > 0.02 && horizSpeed < 2.5) {
+        poseCalibratedBone(b.spine, 0.24 * landComp, 0, 0);
+        poseCalibratedBone(b.leftUpLeg, -0.52 * landComp, 0.06 * landComp);
+        poseCalibratedBone(b.leftLeg, 0.92 * landComp);
+        poseCalibratedBone(b.rightUpLeg, -0.44 * landComp, -0.06 * landComp);
+        poseCalibratedBone(b.rightLeg, 0.82 * landComp);
       }
     }
 
+    // Realistic Single-Handed Car Lift, Overhead Balance & Overhand Hurl Biomechanics
+    this.applyOneHandCarLiftPose(horizSpeed, relHeadYaw, relHeadPitch);
+
     // Upper-Body Combat Action Overlays (Thunderclap Slam & Chain-Lightning Gauntlet Punch!)
-    if (!this.heldVehicle && m < 0.45) {
+    if (!this.heldVehicle && this.liftPhase === 'none' && m < 0.45) {
       if (this.clapAnimTimer > 0) {
         const p = 1 - this.clapAnimTimer / 0.38; // 0 -> 1
         // Quick wind-up (0..0.28) then explosive centerline shockwave clap (0.28..1.0)!
@@ -1773,23 +2127,23 @@ export class ApexOpenWorldEngine {
       } else if (this.castAnimTimer > 0) {
         const punch = Math.sin((this.castAnimTimer / 0.24) * Math.PI);
         if (this.castHandSide > 0) {
-          poseCalibratedBone(b.spine, 0.08 * punch, 0, 0.22 * punch);
+          poseCalibratedBone(b.spine, 0.1 * punch, 0, 0.24 * punch);
           poseCalibratedBone(
             b.rightArm,
-            -1.52 * punch + relHeadPitch * punch,
-            0.12 * (1 - punch),
-            -0.15 * punch,
+            -1.56 * punch + relHeadPitch * punch,
+            0.14 * (1 - punch),
+            -0.16 * punch,
           );
-          poseCalibratedBone(b.rightForeArm, -0.12 * punch);
+          poseCalibratedBone(b.rightForeArm, -0.1 * punch);
         } else {
-          poseCalibratedBone(b.spine, 0.08 * punch, 0, -0.22 * punch);
+          poseCalibratedBone(b.spine, 0.1 * punch, 0, -0.24 * punch);
           poseCalibratedBone(
             b.leftArm,
-            -1.52 * punch + relHeadPitch * punch,
-            -0.12 * (1 - punch),
-            0.15 * punch,
+            -1.56 * punch + relHeadPitch * punch,
+            -0.14 * (1 - punch),
+            0.16 * punch,
           );
-          poseCalibratedBone(b.leftForeArm, -0.12 * punch);
+          poseCalibratedBone(b.leftForeArm, -0.1 * punch);
         }
       }
     }
@@ -1798,14 +2152,14 @@ export class ApexOpenWorldEngine {
     this.contrailRight.visible = this.contrailLeft.visible;
     if (this.contrailLeft.visible) {
       const rightOff = new THREE.Vector3(
-        Math.cos(this.playerYaw) * 0.42,
-        1.1,
-        -Math.sin(this.playerYaw) * 0.42,
+        Math.cos(this.playerYaw) * 0.38,
+        1.02,
+        -Math.sin(this.playerYaw) * 0.38,
       );
       const leftOff = new THREE.Vector3(
-        -Math.cos(this.playerYaw) * 0.42,
-        1.1,
-        Math.sin(this.playerYaw) * 0.42,
+        -Math.cos(this.playerYaw) * 0.38,
+        1.02,
+        Math.sin(this.playerYaw) * 0.38,
       );
       this.contrailHistoryL.pop();
       this.contrailHistoryL.unshift(this.playerPos.clone().add(leftOff));
@@ -1818,12 +2172,13 @@ export class ApexOpenWorldEngine {
     // Shoulder-Anchored Cloth Simulation: by=0.0 is locked to shoulders (dCollar=0), NEVER rising above head!
     const capeAttr = this.hero.capeMesh.geometry.attributes.position as THREE.BufferAttribute;
     const base = this.hero.capeBasePositions;
-    const windAmp = 0.045 + Math.min(0.32, totalSpeed * 0.0038);
+    const capeLen = this.hero.capeLength || 1.32;
+    const windAmp = 0.042 + Math.min(0.3, totalSpeed * 0.0038);
     for (let i = 0; i < capeAttr.count; i++) {
       const bx = base[i * 3];
-      const by = base[i * 3 + 1]; // 0.0 at collar -> -1.42 at frayed hem
+      const by = base[i * 3 + 1]; // 0.0 at collar -> -capeLen at frayed hem
       const bz = base[i * 3 + 2];
-      const dCollar = Math.max(0, -by / 1.42);
+      const dCollar = Math.max(0, -by / capeLen);
       const waveZ =
         Math.sin(this.elapsedTotal * (6.5 + totalSpeed * 0.13) - dCollar * 4.8 + bx * 3.2) *
         windAmp *
@@ -1832,23 +2187,213 @@ export class ApexOpenWorldEngine {
         Math.cos(this.elapsedTotal * 4.2 - dCollar * 3.1 + by * 2.0) *
         (windAmp * 0.35) *
         dCollar;
-      const trail = -dCollar * Math.min(0.68, totalSpeed * 0.011) * (1 - m * 0.88);
+      const trail = -dCollar * Math.min(0.64, totalSpeed * 0.011) * (1 - m * 0.88);
       capeAttr.setXYZ(i, bx + waveX, by, bz + waveZ + trail);
     }
     capeAttr.needsUpdate = true;
 
-    for (const line of this.hero.fistArcs) {
+    // Menacing stuttering high-voltage gauntlet arcs + flickering cobalt aura
+    this.auraFlickerTimer -= dt;
+    if (this.auraFlickerTimer <= 0) {
+      this.auraFlickerTimer = 0.035 + Math.random() * 0.06;
+      const surge = this.castAnimTimer > 0 || this.heldVehicle !== null ? 1.85 : 1.0;
+      this.hero.auraLight.intensity =
+        (1.6 + Math.random() * 1.9) * surge * (Math.random() > 0.14 ? 1 : 0.35);
+    }
+
+    for (let aIdx = 0; aIdx < this.hero.fistArcs.length; aIdx++) {
+      const line = this.hero.fistArcs[aIdx];
+      // Intermittent threatening snaps instead of smooth uniform circles
+      const firingBoost = this.castAnimTimer > 0 || this.heldVehicle !== null;
+      line.visible = firingBoost || Math.random() > 0.22;
+      if (!line.visible) continue;
       const pAttr = line.geometry.attributes.position as THREE.BufferAttribute;
+      let lx = (Math.random() - 0.5) * 0.05;
+      let ly = 0.05;
+      let lz = (Math.random() - 0.5) * 0.05;
       for (let i = 0; i < pAttr.count; i++) {
-        const ang = (i / pAttr.count) * Math.PI * 2 + this.elapsedTotal * 16;
-        pAttr.setXYZ(
-          i,
-          Math.cos(ang) * 0.09 + (Math.random() - 0.5) * 0.05,
-          0.22 + (Math.random() - 0.5) * 0.12,
-          Math.sin(ang) * 0.09 + (Math.random() - 0.5) * 0.05,
-        );
+        const t = i / (pAttr.count - 1);
+        const ang = t * Math.PI * 2.4 + this.elapsedTotal * 22 + aIdx * 2.1;
+        const rad = 0.055 + (firingBoost ? 0.045 : 0.02) * Math.sin(t * Math.PI);
+        lx = Math.cos(ang) * rad + (Math.random() - 0.5) * 0.065;
+        ly = 0.06 + t * 0.22 + (Math.random() - 0.5) * 0.06;
+        lz = Math.sin(ang) * rad + (Math.random() - 0.5) * 0.065;
+        pAttr.setXYZ(i, lx, ly, lz);
       }
       pAttr.needsUpdate = true;
+      const mat = line.material as THREE.LineBasicMaterial;
+      mat.color.setHex(Math.random() > 0.35 ? 0xdbeafe : 0x3b6cff);
+    }
+  }
+
+  /**
+   * Poses APEX's spine, legs, counterbalance left arm, and right arm/wrist for a realistic
+   * one-handed car lift (reach -> clean & press -> single-palm overhead hold -> windup -> hurl).
+   */
+  private applyOneHandCarLiftPose(
+    horizSpeed: number,
+    relHeadYaw: number,
+    relHeadPitch: number,
+  ): void {
+    if (!this.hero) return;
+    if (this.liftPhase === 'none') {
+      this.hero.setWristExtension('right', 0);
+      return;
+    }
+
+    const b = this.hero.bones;
+    const grounded = !this.isFlying;
+
+    if (this.liftPhase === 'reach') {
+      const t = Math.min(1, this.liftTimer / LIFT_REACH_TIME);
+      const crouch = Math.sin(Math.min(1, t * 1.25) * Math.PI * 0.5);
+      if (grounded) {
+        this.hero.modelPivot.position.y -= 0.28 * crouch;
+        poseCalibratedBone(b.leftUpLeg, -0.88 * crouch, 0.08 * crouch);
+        poseCalibratedBone(b.leftLeg, 1.42 * crouch);
+        poseCalibratedBone(b.rightUpLeg, -0.72 * crouch, -0.1 * crouch);
+        poseCalibratedBone(b.rightLeg, 1.24 * crouch);
+      }
+      poseCalibratedBone(b.spine, 0.54 * crouch, 0.12 * crouch, -0.26 * crouch);
+      poseCalibratedBone(b.head, 0.24 * crouch, 0, -0.18 * crouch);
+      // Right hand reaches low under the rocker sill, palm supinated upward
+      poseCalibratedBone(b.rightArm, -0.86 * crouch, 0.32 * crouch, 0.22 * crouch);
+      poseCalibratedBone(b.rightForeArm, -0.62 * crouch, 0.1 * crouch, 1.05 * crouch);
+      this.hero.setWristExtension('right', -0.95 * crouch);
+      // Left arm sweeps out and back for natural human counterbalance
+      poseCalibratedBone(b.leftArm, 0.34 * crouch, -0.48 * crouch, 0.12 * crouch);
+      poseCalibratedBone(b.leftForeArm, -0.52 * crouch, -0.12 * crouch);
+    } else if (this.liftPhase === 'press') {
+      const t = Math.min(1, this.liftTimer / LIFT_PRESS_TIME);
+      const legDrive = 1 - THREE.MathUtils.smoothstep(t, 0.0, 0.48);
+      const rack = Math.sin(THREE.MathUtils.clamp(t / 0.55, 0, 1) * Math.PI);
+      const lockout = THREE.MathUtils.smoothstep(t, 0.32, 1.0);
+      const tremor = Math.sin(this.elapsedTotal * 34) * 0.012 * (1 - lockout * 0.6);
+
+      if (grounded && horizSpeed < 1.2) {
+        this.hero.modelPivot.position.y -= 0.28 * legDrive;
+        poseCalibratedBone(
+          b.leftUpLeg,
+          THREE.MathUtils.lerp(-0.88, -0.1, 1 - legDrive),
+          0.08,
+        );
+        poseCalibratedBone(b.leftLeg, THREE.MathUtils.lerp(1.42, 0.16, 1 - legDrive));
+        poseCalibratedBone(
+          b.rightUpLeg,
+          THREE.MathUtils.lerp(-0.72, -0.04, 1 - legDrive),
+          -0.1,
+        );
+        poseCalibratedBone(b.rightLeg, THREE.MathUtils.lerp(1.24, 0.1, 1 - legDrive));
+      }
+
+      poseCalibratedBone(
+        b.spine,
+        THREE.MathUtils.lerp(0.54, -0.06, THREE.MathUtils.smoothstep(t, 0, 0.65)),
+        THREE.MathUtils.lerp(0.12, -0.1, lockout),
+        THREE.MathUtils.lerp(-0.26, 0.08, lockout),
+      );
+      poseCalibratedBone(
+        b.head,
+        THREE.MathUtils.lerp(0.22, relHeadPitch - 0.08, lockout),
+        0.04 * lockout,
+        THREE.MathUtils.lerp(-0.15, relHeadYaw * 0.7, lockout),
+      );
+
+      const shoulderRackPitch = THREE.MathUtils.lerp(
+        -0.86,
+        -1.52,
+        THREE.MathUtils.smoothstep(t, 0, 0.45),
+      );
+      const rPitch = THREE.MathUtils.lerp(shoulderRackPitch, -2.95, lockout) + tremor;
+      const rAdduct = THREE.MathUtils.lerp(0.32, 0.46, lockout);
+      const rYaw = THREE.MathUtils.lerp(0.22, -0.35, lockout);
+      const elbowRack = THREE.MathUtils.lerp(-0.62, -1.32, rack);
+      const rfPitch = THREE.MathUtils.lerp(elbowRack, -0.18, lockout);
+      const rfYaw = THREE.MathUtils.lerp(1.05, -0.45, lockout);
+
+      poseCalibratedBone(b.rightArm, rPitch, rAdduct, rYaw);
+      poseCalibratedBone(b.rightForeArm, rfPitch, 0.12, rfYaw);
+      this.hero.setWristExtension('right', THREE.MathUtils.lerp(-0.95, -1.42, lockout));
+
+      poseCalibratedBone(
+        b.leftArm,
+        THREE.MathUtils.lerp(0.34, -0.18, lockout),
+        THREE.MathUtils.lerp(-0.48, -0.54, lockout),
+        0.12,
+      );
+      poseCalibratedBone(b.leftForeArm, -0.48, -0.12);
+    } else if (this.liftPhase === 'hold') {
+      // Single-arm overhead lockout; legs & left arm remain free to walk, sprint, or balance!
+      const strain = Math.sin(this.elapsedTotal * 26) * 0.006;
+      poseCalibratedBone(
+        b.spine,
+        (horizSpeed > 1 ? 0.08 : -0.05) + this.liftSway.x * 0.4,
+        -0.1 + this.liftSway.y * 0.45,
+        0.08,
+      );
+      if (horizSpeed < 0.8 || this.isFlying) {
+        poseCalibratedBone(b.leftArm, -0.18, -0.52, 0.12);
+        poseCalibratedBone(b.leftForeArm, -0.46, -0.1);
+      }
+      poseCalibratedBone(
+        b.rightArm,
+        -2.95 + this.liftSway.x * 0.55 + strain,
+        0.46 + this.liftSway.y * 0.45,
+        -0.35,
+      );
+      poseCalibratedBone(b.rightForeArm, -0.18 + strain, 0.12, -0.45);
+      this.hero.setWristExtension('right', -1.42);
+    } else if (this.liftPhase === 'windup') {
+      const w = THREE.MathUtils.smoothstep(
+        Math.min(1, this.liftTimer / LIFT_WINDUP_TIME),
+        0,
+        1,
+      );
+      poseCalibratedBone(
+        b.spine,
+        THREE.MathUtils.lerp(-0.05, -0.18, w),
+        THREE.MathUtils.lerp(-0.1, -0.04, w),
+        THREE.MathUtils.lerp(0.08, -0.44, w),
+      );
+      poseCalibratedBone(
+        b.leftArm,
+        THREE.MathUtils.lerp(-0.18, -1.28, w),
+        THREE.MathUtils.lerp(-0.52, -0.16, w),
+        0.1,
+      );
+      poseCalibratedBone(b.leftForeArm, THREE.MathUtils.lerp(-0.46, -0.24, w));
+      poseCalibratedBone(
+        b.rightArm,
+        THREE.MathUtils.lerp(-2.95, -2.32, w),
+        THREE.MathUtils.lerp(0.46, 0.56, w),
+        THREE.MathUtils.lerp(-0.35, -0.58, w),
+      );
+      poseCalibratedBone(b.rightForeArm, THREE.MathUtils.lerp(-0.18, -0.72, w), 0.14, -0.42);
+      this.hero.setWristExtension('right', THREE.MathUtils.lerp(-1.42, -1.15, w));
+    } else if (this.liftPhase === 'follow') {
+      const t = Math.min(1, this.liftTimer / LIFT_FOLLOW_TIME);
+      const snap = t < 0.32 ? t / 0.32 : 1.0;
+      const fade = t < 0.32 ? 1.0 : 1.0 - THREE.MathUtils.smoothstep(t, 0.32, 1.0);
+      poseCalibratedBone(
+        b.spine,
+        THREE.MathUtils.lerp(-0.18, 0.3, snap) * fade,
+        0.08 * snap * fade,
+        THREE.MathUtils.lerp(-0.44, 0.46, snap) * fade,
+      );
+      poseCalibratedBone(
+        b.rightArm,
+        THREE.MathUtils.lerp(-2.32, -1.08, snap) * fade,
+        THREE.MathUtils.lerp(0.56, -0.24, snap) * fade,
+        -0.25 * fade,
+      );
+      poseCalibratedBone(b.rightForeArm, THREE.MathUtils.lerp(-0.72, -0.24, snap) * fade);
+      poseCalibratedBone(
+        b.leftArm,
+        THREE.MathUtils.lerp(-1.28, 0.36, snap) * fade,
+        -0.34 * fade,
+      );
+      poseCalibratedBone(b.leftForeArm, THREE.MathUtils.lerp(-0.24, -0.88, snap) * fade);
+      this.hero.setWristExtension('right', -1.15 * (1 - snap) * fade);
     }
   }
 
@@ -1935,13 +2480,24 @@ export class ApexOpenWorldEngine {
         }
       }
 
-      v.mesh.position.set(v.body.position.x, v.body.position.y - 0.58, v.body.position.z);
-      v.mesh.quaternion.set(
-        v.body.quaternion.x,
-        v.body.quaternion.y,
-        v.body.quaternion.z,
-        v.body.quaternion.w,
-      );
+      if (!v.isHeld) {
+        v.mesh.quaternion.set(
+          v.body.quaternion.x,
+          v.body.quaternion.y,
+          v.body.quaternion.z,
+          v.body.quaternion.w,
+        );
+        if (v.isThrown) {
+          const off = new THREE.Vector3(0, -0.58, 0).applyQuaternion(v.mesh.quaternion);
+          v.mesh.position.set(
+            v.body.position.x + off.x,
+            v.body.position.y + off.y,
+            v.body.position.z + off.z,
+          );
+        } else {
+          v.mesh.position.set(v.body.position.x, v.body.position.y - 0.58, v.body.position.z);
+        }
+      }
     }
   }
 
@@ -1955,25 +2511,44 @@ export class ApexOpenWorldEngine {
     v.paintMat.metalness = 0.88;
     v.paintMat.clearcoat = 1.0;
 
-    const nearAveX =
-      Math.round(THREE.MathUtils.clamp(this.playerPos.x, -960, 320) / 80) * 80;
-    const nearAveZ =
-      Math.round(THREE.MathUtils.clamp(this.playerPos.z, -1120, 1120) / 80) * 80;
+    // Snap recycled traffic to nearest active Greater Leonida avenue around the player
+    let nearAveX = TRAFFIC_AVENUES_X[0];
+    let bestDX = Infinity;
+    for (const ax of TRAFFIC_AVENUES_X) {
+      const d = Math.abs(this.playerPos.x - ax);
+      if (d < bestDX) {
+        bestDX = d;
+        nearAveX = ax;
+      }
+    }
+    let nearAveZ = TRAFFIC_AVENUES_Z[0];
+    let bestDZ = Infinity;
+    for (const az of TRAFFIC_AVENUES_Z) {
+      const d = Math.abs(this.playerPos.z - az);
+      if (d < bestDZ) {
+        bestDZ = d;
+        nearAveZ = az;
+      }
+    }
 
     const laneOff = v.driveDir > 0 ? 5.2 : -5.2;
     const distAhead = (v.id % 2 === 0 ? 1 : -1) * (55 + (v.id % 5) * 28);
 
     if (v.driveAxis === 'z') {
       v.laneCoord = nearAveX + laneOff;
-      v.body.position.set(v.laneCoord, 0.72, nearAveZ + distAhead);
+      const cz = nearAveZ + distAhead;
+      const gy = Math.max(0, this.worldEnv.getGroundHeightAt(v.laneCoord, cz, 0));
+      v.body.position.set(v.laneCoord, gy + 0.72, cz);
       v.body.quaternion.setFromEuler(0, v.driveDir > 0 ? 0 : Math.PI, 0);
     } else {
       v.laneCoord = nearAveZ + laneOff;
-      v.body.position.set(
-        THREE.MathUtils.clamp(nearAveX + distAhead, -1040, 310),
-        0.72,
-        v.laneCoord,
+      const cx = THREE.MathUtils.clamp(
+        nearAveX + distAhead,
+        WORLD_BOUNDS.minX + 200,
+        WORLD_BOUNDS.maxX - 200,
       );
+      const gy = Math.max(0, this.worldEnv.getGroundHeightAt(cx, v.laneCoord, 0));
+      v.body.position.set(cx, gy + 0.72, v.laneCoord);
       v.body.quaternion.setFromEuler(0, v.driveDir > 0 ? Math.PI / 2 : -Math.PI / 2, 0);
     }
     v.body.velocity.set(0, 0, 0);
@@ -2047,7 +2622,12 @@ export class ApexOpenWorldEngine {
 
       const nx = civ.x + civ.dirX * civ.speed * dt;
       const nz = civ.z + civ.dirZ * civ.speed * dt;
-      if (!this.worldEnv.queryBuildingAt(nx, nz, 0.9) && nx < 380 && nx > -1080) {
+      const civGround = this.worldEnv.getGroundHeightAt(nx, nz, 0);
+      if (
+        !this.worldEnv.queryBuildingAt(nx, nz, 0.9) &&
+        civGround >= -0.04 &&
+        civGround <= 4.5
+      ) {
         civ.x = nx;
         civ.z = nz;
       } else {
@@ -2064,7 +2644,8 @@ export class ApexOpenWorldEngine {
         false,
       );
 
-      civ.rig.root.position.set(civ.x, 0, civ.z);
+      const standY = Math.max(0, this.worldEnv.getGroundHeightAt(civ.x, civ.z, 0));
+      civ.rig.root.position.set(civ.x, standY, civ.z);
       civ.rig.root.rotation.y = Math.atan2(civ.dirX, civ.dirZ);
     }
   }
@@ -2081,18 +2662,31 @@ export class ApexOpenWorldEngine {
         const d = Math.hypot(dx, dz) || 1;
         horde.dirX = dx / d;
         horde.dirZ = dz / d;
-      } else if (distHero > 250) {
+      } else if (distHero > 280) {
         const aveX =
-          Math.round(THREE.MathUtils.clamp(this.playerPos.x, -880, 240) / 80) * 80;
+          Math.round(
+            THREE.MathUtils.clamp(
+              this.playerPos.x,
+              WORLD_BOUNDS.minX + 240,
+              WORLD_BOUNDS.maxX - 240,
+            ) / 80,
+          ) * 80;
         const aveOffset = ((horde.id % 3) - 1) * 80;
-        horde.x = aveX + aveOffset;
-        horde.z =
-          this.playerPos.z + (horde.id % 2 === 0 ? 1 : -1) * (85 + horde.id * 18);
+        const candX = aveX + aveOffset;
+        const candZ =
+          this.playerPos.z + (horde.id % 2 === 0 ? 1 : -1) * (85 + horde.id * 16);
+        if (this.worldEnv.getGroundHeightAt(candX, candZ, 0) >= -0.04) {
+          horde.x = candX;
+          horde.z = candZ;
+        }
       }
 
       const hnx = horde.x + horde.dirX * horde.speed * dt;
       const hnz = horde.z + horde.dirZ * horde.speed * dt;
-      if (!this.worldEnv.queryBuildingAt(hnx, hnz, 3.0) && hnx < 360 && hnx > -1040) {
+      if (
+        !this.worldEnv.queryBuildingAt(hnx, hnz, 3.0) &&
+        this.worldEnv.getGroundHeightAt(hnx, hnz, 0) >= -0.04
+      ) {
         horde.x = hnx;
         horde.z = hnz;
       } else {
@@ -2110,8 +2704,8 @@ export class ApexOpenWorldEngine {
     ) {
       this.zombieSpawnTimer = 0.35;
       const hordeCount = this.zombies.filter((z) => z.role === 'roving_horde').length;
-      if (hordeCount < 46) {
-        this.spawnZombie('roving_horde', (this.nextEntityId % 6) + 1);
+      if (hordeCount < 48) {
+        this.spawnZombie('roving_horde', (this.nextEntityId % this.rovingHordes.length) + 1);
       } else {
         this.spawnZombie('lone_prowler', 0);
       }
@@ -2295,6 +2889,12 @@ export class ApexOpenWorldEngine {
       fx.age += dt;
       if (fx.age >= fx.lifetime) {
         this.scene.remove(fx.mesh);
+        // Free GPU buffers (previously leaked one geometry + material per effect)
+        const disposable = fx.mesh as THREE.Mesh;
+        disposable.geometry?.dispose();
+        const mat = disposable.material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else mat?.dispose();
         this.vfxList.splice(i, 1);
         continue;
       }
@@ -2324,12 +2924,14 @@ export class ApexOpenWorldEngine {
       this.camera.updateProjectionMatrix();
     }
 
-    const followDist = this.heldVehicle ? 9.6 : this.isFlying ? 8.2 : 6.8;
-    const heightOffset = this.heldVehicle ? 3.1 : 2.15;
+    // True GTA6-style human eye-level 3rd-person framing for 6'2" (1.88 m) APEX
+    const followDist = this.heldVehicle ? 7.4 : this.isFlying ? 6.6 : 4.7;
+    const heightOffset = this.heldVehicle ? 2.32 : 1.66;
+    const lookAnchorY = this.heldVehicle ? 1.88 : 1.44;
 
     const desiredCamPos = new THREE.Vector3(
       this.playerPos.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * followDist,
-      Math.max(0.9, this.playerPos.y + heightOffset + Math.sin(this.camPitch) * followDist),
+      Math.max(0.75, this.playerPos.y + heightOffset + Math.sin(this.camPitch) * followDist),
       this.playerPos.z + Math.cos(this.camYaw) * Math.cos(this.camPitch) * followDist,
     );
 
@@ -2343,7 +2945,7 @@ export class ApexOpenWorldEngine {
     this.camera.position.lerp(desiredCamPos, Math.min(1, dt * 16));
     const lookTarget = new THREE.Vector3(
       this.playerPos.x - Math.sin(this.camYaw) * Math.cos(this.camPitch) * 12,
-      this.playerPos.y + 1.65 - Math.sin(this.camPitch) * 12,
+      this.playerPos.y + lookAnchorY - Math.sin(this.camPitch) * 12,
       this.playerPos.z - Math.cos(this.camYaw) * Math.cos(this.camPitch) * 12,
     );
     this.camera.lookAt(lookTarget);
@@ -2441,6 +3043,7 @@ export class ApexOpenWorldEngine {
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('mousemove', this.handleMouseMove);
     window.removeEventListener('mouseup', this.handleMouseUp);
+    this.lightning?.dispose();
     this.composer.dispose();
     this.renderer.dispose();
   }

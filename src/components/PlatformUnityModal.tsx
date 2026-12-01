@@ -34,7 +34,7 @@ export const PlatformUnityModal: React.FC<PlatformUnityModalProps> = ({
     <IonModal isOpen={isOpen} onDidDismiss={onClose}>
       <IonHeader>
         <IonToolbar color="dark">
-          <IonTitle>PLATFORMS, CONTROLS &amp; UNITY 2022.3 BRIDGE</IonTitle>
+          <IonTitle>PLATFORMS, CONTROLS &amp; UNITY 6 BRIDGE</IonTitle>
           <IonButtons slot="end">
             <IonButton onClick={onClose} color="warning">
               BACK TO CITY
@@ -56,12 +56,13 @@ export const PlatformUnityModal: React.FC<PlatformUnityModalProps> = ({
                 <strong>Aim Camera</strong>: Drag Mouse / Right Touch Pad
               </li>
               <li>
-                <strong>Living Chain Lightning</strong>: <code>Left Click</code> or{' '}
-                <code>BOLT</code> button (chains up to 5 zombies)
+                <strong>Forked High-Voltage Lightning</strong>: <code>Left Click</code> or{' '}
+                <code>BOLT</code> button (jagged multi-branch arcs across up to 6 zombies)
               </li>
               <li>
-                <strong>Grab &amp; Hurl Cars</strong>: <code>E</code> or <code>Right Click</code>{' '}
-                near any vehicle, then <code>E</code> / <code>Click</code> to launch &amp; detonate!
+                <strong>One-Handed Car Lift &amp; Hurl</strong>: <code>E</code> or{' '}
+                <code>Right Click</code> near any vehicle to hoist onto one palm, then{' '}
+                <code>E</code> / <code>Click</code> to wind up &amp; hurl!
               </li>
               <li>
                 <strong>Supersonic Flight</strong>: <code>F</code> to toggle flight,{' '}
@@ -106,12 +107,12 @@ export const PlatformUnityModal: React.FC<PlatformUnityModalProps> = ({
 
           <div className="forge-card">
             <h3 style={{ marginTop: 0, color: '#ff2a85' }}>
-              UNITY 2022.3.26f1 ENGINE BRIDGE
+              UNITY 6 (6000.6.11f1) ENGINE BRIDGE
             </h3>
             <p style={{ fontSize: 12.5, color: '#cbd5e1', lineHeight: 1.55 }}>
-              Detected local install:{' '}
-              <code>C:\Program Files\Unity\Hub\Editor\2022.3.26f1</code> (with WebGL, Android,
-              and iOS PlaybackEngines).
+              Target editor:{' '}
+              <code>C:\Program Files\Unity\Hub\Editor\6000.6.11f1</code> (requires WebGL Build
+              Support; add Android/iOS modules via Unity Hub as needed).
             </p>
             <p style={{ fontSize: 12.5, color: '#cbd5e1', lineHeight: 1.55 }}>
               Status:{' '}

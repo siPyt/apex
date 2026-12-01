@@ -3,40 +3,49 @@ import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
+export const LEONIDA_SUN_ELEVATION_DEG = 11.2;
+export const LEONIDA_SUN_AZIMUTH_DEG = 128;
+
+/**
+ * Computes the shared normalized GTA6 Leonida golden-hour sun direction vector
+ * so Sky scattering, directional sunlight, and horizon corona flares align identically.
+ */
+export function getLeonidaSunDirection(target = new THREE.Vector3()): THREE.Vector3 {
+  const phi = THREE.MathUtils.degToRad(90 - LEONIDA_SUN_ELEVATION_DEG);
+  const theta = THREE.MathUtils.degToRad(LEONIDA_SUN_AZIMUTH_DEG);
+  return target.setFromSphericalCoords(1, phi, theta);
+}
+
 /**
  * Sets up:
- * 1) Mathematically infinite-resolution Preetham Atmospheric Scattering `Sky` (zero blurry skybox pixels!)
- * 2) Real 32-bit Radiance `.hdr` PMREM IBL Reflection Probe on `scene.environment` for photorealistic reflections!
+ * 1) Mathematically infinite-resolution Preetham Atmospheric Scattering `Sky` scaled to 34,000m
+ *    tuned for warm GTA6 Leonida golden-hour sunset haze (lush peach-gold horizon, rose-violet mid-sky, deep subtropical zenith).
+ * 2) Real 32-bit Radiance `.hdr` PMREM IBL Reflection Probe on `scene.environment` with boosted specular intensity
+ *    so wet-asphalt rain puddles, curtain-wall skyscrapers, ocean swells, and clearcoat vehicles gleam!
  */
 export function applyPhotorealisticHDRI(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
 ): THREE.Vector3 {
-  // 1. Infinite-resolution physically-based golden-hour atmospheric scattering sky!
   const sky = new Sky();
-  sky.scale.setScalar(10500);
+  sky.scale.setScalar(34000);
   sky.frustumCulled = false;
   scene.add(sky);
 
-  const sunDirection = new THREE.Vector3();
-  const elevation = 4.2; // Golden-hour low sunset elevation
-  const azimuth = 128;
-  const phi = THREE.MathUtils.degToRad(90 - elevation);
-  const theta = THREE.MathUtils.degToRad(azimuth);
-  sunDirection.setFromSphericalCoords(1, phi, theta);
+  const sunDirection = getLeonidaSunDirection();
 
   const skyUniforms = sky.material.uniforms;
-  skyUniforms['turbidity'].value = 8.5;
-  skyUniforms['rayleigh'].value = 2.85;
-  skyUniforms['mieCoefficient'].value = 0.005;
+  skyUniforms['turbidity'].value = 8.4;
+  skyUniforms['rayleigh'].value = 2.65;
+  skyUniforms['mieCoefficient'].value = 0.0048;
   skyUniforms['mieDirectionalG'].value = 0.82;
   skyUniforms['sunPosition'].value.copy(sunDirection);
 
-  // 2. Instant PMREM from Sky, upgraded seamlessly once 32-bit Radiance .hdr finishes loading
+  // Instant PMREM from golden-hour Sky, seamlessly upgraded once 32-bit Radiance .hdr finishes loading
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
   scene.environment = pmrem.fromScene(sky as unknown as THREE.Scene).texture;
-  scene.environmentIntensity = 1.35;
+  scene.environmentIntensity = 0.96;
 
   const rgbe = new RGBELoader();
   rgbe.load(
@@ -45,8 +54,8 @@ export function applyPhotorealisticHDRI(
       hdrTex.mapping = THREE.EquirectangularReflectionMapping;
       const envRT = pmrem.fromEquirectangular(hdrTex);
       scene.environment = envRT.texture;
-      // Keep infinite-res Sky.js visible — never stretch 1k equirectangular pixels across background!
-      scene.environmentIntensity = 1.5;
+      // Balanced golden-hour IBL intensity (zero blinding grazing pavement glare!)
+      scene.environmentIntensity = 1.02;
       pmrem.dispose();
     },
     undefined,
@@ -59,7 +68,7 @@ export function applyPhotorealisticHDRI(
 }
 
 /**
- * FidelityFX-inspired Contrast-Adaptive Sharpening (CAS) Pass for razor-sharp 4K detail.
+ * FidelityFX-inspired Contrast-Adaptive Sharpening (CAS) + subtle warm golden-hour micro-contrast pass.
  */
 export function createUltraHDSharpenPass(
   width: number,
@@ -75,7 +84,7 @@ export function createUltraHDSharpenPass(
           1 / Math.max(1, height * dpr),
         ),
       },
-      uSharpness: { value: 0.35 },
+      uSharpness: { value: 0.36 },
     },
     vertexShader: `
       varying vec2 vUv;

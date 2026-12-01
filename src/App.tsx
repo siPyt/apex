@@ -216,8 +216,8 @@ export const App: React.FC = () => {
           {(telemetry.heldVehicleName || telemetry.nearbyVehiclePrompt) && (
             <div className="vehicle-context-chip">
               {telemetry.heldVehicleName
-                ? `⚡ HOLDING ${telemetry.heldVehicleName.toUpperCase()} — FACE TARGET & PRESS [E] OR CLICK TO THROW!`
-                : '🏎️ PRESS [E] OR [THROW CAR] TO AUTOMATICALLY PICK UP & HOLD VEHICLE'}
+                ? `⚡ ONE-HAND BALANCING ${telemetry.heldVehicleName.toUpperCase()} — AIM & PRESS [E] OR CLICK TO HURL!`
+                : '🏎️ PRESS [E] OR RIGHT-CLICK TO ONE-HAND LIFT VEHICLE'}
             </div>
           )}
 
@@ -235,7 +235,7 @@ export const App: React.FC = () => {
             onHeroPortraitChange={(url) => setHeroPortrait(url)}
           />
 
-          {/* Controls, Vercel/Android/iOS & Unity 2022.3 Modal */}
+          {/* Controls, Vercel/Android/iOS & Unity 6 Modal */}
           <PlatformUnityModal
             isOpen={platformOpen}
             onClose={() => setPlatformOpen(false)}

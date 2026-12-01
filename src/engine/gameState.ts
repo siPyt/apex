@@ -67,6 +67,21 @@ export const DEFAULT_CHARACTER_SKINS: CharacterCustomSkin[] = [
 export function resolveDistrictName(x: number, z: number, altitude = 0): string {
   if (altitude > 950) return 'UPPER STRATOSPHERE // LEONIDA';
   if (altitude > 340) return 'CLOUD DECK // VICE SKYLINE';
+
+  // Expanded Greater Leonida Outer Districts (GTA 6 regions)
+  if (z > 1980) return 'LEONIDA KEYS // OVERSEAS HWY';
+  if (x < -1400 && z > 880) return 'GRASSRIVERS WETLANDS // LEONIDA';
+  if (x < -1120) {
+    if (Math.abs(z) <= 120) return 'CALLE OCHO // LITTLE HAVANA';
+    return 'PORT GELLHORN & WEST SUBURBS';
+  }
+  if (x < -680) return 'STOCKYARD INDUSTRIAL DISTRICT';
+  if (z < -1400) return 'NORTH LEONIDA SHORES';
+  if (x >= 1720) return 'VICE BEACH EAST & ATLANTIC';
+  if (x > 345 && x < 760 && z > 540 && z <= 1200) return 'VICE MARINA & YACHT BASIN';
+  if (z > 920 && x >= -680 && x <= 345) return 'VICE PORT CONTAINER TERMINAL';
+
+  // Core Vice Metropolis Districts
   if (x > 220 && x < 520) return 'OCEAN DRIVE & SOUTH BEACH';
   if (x >= 520) return 'STAR ISLAND BAY & ATLANTIC';
   if (x < -340) return 'WEST VICE INDUSTRIAL & BAY';

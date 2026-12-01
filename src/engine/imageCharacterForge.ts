@@ -39,11 +39,28 @@ export interface ApexHeroRig {
   bones: CalibratedHumanSkeleton;
   capeMesh: THREE.Mesh;
   capeBasePositions: Float32Array;
+  /** Cape length in metres (collar -> hem) used by the cloth sim. */
+  capeLength: number;
   auraLight: THREE.PointLight;
   fistArcs: THREE.Line[];
   suitMaterial: THREE.MeshPhysicalMaterial;
   contactShadow: THREE.Mesh;
+  /** Wrist bones (palm centre is ~9 cm further along the hand). */
+  leftHand?: THREE.Object3D;
+  rightHand?: THREE.Object3D;
+  /** Standing height in metres (6'2" = 1.88 m). */
+  heightMeters: number;
+  /** 0 = clenched combat fist, 1 = fully open supporting palm. */
+  setHandOpen: (side: 'left' | 'right', openAmount: number) => void;
+  /** Anatomical wrist extension in radians (negative bends back so open palm faces along forearm). */
+  setWristExtension: (side: 'left' | 'right', extensionRad: number) => void;
 }
+
+/** APEX's real-world standing height: 6'2" = 1.88 m (top of hair). */
+export const APEX_HEIGHT_METERS = 1.88;
+// ReadyPlayerMe avatar top-of-hair (unscaled) ≈ 1.849 m (skull centre 1.735 + hair cap 0.114).
+const RPM_UNSCALED_HAIR_TOP = 1.849;
+const RPM_UNSCALED_SHOULDER_Y = 1.45;
 
 export interface RealZombieRig {
   root: THREE.Group;
@@ -561,7 +578,9 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
   root.add(modelPivot);
 
   const cloned = SkeletonUtils.clone(readyPlayerGltf.scene);
-  cloned.scale.set(1.16, 1.09, 1.14);
+  // True-to-life 6'2" (1.88 m) athletic build: height-locked Y, realistic lean-powerful shoulders.
+  const heightScale = APEX_HEIGHT_METERS / RPM_UNSCALED_HAIR_TOP;
+  cloned.scale.set(heightScale * 1.02, heightScale, heightScale * 1.015);
   modelPivot.add(cloned);
 
   const bones = calibrateHumanSkeleton(cloned);
@@ -606,10 +625,10 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
   });
 
   const neonBlueGlowMat = new THREE.MeshStandardMaterial({
-    color: 0xbff8ff,
-    emissive: new THREE.Color(0x00e5ff),
-    emissiveIntensity: 3.8,
-    roughness: 0.12,
+    color: 0xdbeafe,
+    emissive: new THREE.Color(0x2f6bff),
+    emissiveIntensity: 3.4,
+    roughness: 0.16,
   });
 
   const darkBeardMat = new THREE.MeshStandardMaterial({
@@ -627,6 +646,13 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
   let rightArmBone: THREE.Object3D | undefined;
   let leftForeArm: THREE.Object3D | undefined;
   let rightForeArm: THREE.Object3D | undefined;
+  let leftHandBone: THREE.Object3D | undefined;
+  let rightHandBone: THREE.Object3D | undefined;
+  // Per-finger open (bind) and clenched quaternions so each hand can blend fist <-> open palm
+  const fingerPoses: Record<'left' | 'right', Array<{ bone: THREE.Object3D; open: THREE.Quaternion; fist: THREE.Quaternion }>> = {
+    left: [],
+    right: [],
+  };
 
   cloned.traverse((obj) => {
     if (obj.name === 'Hips') hipsBone = obj;
@@ -636,12 +662,17 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
     if (obj.name === 'RightArm') rightArmBone = obj;
     if (obj.name === 'LeftForeArm') leftForeArm = obj;
     if (obj.name === 'RightForeArm') rightForeArm = obj;
+    if (obj.name === 'LeftHand') leftHandBone = obj;
+    if (obj.name === 'RightHand') rightHandBone = obj;
 
     // Clench APEX's fingers into tight heroic combat/flight fists!
-    if (/^(Left|Right)Hand(Index|Middle|Ring|Pinky)[123]$/.test(obj.name)) {
-      obj.rotateX(1.28);
-    } else if (/^(Left|Right)HandThumb[23]$/.test(obj.name)) {
-      obj.rotateX(0.55);
+    const fingerMatch = /^(Left|Right)Hand(Index|Middle|Ring|Pinky)[123]$/.exec(obj.name);
+    const thumbMatch = /^(Left|Right)HandThumb[23]$/.exec(obj.name);
+    if (fingerMatch || thumbMatch) {
+      const open = obj.quaternion.clone();
+      obj.rotateX(fingerMatch ? 1.28 : 0.55);
+      const side = (fingerMatch ?? thumbMatch)![1] === 'Left' ? 'left' : 'right';
+      fingerPoses[side].push({ bone: obj, open, fist: obj.quaternion.clone() });
     }
 
     if (obj instanceof THREE.Mesh) {
@@ -819,26 +850,31 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
     conduit.position.set(0, 0.14, 0);
     fa.add(conduit);
 
-    const pts = Array.from({ length: 9 }, () => new THREE.Vector3(0, 0.24, 0));
+    const pts = Array.from({ length: 13 }, () => new THREE.Vector3(0, 0.24, 0));
     const arc = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints(pts),
-      new THREE.LineBasicMaterial({ color: 0x00e5ff }),
+      new THREE.LineBasicMaterial({
+        color: 0x9bb8ff,
+        transparent: true,
+        opacity: 0.92,
+      }),
     );
     fa.add(arc);
     fistArcs.push(arc);
   }
 
-  // Heavy Battle-Frayed Matte-Charcoal Cloak — top collar anchored at y=0 (shoulders = 1.58m, NEVER above head!)
-  const capeLen = 1.42;
-  const capeGeo = new THREE.PlaneGeometry(0.92, capeLen, 16, 22);
-  capeGeo.translate(0, -capeLen * 0.5, 0); // Now y runs from 0.0 (shoulder collar) down to -1.42 (boot hem)!
+  // Heavy Battle-Frayed Matte-Charcoal Cloak — top collar anchored at shoulder height (NEVER above head!)
+  const shoulderY = RPM_UNSCALED_SHOULDER_Y * cloned.scale.y; // ≈ 1.47 m on a 1.88 m frame
+  const capeLen = shoulderY * 0.9; // Collar -> just above boot heel
+  const capeGeo = new THREE.PlaneGeometry(0.86, capeLen, 16, 22);
+  capeGeo.translate(0, -capeLen * 0.5, 0); // Now y runs from 0.0 (shoulder collar) down to -capeLen (hem)!
   const posAttr = capeGeo.attributes.position;
   for (let i = 0; i < posAttr.count; i++) {
-    const y = posAttr.getY(i); // 0.0 at collar -> -1.42 at bottom hem
+    const y = posAttr.getY(i); // 0.0 at collar -> -capeLen at bottom hem
     const x = posAttr.getX(i);
     const t = Math.max(0, -y / capeLen);
-    // Narrow shoulder yoke (0.44m wide) flaring naturally down to battle-tattered hem
-    posAttr.setX(i, x * (0.46 + t * 0.68));
+    // Narrow shoulder yoke (~0.42m wide) flaring naturally down to battle-tattered hem
+    posAttr.setX(i, x * (0.46 + t * 0.66));
     // Curve collar slightly over shoulder blades and fray bottom combat hem
     posAttr.setZ(i, -Math.sin(t * Math.PI) * 0.035);
     if (t > 0.85) {
@@ -864,15 +900,38 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
       side: THREE.DoubleSide,
     }),
   );
-  // Shoulder blade height = 1.58m (42cm BELOW top of APEX's 2.00m head!)
-  capeMesh.position.set(0, 1.58, -0.115);
+  // Collar sits on the shoulder blades, ~0.4 m below the top of the head
+  capeMesh.position.set(0, shoulderY + 0.02, -0.11);
   capeMesh.castShadow = true;
   modelPivot.add(capeMesh);
 
-  // Electric Neon-Blue PointLight Aura
-  const auraLight = new THREE.PointLight(0x00d8ff, 2.8, 18, 1.5);
-  auraLight.position.set(0, 1.35, 0.38);
+  // Electric PointLight Aura (deep cobalt, flickers menacingly in the engine)
+  const auraLight = new THREE.PointLight(0x2f6bff, 2.4, 16, 1.6);
+  auraLight.position.set(0, 1.3, 0.36);
   root.add(auraLight);
+
+  const leftWristRest = leftHandBone ? leftHandBone.quaternion.clone() : new THREE.Quaternion();
+  const rightWristRest = rightHandBone ? rightHandBone.quaternion.clone() : new THREE.Quaternion();
+  const _wristRot = new THREE.Quaternion();
+  const _wristAxisX = new THREE.Vector3(1, 0, 0);
+
+  const setHandOpen = (side: 'left' | 'right', openAmount: number): void => {
+    const k = THREE.MathUtils.clamp(openAmount, 0, 1);
+    for (const f of fingerPoses[side]) {
+      f.bone.quaternion.copy(f.fist).slerp(f.open, k);
+    }
+  };
+
+  const setWristExtension = (side: 'left' | 'right', extensionRad: number): void => {
+    const bone = side === 'left' ? leftHandBone : rightHandBone;
+    if (!bone) return;
+    const rest = side === 'left' ? leftWristRest : rightWristRest;
+    bone.quaternion.copy(rest);
+    if (Math.abs(extensionRad) > 0.0005) {
+      _wristRot.setFromAxisAngle(_wristAxisX, extensionRad);
+      bone.quaternion.multiply(_wristRot);
+    }
+  };
 
   return {
     root,
@@ -880,10 +939,16 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
     bones,
     capeMesh,
     capeBasePositions,
+    capeLength: capeLen,
     auraLight,
     fistArcs,
     suitMaterial,
     contactShadow,
+    leftHand: leftHandBone,
+    rightHand: rightHandBone,
+    heightMeters: APEX_HEIGHT_METERS,
+    setHandOpen,
+    setWristExtension,
   };
 }
 
@@ -1104,7 +1169,8 @@ export function buildRealisticCivilian(
   root.add(ao);
 
   const cloned = SkeletonUtils.clone(readyPlayerGltf.scene);
-  const heightScale = 0.94 + (seed % 4) * 0.03;
+  // Average adult height 5'8"–6'0" (1.73–1.83 m) so 6'2" (1.88 m) APEX is realistically ~2–5 in taller
+  const heightScale = 0.95 + (seed % 4) * 0.02;
   cloned.scale.setScalar(heightScale);
   root.add(cloned);
 

@@ -1,14 +1,19 @@
+param(
+    # Unity Editor version used to build the unity-project. Override with -UnityVersion if needed.
+    [string]$UnityVersion = "6000.6.11f1"
+)
+
 $ErrorActionPreference = "Stop"
 
-$UnityExe = "C:\Program Files\Unity\Hub\Editor\2022.3.26f1\Editor\Unity.exe"
+$UnityExe = "C:\Program Files\Unity\Hub\Editor\$UnityVersion\Editor\Unity.exe"
 $ProjectPath = Join-Path $PSScriptRoot "..\unity-project"
 $LogFile = Join-Path $PSScriptRoot "..\.project\unity-webgl-build.log"
 
 if (-not (Test-Path $UnityExe)) {
-    Write-Error "Unity 2022.3.26f1 was not found at $UnityExe"
+    Write-Error "Unity $UnityVersion was not found at $UnityExe. Install it via Unity Hub (with WebGL Build Support) or pass -UnityVersion <installed version>."
 }
 
-Write-Host "Starting Unity 2022.3.26f1 WebGL build into public/unity-build..." -ForegroundColor Cyan
+Write-Host "Starting Unity $UnityVersion WebGL build into public/unity-build..." -ForegroundColor Cyan
 Write-Host "(Note: Ensure you are signed into Unity Hub with an active Personal/Pro license token)" -ForegroundColor Yellow
 
 & $UnityExe `

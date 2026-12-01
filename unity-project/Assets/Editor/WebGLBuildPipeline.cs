@@ -1,5 +1,6 @@
 #if UNITY_EDITOR
 using UnityEditor;
+using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
 
@@ -12,7 +13,8 @@ namespace ApexSovereign.EditorTools
         {
             string outputPath = "../public/unity-build";
             PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Disabled;
-            PlayerSettings.SetScriptingBackend(BuildTargetGroup.WebGL, ScriptingImplementation.IL2CPP);
+            // NamedBuildTarget overload: the BuildTargetGroup overload is obsolete in Unity 6.
+            PlayerSettings.SetScriptingBackend(NamedBuildTarget.WebGL, ScriptingImplementation.IL2CPP);
 
             var options = new BuildPlayerOptions
             {

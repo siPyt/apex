@@ -24,7 +24,7 @@ namespace ApexSovereign.Gameplay
         private void Start()
         {
             _hp = maxHp;
-            _targetHero = FindObjectOfType<SovereignHeroController>();
+            _targetHero = FindFirstObjectByType<SovereignHeroController>();
         }
 
         private void Update()
