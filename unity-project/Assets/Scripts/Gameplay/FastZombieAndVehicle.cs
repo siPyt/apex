@@ -16,15 +16,24 @@ namespace ApexSovereign.Gameplay
         public float attackRange = 2.4f;
         public float attackCooldown = 0.8f;
 
+        public AudioSource zombieVoiceSource;
+        public AudioClip[] lowGroanClips;
+        public AudioClip[] clawSlashClips;
+
         private float _hp;
         private float _nextAttackTime;
+        private float _nextGroanTime;
+        private float _clawLungeTimer;
         private Vector3 _knockbackVel;
         private SovereignHeroController _targetHero;
+        private Animator _animator;
 
         private void Start()
         {
             _hp = maxHp;
             _targetHero = FindFirstObjectByType<SovereignHeroController>();
+            _animator = GetComponentInChildren<Animator>();
+            _nextGroanTime = Time.time + Random.Range(0.8f, 3.2f);
         }
 
         private void Update()
@@ -43,14 +52,45 @@ namespace ApexSovereign.Gameplay
             }
 
             Vector3 toHero = _targetHero.transform.position - transform.position;
-            Vector3 flatDir = Vector3.ProjectOnPlane(toHero, Vector3.up).normalized;
-            transform.position += flatDir * (sprintSpeed * Time.deltaTime);
-            if (flatDir.sqrMagnitude > 0.01f)
-                transform.rotation = Quaternion.LookRotation(flatDir);
+            float dist = toHero.magnitude;
 
-            if (toHero.magnitude <= attackRange && Time.time >= _nextAttackTime)
+            // Spatial low guttural zombie groans
+            if (Time.time >= _nextGroanTime && dist < 35f)
+            {
+                _nextGroanTime = Time.time + Random.Range(2.4f, 5.5f);
+                if (zombieVoiceSource != null && lowGroanClips != null && lowGroanClips.Length > 0)
+                {
+                    zombieVoiceSource.pitch = zombieClass == ZombieClass.Brute
+                        ? Random.Range(0.68f, 0.82f)
+                        : Random.Range(0.85f, 1.05f);
+                    zombieVoiceSource.PlayOneShot(lowGroanClips[Random.Range(0, lowGroanClips.Length)]);
+                }
+            }
+
+            Vector3 flatDir = Vector3.ProjectOnPlane(toHero, Vector3.up).normalized;
+            float stopBlend = Mathf.Clamp01((dist - 1.35f) / 1.2f);
+            float activeSpeed = sprintSpeed * stopBlend * (_clawLungeTimer > 0f ? 0.35f : 1f);
+            transform.position += flatDir * (activeSpeed * Time.deltaTime);
+
+            if (flatDir.sqrMagnitude > 0.01f)
+            {
+                transform.rotation = Quaternion.Slerp(
+                    transform.rotation,
+                    Quaternion.LookRotation(flatDir),
+                    Time.deltaTime * 10f
+                );
+            }
+
+            if (_clawLungeTimer > 0f)
+                _clawLungeTimer = Mathf.Max(0f, _clawLungeTimer - Time.deltaTime);
+
+            if (dist <= attackRange && Time.time >= _nextAttackTime)
             {
                 _nextAttackTime = Time.time + attackCooldown;
+                _clawLungeTimer = 0.52f;
+                if (_animator != null) _animator.SetTrigger("ClawSlash");
+                if (zombieVoiceSource != null && clawSlashClips != null && clawSlashClips.Length > 0)
+                    zombieVoiceSource.PlayOneShot(clawSlashClips[Random.Range(0, clawSlashClips.Length)]);
                 _targetHero.ReceiveZombieHit(attackDamage);
             }
         }

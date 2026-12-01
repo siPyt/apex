@@ -27,6 +27,7 @@ import {
   buildRealZombie,
   buildRealisticCivilian,
   animateHumanLocomotion,
+  animateZombieBiomechanics,
   poseCalibratedBone,
   synthesizePBRFromImage,
 } from './imageCharacterForge';
@@ -94,6 +95,13 @@ interface ActiveZombie {
   attackRange: number;
   attackCooldown: number;
   attackTimer: number;
+  clawTimer: number;
+  clawDuration: number;
+  clawVariant: number;
+  clawStrikePending: boolean;
+  isLeapingAirborne: boolean;
+  currentMoveRatio: number;
+  facingYaw: number;
   leapCooldown: number;
   ragdollTimer: number;
   animPhase: number;
@@ -206,6 +214,7 @@ export class ApexOpenWorldEngine {
   private primaryCooldown = 0;
   private slamCooldown = 0;
   private zombieSpawnTimer = 0;
+  private zombieGroanTimer = 0.8;
   private civilianSpawnTimer = 0;
   private nextEntityId = 1;
 
@@ -1235,9 +1244,16 @@ export class ApexOpenWorldEngine {
       hp: stats.maxHp,
       maxHp: stats.maxHp,
       speed: stats.speed * (0.88 + Math.random() * 0.2),
-      attackRange: stats.attackRange,
+      attackRange: Math.max(2.35, stats.attackRange),
       attackCooldown: stats.attackCooldown,
       attackTimer: 0,
+      clawTimer: 0,
+      clawDuration: 0.54,
+      clawVariant: id % 3,
+      clawStrikePending: false,
+      isLeapingAirborne: false,
+      currentMoveRatio: 0.5,
+      facingYaw: Math.random() * Math.PI * 2,
       leapCooldown: 2 + Math.random() * 2.5,
       ragdollTimer: 0,
       animPhase: Math.random() * Math.PI * 2,
@@ -1251,6 +1267,9 @@ export class ApexOpenWorldEngine {
     z.vy = knockback.y;
     z.vz = knockback.z;
     z.ragdollTimer = 0.52;
+    z.clawTimer = 0;
+    z.clawStrikePending = false;
+    z.isLeapingAirborne = false;
 
     z.rig.hpBarGroup.visible = true;
     const pct = Math.max(0.01, z.hp / z.maxHp);
@@ -1336,6 +1355,60 @@ export class ApexOpenWorldEngine {
       age: 0,
       lifetime,
       expandRate: targetRadius / lifetime,
+      fadeOpacity: true,
+    });
+  }
+
+  /** Spawns a 3-talon crimson/steel claw-rake arc in front of an attacking zombie. */
+  private spawnClawSlashArc(
+    zombiePos: THREE.Vector3,
+    yaw: number,
+    variant: number,
+  ): void {
+    const fwd = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+    const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+    const center = zombiePos
+      .clone()
+      .addScaledVector(fwd, 0.92)
+      .add(new THREE.Vector3(0, 1.28, 0));
+
+    const segVerts: number[] = [];
+    const steps = 7;
+    const tilt = variant === 0 ? -0.72 : variant === 1 ? 0.22 : -0.95;
+    const dirSign = variant === 1 ? -1 : 1;
+
+    for (let claw = -1; claw <= 1; claw++) {
+      const offset = claw * 0.085;
+      for (let s = 0; s < steps; s++) {
+        const t0 = s / steps - 0.5;
+        const t1 = (s + 1) / steps - 0.5;
+        for (const t of [t0, t1]) {
+          const arcFwd = Math.cos(t * 2.1) * 0.34;
+          const arcLat = t * 0.78 * dirSign + offset * 0.4;
+          const arcY = t * tilt * 0.68 + offset;
+          const px = center.x + fwd.x * arcFwd + right.x * arcLat;
+          const py = center.y + arcY;
+          const pz = center.z + fwd.z * arcFwd + right.z * arcLat;
+          segVerts.push(px, py, pz);
+        }
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(segVerts, 3));
+    const slash = new THREE.LineSegments(
+      geo,
+      new THREE.LineBasicMaterial({
+        color: 0xdc2626,
+        transparent: true,
+        opacity: 0.92,
+      }),
+    );
+    this.scene.add(slash);
+    this.vfxList.push({
+      mesh: slash,
+      age: 0,
+      lifetime: 0.2,
       fadeOpacity: true,
     });
   }
@@ -2572,6 +2645,33 @@ export class ApexOpenWorldEngine {
       }
     }
 
+    // Ambient low guttural zombie groan director (spatialized nearby infected chorus)
+    this.zombieGroanTimer -= dt;
+    if (this.zombieGroanTimer <= 0 && this.zombies.length > 0 && this.playerPos.y < 36) {
+      this.zombieGroanTimer = 1.05 + Math.random() * 1.35;
+      let bestZ: ActiveZombie | null = null;
+      let bestDist = 38;
+      // Sample a random offset so different nearby zombies groan rather than always index 0
+      const startIdx = Math.floor(Math.random() * this.zombies.length);
+      for (let k = 0; k < this.zombies.length; k++) {
+        const cand = this.zombies[(startIdx + k) % this.zombies.length];
+        if (cand.hp <= 0) continue;
+        const d = Math.hypot(
+          this.playerPos.x - cand.x,
+          this.playerPos.y - cand.y,
+          this.playerPos.z - cand.z,
+        );
+        if (d < bestDist) {
+          bestDist = d;
+          bestZ = cand;
+          if (d < 14) break;
+        }
+      }
+      if (bestZ) {
+        soundFX.playZombieLowGroan(bestDist, bestZ.archetype === 'brute');
+      }
+    }
+
     for (let i = this.zombies.length - 1; i >= 0; i--) {
       const z = this.zombies[i];
 
@@ -2583,6 +2683,9 @@ export class ApexOpenWorldEngine {
 
       z.attackTimer = Math.max(0, z.attackTimer - dt);
       z.leapCooldown = Math.max(0, z.leapCooldown - dt);
+      if (z.clawTimer > 0) {
+        z.clawTimer = Math.max(0, z.clawTimer - dt);
+      }
 
       const distToHero2D = Math.hypot(this.playerPos.x - z.x, this.playerPos.z - z.z);
       if (distToHero2D > 290) {
@@ -2594,7 +2697,9 @@ export class ApexOpenWorldEngine {
       const castShad = distToHero2D < 56;
       for (const sm of z.rig.shadowMeshes) sm.castShadow = castShad;
 
-      if (z.ragdollTimer > 0 || z.y > 0.05) {
+      const groundFloor = Math.max(0, this.worldEnv.getGroundHeightAt(z.x, z.z, 0));
+
+      if (z.ragdollTimer > 0 || z.y > groundFloor + 0.06) {
         z.ragdollTimer = Math.max(0, z.ragdollTimer - dt);
         z.vy -= 28 * dt;
         const nx = z.x + z.vx * dt;
@@ -2604,24 +2709,30 @@ export class ApexOpenWorldEngine {
           z.z = nz;
         }
         z.y += z.vy * dt;
-        if (z.y <= 0) {
-          z.y = 0;
+        const nextFloor = Math.max(0, this.worldEnv.getGroundHeightAt(z.x, z.z, 0));
+        if (z.y <= nextFloor) {
+          z.y = nextFloor;
           z.vy = 0;
           z.vx *= 0.35;
           z.vz *= 0.35;
+          z.isLeapingAirborne = false;
         }
       } else {
+        z.y = groundFloor;
+        z.isLeapingAirborne = false;
         let goalX = z.x;
         let goalZ = z.z;
-        let moveSpeed = z.speed;
+        let desiredSpeed = z.speed;
 
         const heroClose =
-          this.playerPos.y < 14 &&
-          (z.role === 'roving_horde' ? distToHero2D < 38 : distToHero2D < 20);
+          this.playerPos.y < groundFloor + 12 &&
+          (z.role === 'roving_horde' ? distToHero2D < 40 : distToHero2D < 24);
 
+        let chasedCiv: ActiveCivilian | null = null;
         if (heroClose) {
+          // Pack tightly within arm's reach (1.3m–2.1m) so zombies actively surround & claw APEX!
           const slotAngle = z.id * 2.39996;
-          const slotRadius = 2.4 + (z.id % 4) * 1.1;
+          const slotRadius = 1.32 + (z.id % 3) * 0.36;
           goalX = this.playerPos.x + Math.cos(slotAngle) * slotRadius;
           goalZ = this.playerPos.z + Math.sin(slotAngle) * slotRadius;
         } else if (z.role === 'roving_horde') {
@@ -2629,9 +2740,8 @@ export class ApexOpenWorldEngine {
             this.rovingHordes.find((h) => h.id === z.hordeId) || this.rovingHordes[0];
           goalX = horde.x + z.hordeOffsetX;
           goalZ = horde.z + z.hordeOffsetZ;
-          moveSpeed = z.speed * 0.85;
+          desiredSpeed = z.speed * 0.72;
         } else {
-          let chasedCiv: ActiveCivilian | null = null;
           for (const civ of this.civilians) {
             if (civ.rescuedTimer <= 0 && Math.hypot(civ.x - z.x, civ.z - z.z) < 24) {
               chasedCiv = civ;
@@ -2650,7 +2760,8 @@ export class ApexOpenWorldEngine {
             }
             goalX = z.x + Math.cos(z.wanderAngle) * 15;
             goalZ = z.z + Math.sin(z.wanderAngle) * 15;
-            moveSpeed = z.speed * 0.52;
+            // Slow shambling dragging-leg limp when prowling unalerted!
+            desiredSpeed = z.speed * 0.42;
           }
         }
 
@@ -2662,9 +2773,15 @@ export class ApexOpenWorldEngine {
           dirZ /= gLen;
         }
 
+        // Slow down naturally as the zombie reaches its melee clawing slot instead of marching in place
+        const arrivalScale = heroClose ? THREE.MathUtils.clamp(gLen / 1.1, 0, 1) : 1;
+        const clawSlowdown = z.clawTimer > 0 ? 0.28 : 1;
+        const moveSpeed = desiredSpeed * arrivalScale * clawSlowdown;
+
         let sepX = 0;
         let sepZ = 0;
-        const minSpace = z.archetype === 'brute' ? 4.4 : 3.4;
+        // Realistic tight horde shoulder-to-shoulder spacing (1.15m normal, 1.65m brute)
+        const minSpace = z.archetype === 'brute' ? 1.65 : 1.15;
         for (let j = 0; j < this.zombies.length; j++) {
           if (i === j) continue;
           const other = this.zombies[j];
@@ -2674,51 +2791,78 @@ export class ApexOpenWorldEngine {
           if (dSq > 0.0001 && dSq < minSpace * minSpace) {
             const dist = Math.sqrt(dSq);
             const push = (minSpace - dist) / minSpace;
-            sepX += (ox / dist) * push * 2.4;
-            sepZ += (oz / dist) * push * 2.4;
+            sepX += (ox / dist) * push * 1.6;
+            sepZ += (oz / dist) * push * 1.6;
           }
         }
 
-        const finalX = dirX + sepX;
-        const finalZ = dirZ + sepZ;
-        const fLen = Math.hypot(finalX, finalZ) || 1;
-        const stepX = (finalX / fLen) * moveSpeed * dt;
-        const stepZ = (finalZ / fLen) * moveSpeed * dt;
+        const prevX = z.x;
+        const prevZ = z.z;
+        const finalX = dirX * arrivalScale + sepX * 0.65;
+        const finalZ = dirZ * arrivalScale + sepZ * 0.65;
+        const fLen = Math.hypot(finalX, finalZ);
+        if (fLen > 0.04 && moveSpeed > 0.15) {
+          const stepX = (finalX / fLen) * moveSpeed * dt;
+          const stepZ = (finalZ / fLen) * moveSpeed * dt;
 
-        if (!this.worldEnv.queryBuildingAt(z.x + stepX, z.z + stepZ, 0.7)) {
-          z.x += stepX;
-          z.z += stepZ;
-        } else if (!this.worldEnv.queryBuildingAt(z.x + stepX, z.z, 0.7)) {
-          z.x += stepX;
-        } else if (!this.worldEnv.queryBuildingAt(z.x, z.z + stepZ, 0.7)) {
-          z.z += stepZ;
-        } else {
-          z.wanderAngle += 1.6;
+          if (!this.worldEnv.queryBuildingAt(z.x + stepX, z.z + stepZ, 0.7)) {
+            z.x += stepX;
+            z.z += stepZ;
+          } else if (!this.worldEnv.queryBuildingAt(z.x + stepX, z.z, 0.7)) {
+            z.x += stepX;
+          } else if (!this.worldEnv.queryBuildingAt(z.x, z.z + stepZ, 0.7)) {
+            z.z += stepZ;
+          } else {
+            z.wanderAngle += 1.6;
+          }
         }
+
+        const actualSpeed = Math.hypot(z.x - prevX, z.z - prevZ) / Math.max(0.001, dt);
+        z.currentMoveRatio = THREE.MathUtils.lerp(
+          z.currentMoveRatio,
+          THREE.MathUtils.clamp(actualSpeed / Math.max(1, z.speed), 0, 1),
+          Math.min(1, dt * 8),
+        );
 
         if (
           heroClose &&
           z.archetype === 'leaper' &&
           z.leapCooldown <= 0 &&
-          distToHero2D > 4.5 &&
-          distToHero2D < 15
+          distToHero2D > 4.2 &&
+          distToHero2D < 14
         ) {
-          z.leapCooldown = 3.2;
-          z.vx = dirX * 21;
-          z.vz = dirZ * 21;
-          z.vy = 13.0;
+          z.leapCooldown = 3.4;
+          const toHeroX = (this.playerPos.x - z.x) / distToHero2D;
+          const toHeroZ = (this.playerPos.z - z.z) / distToHero2D;
+          z.vx = toHeroX * 20;
+          z.vz = toHeroZ * 20;
+          z.vy = 11.5;
           z.ragdollTimer = 0.35;
+          z.isLeapingAirborne = true;
+          soundFX.playZombieAggroSnarl(distToHero2D);
         }
 
-        if (gLen > 0.15) {
-          z.rig.root.rotation.y = Math.atan2(finalX, finalZ);
+        // Smooth weighty body yaw: lock eyes & claws onto APEX when in melee range!
+        let desiredYaw = z.facingYaw;
+        if (heroClose && distToHero2D < 4.8) {
+          desiredYaw = Math.atan2(this.playerPos.x - z.x, this.playerPos.z - z.z);
+        } else if (gLen > 0.18 && actualSpeed > 0.4) {
+          desiredYaw = Math.atan2(finalX, finalZ);
         }
+        let yawDiff = desiredYaw - z.facingYaw;
+        while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+        while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+        z.facingYaw += yawDiff * Math.min(1, dt * 10);
+        z.rig.root.rotation.y = z.facingYaw;
 
-        z.animPhase += dt * moveSpeed * 1.15;
-      }
+        z.animPhase += dt * (1.2 + actualSpeed * 1.12);
 
-      if (distToHero2D < 52 || (this.animTick + z.id) % 2 === 0) {
-        animateHumanLocomotion(z.rig.bones, z.animPhase, 1.0, true);
+        // Also swipe claws at endangered civilians if right on top of them
+        if (chasedCiv && z.clawTimer <= 0 && Math.hypot(chasedCiv.x - z.x, chasedCiv.z - z.z) < 2.2) {
+          z.clawVariant = (z.clawVariant + 1) % 3;
+          z.clawTimer = z.clawDuration;
+          soundFX.playZombieClawSlash(distToHero2D);
+        }
       }
 
       const distHero3D = Math.hypot(
@@ -2726,14 +2870,57 @@ export class ApexOpenWorldEngine {
         this.playerPos.y - z.y,
         this.playerPos.z - z.z,
       );
-      if (distHero3D <= z.attackRange + 0.5 && z.attackTimer <= 0) {
+
+      // Start vicious claw windup when in melee reach of APEX
+      if (
+        distHero3D <= z.attackRange + 0.55 &&
+        z.attackTimer <= 0 &&
+        z.clawTimer <= 0 &&
+        z.ragdollTimer <= 0
+      ) {
         z.attackTimer = z.attackCooldown;
-        this.vitals = applyDamageToPlayer(this.vitals, 25, this.isFlying);
-        this.spawnSparkBurst(
-          this.playerPos.clone().add(new THREE.Vector3(0, 1.2, 0)),
-          ApexOpenWorldEngine.NEON_BLUE_BOLT,
-          5,
-        );
+        z.clawVariant = (z.clawVariant + 1) % 3;
+        z.clawTimer = z.clawDuration;
+        z.clawStrikePending = true;
+        if (Math.random() < 0.55) {
+          soundFX.playZombieAggroSnarl(distHero3D);
+        }
+      }
+
+      const clawProgress =
+        z.clawTimer > 0 ? 1 - z.clawTimer / z.clawDuration : 0;
+
+      // Trigger the physical claw-slash impact & armor scrape right at the apex of the downswing (t >= 0.34)!
+      if (z.clawStrikePending && clawProgress >= 0.34) {
+        z.clawStrikePending = false;
+        if (distHero3D <= z.attackRange + 1.2) {
+          this.vitals = applyDamageToPlayer(this.vitals, 25, this.isFlying);
+          soundFX.playZombieClawSlash(distHero3D);
+          this.spawnClawSlashArc(
+            new THREE.Vector3(z.x, z.y, z.z),
+            z.facingYaw,
+            z.clawVariant,
+          );
+          this.spawnSparkBurst(
+            this.playerPos.clone().add(new THREE.Vector3(0, 1.22, 0)),
+            0xfbbf24,
+            6,
+          );
+          this.cameraShake = Math.max(this.cameraShake, z.archetype === 'brute' ? 0.16 : 0.07);
+        }
+      }
+
+      if (distToHero2D < 56 || z.clawTimer > 0 || (this.animTick + z.id) % 2 === 0) {
+        animateZombieBiomechanics(z.rig, {
+          phase: z.animPhase,
+          speedRatio: z.currentMoveRatio,
+          seedId: z.id,
+          time: this.elapsedTotal,
+          clawProgress,
+          clawVariant: z.clawVariant,
+          isLeaping: z.isLeapingAirborne,
+          isRagdolling: z.ragdollTimer > 0 && !z.isLeapingAirborne,
+        });
       }
 
       if (z.rig.hpBarGroup.visible) {

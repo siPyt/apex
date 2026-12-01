@@ -244,6 +244,202 @@ class ProceduralSoundEngine {
     osc.start(now);
     osc.stop(now + 0.14);
   }
+
+  /**
+   * Deep, hollow, guttural vocal-tract zombie groan with vocal-fry tremor & wet throat rasp.
+   * Distance-attenuated so nearby infected sound menacing and heavy without cluttering the mix.
+   */
+  public playZombieLowGroan(distanceMeters: number, isBrute = false): void {
+    const ctx = this.ensureContext();
+    if (!ctx || distanceMeters > 42) return;
+
+    const atten = 1 / (1 + (distanceMeters / 13) * (distanceMeters / 13));
+    const vol = Math.min(0.28, (isBrute ? 0.28 : 0.21) * atten);
+    if (vol < 0.012) return;
+
+    const now = ctx.currentTime;
+    const dur = (isBrute ? 1.15 : 0.85) + Math.random() * 0.45;
+    const baseFreq = isBrute ? 38 + Math.random() * 11 : 56 + Math.random() * 20;
+
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0.001, now);
+    master.gain.linearRampToValueAtTime(vol, now + 0.14);
+    master.gain.setValueAtTime(vol * 0.88, now + dur * 0.55);
+    master.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    master.connect(ctx.destination);
+
+    // Glottal pulse sawtooth + sub-chest octave + irregular vocal-fry pitch rattle
+    const glottal = ctx.createOscillator();
+    glottal.type = 'sawtooth';
+    glottal.frequency.setValueAtTime(baseFreq * 1.06, now);
+    glottal.frequency.linearRampToValueAtTime(baseFreq, now + dur * 0.35);
+    glottal.frequency.exponentialRampToValueAtTime(baseFreq * 0.74, now + dur);
+
+    const sub = ctx.createOscillator();
+    sub.type = 'triangle';
+    sub.frequency.setValueAtTime(baseFreq * 0.5, now);
+    sub.frequency.exponentialRampToValueAtTime(baseFreq * 0.38, now + dur);
+
+    const fryLfo = ctx.createOscillator();
+    fryLfo.type = 'sine';
+    fryLfo.frequency.setValueAtTime(7.5 + Math.random() * 5.5, now);
+    const fryGain = ctx.createGain();
+    fryGain.gain.setValueAtTime(baseFreq * 0.11, now);
+    fryLfo.connect(fryGain);
+    fryGain.connect(glottal.frequency);
+
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = this.getGritDistortionCurve();
+
+    // Two vocal-tract formant resonators (hollow low "uhh / orrr" throat cavity)
+    const f1 = ctx.createBiquadFilter();
+    f1.type = 'bandpass';
+    f1.frequency.setValueAtTime(isBrute ? 185 : 235, now);
+    f1.frequency.exponentialRampToValueAtTime(isBrute ? 125 : 155, now + dur);
+    f1.Q.value = 3.4;
+
+    const f2 = ctx.createBiquadFilter();
+    f2.type = 'bandpass';
+    f2.frequency.setValueAtTime(isBrute ? 490 : 620, now);
+    f2.frequency.exponentialRampToValueAtTime(isBrute ? 330 : 410, now + dur);
+    f2.Q.value = 4.2;
+
+    const f2Mix = ctx.createGain();
+    f2Mix.gain.value = 0.45;
+
+    // Wet raspy breath turbulence modulated with glottal envelope
+    const raspLen = Math.floor(ctx.sampleRate * dur);
+    const raspBuf = ctx.createBuffer(1, raspLen, ctx.sampleRate);
+    const rData = raspBuf.getChannelData(0);
+    for (let i = 0; i < raspLen; i++) {
+      const pulse = 0.45 + 0.55 * Math.sin((i / ctx.sampleRate) * baseFreq * Math.PI * 2);
+      rData[i] = (Math.random() * 2 - 1) * pulse * 0.38;
+    }
+    const rasp = ctx.createBufferSource();
+    rasp.buffer = raspBuf;
+    const raspFilter = ctx.createBiquadFilter();
+    raspFilter.type = 'bandpass';
+    raspFilter.frequency.setValueAtTime(420, now);
+    raspFilter.Q.value = 1.6;
+
+    glottal.connect(shaper);
+    shaper.connect(f1);
+    shaper.connect(f2);
+    f1.connect(master);
+    f2.connect(f2Mix);
+    f2Mix.connect(master);
+
+    const subGain = ctx.createGain();
+    subGain.gain.value = 0.65;
+    sub.connect(subGain);
+    subGain.connect(master);
+
+    rasp.connect(raspFilter);
+    raspFilter.connect(master);
+
+    glottal.start(now);
+    sub.start(now);
+    fryLfo.start(now);
+    rasp.start(now);
+    glottal.stop(now + dur);
+    sub.stop(now + dur);
+    fryLfo.stop(now + dur);
+  }
+
+  /** Short guttural chest snarl when an infected lunges or winds up to claw. */
+  public playZombieAggroSnarl(distanceMeters: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx || distanceMeters > 28) return;
+
+    const atten = 1 / (1 + (distanceMeters / 10) * (distanceMeters / 10));
+    const vol = Math.min(0.24, 0.22 * atten);
+    if (vol < 0.015) return;
+
+    const now = ctx.currentTime;
+    const dur = 0.38;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(92 + Math.random() * 22, now);
+    osc.frequency.exponentialRampToValueAtTime(46, now + dur);
+
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = this.getGritDistortionCurve();
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(360, now);
+    bp.frequency.exponentialRampToValueAtTime(190, now + dur);
+    bp.Q.value = 2.6;
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.002, now);
+    g.gain.linearRampToValueAtTime(vol, now + 0.045);
+    g.gain.exponentialRampToValueAtTime(0.002, now + dur);
+
+    osc.connect(shaper);
+    shaper.connect(bp);
+    bp.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + dur);
+  }
+
+  /** Visceral claw slash + gritty kevlar/titanium armor scrape & dull body thud. */
+  public playZombieClawSlash(distanceMeters = 2): void {
+    const ctx = this.ensureContext();
+    if (!ctx || distanceMeters > 24) return;
+
+    const atten = 1 / (1 + (distanceMeters / 9) * (distanceMeters / 9));
+    const vol = Math.min(0.3, 0.28 * atten);
+    if (vol < 0.015) return;
+
+    const now = ctx.currentTime;
+    const dur = 0.22;
+
+    // 1. Tearing claw-swipe + metallic armor scrape noise
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const t = i / len;
+      const env = Math.sin(Math.min(1, t * 3.2) * Math.PI * 0.5) * Math.pow(1 - t, 1.4);
+      // Multi-claw rake ridges (3 rapid micro-peaks like 3 fingernails scraping across kevlar!)
+      const rake = 0.65 + 0.35 * Math.sin(t * Math.PI * 7.0);
+      data[i] = (Math.random() * 2 - 1) * env * rake;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+
+    const scrapeFilter = ctx.createBiquadFilter();
+    scrapeFilter.type = 'bandpass';
+    scrapeFilter.frequency.setValueAtTime(2200 + Math.random() * 400, now);
+    scrapeFilter.frequency.exponentialRampToValueAtTime(520, now + dur);
+    scrapeFilter.Q.value = 2.4;
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(vol, now);
+    g.gain.exponentialRampToValueAtTime(0.003, now + dur);
+
+    src.connect(scrapeFilter);
+    scrapeFilter.connect(g);
+    g.connect(ctx.destination);
+    src.start(now);
+
+    // 2. Heavy physical claw-impact thud against APEX's chest armor
+    const thud = ctx.createOscillator();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(118, now + 0.02);
+    thud.frequency.exponentialRampToValueAtTime(34, now + 0.16);
+    const tg = ctx.createGain();
+    tg.gain.setValueAtTime(vol * 0.85, now + 0.02);
+    tg.gain.exponentialRampToValueAtTime(0.002, now + 0.16);
+    thud.connect(tg);
+    tg.connect(ctx.destination);
+    thud.start(now + 0.02);
+    thud.stop(now + 0.16);
+  }
 }
 
 export const soundFX = new ProceduralSoundEngine();
