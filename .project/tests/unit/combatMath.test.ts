@@ -99,8 +99,11 @@ describe('Apex Sovereign Open-World Combat, Invulnerability & Rescue Math (AAA)'
     expect(resolveDistrictName(0, 0, 500)).toBe('CLOUD DECK // VICE SKYLINE');
     expect(resolveDistrictName(320, 0, 10)).toBe('OCEAN DRIVE & SOUTH BEACH');
     expect(resolveDistrictName(900, 0, 10)).toBe('STAR ISLAND BAY & ATLANTIC');
+    expect(resolveDistrictName(-120, -400, 10)).toBe('CORAL GABLES GATED ESTATES');
+    expect(resolveDistrictName(0, -400, 10)).toBe('CORAL GABLES GATED ESTATES');
+    expect(resolveDistrictName(-280, 160, 10)).toBe('LITTLE HAVANA & GATED SUBURBS');
     expect(resolveDistrictName(-500, 0, 10)).toBe('WEST VICE INDUSTRIAL & BAY');
-    expect(resolveDistrictName(0, -400, 10)).toBe('NORTH BEACH CONDOS');
+    expect(resolveDistrictName(0, -800, 10)).toBe('NORTH BEACH CONDOS');
     expect(resolveDistrictName(0, 400, 10)).toBe('VICE PORT & HARBOR');
     expect(resolveDistrictName(0, 0, 10)).toBe('DOWNTOWN LEONIDA SUPERTALLS');
     expect(resolveDistrictName(195, 195, 10)).toBe('NEON PALM BOULEVARD');

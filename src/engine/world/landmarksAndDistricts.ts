@@ -18,6 +18,10 @@ import {
   createWeatheredConcreteMaterial,
   createWorldSpaceRoadMaterial,
 } from './worldMaterials';
+import {
+  buildDiverseBuildingsAndNeighborhoods,
+  getCustomNeighborhoodBlockInfo,
+} from './neighborhoodsAndGates';
 
 export interface DistrictBuildOutput {
   yachts: THREE.Group[];
@@ -640,6 +644,8 @@ export function buildLandmarksAndDistricts(
   // ============================================================================
   // 4. DOWNTOWN SUPERTALLS, ART-DECO HOTELS, SUBURBAN HOMES & STAR ISLAND VILLAS
   // ============================================================================
+  type TowerArchetype = 'stepped' | 'slab_ns' | 'slab_ew' | 'twin_wing' | 'diag_prism';
+
   interface GlassTowerSpec {
     x: number;
     z: number;
@@ -652,6 +658,7 @@ export function buildLandmarksAndDistricts(
     topW: number;
     topD: number;
     topH: number;
+    archetype: TowerArchetype;
     tint: THREE.Color;
     crownColor: THREE.Color;
     hasSpire: boolean;
@@ -727,12 +734,28 @@ export function buildLandmarksAndDistricts(
     new THREE.Color(0x4b5d6b), // Standing-Seam Coastal Slate Metal
   ];
 
+  const towerArchetypes: TowerArchetype[] = [
+    'slab_ns',
+    'twin_wing',
+    'slab_ew',
+    'diag_prism',
+    'stepped',
+  ];
+
   // --- A) East Peninsula Urban Grid (bx = -1000 .. +280, bz = -2440 .. +1960) ---
   for (let bx = -1000; bx <= 280; bx += 80) {
     for (let bz = -2440; bz <= 1960; bz += 80) {
       if (isReservedCorridorBlock(bx, bz)) continue;
       // Leave Vice Port container yards & gantry crane quays open in south-east / south port!
       if (bz >= 840 && bx >= -920) continue;
+
+      const customInfo = getCustomNeighborhoodBlockInfo(bx, bz);
+      if (customInfo.occupied) {
+        if (customInfo.needsLawnPad) {
+          lawnPads.push([bx, bz, 50, 50]);
+        }
+        continue;
+      }
 
       const distCore = Math.hypot(bx, bz);
       const isOceanDrive = bx === 280 || (bx === 200 && Math.abs(bz) <= 920);
@@ -798,6 +821,7 @@ export function buildLandmarksAndDistricts(
         const shaftD = podiumD * (shaftH < 40 ? 0.9 : 0.76);
         const topH = shaftH > 75 ? shaftH + 16 + rand() * 26 : shaftH + 5;
 
+        const arch = towerArchetypes[Math.floor(rand() * towerArchetypes.length)];
         glassTowers.push({
           x: bx,
           z: bz,
@@ -810,10 +834,11 @@ export function buildLandmarksAndDistricts(
           topW: shaftW * 0.64,
           topD: shaftD * 0.64,
           topH,
+          archetype: arch,
           tint: glassTints[Math.floor(rand() * glassTints.length)],
           crownColor: neonPalette[Math.floor(rand() * neonPalette.length)],
-          hasSpire: topH > 135,
-          hasHelipad: topH > 175 && rand() > 0.45,
+          hasSpire: topH > 135 && arch !== 'twin_wing',
+          hasHelipad: topH > 175 && arch === 'stepped' && rand() > 0.45,
           addPhysics: Math.abs(bx) <= 280 && Math.abs(bz) <= 280,
         });
 
@@ -834,6 +859,11 @@ export function buildLandmarksAndDistricts(
   const marshLagoonPads: Array<[number, number, number, number]> = [];
   for (let bx = -2520; bx <= -1160; bx += 80) {
     for (let bz = -2200; bz <= 1720; bz += 80) {
+      const customWest = getCustomNeighborhoodBlockInfo(bx, bz);
+      if (customWest.occupied) {
+        if (customWest.needsLawnPad) lawnPads.push([bx, bz, 50, 50]);
+        continue;
+      }
       // Skip outer corners slightly for organic urban edge
       if (Math.abs(bz) > 1800 && bx < -2100 && rand() > 0.5) continue;
 
@@ -903,6 +933,12 @@ export function buildLandmarksAndDistricts(
       if (isReservedCorridorBlock(sx, sz)) continue;
       if (Math.abs(sz) < 35 || Math.abs(sz - -640) < 35) continue; // Keep causeway avenues open!
 
+      const customStar = getCustomNeighborhoodBlockInfo(sx, sz);
+      if (customStar.occupied) {
+        if (customStar.needsLawnPad) lawnPads.push([sx, sz, 50, 50]);
+        continue;
+      }
+
       const onWaterfront = sx === 840 || sx === 1480 || Math.abs(sz) >= 760;
       if (onWaterfront) {
         // Billionaire Waterfront Villa Estate (9m - 14.5m tall + backyard turquoise pool + lawn)
@@ -934,10 +970,11 @@ export function buildLandmarksAndDistricts(
           topW: 17,
           topD: 17,
           topH: shaftH + 16,
+          archetype: towerArchetypes[Math.floor(rand() * towerArchetypes.length)],
           tint: glassTints[Math.floor(rand() * glassTints.length)],
           crownColor: neonPalette[Math.floor(rand() * neonPalette.length)],
           hasSpire: shaftH > 130,
-          hasHelipad: shaftH > 150,
+          hasHelipad: false,
           addPhysics: false,
         });
       }
@@ -949,6 +986,11 @@ export function buildLandmarksAndDistricts(
     for (let ez = -1560; ez <= 1320; ez += 80) {
       if (isReservedCorridorBlock(ex, ez)) continue;
       if (Math.abs(ez) < 35 || Math.abs(ez - -640) < 35) continue;
+      const customEast = getCustomNeighborhoodBlockInfo(ex, ez);
+      if (customEast.occupied) {
+        if (customEast.needsLawnPad) lawnPads.push([ex, ez, 50, 50]);
+        continue;
+      }
 
       if (ex >= 2280) {
         // Oceanfront Art-Deco Resort Row
@@ -979,6 +1021,7 @@ export function buildLandmarksAndDistricts(
           topW: 18,
           topD: 18,
           topH: shaftH + 12,
+          archetype: towerArchetypes[Math.floor(rand() * 3)],
           tint: glassTints[Math.floor(rand() * glassTints.length)],
           crownColor: neonPalette[Math.floor(rand() * neonPalette.length)],
           hasSpire: shaftH > 115,
@@ -1103,30 +1146,123 @@ export function buildLandmarksAndDistricts(
 
     const midH = Math.max(6, t.shaftH - t.podiumH);
     const shaftTopY = t.podiumH + midH;
-    dummy.position.set(t.x, t.podiumH + midH * 0.5, t.z);
-    dummy.scale.set(t.shaftW, midH, t.shaftD);
-    dummy.updateMatrix();
-    glassTierInst.setMatrixAt(i * 2, dummy.matrix);
-    glassTierInst.setColorAt(i * 2, t.tint);
-
     const upperH = Math.max(4, t.topH - shaftTopY);
     const actualRoofY = shaftTopY + upperH;
-    dummy.position.set(t.x, shaftTopY + upperH * 0.5, t.z);
-    dummy.scale.set(t.topW, upperH, t.topD);
-    dummy.updateMatrix();
-    glassTierInst.setMatrixAt(i * 2 + 1, dummy.matrix);
-    glassTierInst.setColorAt(i * 2 + 1, t.tint);
 
-    // Neon setback crown
-    dummy.position.set(t.x, shaftTopY + 0.42, t.z);
-    dummy.scale.set(t.shaftW + 0.8, 0.82, t.shaftD + 0.8);
+    let spireX = t.x;
+    let spireZ = t.z;
+
+    if (t.archetype === 'slab_ns') {
+      // Sleek Modernist Rectangular Slab Tower (wide E-W, slender N-S) + off-center setback wing
+      const sW = t.podiumW * 0.86;
+      const sD = t.podiumD * 0.44;
+      const szOff = -t.podiumD * 0.08;
+      dummy.position.set(t.x, t.podiumH + midH * 0.5, t.z + szOff);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(sW, midH, sD);
+      dummy.updateMatrix();
+      glassTierInst.setMatrixAt(i * 2, dummy.matrix);
+      glassTierInst.setColorAt(i * 2, t.tint);
+
+      spireX = t.x + sW * 0.16;
+      spireZ = t.z + szOff;
+      dummy.position.set(spireX, shaftTopY + upperH * 0.5, spireZ);
+      dummy.scale.set(sW * 0.58, upperH, sD * 0.9);
+      dummy.updateMatrix();
+      glassTierInst.setMatrixAt(i * 2 + 1, dummy.matrix);
+      glassTierInst.setColorAt(i * 2 + 1, t.tint);
+
+      dummy.position.set(t.x, shaftTopY + 0.42, t.z + szOff);
+      dummy.scale.set(sW + 0.6, 0.82, sD + 0.6);
+    } else if (t.archetype === 'slab_ew') {
+      // Ocean-View Perpendicular Slab Tower + cantilevered crown wing
+      const sW = t.podiumW * 0.44;
+      const sD = t.podiumD * 0.86;
+      const sxOff = t.podiumW * 0.08;
+      dummy.position.set(t.x + sxOff, t.podiumH + midH * 0.5, t.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(sW, midH, sD);
+      dummy.updateMatrix();
+      glassTierInst.setMatrixAt(i * 2, dummy.matrix);
+      glassTierInst.setColorAt(i * 2, t.tint);
+
+      spireX = t.x + sxOff;
+      spireZ = t.z - sD * 0.16;
+      dummy.position.set(spireX, shaftTopY + upperH * 0.5, spireZ);
+      dummy.scale.set(sW * 0.9, upperH, sD * 0.58);
+      dummy.updateMatrix();
+      glassTierInst.setMatrixAt(i * 2 + 1, dummy.matrix);
+      glassTierInst.setColorAt(i * 2 + 1, t.tint);
+
+      dummy.position.set(t.x + sxOff, shaftTopY + 0.42, t.z);
+      dummy.scale.set(sW + 0.6, 0.82, sD + 0.6);
+    } else if (t.archetype === 'twin_wing') {
+      // Intersecting L-Wing / Twin-Stepped Brickell Condo Towers rising to dual heights!
+      const hA = actualRoofY - t.podiumH;
+      const hB = hA * 0.72;
+      const xA = t.x - t.podiumW * 0.16;
+      const zA = t.z - t.podiumD * 0.10;
+      dummy.position.set(xA, t.podiumH + hA * 0.5, zA);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(t.podiumW * 0.48, hA, t.podiumD * 0.58);
+      dummy.updateMatrix();
+      glassTierInst.setMatrixAt(i * 2, dummy.matrix);
+      glassTierInst.setColorAt(i * 2, t.tint);
+
+      dummy.position.set(t.x + t.podiumW * 0.16, t.podiumH + hB * 0.5, t.z + t.podiumD * 0.12);
+      dummy.scale.set(t.podiumW * 0.46, hB, t.podiumD * 0.54);
+      dummy.updateMatrix();
+      glassTierInst.setMatrixAt(i * 2 + 1, dummy.matrix);
+      glassTierInst.setColorAt(i * 2 + 1, t.tint);
+
+      dummy.position.set(xA, actualRoofY + 0.42, zA);
+      dummy.scale.set(t.podiumW * 0.49, 0.82, t.podiumD * 0.59);
+    } else if (t.archetype === 'diag_prism') {
+      // 45°-Rotated Chamfered Diamond Glass Skyscraper rising from street-aligned podium!
+      const diagW = t.podiumW * 0.58;
+      dummy.position.set(t.x, t.podiumH + midH * 0.5, t.z);
+      dummy.rotation.set(0, Math.PI / 4, 0);
+      dummy.scale.set(diagW, midH, diagW);
+      dummy.updateMatrix();
+      glassTierInst.setMatrixAt(i * 2, dummy.matrix);
+      glassTierInst.setColorAt(i * 2, t.tint);
+
+      dummy.position.set(t.x, shaftTopY + upperH * 0.5, t.z);
+      dummy.scale.set(diagW * 0.68, upperH, diagW * 0.68);
+      dummy.updateMatrix();
+      glassTierInst.setMatrixAt(i * 2 + 1, dummy.matrix);
+      glassTierInst.setColorAt(i * 2 + 1, t.tint);
+
+      dummy.position.set(t.x, shaftTopY + 0.42, t.z);
+      dummy.scale.set(diagW + 0.6, 0.82, diagW + 0.6);
+    } else {
+      // Classic Stepped Financial Supertall
+      dummy.position.set(t.x, t.podiumH + midH * 0.5, t.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(t.shaftW, midH, t.shaftD * 0.86);
+      dummy.updateMatrix();
+      glassTierInst.setMatrixAt(i * 2, dummy.matrix);
+      glassTierInst.setColorAt(i * 2, t.tint);
+
+      dummy.position.set(t.x, shaftTopY + upperH * 0.5, t.z);
+      dummy.scale.set(t.topW, upperH, t.topD * 0.86);
+      dummy.updateMatrix();
+      glassTierInst.setMatrixAt(i * 2 + 1, dummy.matrix);
+      glassTierInst.setColorAt(i * 2 + 1, t.tint);
+
+      dummy.position.set(t.x, shaftTopY + 0.42, t.z);
+      dummy.scale.set(t.shaftW + 0.8, 0.82, t.shaftD * 0.86 + 0.8);
+    }
+
+    // Parapet stone / bronze setback coping crown
     dummy.updateMatrix();
     crownInst.setMatrixAt(neonIdx, dummy.matrix);
     crownInst.setColorAt(neonIdx, t.crownColor);
     neonIdx++;
+    dummy.rotation.set(0, 0, 0);
 
     if (t.hasSpire) {
-      dummy.position.set(t.x, actualRoofY + 13, t.z);
+      dummy.position.set(spireX, actualRoofY + 13, spireZ);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       spireInst.setMatrixAt(spireIdx++, dummy.matrix);
@@ -1659,6 +1795,18 @@ export function buildLandmarksAndDistricts(
     scene.add(yg);
     yachts.push(yg);
   }
+
+  // ============================================================================
+  // 7. DIVERSE GTA 6 BUILDING ARCHETYPES, GATED ESTATES & FENCED NEIGHBORHOODS
+  // ============================================================================
+  const diverseWorld = buildDiverseBuildingsAndNeighborhoods(
+    scene,
+    physicsWorld,
+    texLoader,
+    registerCollider,
+    rand,
+  );
+  suburbanDriveways.push(...diverseWorld.extraDriveways);
 
   return {
     yachts,
