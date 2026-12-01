@@ -8,11 +8,14 @@ import {
   isReservedCorridorBlock,
 } from './worldLayout';
 import {
+  createArchitecturalPodiumMaterial,
   createArtDecoStuccoMaterial,
   createCorrugatedContainerMaterial,
+  createGroundContactShadowMaterial,
   createHighwaySignMaterial,
   createSuburbanHouseMaterial,
   createUltraHDGlassTowerMaterial,
+  createWeatheredConcreteMaterial,
   createWorldSpaceRoadMaterial,
 } from './worldMaterials';
 
@@ -171,7 +174,7 @@ export function buildLandmarksAndDistricts(
   ];
   const seawallInst = new THREE.InstancedMesh(
     unitBox,
-    new THREE.MeshStandardMaterial({ color: 0xdbe2ec, roughness: 0.58, metalness: 0.08 }),
+    createWeatheredConcreteMaterial(texLoader, 0xb7b1a7),
     seawallSpecs.length,
   );
   seawallSpecs.forEach(([x, y, z, w, h, d], idx) => {
@@ -406,12 +409,7 @@ export function buildLandmarksAndDistricts(
     });
   }
 
-  const highwayDeckMat = new THREE.MeshStandardMaterial({
-    color: 0x262b3d,
-    roughness: 0.84,
-    metalness: 0.0,
-    envMapIntensity: 0.55,
-  });
+  const highwayDeckMat = createWeatheredConcreteMaterial(texLoader, 0x35363a);
   const deckInst = new THREE.InstancedMesh(unitBox, highwayDeckMat, deckSegments.length);
   deckInst.receiveShadow = true;
   deckInst.castShadow = true;
@@ -435,11 +433,7 @@ export function buildLandmarksAndDistricts(
   });
   scene.add(deckInst);
 
-  const concreteMat = new THREE.MeshStandardMaterial({
-    color: 0xcbd5e1,
-    roughness: 0.68,
-    metalness: 0.12,
-  });
+  const concreteMat = createWeatheredConcreteMaterial(texLoader, 0xa8a39b);
   const concreteInst = new THREE.InstancedMesh(unitBox, concreteMat, concretePieces.length);
   concreteInst.castShadow = true;
   concreteInst.receiveShadow = true;
@@ -452,29 +446,25 @@ export function buildLandmarksAndDistricts(
   });
   scene.add(concreteInst);
 
-  // Signature Cable-Stayed Causeway Pylons + Glowing Neon Stay-Cables
+  // Signature Cable-Stayed Causeway Pylons + Tensioned Architectural Steel Stay-Cables
   const pylonCoords: Array<[number, number, number, number]> = [
-    [475, 0, 72, 0x00f5d4],
-    [655, 0, 72, 0xff2a85],
-    [1650, 0, 58, 0x00f5d4],
-    [475, -640, 62, 0xffb703],
-    [655, -640, 62, 0x00bbff],
-    // Signature MacArthur I-395 Skyway Neon Arch Pylons!
-    [680, 360, 86, 0xff2a85],
-    [960, 360, 86, 0x00f5d4],
+    [475, 0, 72, 0xd8dee6],
+    [655, 0, 72, 0xd8dee6],
+    [1650, 0, 58, 0xd8dee6],
+    [475, -640, 62, 0xd8dee6],
+    [655, -640, 62, 0xd8dee6],
+    // Signature MacArthur I-395 Skyway Structural Pylons
+    [680, 360, 86, 0xe2e6ec],
+    [960, 360, 86, 0xe2e6ec],
   ];
   const pylonInst = new THREE.InstancedMesh(
     unitBox,
-    new THREE.MeshStandardMaterial({
-      color: 0xf8fafc,
-      roughness: 0.22,
-      metalness: 0.72,
-    }),
+    createWeatheredConcreteMaterial(texLoader, 0xd6d2ca),
     pylonCoords.length * 3,
   );
   const cableInst = new THREE.InstancedMesh(
-    new THREE.CylinderGeometry(0.14, 0.14, 1, 6),
-    new THREE.MeshBasicMaterial({ color: 0xffffff }),
+    new THREE.CylinderGeometry(0.12, 0.12, 1, 6),
+    new THREE.MeshStandardMaterial({ color: 0xd8dee6, roughness: 0.30, metalness: 0.72 }),
     pylonCoords.length * 16,
   );
   let pyIdx = 0;
@@ -699,39 +689,42 @@ export function buildLandmarksAndDistricts(
   const storefrontAnchorBlocks: DistrictBuildOutput['storefrontAnchorBlocks'] = [];
   const suburbanDriveways: DistrictBuildOutput['suburbanDriveways'] = [];
 
+  // Architectural parapet stone & warm bronze coping palette (replaces cartoon neon roof bars)
   const neonPalette = [
-    new THREE.Color(0xff2a85),
-    new THREE.Color(0x00f5d4),
-    new THREE.Color(0xffb703),
-    new THREE.Color(0xa855f7),
-    new THREE.Color(0x00bbff),
-    new THREE.Color(0xff70a6),
+    new THREE.Color(0xd8d2c7),
+    new THREE.Color(0xc9c1b4),
+    new THREE.Color(0xb8afa2),
+    new THREE.Color(0x9e9283),
+    new THREE.Color(0xd2cbc0),
+    new THREE.Color(0xdfd8cc),
   ];
 
+  // Photorealistic Brickell / Miami solar-control low-E architectural glass tints
   const glassTints = [
-    new THREE.Color(0xdbeafe), // Sapphire crystal
-    new THREE.Color(0xccfbf1), // Miami emerald-aqua
-    new THREE.Color(0xfef3c7), // Champagne sunset gold
-    new THREE.Color(0xe0e7ff), // Cool platinum indigo
-    new THREE.Color(0xfce7f3), // Rose quartz reflective
+    new THREE.Color(0xc4d1dc), // Solar Silver-Blue
+    new THREE.Color(0xb6ccc9), // Biscayne Coastal Low-E Blue-Green
+    new THREE.Color(0xd1cbc2), // Warm Architectural Bronze-Silver
+    new THREE.Color(0xb5c2d0), // Deep Slate Crystal
+    new THREE.Color(0xd6dde2), // Clear Low-Iron Platinum
   ];
 
+  // Sun-drenched South-Florida Coral Limestone, Bleached Travertine & Muted Stucco Tones
   const pastelDecoPalette = [
-    new THREE.Color(0xffb3c6), // Flamingo Pink
-    new THREE.Color(0x9bf6ff), // Ocean Aqua
-    new THREE.Color(0xb8f2e6), // Seafoam Mint
-    new THREE.Color(0xffd6a5), // Sun-washed Peach Coral
-    new THREE.Color(0xfdffb6), // Tropical Cream Lemon
-    new THREE.Color(0xe0c3fc), // South Beach Lavender
-    new THREE.Color(0xf8f9fa), // Crisp Art-Deco White
+    new THREE.Color(0xdcc5b4), // Warm Coral Limestone
+    new THREE.Color(0xe8e1d3), // Bleached Cream Travertine
+    new THREE.Color(0xc2cfc8), // Muted Seafoam Sage
+    new THREE.Color(0xd8b89e), // Terracotta Sand Stucco
+    new THREE.Color(0xe4e0d8), // Weathered Off-White Coquina
+    new THREE.Color(0xddd0ba), // Sun-Washed Coastal Ochre
+    new THREE.Color(0xd5b9b5), // Dusty Coral Stucco
   ];
 
   const roofTilePalette = [
-    new THREE.Color(0xb55239), // Spanish Terracotta
-    new THREE.Color(0x8d4034), // Aged Red Clay
-    new THREE.Color(0x4a5568), // Charcoal Shingle
-    new THREE.Color(0x6b5b4d), // Driftwood Slate
-    new THREE.Color(0x2b6cb0), // Coastal Bahama Blue Metal
+    new THREE.Color(0x9c4a35), // Weathered Spanish Terracotta
+    new THREE.Color(0x7d3b30), // Aged Red Barrel Clay
+    new THREE.Color(0x434952), // Architectural Charcoal Shingle
+    new THREE.Color(0x635549), // Driftwood Slate
+    new THREE.Color(0x4b5d6b), // Standing-Seam Coastal Slate Metal
   ];
 
   // --- A) East Peninsula Urban Grid (bx = -1000 .. +280, bz = -2440 .. +1960) ---
@@ -1013,12 +1006,11 @@ export function buildLandmarksAndDistricts(
     }
   }
 
-  // Render Grassy Residential & Estate Lawn Pads (1 Draw Call)
-  const lawnInst = new THREE.InstancedMesh(
-    unitBox,
-    new THREE.MeshStandardMaterial({ color: 0x265834, roughness: 0.9, metalness: 0.02 }),
-    lawnPads.length,
-  );
+  // Render Grassy Residential & Estate Lawn Pads with world-space turf micro-grain (1 Draw Call)
+  const lawnMat = createWeatheredConcreteMaterial(texLoader, 0x4d6338);
+  lawnMat.roughness = 0.94;
+  lawnMat.metalness = 0.0;
+  const lawnInst = new THREE.InstancedMesh(unitBox, lawnMat, lawnPads.length);
   lawnPads.forEach(([lx, lz, lw, ld], idx) => {
     dummy.position.set(lx, 0.04, lz);
     dummy.rotation.set(0, 0, 0);
@@ -1029,14 +1021,20 @@ export function buildLandmarksAndDistricts(
   lawnInst.receiveShadow = true;
   scene.add(lawnInst);
 
-  // Render Curtain-Wall Skyscrapers (Podiums + Combined Shaft/Top Glass + Neon Crowns + Spires + Helipads)
-  const glassMat = createUltraHDGlassTowerMaterial();
-  const podiumMat = new THREE.MeshPhysicalMaterial({
-    color: 0x1b2133,
-    roughness: 0.24,
-    metalness: 0.68,
-    clearcoat: 0.65,
-  });
+  // Soft Ground-Contact AO Shadow Skirt Quads underneath EVERY Skyscraper Podium, Art-Deco Building & House!
+  const totalBuildingAOs = glassTowers.length + decoBlocks.length + suburbanHouses.length;
+  const buildingAOGeo = new THREE.PlaneGeometry(1, 1);
+  buildingAOGeo.rotateX(-Math.PI / 2);
+  const buildingAOInst = new THREE.InstancedMesh(
+    buildingAOGeo,
+    createGroundContactShadowMaterial('building'),
+    totalBuildingAOs,
+  );
+  let bAoIdx = 0;
+
+  // Render Curtain-Wall Skyscrapers (Travertine/Bronze Podiums + Combined Shaft/Top Glass + Parapet Coping + Spires + Helipads)
+  const glassMat = createUltraHDGlassTowerMaterial(texLoader);
+  const podiumMat = createArchitecturalPodiumMaterial(texLoader);
 
   const podiumInst = new THREE.InstancedMesh(unitBox, podiumMat, glassTowers.length);
   // Pack BOTH main shafts AND upper setback tiers into ONE glass InstancedMesh (saves a full draw call!)
@@ -1046,7 +1044,13 @@ export function buildLandmarksAndDistricts(
     glassTowers.length + decoBlocks.length + decoBlocks.filter((d) => d.hasFinTower).length;
   const crownInst = new THREE.InstancedMesh(
     unitBox,
-    new THREE.MeshBasicMaterial({ color: 0xffffff }),
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: new THREE.Color(0xffdfa8),
+      emissiveIntensity: 0.14,
+      roughness: 0.72,
+      metalness: 0.12,
+    }),
     totalNeonStrips,
   );
 
@@ -1089,6 +1093,13 @@ export function buildLandmarksAndDistricts(
     dummy.scale.set(t.podiumW, podH, t.podiumD);
     dummy.updateMatrix();
     podiumInst.setMatrixAt(i, dummy.matrix);
+
+    // Building footprint Ground-Contact AO shadow skirt
+    dummy.position.set(t.x, 0.045, t.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(t.podiumW + 4.4, 1, t.podiumD + 4.4);
+    dummy.updateMatrix();
+    buildingAOInst.setMatrixAt(bAoIdx++, dummy.matrix);
 
     const midH = Math.max(6, t.shaftH - t.podiumH);
     const shaftTopY = t.podiumH + midH;
@@ -1149,8 +1160,8 @@ export function buildLandmarksAndDistricts(
   if (glassTierInst.instanceColor) glassTierInst.instanceColor.needsUpdate = true;
   scene.add(podiumInst, glassTierInst, spireInst, helipadInst);
 
-  // Render Pastel Art-Deco Hotels, Rounded Corner Rotundas, Little Havana Storefronts & Star Island Villas
-  const decoMat = createArtDecoStuccoMaterial();
+  // Render Sun-Drenched Art-Deco Hotels, Rounded Corner Rotundas, Little Havana Storefronts & Star Island Villas
+  const decoMat = createArtDecoStuccoMaterial(texLoader);
   const decoExtraFins = decoBlocks.filter((d) => d.hasFinTower).length;
   const decoInst = new THREE.InstancedMesh(unitBox, decoMat, decoBlocks.length + decoExtraFins);
   decoInst.castShadow = true;
@@ -1167,7 +1178,12 @@ export function buildLandmarksAndDistricts(
   const poolCount = decoBlocks.filter((d) => d.hasRoofPool).length;
   const poolInst = new THREE.InstancedMesh(
     unitBox,
-    new THREE.MeshBasicMaterial({ color: 0x0ed2e8 }),
+    new THREE.MeshPhysicalMaterial({
+      color: 0x156b7a,
+      roughness: 0.05,
+      metalness: 0.08,
+      clearcoat: 1.0,
+    }),
     Math.max(1, poolCount),
   );
 
@@ -1204,6 +1220,12 @@ export function buildLandmarksAndDistricts(
     decoInst.setMatrixAt(decoIdx, dummy.matrix);
     decoInst.setColorAt(decoIdx, d.color);
     decoIdx++;
+
+    dummy.position.set(d.x, 0.092, d.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(d.w + 3.8, 1, d.d + 3.8);
+    dummy.updateMatrix();
+    buildingAOInst.setMatrixAt(bAoIdx++, dummy.matrix);
 
     // Pastel Art-Deco neon roofline trim
     dummy.position.set(d.x, d.h + 0.28, d.z);
@@ -1268,17 +1290,19 @@ export function buildLandmarksAndDistricts(
   if (crownInst.instanceColor) crownInst.instanceColor.needsUpdate = true;
   scene.add(decoInst, rotundaInst, crownInst, poolInst);
 
-  // Render Human-Scale Pastel Suburban Houses (Walls + Pitched Terracotta/Shingle Hip Roofs = 2 Draw Calls!)
-  const houseWallMat = createSuburbanHouseMaterial();
+  // Render Human-Scale Suburban Houses (Walls + Pitched Terracotta/Shingle Hip Roofs + Footprint AO)
+  const houseWallMat = createSuburbanHouseMaterial(texLoader);
   const houseWallInst = new THREE.InstancedMesh(unitBox, houseWallMat, suburbanHouses.length);
   houseWallInst.castShadow = true;
   houseWallInst.receiveShadow = true;
 
   const pyramidRoofGeo = new THREE.ConeGeometry(0.75, 1, 4);
   pyramidRoofGeo.rotateY(Math.PI / 4);
+  const houseRoofMat = createWeatheredConcreteMaterial(texLoader, 0xffffff);
+  houseRoofMat.roughness = 0.82;
   const houseRoofInst = new THREE.InstancedMesh(
     pyramidRoofGeo,
-    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78, metalness: 0.08 }),
+    houseRoofMat,
     suburbanHouses.length,
   );
   houseRoofInst.castShadow = true;
@@ -1290,6 +1314,12 @@ export function buildLandmarksAndDistricts(
     dummy.updateMatrix();
     houseWallInst.setMatrixAt(idx, dummy.matrix);
     houseWallInst.setColorAt(idx, sh.wallColor);
+
+    dummy.position.set(sh.x, 0.095, sh.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(sh.w + 3.0, 1, sh.d + 3.0);
+    dummy.updateMatrix();
+    buildingAOInst.setMatrixAt(bAoIdx++, dummy.matrix);
 
     const roofH = 2.15;
     dummy.position.set(sh.x, sh.h + roofH * 0.5, sh.z);
@@ -1308,7 +1338,7 @@ export function buildLandmarksAndDistricts(
   });
   if (houseWallInst.instanceColor) houseWallInst.instanceColor.needsUpdate = true;
   if (houseRoofInst.instanceColor) houseRoofInst.instanceColor.needsUpdate = true;
-  scene.add(houseWallInst, houseRoofInst);
+  scene.add(houseWallInst, houseRoofInst, buildingAOInst);
 
   // ============================================================================
   // 5. VICE PORT CONTAINER TERMINAL, GANTRY CRANES, SILOS & CARGO SHIPS
@@ -1571,18 +1601,15 @@ export function buildLandmarksAndDistricts(
     clearcoat: 1.0,
   });
   const yachtGlassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0ea5e9,
-    emissive: new THREE.Color(0x0284c7),
-    emissiveIntensity: 0.5,
-    roughness: 0.08,
-    metalness: 0.9,
+    color: 0x09131d,
+    roughness: 0.04,
+    metalness: 0.16,
     clearcoat: 1.0,
   });
   const yachtAccentMat = new THREE.MeshStandardMaterial({
-    color: 0xff2a85,
-    emissive: new THREE.Color(0xff2a85),
-    emissiveIntensity: 0.55,
-    roughness: 0.25,
+    color: 0x1e3a5f,
+    roughness: 0.28,
+    metalness: 0.52,
   });
 
   const vesselSpots: Array<[number, number, number, number]> = [];

@@ -32,10 +32,10 @@ export const WORLD_BOUNDS: WorldBounds = {
 };
 
 /**
- * Warm GTA6 Leonida humid golden-peach / sunset mauve-amber coastal haze recommendations.
+ * Natural warm humid South-Florida golden-hour atmospheric perspective haze.
  */
-export const RECOMMENDED_FOG_HEX = 0x422a3a;
-export const RECOMMENDED_FOG_DENSITY = 0.000088;
+export const RECOMMENDED_FOG_HEX = 0x9e8b84;
+export const RECOMMENDED_FOG_DENSITY = 0.000075;
 
 /**
  * North-South avenues aligned to the 80m world-space city grid (skipping the x = -1080 Bayshore Canal & I-95 corridor).

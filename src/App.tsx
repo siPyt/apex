@@ -83,8 +83,8 @@ export const App: React.FC = () => {
 
               <div className="vitals-bars">
                 <div className="hero-title-row">
-                  <span>APEX // OVERDRIVE</span>
-                  <span style={{ color: '#00e5ff', fontSize: 11 }}>
+                  <span>APEX // LEONIDA</span>
+                  <span style={{ color: '#60a5fa', fontSize: 11 }}>
                     ★ INVULNERABLE
                   </span>
                 </div>
@@ -92,21 +92,6 @@ export const App: React.FC = () => {
                   <div
                     className="bar-fill-shield"
                     style={{ width: '100%' }}
-                  />
-                </div>
-
-                <div className="hero-title-row" style={{ fontSize: 10 }}>
-                  <span style={{ color: '#00e5ff' }}>
-                    {telemetry.shazamReady
-                      ? '⚡ APEX SURGE READY [R]'
-                      : 'NEON PLASMA SURGE'}
-                  </span>
-                  <span style={{ color: '#00e5ff' }}>{Math.floor(vitals.wrath)}%</span>
-                </div>
-                <div className="bar-track" style={{ height: 7 }}>
-                  <div
-                    className="bar-fill-wrath"
-                    style={{ width: `${vitals.wrath}%` }}
                   />
                 </div>
 
@@ -119,10 +104,10 @@ export const App: React.FC = () => {
                     justifyContent: 'space-between',
                   }}
                 >
-                  <span>
+                  <span className="desktop-aim-hint">
                     {telemetry.pointerLocked
-                      ? 'MOUSE AIM LOCKED ([ESC] FOR CURSOR)'
-                      : 'CLICK SCREEN FOR 360° FLIGHT AIM'}
+                      ? 'MOUSE AIM LOCKED ([ESC] CURSOR)'
+                      : 'CLICK SCREEN FOR 360° AIM'}
                   </span>
                 </div>
               </div>

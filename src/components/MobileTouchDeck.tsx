@@ -11,15 +11,38 @@ interface MobileTouchDeckProps {
 export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, telemetry }) => {
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
   const stickOrigin = useRef<{ x: number; y: number } | null>(null);
+  const stickTouchId = useRef<number | null>(null);
+  const lookTouchId = useRef<number | null>(null);
   const lookLast = useRef<{ x: number; y: number } | null>(null);
 
   const pulseHaptic = (heavy = false) => {
     Haptics.impact({ style: heavy ? ImpactStyle.Heavy : ImpactStyle.Light }).catch(() => {});
   };
 
+  const updateStick = (clientX: number, clientY: number) => {
+    if (!stickOrigin.current) return;
+    const maxR = 46;
+    let dx = clientX - stickOrigin.current.x;
+    let dy = clientY - stickOrigin.current.y;
+    const len = Math.hypot(dx, dy);
+    if (len > maxR) {
+      dx = (dx / len) * maxR;
+      dy = (dy / len) * maxR;
+    }
+    // Slight deadzone (8%) so resting a thumb doesn't drift
+    const normX = Math.abs(dx / maxR) < 0.08 ? 0 : dx / maxR;
+    const normY = Math.abs(dy / maxR) < 0.08 ? 0 : dy / maxR;
+    setKnobOffset({ x: dx, y: dy });
+    engine?.setMobileMove(normX, normY);
+  };
+
   const handleStickStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (stickTouchId.current !== null) return;
     const touch = e.changedTouches[0];
+    if (!touch) return;
+    stickTouchId.current = touch.identifier;
     const rect = e.currentTarget.getBoundingClientRect();
+    // Floating origin centered where thumb lands (clamped inside pad) for natural phone/tablet feel
     stickOrigin.current = {
       x: rect.left + rect.width / 2,
       y: rect.top + rect.height / 2,
@@ -28,58 +51,74 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
   };
 
   const handleStickMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    const touch = e.changedTouches[0];
-    updateStick(touch.clientX, touch.clientY);
-  };
-
-  const handleStickEnd = () => {
-    stickOrigin.current = null;
-    setKnobOffset({ x: 0, y: 0 });
-    engine?.setMobileMove(0, 0);
-  };
-
-  const updateStick = (clientX: number, clientY: number) => {
-    if (!stickOrigin.current) return;
-    const maxR = 42;
-    let dx = clientX - stickOrigin.current.x;
-    let dy = clientY - stickOrigin.current.y;
-    const len = Math.hypot(dx, dy);
-    if (len > maxR) {
-      dx = (dx / len) * maxR;
-      dy = (dy / len) * maxR;
+    if (stickTouchId.current === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier === stickTouchId.current) {
+        updateStick(t.clientX, t.clientY);
+        break;
+      }
     }
-    setKnobOffset({ x: dx, y: dy });
-    engine?.setMobileMove(dx / maxR, dy / maxR);
+  };
+
+  const handleStickEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (stickTouchId.current === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === stickTouchId.current) {
+        stickTouchId.current = null;
+        stickOrigin.current = null;
+        setKnobOffset({ x: 0, y: 0 });
+        engine?.setMobileMove(0, 0);
+        break;
+      }
+    }
   };
 
   const handleLookStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (lookTouchId.current !== null) return;
     const t = e.changedTouches[0];
+    if (!t) return;
+    lookTouchId.current = t.identifier;
     lookLast.current = { x: t.clientX, y: t.clientY };
   };
 
   const handleLookMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    const t = e.changedTouches[0];
-    if (lookLast.current) {
-      engine?.rotateCameraByTouch(
-        t.clientX - lookLast.current.x,
-        t.clientY - lookLast.current.y,
-      );
+    if (lookTouchId.current === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const t = e.changedTouches[i];
+      if (t.identifier === lookTouchId.current) {
+        if (lookLast.current) {
+          engine?.rotateCameraByTouch(
+            t.clientX - lookLast.current.x,
+            t.clientY - lookLast.current.y,
+          );
+        }
+        lookLast.current = { x: t.clientX, y: t.clientY };
+        break;
+      }
     }
-    lookLast.current = { x: t.clientX, y: t.clientY };
   };
 
-  const handleLookEnd = () => {
-    lookLast.current = null;
+  const handleLookEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (lookTouchId.current === null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === lookTouchId.current) {
+        lookTouchId.current = null;
+        lookLast.current = null;
+        break;
+      }
+    }
   };
 
   return (
     <>
-      {/* Left Virtual Movement Thumbstick (Mobile / Tablet) */}
+      {/* Left Virtual Movement Thumbstick (Phone & Tablet Independent Multi-Touch) */}
       <div
         className="mobile-joystick-zone"
         onTouchStart={handleStickStart}
         onTouchMove={handleStickMove}
         onTouchEnd={handleStickEnd}
+        onTouchCancel={handleStickEnd}
       >
         <div
           className="mobile-joystick-knob"
@@ -89,15 +128,16 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
         />
       </div>
 
-      {/* Right Screen Touch-Look Region (Mobile / Tablet) */}
+      {/* Right Screen Touch-Look Region (Phone & Tablet Independent Multi-Touch) */}
       <div
         className="mobile-look-pad"
         onTouchStart={handleLookStart}
         onTouchMove={handleLookMove}
         onTouchEnd={handleLookEnd}
+        onTouchCancel={handleLookEnd}
       />
 
-      {/* Unified Desktop + Mobile Flight & Superhero Power Bar */}
+      {/* Streamlined Action Bar (Lightning, One-Hand Car Lift, Slam & Flight) */}
       <div className="power-bar-dock">
         <button
           type="button"
@@ -107,12 +147,14 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
             engine?.setMobileFiring(true);
           }}
           onMouseUp={() => engine?.setMobileFiring(false)}
+          onMouseLeave={() => engine?.setMobileFiring(false)}
           onTouchStart={(e) => {
             e.preventDefault();
             pulseHaptic(false);
             engine?.setMobileFiring(true);
           }}
           onTouchEnd={() => engine?.setMobileFiring(false)}
+          onTouchCancel={() => engine?.setMobileFiring(false)}
         >
           <span className="power-key">CLICK</span>
           <span className="power-label">BOLT</span>
@@ -128,20 +170,8 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
         >
           <span className="power-key">[E]</span>
           <span className="power-label">
-            {telemetry.heldVehicleName ? 'THROW CAR' : 'GRAB CAR'}
+            {telemetry.heldVehicleName ? 'HURL CAR' : 'LIFT CAR'}
           </span>
-        </button>
-
-        <button
-          type="button"
-          className="power-slot-btn"
-          onClick={() => {
-            pulseHaptic(true);
-            engine?.triggerThunderclap();
-          }}
-        >
-          <span className="power-key">[Q]</span>
-          <span className="power-label">CLAP</span>
         </button>
 
         <button
@@ -165,7 +195,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
           }}
         >
           <span className="power-key">[F]</span>
-          <span className="power-label">{telemetry.isFlying ? 'HOVER' : 'FLY'}</span>
+          <span className="power-label">{telemetry.isFlying ? 'LAND' : 'FLY'}</span>
         </button>
 
         <button
@@ -179,9 +209,10 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
             engine?.setMobileAscend(1);
           }}
           onTouchEnd={() => engine?.setMobileAscend(0)}
+          onTouchCancel={() => engine?.setMobileAscend(0)}
         >
           <span className="power-key">SPACE</span>
-          <span className="power-label">FLY UP</span>
+          <span className="power-label">UP</span>
         </button>
 
         <button
@@ -195,6 +226,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
             engine?.setMobileAscend(-1);
           }}
           onTouchEnd={() => engine?.setMobileAscend(0)}
+          onTouchCancel={() => engine?.setMobileAscend(0)}
         >
           <span className="power-key">[C]</span>
           <span className="power-label">DOWN</span>
@@ -211,21 +243,10 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
             engine?.setBoost(true);
           }}
           onTouchEnd={() => engine?.setBoost(false)}
+          onTouchCancel={() => engine?.setBoost(false)}
         >
           <span className="power-key">SHIFT</span>
           <span className="power-label">MACH</span>
-        </button>
-
-        <button
-          type="button"
-          className={`power-slot-btn ${telemetry.shazamReady ? 'ult-ready' : ''}`}
-          onClick={() => {
-            pulseHaptic(true);
-            engine?.triggerShazamUltimate();
-          }}
-        >
-          <span className="power-key">[R]</span>
-          <span className="power-label">SURGE!</span>
         </button>
       </div>
     </>

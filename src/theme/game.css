@@ -476,28 +476,177 @@ ion-content {
   display: none;
 }
 
-@media (pointer: coarse), (max-width: 900px) {
+@media (pointer: coarse), (max-width: 960px) {
+  .desktop-aim-hint {
+    display: none;
+  }
+
   .mobile-joystick-zone,
   .mobile-look-pad {
     display: block;
   }
 
+  .power-slot-btn,
+  .hud-pill-btn {
+    touch-action: manipulation;
+    -webkit-touch-callout: none;
+  }
+
   .power-bar-dock {
     left: auto;
     right: max(12px, env(safe-area-inset-right));
+    bottom: max(12px, env(safe-area-inset-bottom));
     transform: none;
     flex-wrap: wrap;
-    max-width: 235px;
+    max-width: 248px;
     justify-content: flex-end;
+    gap: 7px;
+    padding: 8px 10px;
   }
 
   .power-slot-btn {
-    min-width: 54px;
-    height: 50px;
+    min-width: 56px;
+    height: 52px;
   }
 
   .vitals-bars {
-    min-width: 155px;
+    min-width: 145px;
+  }
+}
+
+/* Tablet Ergonomics (iPad / Galaxy Tab) */
+@media (pointer: coarse) and (min-width: 768px) and (min-height: 540px) {
+  .mobile-joystick-zone {
+    width: 132px;
+    height: 132px;
+    bottom: calc(max(20px, env(safe-area-inset-bottom)) + 158px);
+    left: max(26px, env(safe-area-inset-left));
+  }
+
+  .mobile-joystick-knob {
+    width: 52px;
+    height: 52px;
+  }
+
+  .power-bar-dock {
+    max-width: 292px;
+    gap: 9px;
+    padding: 10px 12px;
+  }
+
+  .power-slot-btn {
+    min-width: 66px;
+    height: 58px;
+  }
+}
+
+/* Landscape Phone Ergonomics (zero overlap between thumbstick, radar & top HUD!) */
+@media (max-height: 520px) {
+  .hud-top-bar {
+    top: max(6px, env(safe-area-inset-top));
+  }
+
+  .hero-vitals-card {
+    padding: 6px 10px;
+    gap: 8px;
+  }
+
+  .hero-avatar-frame {
+    width: 42px;
+    height: 42px;
+  }
+
+  .threat-score-box {
+    padding: 5px 10px;
+  }
+
+  .score-readout {
+    font-size: 21px;
+  }
+
+  .sub-stats-row {
+    font-size: 9.5px;
+    gap: 6px;
+  }
+
+  .hud-pill-btn {
+    padding: 4px 8px;
+    font-size: 10px;
+  }
+
+  .radar-dock {
+    bottom: auto;
+    top: max(6px, env(safe-area-inset-top));
+    left: 50%;
+    transform: translateX(-50%);
+    align-items: center;
+    gap: 3px;
+  }
+
+  .radar-ring {
+    width: 84px;
+    height: 84px;
+  }
+
+  .district-tag {
+    font-size: 9.5px;
+    padding: 2px 7px;
+  }
+
+  .mobile-joystick-zone {
+    bottom: max(14px, env(safe-area-inset-bottom));
+    left: max(18px, env(safe-area-inset-left));
+    width: 104px;
+    height: 104px;
+  }
+
+  .power-bar-dock {
+    max-width: 268px;
+    gap: 5px;
+    padding: 6px 8px;
+  }
+
+  .power-slot-btn {
+    min-width: 58px;
+    height: 44px;
+  }
+}
+
+/* Portrait Phone Ergonomics */
+@media (max-width: 540px) and (min-height: 521px) {
+  .hud-top-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .hero-vitals-card {
+    max-width: 100%;
+    padding: 7px 10px;
+  }
+
+  .hero-avatar-frame {
+    width: 44px;
+    height: 44px;
+  }
+
+  .hud-right-cluster {
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+    width: 100%;
+  }
+
+  .radar-ring {
+    width: 102px;
+    height: 102px;
+  }
+
+  .mobile-joystick-zone {
+    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 128px);
+    left: max(14px, env(safe-area-inset-left));
+    width: 104px;
+    height: 104px;
   }
 }
 

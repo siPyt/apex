@@ -3,7 +3,7 @@ import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
-export const LEONIDA_SUN_ELEVATION_DEG = 11.2;
+export const LEONIDA_SUN_ELEVATION_DEG = 14.2;
 export const LEONIDA_SUN_AZIMUTH_DEG = 128;
 
 /**
@@ -19,9 +19,9 @@ export function getLeonidaSunDirection(target = new THREE.Vector3()): THREE.Vect
 /**
  * Sets up:
  * 1) Mathematically infinite-resolution Preetham Atmospheric Scattering `Sky` scaled to 34,000m
- *    tuned for warm GTA6 Leonida golden-hour sunset haze (lush peach-gold horizon, rose-violet mid-sky, deep subtropical zenith).
- * 2) Real 32-bit Radiance `.hdr` PMREM IBL Reflection Probe on `scene.environment` with boosted specular intensity
- *    so wet-asphalt rain puddles, curtain-wall skyscrapers, ocean swells, and clearcoat vehicles gleam!
+ *    tuned for natural humid South Florida golden-hour atmospheric perspective (warm coastal horizon haze, crisp azure zenith).
+ * 2) Real 32-bit Radiance `.hdr` PMREM IBL Reflection Probe on `scene.environment` with balanced specular intensity
+ *    so raked windshields, clearcoat vehicles, curtain-wall skyscrapers, and ocean swells reflect real sky & clouds.
  */
 export function applyPhotorealisticHDRI(
   renderer: THREE.WebGLRenderer,
@@ -35,17 +35,17 @@ export function applyPhotorealisticHDRI(
   const sunDirection = getLeonidaSunDirection();
 
   const skyUniforms = sky.material.uniforms;
-  skyUniforms['turbidity'].value = 8.4;
-  skyUniforms['rayleigh'].value = 2.65;
-  skyUniforms['mieCoefficient'].value = 0.0048;
-  skyUniforms['mieDirectionalG'].value = 0.82;
+  skyUniforms['turbidity'].value = 5.4;
+  skyUniforms['rayleigh'].value = 1.75;
+  skyUniforms['mieCoefficient'].value = 0.0038;
+  skyUniforms['mieDirectionalG'].value = 0.81;
   skyUniforms['sunPosition'].value.copy(sunDirection);
 
   // Instant PMREM from golden-hour Sky, seamlessly upgraded once 32-bit Radiance .hdr finishes loading
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
   scene.environment = pmrem.fromScene(sky as unknown as THREE.Scene).texture;
-  scene.environmentIntensity = 0.96;
+  scene.environmentIntensity = 1.08;
 
   const rgbe = new RGBELoader();
   rgbe.load(
@@ -54,8 +54,8 @@ export function applyPhotorealisticHDRI(
       hdrTex.mapping = THREE.EquirectangularReflectionMapping;
       const envRT = pmrem.fromEquirectangular(hdrTex);
       scene.environment = envRT.texture;
-      // Balanced golden-hour IBL intensity (zero blinding grazing pavement glare!)
-      scene.environmentIntensity = 1.02;
+      // Crisp golden-hour IBL intensity for automotive clearcoat & architectural low-E glass
+      scene.environmentIntensity = 1.15;
       pmrem.dispose();
     },
     undefined,

@@ -8,9 +8,7 @@ An open-world superhero vs. fast zombie horde 3D game built with **Ionic 8 (Reac
   - **Flight & Supersonic Mach Boost** (`F` or hold `Space` to fly, `Space`/`C` altitude, `Shift` supersonic boost, athletic rooftop & street landings)
   - **Gritty Forked High-Voltage Lightning** (`Left Click` — fractal multi-branch arcs with re-strikes, embers, smoke, and asphalt scorch marks chaining across up to 6 zombies)
   - **Realistic One-Handed Car Lift & Overhand Hurl** (`E` / `Right Click` — crouched sill grab, leg-drive clean-and-press, single-palm overhead balance with inertial sway, and coiled overhand throw)
-  - **Thunderclap Shockwave** (`Q` — directional sonic shockwave cone)
   - **Meteor Ground Slam** (`G` — aerial crater dive)
-  - **APEX Storm Sky-Bolt Ultimate** (`R` — multi-bolt orbital storm barrage)
 - **Fast Zombie Horde AI**: Sprinting *Crimson Sprinters*, pouncing *Apex Leapers*, and vehicle-battering *Colossus Brutes* that actively damage Sovereign's Kahndaq Barrier and Health.
 - **Image-to-3D Character Forge**: Generates 3x3 Sobel Normal Maps, Emissive Glow Masks, and Roughness Maps directly from reference character art onto articulated 3D rigs, plus supports live custom image uploads in-game.
 

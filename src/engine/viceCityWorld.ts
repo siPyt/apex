@@ -130,21 +130,21 @@ export function buildViceCityWorld(
 
   const texLoader = new THREE.TextureLoader();
 
-  // 1. Soft Golden-Hour Solar Corona aligned with `LEONIDA_SUN_ELEVATION_DEG` (toned to 0.42 opacity — zero horizon wash-out!)
+  // 1. Soft Golden-Hour Solar Corona aligned with `LEONIDA_SUN_ELEVATION_DEG` (toned to 0.34 opacity — natural atmospheric glow)
   const sunDir = getLeonidaSunDirection();
   const flare0 = texLoader.load('/assets/textures/lensflare0.png');
   const sunCorona = new THREE.Sprite(
     new THREE.SpriteMaterial({
       map: flare0,
-      color: 0xffd2a6,
+      color: 0xffe2be,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.34,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }),
   );
   sunCorona.position.copy(sunDir).multiplyScalar(8200);
-  sunCorona.scale.set(1150, 1150, 1);
+  sunCorona.scale.set(1050, 1050, 1);
   scene.add(sunCorona);
 
   // 2. Infinite Ground Physics Plane
@@ -152,28 +152,28 @@ export function buildViceCityWorld(
   groundBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
   physicsWorld.addBody(groundBody);
 
-  // 3. Tropical South Florida Turquoise Shallow Bay & Keys Lagoon Ocean (`#0a8ea0` -> `#005f78`)
+  // 3. Photorealistic South Florida Biscayne Bay & Atlantic Ocean Water
   const waterNormals = texLoader.load('/assets/textures/waternormals.jpg', (tex) => {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(260, 260);
+    tex.repeat.set(320, 320);
     tex.anisotropy = 16;
   });
 
   const oceanMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0a8ea0,
+    color: 0x0a5d6e,
     normalMap: waterNormals,
-    normalScale: new THREE.Vector2(0.72, 0.72),
-    roughness: 0.14,
+    normalScale: new THREE.Vector2(0.68, 0.68),
+    roughness: 0.11,
     metalness: 0.04,
     ior: 1.333,
-    reflectivity: 0.85,
-    clearcoat: 0.65,
-    clearcoatRoughness: 0.14,
-    envMapIntensity: 0.78,
+    reflectivity: 0.88,
+    clearcoat: 0.82,
+    clearcoatRoughness: 0.10,
+    envMapIntensity: 0.92,
   });
 
-  // World-space coastal bathymetry tint: luminous shallow turquoise lagoons around Vice Beach, Star Island & Keys!
+  // World-space coastal bathymetry tint: natural Biscayne turquoise shoals grading into deep Atlantic slate-blue
   oceanMat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vOceanXZ;')
@@ -188,11 +188,11 @@ export function buildViceCityWorld(
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-         float bayMask = 1.0 - smoothstep(450.0, 2900.0, length(vOceanXZ - vec2(750.0, 200.0)));
-         float keysMask = 1.0 - smoothstep(250.0, 1300.0, length(vOceanXZ - vec2(80.0, 2650.0)));
+         float bayMask = 1.0 - smoothstep(420.0, 2850.0, length(vOceanXZ - vec2(750.0, 200.0)));
+         float keysMask = 1.0 - smoothstep(220.0, 1250.0, length(vOceanXZ - vec2(80.0, 2650.0)));
          float shoal = clamp(max(bayMask, keysMask), 0.0, 1.0);
-         vec3 deepGulf = vec3(0.015, 0.31, 0.44);
-         vec3 turquoiseLagoon = vec3(0.055, 0.62, 0.68);
+         vec3 deepGulf = vec3(0.016, 0.17, 0.27);
+         vec3 turquoiseLagoon = vec3(0.042, 0.41, 0.46);
          diffuseColor.rgb = mix(deepGulf, turquoiseLagoon, shoal);
         `,
       );
@@ -233,13 +233,13 @@ export function buildViceCityWorld(
 }
 
 const EXOTIC_CAR_PRESETS = [
-  { name: 'Ferrari Vice Magenta', color: 0xff1478, police: false },
-  { name: 'Ferrari Miami Cyan', color: 0x00d8ff, police: false },
-  { name: 'Leonida PD Interceptor', color: 0x12151f, police: true },
-  { name: 'Kahndaq Solar Gold Spider', color: 0xffaa00, police: false },
-  { name: 'Rosso Corsa Spider', color: 0xe6192e, police: false },
-  { name: 'Star Island Pearl GT', color: 0xf8fafc, police: false },
-  { name: 'Neon Lime Roadster', color: 0x84cc16, police: false },
+  { name: 'Rosso Corsa Metallic Spider', color: 0x9e1420, police: false },
+  { name: 'Grigio Silverstone GT', color: 0x454b54, police: false },
+  { name: 'Leonida PD Interceptor', color: 0x11151d, police: true },
+  { name: 'Champagne Pewter Spider', color: 0x8a8275, police: false },
+  { name: 'Nero Daytona Spider', color: 0x121418, police: false },
+  { name: 'Bianco Fuji Pearl GT', color: 0xebedf0, police: false },
+  { name: 'Midnight Sapphire Spider', color: 0x132747, police: false },
 ];
 
 let sharedFerrariAOMat: THREE.MeshBasicMaterial | null = null;
@@ -301,19 +301,22 @@ export function spawnFerrariVehicle(
 
   const paintMat = new THREE.MeshPhysicalMaterial({
     color: preset.color,
-    metalness: 0.88,
-    roughness: 0.1,
+    metalness: 0.82,
+    roughness: 0.11,
     clearcoat: 1.0,
     clearcoatRoughness: 0.03,
+    envMapIntensity: 1.25,
   });
 
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0xbae6fd,
-    metalness: 0.05,
-    roughness: 0.04,
+    color: 0x091018,
+    metalness: 0.14,
+    roughness: 0.035,
     transparent: true,
-    opacity: 0.22,
+    opacity: 0.68,
     clearcoat: 1.0,
+    clearcoatRoughness: 0.02,
+    envMapIntensity: 1.35,
   });
 
   const taillightGlow = new THREE.MeshBasicMaterial({ color: 0xff1a38 });

@@ -1,5 +1,51 @@
 import * as THREE from 'three';
 
+interface SharedDetailTextures {
+  diff: THREE.Texture;
+  nor: THREE.Texture;
+  rough: THREE.Texture;
+}
+
+let cachedDetailTextures: SharedDetailTextures | null = null;
+
+/**
+ * Loads and caches the 2K PolyHaven stone/aggregate diffuse, normal, and roughness maps once
+ * so roads, concrete sidewalks, stucco facades, limestone podiums, and highway pillars share GPU memory.
+ */
+export function getSharedDetailMaps(texLoader?: THREE.TextureLoader): SharedDetailTextures {
+  if (cachedDetailTextures) return cachedDetailTextures;
+  const loader = texLoader ?? new THREE.TextureLoader();
+
+  const diff = loader.load('/assets/textures/asphalt_diff_2k.jpg', (t) => {
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 16;
+  });
+  diff.wrapS = THREE.RepeatWrapping;
+  diff.wrapT = THREE.RepeatWrapping;
+  diff.colorSpace = THREE.SRGBColorSpace;
+
+  const nor = loader.load('/assets/textures/asphalt_nor_2k.jpg', (t) => {
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 16;
+  });
+  nor.wrapS = THREE.RepeatWrapping;
+  nor.wrapT = THREE.RepeatWrapping;
+
+  const rough = loader.load('/assets/textures/asphalt_rough_2k.jpg', (t) => {
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 16;
+  });
+  rough.wrapS = THREE.RepeatWrapping;
+  rough.wrapT = THREE.RepeatWrapping;
+
+  cachedDetailTextures = { diff, nor, rough };
+  return cachedDetailTextures;
+}
+
 /**
  * Generates a high-frequency tiled micro-aggregate normal map so asphalt & concrete
  * show crisp stone grain even 1 meter from the camera.
@@ -47,31 +93,57 @@ export function createMicroAsphaltNormalMap(): THREE.CanvasTexture {
 }
 
 /**
- * Generates a 2048x2048 Ultra-HD aligned 80m x 80m city block texture with warm Coral-Stone/Brick paver sidewalks,
- * beveled curbs, storm grates, manhole covers, tire wear tracks, crisp lane markings, and mirror-glossy rain puddles!
+ * Generates a 2048x2048 aligned 80m x 80m South-Florida city block texture with:
+ * - Natural weathered warm Florida concrete/limestone sidewalks (#8a8780 / #7d7a74) with per-slab variation
+ * - Dark ambient-occlusion grime along storm gutters, curbs, and building foundation perimeters
+ * - Weathered thermoplastic FDOT lane lines, continental crosswalks with tire-wear tracks, manholes & storm grates
  */
 export function createUltraHDCityGridPBR(): {
   albedo: THREE.CanvasTexture;
   roughness: THREE.CanvasTexture;
 } {
   const size = 2048;
-  const halfRoadPx = 332; // Exact ~13m half-road out of 80m world block
-  const sidewalkPx = 148; // ~5.8m generous pedestrian promenade sidewalk
+  const halfRoadPx = 332; // Exact ~12.97m half-road out of 80m world block
+  const sidewalkPx = 148; // ~5.78m pedestrian concrete promenade sidewalk
+  const padStart = halfRoadPx + sidewalkPx; // 480px (~18.75m)
 
   const cAlbedo = document.createElement('canvas');
   cAlbedo.width = size;
   cAlbedo.height = size;
   const ctx = cAlbedo.getContext('2d')!;
 
-  ctx.fillStyle = '#272836';
+  let rSeed = 99;
+  const rand = () => {
+    rSeed = (rSeed * 48271) % 2147483647;
+    return (rSeed - 1) / 2147483646;
+  };
+
+  // 1. Base sun-baked charcoal asphalt roadbed
+  ctx.fillStyle = '#1b1c1f';
   ctx.fillRect(0, 0, size, size);
 
-  // Warm Miami travertine / coral-stone paver sidewalk
-  ctx.fillStyle = '#5c5b6e';
+  // 2. Natural warm weathered Florida poured-concrete / coquina limestone sidewalk (#8a8780)
+  ctx.fillStyle = '#8a8780';
   ctx.fillRect(halfRoadPx, halfRoadPx, size - halfRoadPx * 2, size - halfRoadPx * 2);
 
-  // Decorative pastel terrazzo outer sidewalk border band
-  ctx.strokeStyle = '#736d82';
+  // Individual poured-concrete slab tonal variation (~1.09m x 1.09m = 28px slabs)
+  const slabPx = 28;
+  for (let sy = halfRoadPx; sy < size - halfRoadPx; sy += slabPx) {
+    for (let sx = halfRoadPx; sx < size - halfRoadPx; sx += slabPx) {
+      const inPlaza =
+        sx >= padStart && sx < size - padStart && sy >= padStart && sy < size - padStart;
+      if (inPlaza) continue;
+      const delta = Math.round((rand() - 0.5) * 14);
+      const r = Math.min(255, Math.max(0, 138 + delta));
+      const g = Math.min(255, Math.max(0, 135 + delta));
+      const b = Math.min(255, Math.max(0, 128 + delta - 1));
+      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      ctx.fillRect(sx, sy, slabPx, slabPx);
+    }
+  }
+
+  // Subtle warm coral-travertine curbside border band (natural stone, zero purple!)
+  ctx.strokeStyle = '#7d7971';
   ctx.lineWidth = 22;
   ctx.strokeRect(
     halfRoadPx + 18,
@@ -80,10 +152,10 @@ export function createUltraHDCityGridPBR(): {
     size - (halfRoadPx + 18) * 2,
   );
 
-  // Crisp sidewalk paver expansion joints (human-scale ~1.1m x 1.1m slabs = 28px)
-  ctx.strokeStyle = 'rgba(18, 20, 30, 0.36)';
+  // Crisp concrete sidewalk expansion joints
+  ctx.strokeStyle = 'rgba(32, 30, 27, 0.44)';
   ctx.lineWidth = 2;
-  for (let p = halfRoadPx; p <= size - halfRoadPx; p += 28) {
+  for (let p = halfRoadPx; p <= size - halfRoadPx; p += slabPx) {
     ctx.beginPath();
     ctx.moveTo(p, halfRoadPx);
     ctx.lineTo(p, size - halfRoadPx);
@@ -92,113 +164,148 @@ export function createUltraHDCityGridPBR(): {
     ctx.stroke();
   }
 
-  // Inner building plaza foundation
-  const padStart = halfRoadPx + sidewalkPx;
-  ctx.fillStyle = '#262838';
+  // 3. Inner building plaza foundation (honed architectural warm limestone/concrete #75726b)
+  ctx.fillStyle = '#75726b';
   ctx.fillRect(padStart, padStart, size - padStart * 2, size - padStart * 2);
 
-  // Rich dark wet sun-shower asphalt avenues
-  ctx.fillStyle = '#10121a';
+  // Architectural 2.2m plaza stone joints & subtle block variation
+  for (let py = padStart; py < size - padStart; py += 56) {
+    for (let px = padStart; px < size - padStart; px += 56) {
+      const d = Math.round((rand() - 0.5) * 10);
+      ctx.fillStyle = `rgb(${117 + d},${114 + d},${107 + d})`;
+      ctx.fillRect(px, py, 56, 56);
+    }
+  }
+  ctx.strokeStyle = 'rgba(34, 32, 29, 0.32)';
+  ctx.lineWidth = 2;
+  for (let p = padStart; p <= size - padStart; p += 56) {
+    ctx.beginPath();
+    ctx.moveTo(p, padStart);
+    ctx.lineTo(p, size - padStart);
+    ctx.moveTo(padStart, p);
+    ctx.lineTo(size - padStart, p);
+    ctx.stroke();
+  }
+
+  // Dark Ambient-Occlusion grime ring around building foundation perimeter (grounds buildings onto plazas/sidewalks!)
+  for (let ring = 0; ring < 10; ring++) {
+    const off = ring * 5 - 18;
+    const alpha = (1 - ring / 10) * 0.16;
+    ctx.strokeStyle = `rgba(14, 13, 12, ${alpha.toFixed(3)})`;
+    ctx.lineWidth = 6;
+    ctx.strokeRect(
+      padStart + off,
+      padStart + off,
+      size - (padStart + off) * 2,
+      size - (padStart + off) * 2,
+    );
+  }
+
+  // 4. Asphalt Avenues & Intersections
+  ctx.fillStyle = '#18191c';
   ctx.fillRect(0, 0, size, halfRoadPx);
   ctx.fillRect(0, size - halfRoadPx, size, halfRoadPx);
   ctx.fillRect(0, 0, halfRoadPx, size);
   ctx.fillRect(size - halfRoadPx, 0, halfRoadPx, size);
 
-  // Subtle glossy tire-wear tracks along traffic & curbside parking lanes
-  ctx.fillStyle = 'rgba(4, 5, 9, 0.46)';
+  // Dark oil-drip center streak & tire-wear tracks along traffic lanes
+  ctx.fillStyle = 'rgba(6, 7, 9, 0.44)';
   for (const laneCenter of [84, 232, size - 232, size - 84]) {
     ctx.fillRect(0, laneCenter - 26, size, 16);
     ctx.fillRect(0, laneCenter + 10, size, 16);
     ctx.fillRect(laneCenter - 26, 0, 16, size);
     ctx.fillRect(laneCenter + 10, 0, 16, size);
+    // Subtle dark oil drip down center of lane
+    ctx.fillStyle = 'rgba(5, 5, 7, 0.28)';
+    ctx.fillRect(0, laneCenter - 4, size, 8);
+    ctx.fillRect(laneCenter - 4, 0, 8, size);
+    ctx.fillStyle = 'rgba(6, 7, 9, 0.44)';
   }
 
-  // Fine stone aggregate speckle
-  let rSeed = 99;
-  const rand = () => {
-    rSeed = (rSeed * 48271) % 2147483647;
-    return (rSeed - 1) / 2147483646;
-  };
-  for (let i = 0; i < 18000; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    if (x < halfRoadPx || x > size - halfRoadPx || y < halfRoadPx || y > size - halfRoadPx) {
-      const v = 13 + Math.floor(rand() * 20);
-      ctx.fillStyle = `rgb(${v},${v + 1},${v + 5})`;
-      ctx.fillRect(x, y, 2, 2);
-    }
+  // Stormwater gutter grime + beveled concrete curb + FDOT yellow corner no-parking curb paint
+  for (let g = 0; g < 6; g++) {
+    const expand = g * 6;
+    const a = (1 - g / 6) * 0.24;
+    ctx.strokeStyle = `rgba(8, 8, 10, ${a.toFixed(3)})`;
+    ctx.lineWidth = 7;
+    ctx.strokeRect(
+      halfRoadPx - expand,
+      halfRoadPx - expand,
+      size - (halfRoadPx - expand) * 2,
+      size - (halfRoadPx - expand) * 2,
+    );
   }
-
-  // Concrete gutter shadow + bright beveled concrete curb + Miami red/yellow no-parking corner paint
-  ctx.strokeStyle = '#07080e';
+  // Inner sidewalk curb-edge grime AO
+  ctx.strokeStyle = 'rgba(24, 22, 19, 0.28)';
   ctx.lineWidth = 14;
   ctx.strokeRect(
-    halfRoadPx - 4,
-    halfRoadPx - 4,
-    size - halfRoadPx * 2 + 8,
-    size - halfRoadPx * 2 + 8,
+    halfRoadPx + 9,
+    halfRoadPx + 9,
+    size - (halfRoadPx + 9) * 2,
+    size - (halfRoadPx + 9) * 2,
   );
-  ctx.strokeStyle = '#8b90a6';
-  ctx.lineWidth = 9;
+  // Crisp sun-bleached concrete curb lip
+  ctx.strokeStyle = '#a49f95';
+  ctx.lineWidth = 8;
   ctx.strokeRect(
-    halfRoadPx + 3,
-    halfRoadPx + 3,
-    size - halfRoadPx * 2 - 6,
-    size - halfRoadPx * 2 - 6,
+    halfRoadPx + 2,
+    halfRoadPx + 2,
+    size - halfRoadPx * 2 - 4,
+    size - halfRoadPx * 2 - 4,
   );
 
   // Curbside parallel-parking stall ticks
-  ctx.strokeStyle = 'rgba(235, 242, 255, 0.45)';
+  ctx.strokeStyle = 'rgba(226, 228, 232, 0.46)';
   ctx.lineWidth = 3;
   for (let s = halfRoadPx + 96; s < size - halfRoadPx - 96; s += 165) {
     ctx.beginPath();
-    // Top & bottom edges of block
-    ctx.moveTo(s, halfRoadPx - 58);
-    ctx.lineTo(s, halfRoadPx - 8);
-    ctx.moveTo(s, size - halfRoadPx + 8);
-    ctx.lineTo(s, size - halfRoadPx + 58);
-    // Left & right edges of block
-    ctx.moveTo(halfRoadPx - 58, s);
-    ctx.lineTo(halfRoadPx - 8, s);
-    ctx.moveTo(size - halfRoadPx + 8, s);
-    ctx.lineTo(size - halfRoadPx + 58, s);
+    ctx.moveTo(s, halfRoadPx - 54);
+    ctx.lineTo(s, halfRoadPx - 10);
+    ctx.moveTo(s, size - halfRoadPx + 10);
+    ctx.lineTo(s, size - halfRoadPx + 54);
+    ctx.moveTo(halfRoadPx - 54, s);
+    ctx.lineTo(halfRoadPx - 10, s);
+    ctx.moveTo(size - halfRoadPx + 10, s);
+    ctx.lineTo(size - halfRoadPx + 54, s);
     ctx.stroke();
   }
 
-  // Iron manhole covers & storm drain grates
-  ctx.fillStyle = '#2a2d3a';
+  // Cast-iron manhole covers & curbside storm drain grates
   for (const [mx, my] of [
     [160, 520],
     [1024, 160],
     [size - 160, 1420],
     [1420, size - 160],
   ]) {
+    ctx.fillStyle = '#2d2c2a';
     ctx.beginPath();
     ctx.arc(mx, my, 18, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#4d5268';
+    ctx.strokeStyle = '#4a4742';
     ctx.lineWidth = 3;
     ctx.stroke();
   }
 
-  // Double Yellow Center Lines
-  ctx.strokeStyle = '#f8be2c';
-  ctx.lineWidth = 6;
-  ctx.beginPath();
-  ctx.moveTo(halfRoadPx, 8);
-  ctx.lineTo(size - halfRoadPx, 8);
-  ctx.moveTo(halfRoadPx, size - 8);
-  ctx.lineTo(size - halfRoadPx, size - 8);
-  ctx.moveTo(8, halfRoadPx);
-  ctx.lineTo(8, size - halfRoadPx);
-  ctx.moveTo(size - 8, halfRoadPx);
-  ctx.lineTo(size - 8, size - halfRoadPx);
-  ctx.stroke();
+  // Authentic Dual FDOT Yellow Center Lines (weathered highway ochre-amber, not neon)
+  ctx.strokeStyle = '#d9a528';
+  ctx.lineWidth = 4;
+  for (const off of [5, 12]) {
+    ctx.beginPath();
+    ctx.moveTo(halfRoadPx, off);
+    ctx.lineTo(size - halfRoadPx, off);
+    ctx.moveTo(halfRoadPx, size - off);
+    ctx.lineTo(size - halfRoadPx, size - off);
+    ctx.moveTo(off, halfRoadPx);
+    ctx.lineTo(off, size - halfRoadPx);
+    ctx.moveTo(size - off, halfRoadPx);
+    ctx.lineTo(size - off, size - halfRoadPx);
+    ctx.stroke();
+  }
 
-  // Crisp White Dashed Lane Dividers
-  ctx.strokeStyle = 'rgba(244, 249, 255, 0.82)';
-  ctx.setLineDash([44, 36]);
-  ctx.lineWidth = 5;
+  // Weathered White Dashed Lane Dividers
+  ctx.strokeStyle = 'rgba(226, 229, 233, 0.78)';
+  ctx.setLineDash([42, 38]);
+  ctx.lineWidth = 4.5;
   const laneMid = Math.round(halfRoadPx * 0.52);
   ctx.beginPath();
   ctx.moveTo(halfRoadPx, laneMid);
@@ -212,49 +319,56 @@ export function createUltraHDCityGridPBR(): {
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // High-DPI Zebra Crosswalks + Stop Bars
-  ctx.fillStyle = 'rgba(245, 249, 255, 0.88)';
+  // Continental Zebra Crosswalks + Stop Bars with realistic tire-scuff wear
+  ctx.fillStyle = 'rgba(228, 230, 232, 0.80)';
   for (let s = 32; s < halfRoadPx - 26; s += 42) {
-    ctx.fillRect(halfRoadPx + 12, s, 56, 23);
-    ctx.fillRect(halfRoadPx + 12, size - s - 23, 56, 23);
-    ctx.fillRect(size - halfRoadPx - 68, s, 56, 23);
-    ctx.fillRect(size - halfRoadPx - 68, size - s - 23, 56, 23);
+    ctx.fillRect(halfRoadPx + 14, s, 54, 22);
+    ctx.fillRect(halfRoadPx + 14, size - s - 22, 54, 22);
+    ctx.fillRect(size - halfRoadPx - 68, s, 54, 22);
+    ctx.fillRect(size - halfRoadPx - 68, size - s - 22, 54, 22);
 
-    ctx.fillRect(s, halfRoadPx + 12, 23, 56);
-    ctx.fillRect(size - s - 23, halfRoadPx + 12, 23, 56);
-    ctx.fillRect(s, size - halfRoadPx - 68, 23, 56);
-    ctx.fillRect(size - s - 23, size - halfRoadPx - 68, 23, 56);
+    ctx.fillRect(s, halfRoadPx + 14, 22, 54);
+    ctx.fillRect(size - s - 22, halfRoadPx + 14, 22, 54);
+    ctx.fillRect(s, size - halfRoadPx - 68, 22, 54);
+    ctx.fillRect(size - s - 22, size - halfRoadPx - 68, 22, 54);
+  }
+  // Subtle dark tire wear scuffing across crosswalks
+  ctx.fillStyle = 'rgba(24, 25, 28, 0.34)';
+  for (const laneCenter of [84, 232, size - 232, size - 84]) {
+    ctx.fillRect(halfRoadPx, laneCenter - 22, 86, 44);
+    ctx.fillRect(size - halfRoadPx - 86, laneCenter - 22, 86, 44);
+    ctx.fillRect(laneCenter - 22, halfRoadPx, 44, 86);
+    ctx.fillRect(laneCenter - 22, size - halfRoadPx - 86, 44, 86);
   }
 
-  // 2048x2048 Glare-Free Dielectric Asphalt + Localized Soft Rain-Puddle Roughness Map
+  // 2048x2048 Dielectric Asphalt & Concrete Roughness Map
   const cRough = document.createElement('canvas');
   cRough.width = size;
   cRough.height = size;
   const rctx = cRough.getContext('2d')!;
-  // Matte-natural dry asphalt base (#d4d4d4 => ~0.83 roughness, zero blinding solar glare!)
-  rctx.fillStyle = '#d4d4d4';
+  rctx.fillStyle = '#d6d6d6';
   rctx.fillRect(0, 0, size, size);
-  // Rough coral-stone paver sidewalk (#dedede => ~0.87 roughness)
-  rctx.fillStyle = '#dedede';
+  // Matte weathered concrete sidewalk (#e4e4e4 => ~0.89 roughness)
+  rctx.fillStyle = '#e4e4e4';
   rctx.fillRect(halfRoadPx, halfRoadPx, size - halfRoadPx * 2, size - halfRoadPx * 2);
 
-  // Subtle tire-track wear along avenues
-  rctx.fillStyle = 'rgba(165, 165, 165, 0.35)';
+  // Slightly smoother polished wheel tracks on asphalt
+  rctx.fillStyle = 'rgba(170, 170, 170, 0.32)';
   for (const laneCenter of [125, size - 125]) {
     rctx.fillRect(0, laneCenter - 44, size, 88);
     rctx.fillRect(laneCenter - 44, 0, 88, size);
   }
 
-  // 36 Localized Soft Post-Rain Puddles (#343434-#444444 => roughness ~0.22-0.28, soft reflection without mirror glare!)
-  for (let p = 0; p < 36; p++) {
+  // Localized damp post-rain asphalt puddles along curbs/roads
+  for (let p = 0; p < 28; p++) {
     const px = rand() * size;
     const py = rand() * size;
-    const rad = 45 + rand() * 135;
-    const g = rctx.createRadialGradient(px, py, 8, px, py, rad);
-    g.addColorStop(0, '#343434');
-    g.addColorStop(0.55, '#464646');
-    g.addColorStop(0.85, '#8c8c8c');
-    g.addColorStop(1, 'rgba(212,212,212,0)');
+    const rad = 40 + rand() * 115;
+    const g = rctx.createRadialGradient(px, py, 6, px, py, rad);
+    g.addColorStop(0, '#2c2c2c');
+    g.addColorStop(0.55, '#484848');
+    g.addColorStop(0.85, '#969696');
+    g.addColorStop(1, 'rgba(214,214,214,0)');
     rctx.fillStyle = g;
     rctx.beginPath();
     rctx.arc(px, py, rad, 0, Math.PI * 2);
@@ -276,28 +390,12 @@ export function createUltraHDCityGridPBR(): {
 }
 
 /**
- * World-Space 80m City Grid + Photographic 2K PolyHaven Asphalt PBR Material.
- * Pure dielectric asphalt (`metalness: 0.0`, `roughness: 0.82`, `clearcoat: 0.10`, `envMapIntensity: 0.55`)
- * eliminating harsh solar pavement glare while retaining crisp aggregate & soft localized rain puddles.
+ * World-Space 80m City Grid + Dual-Scale Photographic 2K PolyHaven PBR Material.
+ * Preserves crisp photographic stone/concrete grain AND world-space normal bump across ALL roads,
+ * curbs, sidewalks, and building plazas with gutter & perimeter Ambient Occlusion!
  */
 export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): THREE.MeshPhysicalMaterial {
-  const asphaltDiff = texLoader.load('/assets/textures/asphalt_diff_2k.jpg', (t) => {
-    t.wrapS = THREE.RepeatWrapping;
-    t.wrapT = THREE.RepeatWrapping;
-    t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = 16;
-  });
-  const asphaltNor = texLoader.load('/assets/textures/asphalt_nor_2k.jpg', (t) => {
-    t.wrapS = THREE.RepeatWrapping;
-    t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = 16;
-  });
-  const asphaltRough = texLoader.load('/assets/textures/asphalt_rough_2k.jpg', (t) => {
-    t.wrapS = THREE.RepeatWrapping;
-    t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = 16;
-  });
-
+  const { diff: asphaltDiff, nor: asphaltNor, rough: asphaltRough } = getSharedDetailMaps(texLoader);
   const { albedo: roadOverlay, roughness: puddleRoughness } = createUltraHDCityGridPBR();
 
   const mat = new THREE.MeshPhysicalMaterial({
@@ -305,11 +403,11 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
     normalMap: asphaltNor,
     normalScale: new THREE.Vector2(1.15, 1.15),
     roughnessMap: asphaltRough,
-    roughness: 0.82,
+    roughness: 0.85,
     metalness: 0.0,
-    clearcoat: 0.10,
-    clearcoatRoughness: 0.45,
-    envMapIntensity: 0.55,
+    clearcoat: 0.06,
+    clearcoatRoughness: 0.42,
+    envMapIntensity: 0.58,
   });
 
   mat.onBeforeCompile = (shader) => {
@@ -341,21 +439,91 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
       )
       .replace(
         '#include <map_fragment>',
-        `vec4 sampledAsphalt = texture2D(map, vWorldRoadXZ / 10.0);
-         diffuseColor *= sampledAsphalt;
+        `// Dual-scale world-space photographic stone/concrete aggregate sampling (crisp at 0.5m AND 100m!)
+         vec3 stoneMacro = texture2D(map, vWorldRoadXZ / 11.0).rgb;
+         vec3 stoneMicro = texture2D(map, vWorldRoadXZ / 2.15).rgb;
+         vec3 photoStone = mix(stoneMacro, stoneMicro, 0.52);
+         float microRoughSample = texture2D(roughnessMap, vWorldRoadXZ / 2.6).g;
+
          vec2 gridUv = vWorldRoadXZ / 80.0;
          vec4 gridSample = texture2D(uGridOverlay, gridUv);
-         float luma = dot(gridSample.rgb, vec3(0.299, 0.587, 0.114));
-         // Rich dark dielectric asphalt in road lanes + crisp yellow/white markings & coral-stone sidewalks
-         diffuseColor.rgb = mix(diffuseColor.rgb * 0.70, gridSample.rgb, smoothstep(0.12, 0.26, luma));
+         vec2 blockM = fract(gridUv) * 80.0;
+         bool inSidewalkOrPlaza = (blockM.x > 12.97 && blockM.x < 67.03 && blockM.y > 12.97 && blockM.y < 67.03);
+
+         // High-frequency photographic mineral & concrete pore modulator (centered around 1.0)
+         float stoneLuma = dot(photoStone, vec3(0.3333));
+         float concreteGrain = clamp(0.72 + (microRoughSample - 0.50) * 0.95, 0.54, 1.32)
+                             * clamp(0.76 + stoneLuma * 1.75, 0.64, 1.30);
+
+         if (inSidewalkOrPlaza) {
+           // Warm weathered Florida concrete/limestone sidewalk & plaza modulated by real 2K stone grain!
+           vec3 concreteCol = gridSample.rgb * concreteGrain;
+           // Analytical curb-edge & building-perimeter Ambient Occlusion grime
+           float distCurb = min(min(blockM.x - 12.97, 67.03 - blockM.x), min(blockM.y - 12.97, 67.03 - blockM.y));
+           float curbEdgeAO = mix(0.66, 1.0, smoothstep(0.0, 0.95, distCurb));
+           float distPlaza = min(min(abs(blockM.x - 18.75), abs(blockM.x - 61.25)), min(abs(blockM.y - 18.75), abs(blockM.y - 61.25)));
+           bool nearBuildingEdge = (blockM.x >= 17.2 && blockM.x <= 62.8 && blockM.y >= 17.2 && blockM.y <= 62.8);
+           float buildingEdgeAO = nearBuildingEdge ? mix(0.54, 1.0, smoothstep(0.0, 1.85, distPlaza)) : 1.0;
+           diffuseColor.rgb = concreteCol * curbEdgeAO * buildingEdgeAO;
+         } else {
+           // Rich dark sun-baked asphalt roadbed + weathered thermoplastic road markings with stone bleed-through
+           vec3 asphaltCol = photoStone * mix(0.68, 0.96, microRoughSample);
+           float paintMask = smoothstep(0.07, 0.22, dot(gridSample.rgb, vec3(0.299, 0.587, 0.114)));
+           vec3 weatheredPaint = gridSample.rgb * mix(0.76, 1.10, microRoughSample) * clamp(0.80 + stoneLuma * 1.3, 0.72, 1.16);
+           // Dark stormwater gutter AO right beside concrete curbs
+           float dxCurb = min(abs(blockM.x - 12.97), abs(blockM.x - 67.03));
+           float dyCurb = min(abs(blockM.y - 12.97), abs(blockM.y - 67.03));
+           bool alongXCurb = (blockM.y > 12.97 && blockM.y < 67.03);
+           bool alongYCurb = (blockM.x > 12.97 && blockM.x < 67.03);
+           float dGutter = 10.0;
+           if (alongXCurb) dGutter = min(dGutter, dxCurb);
+           if (alongYCurb) dGutter = min(dGutter, dyCurb);
+           float gutterAO = mix(0.46, 1.0, smoothstep(0.0, 1.35, dGutter));
+           diffuseColor.rgb = mix(asphaltCol * gutterAO, weatheredPaint, paintMask);
+         }
         `,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `float roughnessFactor = roughness;
-         float microR = texture2D(roughnessMap, vWorldRoadXZ / 10.0).g;
-         float puddleR = texture2D(uPuddleRoughness, vWorldRoadXZ / 80.0).g;
-         roughnessFactor = clamp(mix(puddleR, max(0.72, microR), 0.35), 0.24, 0.94);
+         float microR = texture2D(roughnessMap, vWorldRoadXZ / 2.6).g;
+         vec2 rBlockM = fract(vWorldRoadXZ / 80.0) * 80.0;
+         bool rInSidewalk = (rBlockM.x > 12.97 && rBlockM.x < 67.03 && rBlockM.y > 12.97 && rBlockM.y < 67.03);
+         if (rInSidewalk) {
+           // Rough matte poured concrete & limestone pavers (no plastic glare)
+           roughnessFactor = clamp(0.82 + (microR - 0.5) * 0.22, 0.74, 0.96);
+         } else {
+           float puddleR = texture2D(uPuddleRoughness, vWorldRoadXZ / 80.0).g;
+           roughnessFactor = clamp(mix(puddleR, max(0.74, microR), 0.42), 0.22, 0.94);
+         }
+        `,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `// True world-space dual-scale aggregate normal bump + 3D concrete curb & paver joint bevels!
+         vec3 nMacro = texture2D(normalMap, vWorldRoadXZ / 7.5).xyz * 2.0 - 1.0;
+         vec3 nMicro = texture2D(normalMap, vWorldRoadXZ / 1.75).xyz * 2.0 - 1.0;
+         vec2 nBlockM = fract(vWorldRoadXZ / 80.0) * 80.0;
+         bool nInSidewalk = (nBlockM.x > 12.97 && nBlockM.x < 67.03 && nBlockM.y > 12.97 && nBlockM.y < 67.03);
+         float aggStrength = nInSidewalk ? 0.85 : 1.18;
+         vec2 bumpXZ = (nMacro.xy * 0.55 + nMicro.xy * 0.85) * aggStrength;
+
+         // Analytical 3D concrete paver expansion joint grooves (every 1.094m on sidewalks)
+         if (nInSidewalk) {
+           vec2 slabF = fract(nBlockM / 1.09375);
+           bumpXZ.x += (step(slabF.x, 0.04) - step(0.96, slabF.x)) * 0.38;
+           bumpXZ.y += (step(slabF.y, 0.04) - step(0.96, slabF.y)) * 0.38;
+         }
+         // Curb lip 3D bevel normal at 12.97m / 67.03m
+         float curbWest = exp(-pow((nBlockM.x - 12.97) * 6.0, 2.0));
+         float curbEast = exp(-pow((nBlockM.x - 67.03) * 6.0, 2.0));
+         float curbNorth = exp(-pow((nBlockM.y - 12.97) * 6.0, 2.0));
+         float curbSouth = exp(-pow((nBlockM.y - 67.03) * 6.0, 2.0));
+         if (nBlockM.y > 12.8 && nBlockM.y < 67.2) bumpXZ.x += (curbEast - curbWest) * 0.85;
+         if (nBlockM.x > 12.8 && nBlockM.x < 67.2) bumpXZ.y += (curbSouth - curbNorth) * 0.85;
+
+         vec3 worldRoadNormal = normalize(vec3(bumpXZ.x, 1.0, bumpXZ.y));
+         normal = normalize(mat3(viewMatrix) * worldRoadNormal);
         `,
       );
   };
@@ -364,21 +532,27 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
 }
 
 /**
- * Curtain-Wall Glass Skyscraper PBR Material with:
- * - Exact 3.8m metric story heights (never stretches regardless of tower height!)
- * - Ground-floor human-scale 4.4m retail/hotel lobby glass & 2.35m glowing double-doors!
- * - Pseudo-3D parallax office, luxury sunset suite, and Vice neon lounge interiors!
+ * Photorealistic Miami / Brickell Curtain-Wall Skyscraper PBR Material:
+ * - Separate per-pixel roughness & metalness: mirror-crisp solar-tinted sky glass (`roughness = 0.035, clearcoat = 1.0`)
+ *   vs architectural bronze/slate mullions (`roughness = 0.38`) & precast limestone spandrel ledges (`roughness = 0.82, clearcoat = 0.0`)!
+ * - Subtle thermal glass-pane waviness + 3D mullion/slab normal bevels + world-space Ground-Contact AO!
  */
-export function createUltraHDGlassTowerMaterial(): THREE.MeshPhysicalMaterial {
+export function createUltraHDGlassTowerMaterial(texLoader?: THREE.TextureLoader): THREE.MeshPhysicalMaterial {
+  const { diff: wallDiff, nor: wallNor } = getSharedDetailMaps(texLoader);
+
   const mat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
-    roughness: 0.07,
-    metalness: 0.84,
+    roughness: 0.05,
+    metalness: 0.18,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.04,
+    clearcoatRoughness: 0.03,
+    envMapIntensity: 1.22,
   });
 
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWallDiff = { value: wallDiff };
+    shader.uniforms.uWallNor = { value: wallNor };
+
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -405,6 +579,8 @@ export function createUltraHDGlassTowerMaterial(): THREE.MeshPhysicalMaterial {
       .replace(
         '#include <common>',
         `#include <common>
+         uniform sampler2D uWallDiff;
+         uniform sampler2D uWallNor;
          varying vec3 vWorldPosGlass;
          varying vec3 vWorldNormGlass;
          float hash21G(vec2 p) {
@@ -417,67 +593,182 @@ export function createUltraHDGlassTowerMaterial(): THREE.MeshPhysicalMaterial {
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
+         float gGlassPaneMask = 0.0;
+         float gStoneSpandrelMask = 0.0;
+         vec2 gFacadeBevel = vec2(0.0);
+         float gFacadeCavityAO = 1.0;
+
+         vec3 baseTint = diffuseColor.rgb;
+         float hCoordG = abs(vWorldNormGlass.x) > 0.5 ? vWorldPosGlass.z : vWorldPosGlass.x;
+         vec3 stoneSampleG = texture2D(uWallDiff, vec2(hCoordG, vWorldPosGlass.y) / 3.8).rgb;
+         float stoneGrainG = clamp(0.78 + dot(stoneSampleG, vec3(0.333)) * 1.65, 0.68, 1.25);
+
          if (abs(vWorldNormGlass.y) > 0.7) {
-           diffuseColor.rgb = vec3(0.13, 0.15, 0.20);
+           // Weathered concrete/gravel mechanical roof deck
+           vec3 roofTex = texture2D(uWallDiff, vWorldPosGlass.xz / 4.5).rgb;
+           diffuseColor.rgb = vec3(0.36, 0.35, 0.33) * clamp(0.72 + dot(roofTex, vec3(0.333)) * 1.9, 0.60, 1.28);
+           gStoneSpandrelMask = 1.0;
          } else if (vWorldPosGlass.y < 4.4) {
-           // Human-scale ground-floor lobby & 2.35m entrance doors!
-           float hCoord = abs(vWorldNormGlass.x) > 0.5 ? vWorldPosGlass.z : vWorldPosGlass.x;
-           float bay = fract(hCoord / 3.2);
-           float isPillar = step(bay, 0.11) + step(0.89, bay);
-           float isTransom = step(2.38, vWorldPosGlass.y) * step(vWorldPosGlass.y, 2.58);
-           float isTopLint = step(4.05, vWorldPosGlass.y);
-           float isDoorLeaf = step(abs(bay - 0.5), 0.025) * step(vWorldPosGlass.y, 2.38);
-           float frame = clamp(isPillar + isTransom + isTopLint + isDoorLeaf, 0.0, 1.0);
-           vec3 lobbyWarm = mix(vec3(1.0, 0.82, 0.55), vec3(0.45, 0.28, 0.16), vWorldPosGlass.y / 4.4);
-           diffuseColor.rgb = mix(lobbyWarm, vec3(0.09, 0.11, 0.16), frame);
+           // Human-scale ground-floor architectural stone & bronze storefront lobby
+           float bay = fract(hCoordG / 3.2);
+           float isPillar = (1.0 - smoothstep(0.10, 0.13, bay)) + smoothstep(0.87, 0.90, bay);
+           float isTransom = smoothstep(2.36, 2.40, vWorldPosGlass.y) * (1.0 - smoothstep(2.56, 2.60, vWorldPosGlass.y));
+           float isTopLint = smoothstep(3.95, 4.02, vWorldPosGlass.y);
+           float isDoorFrame = (1.0 - smoothstep(0.02, 0.04, abs(bay - 0.5))) * (1.0 - smoothstep(2.36, 2.40, vWorldPosGlass.y));
+           float stoneMask = clamp(isPillar + isTopLint, 0.0, 1.0);
+           float bronzeMask = clamp(isTransom + isDoorFrame, 0.0, 1.0) * (1.0 - stoneMask);
+           float frameMask = clamp(stoneMask + bronzeMask, 0.0, 1.0);
+           gGlassPaneMask = 1.0 - frameMask;
+           gStoneSpandrelMask = stoneMask;
+
+           vec3 travertineCol = vec3(0.58, 0.55, 0.50) * stoneGrainG;
+           vec3 bronzeCol = vec3(0.11, 0.10, 0.09) * stoneGrainG;
+           vec3 lobbyDepth = mix(vec3(0.56, 0.44, 0.30), vec3(0.10, 0.10, 0.11), clamp(vWorldPosGlass.y / 4.2, 0.0, 1.0));
+           vec3 frameCol = mix(bronzeCol, travertineCol, stoneMask);
+           diffuseColor.rgb = mix(lobbyDepth, frameCol, frameMask);
+
+           gFacadeBevel.x = (smoothstep(0.09, 0.13, bay) - smoothstep(0.87, 0.91, bay)) * 0.45 * gGlassPaneMask;
+           gFacadeBevel.y = -smoothstep(3.85, 4.02, vWorldPosGlass.y) * 0.65;
+           gFacadeCavityAO = mix(1.0, 0.72, smoothstep(3.6, 4.0, vWorldPosGlass.y) * gGlassPaneMask);
          } else {
-           float horizCoord = abs(vWorldNormGlass.x) > 0.5 ? vWorldPosGlass.z : vWorldPosGlass.x;
-           vec2 cellUv = vec2(horizCoord / 2.6, vWorldPosGlass.y / 3.75);
+           // Upper 3.75m curtain-wall stories with projecting limestone floor slabs, dark bronze mullions & solar sky-glass!
+           vec2 cellUv = vec2(hCoordG / 2.5, vWorldPosGlass.y / 3.75);
            vec2 cellId = floor(cellUv);
            vec2 fUv = fract(cellUv);
 
-           float isMullion = step(fUv.x, 0.075) + step(0.925, fUv.x);
-           float isSpandrel = step(fUv.y, 0.17) + step(0.91, fUv.y);
-           float frameMask = clamp(isMullion + isSpandrel, 0.0, 1.0);
+           float mullionL = 1.0 - smoothstep(0.055, 0.075, fUv.x);
+           float mullionR = smoothstep(0.925, 0.945, fUv.x);
+           float isMullion = clamp(mullionL + mullionR, 0.0, 1.0);
+
+           float slabLedge = (1.0 - smoothstep(0.085, 0.11, fUv.y)) + smoothstep(0.935, 0.96, fUv.y);
+           float spandrelBand = smoothstep(0.09, 0.115, fUv.y) * (1.0 - smoothstep(0.185, 0.21, fUv.y));
+           float frameMask = clamp(isMullion + slabLedge + spandrelBand, 0.0, 1.0);
+
+           gGlassPaneMask = 1.0 - frameMask;
+           gStoneSpandrelMask = clamp(slabLedge, 0.0, 1.0);
 
            vec3 viewRay = normalize(vWorldPosGlass - cameraPosition);
-           vec2 parallaxUv = clamp(fUv + viewRay.xy * 0.14, 0.0, 1.0);
-           float roomSeed = hash21G(cellId + floor(vWorldPosGlass.xz * 0.0125));
+           vec2 parallaxUv = clamp(fUv + viewRay.xy * 0.12, 0.0, 1.0);
+           float roomSeed = hash21G(cellId + floor(vWorldPosGlass.xz * 0.015));
+           float blindSeed = hash21G(cellId * 1.73 + 9.1);
 
-           vec3 unlitGlass = diffuseColor.rgb * vec3(0.06, 0.11, 0.18);
-           vec3 roomCol = unlitGlass;
-           if (roomSeed > 0.42) {
-             vec3 warmGold   = mix(vec3(1.0, 0.83, 0.54), vec3(0.35, 0.21, 0.10), 1.0 - parallaxUv.y);
-             vec3 peachSuite = mix(vec3(1.0, 0.64, 0.48), vec3(0.30, 0.12, 0.14), 1.0 - parallaxUv.y);
-             vec3 cyanSuite  = mix(vec3(0.18, 0.92, 0.98), vec3(0.04, 0.18, 0.28), 1.0 - parallaxUv.y);
-             vec3 neonLounge = mix(vec3(1.0, 0.24, 0.62), vec3(0.24, 0.05, 0.22), 1.0 - parallaxUv.y);
-             roomCol = roomSeed > 0.93 ? neonLounge : (roomSeed > 0.84 ? cyanSuite : (roomSeed > 0.68 ? peachSuite : warmGold));
-             roomCol *= 0.82 + 0.18 * sin(parallaxUv.y * 40.0);
+           // Realistic daylight architectural solar-control low-E glass + interior blinds & subtle warm depth
+           vec3 solarGlass = baseTint * vec3(0.038, 0.068, 0.092);
+           // Ceiling soffit perspective lines inside office/condo
+           float ceilingGrid = 0.85 + 0.15 * sin(parallaxUv.x * 18.85);
+           vec3 roomCol = solarGlass * ceilingGrid;
+
+           // Partial roller-shades / motorized architectural blinds in ~45% of daylight windows
+           if (blindSeed > 0.55) {
+             float blindBottom = 0.38 + 0.44 * fract(blindSeed * 7.3);
+             float inBlind = smoothstep(blindBottom - 0.02, blindBottom + 0.02, fUv.y);
+             vec3 blindCol = baseTint * vec3(0.18, 0.175, 0.165) * (0.92 + 0.08 * sin(fUv.y * 90.0));
+             roomCol = mix(roomCol, blindCol, inBlind * 0.72);
            }
 
-           vec3 frameCol = diffuseColor.rgb * vec3(0.14, 0.17, 0.23);
+           // Subtle natural warm interior lighting in ~20% of suites (no cartoon magenta/cyan!)
+           if (roomSeed > 0.79) {
+             vec3 warmArchLight = mix(vec3(0.88, 0.73, 0.50), vec3(0.24, 0.17, 0.11), 1.0 - parallaxUv.y);
+             vec3 daylightOffice = mix(vec3(0.62, 0.72, 0.78), vec3(0.14, 0.18, 0.22), 1.0 - parallaxUv.y);
+             vec3 litInterior = roomSeed > 0.91 ? daylightOffice : warmArchLight;
+             roomCol = mix(roomCol, litInterior * ceilingGrid, 0.75);
+           }
+
+           // Anodized architectural charcoal-bronze mullions & bleached precast limestone slab bands
+           vec3 bronzeMullion = vec3(0.09, 0.095, 0.105) * stoneGrainG;
+           vec3 limestoneSlab = vec3(0.62, 0.60, 0.56) * stoneGrainG;
+           // Vertical rain-wash weathering streak beneath slab edges
+           float rainStreak = mix(0.84, 1.0, smoothstep(0.0, 0.22, 1.0 - fUv.y));
+           limestoneSlab *= rainStreak;
+
+           vec3 frameCol = mix(bronzeMullion, limestoneSlab, gStoneSpandrelMask);
            diffuseColor.rgb = mix(roomCol, frameCol, frameMask);
+
+           // Analytical 3D bevels + subtle per-pane thermal glass waviness for realistic skyscraper reflections!
+           float paneWaveX = sin(cellId.x * 4.1 + cellId.y * 2.3 + fUv.x * 3.14159) * 0.032;
+           float paneWaveY = cos(cellId.y * 3.7 + fUv.y * 3.14159) * 0.026;
+           float mullBevelX = (exp(-pow((fUv.x - 0.07) * 38.0, 2.0)) - exp(-pow((fUv.x - 0.93) * 38.0, 2.0))) * 0.55;
+           float slabBevelY = (exp(-pow((fUv.y - 0.095) * 36.0, 2.0)) - exp(-pow((fUv.y - 0.945) * 36.0, 2.0))) * 0.78;
+           gFacadeBevel = mix(vec2(mullBevelX, slabBevelY), vec2(paneWaveX, paneWaveY), gGlassPaneMask);
+
+           // Recessed glass edge AO & under-slab drop shadow
+           float underSlabShadow = mix(0.62, 1.0, smoothstep(0.82, 0.93, 1.0 - (fUv.y - 0.10)));
+           float edgeRecess = smoothstep(0.06, 0.13, fUv.x) * smoothstep(0.06, 0.13, 1.0 - fUv.x);
+           gFacadeCavityAO = mix(1.0, (0.76 + 0.24 * edgeRecess) * underSlabShadow, gGlassPaneMask);
          }
+        `,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `float roughnessFactor = mix(mix(0.36, 0.84, gStoneSpandrelMask), 0.035, gGlassPaneMask);`,
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        `float metalnessFactor = mix(mix(0.68, 0.04, gStoneSpandrelMask), 0.14, gGlassPaneMask);`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `vec3 worldNG = normalize(vWorldNormGlass);
+         if (abs(worldNG.y) < 0.7) {
+           float hCoordN = abs(worldNG.x) > 0.5 ? vWorldPosGlass.z : vWorldPosGlass.x;
+           vec3 detN = texture2D(uWallNor, vec2(hCoordN, vWorldPosGlass.y) / 2.8).xyz * 2.0 - 1.0;
+           float stoneBumpAmt = mix(0.18, 0.62, gStoneSpandrelMask) * (1.0 - gGlassPaneMask);
+           vec3 wUp = vec3(0.0, 1.0, 0.0);
+           vec3 wTang = normalize(cross(wUp, worldNG));
+           vec3 perturbedWorldN = normalize(
+             worldNG
+             + wTang * (detN.x * stoneBumpAmt + gFacadeBevel.x)
+             + wUp * (detN.y * stoneBumpAmt + gFacadeBevel.y)
+           );
+           normal = normalize(mat3(viewMatrix) * perturbedWorldN);
+         }
+        `,
+      )
+      .replace(
+        '#include <clearcoat_normal_fragment_begin>',
+        `#ifdef USE_CLEARCOAT
+           vec3 clearcoatNormal = normal;
+         #endif
+        `,
+      )
+      .replace(
+        '#include <lights_physical_fragment>',
+        `#include <lights_physical_fragment>
+         #ifdef USE_CLEARCOAT
+           material.clearcoat *= gGlassPaneMask;
+         #endif
         `,
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-         if (abs(vWorldNormGlass.y) < 0.7) {
+         if (abs(vWorldNormGlass.y) < 0.7 && gGlassPaneMask > 0.5) {
            if (vWorldPosGlass.y < 4.0) {
-             totalEmissiveRadiance += diffuseColor.rgb * 0.75;
+             totalEmissiveRadiance += diffuseColor.rgb * 0.28;
            } else {
-             float horizCoordE = abs(vWorldNormGlass.x) > 0.5 ? vWorldPosGlass.z : vWorldPosGlass.x;
-             vec2 cellUvE = vec2(horizCoordE / 2.6, vWorldPosGlass.y / 3.75);
-             vec2 cellIdE = floor(cellUvE);
-             vec2 fUvE = fract(cellUvE);
-             float frameMaskE = clamp(step(fUvE.x, 0.075) + step(0.925, fUvE.x) + step(fUvE.y, 0.17) + step(0.91, fUvE.y), 0.0, 1.0);
-             float roomSeedE = hash21G(cellIdE + floor(vWorldPosGlass.xz * 0.0125));
-             if (roomSeedE > 0.42 && frameMaskE < 0.5) {
-               totalEmissiveRadiance += diffuseColor.rgb * 0.88;
+             float hCoordE = abs(vWorldNormGlass.x) > 0.5 ? vWorldPosGlass.z : vWorldPosGlass.x;
+             vec2 cellIdE = floor(vec2(hCoordE / 2.5, vWorldPosGlass.y / 3.75));
+             float roomSeedE = hash21G(cellIdE + floor(vWorldPosGlass.xz * 0.015));
+             if (roomSeedE > 0.79) {
+               totalEmissiveRadiance += diffuseColor.rgb * 0.34;
              }
            }
          }
+        `,
+      )
+      .replace(
+        '#include <aomap_fragment>',
+        `#include <aomap_fragment>
+         float groundContactAOG = mix(0.42, 1.0, smoothstep(0.0, 4.6, vWorldPosGlass.y)) * gFacadeCavityAO;
+         reflectedLight.indirectDiffuse *= groundContactAOG;
+         reflectedLight.directDiffuse *= mix(1.0, groundContactAOG, 0.42);
+         #if defined( USE_ENVMAP ) && defined( STANDARD )
+           float dotNVg = saturate( dot( geometryNormal, geometryViewDir ) );
+           reflectedLight.indirectSpecular *= computeSpecularOcclusion( dotNVg, groundContactAOG, material.roughness );
+         #endif
+         #ifdef USE_CLEARCOAT
+           clearcoatSpecularIndirect *= groundContactAOG;
+         #endif
         `,
       );
   };
@@ -486,18 +777,27 @@ export function createUltraHDGlassTowerMaterial(): THREE.MeshPhysicalMaterial {
 }
 
 /**
- * Pastel Art-Deco Boutique Hotel, Little Havana Storefront & Star Island Villa Stucco Shader!
- * Respects `instanceColor` (mint, flamingo pink, coral peach, sky aqua, cream, lavender) while carving
- * human-scale 3.5m stories, horizontal Art-Deco "eyebrow" sun ledges, 2.3m ground-floor doors, and warm lit hotel windows!
+ * Photorealistic Sun-Drenched Miami Art-Deco Limestone & Stucco Shader (Ocean Drive, Little Havana, Star Island):
+ * - Samples 2K photographic stone/plaster grain & normal bump on stucco walls (`roughness = 0.85, metalness = 0.03`)
+ * - Crisp HDRI sky-reflective recessed glass windows (`roughness = 0.04, clearcoat = 1.0`)
+ * - 3D normal-beveled Art-Deco "eyebrow" sun-ledges, sills, friezes & Ground-Contact Ambient Occlusion!
  */
-export function createArtDecoStuccoMaterial(): THREE.MeshStandardMaterial {
-  const mat = new THREE.MeshStandardMaterial({
+export function createArtDecoStuccoMaterial(texLoader?: THREE.TextureLoader): THREE.MeshPhysicalMaterial {
+  const { diff: wallDiff, nor: wallNor } = getSharedDetailMaps(texLoader);
+
+  const mat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
-    roughness: 0.62,
-    metalness: 0.06,
+    roughness: 0.85,
+    metalness: 0.04,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.03,
+    envMapIntensity: 1.12,
   });
 
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWallDiff = { value: wallDiff };
+    shader.uniforms.uWallNor = { value: wallNor };
+
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -524,6 +824,8 @@ export function createArtDecoStuccoMaterial(): THREE.MeshStandardMaterial {
       .replace(
         '#include <common>',
         `#include <common>
+         uniform sampler2D uWallDiff;
+         uniform sampler2D uWallNor;
          varying vec3 vWorldPosDeco;
          varying vec3 vWorldNormDeco;
          float hash21D(vec2 p) {
@@ -536,63 +838,189 @@ export function createArtDecoStuccoMaterial(): THREE.MeshStandardMaterial {
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-         vec3 stuccoCol = diffuseColor.rgb;
+         float gDecoGlassMask = 0.0;
+         vec2 gDecoBevel = vec2(0.0);
+         float gDecoCavityAO = 1.0;
+
+         float hXD = abs(vWorldNormDeco.x) > 0.5 ? vWorldPosDeco.z : vWorldPosDeco.x;
+         vec3 stuccoMacro = texture2D(uWallDiff, vec2(hXD, vWorldPosDeco.y) / 4.2).rgb;
+         vec3 stuccoMicro = texture2D(uWallDiff, vec2(hXD, vWorldPosDeco.y) / 1.05).rgb;
+         float plasterGrain = clamp(0.76 + dot(mix(stuccoMacro, stuccoMicro, 0.55), vec3(0.333)) * 1.72, 0.65, 1.24);
+
+         // Subtle vertical tropical rain-wash / humidity streaks along stucco facade
+         float streakWave = 0.93 + 0.07 * sin(hXD * 2.9 + sin(hXD * 0.7) * 2.0);
+         float dampPlinth = mix(0.76, 1.0, smoothstep(0.0, 0.75, vWorldPosDeco.y));
+         vec3 stuccoCol = diffuseColor.rgb * plasterGrain * streakWave * dampPlinth;
+         vec3 bleachedLimestone = vec3(0.84, 0.81, 0.76) * plasterGrain;
+
          if (abs(vWorldNormDeco.y) > 0.7) {
-           // Bright white-terrazzo Art-Deco roof deck
-           diffuseColor.rgb = mix(stuccoCol, vec3(0.88, 0.87, 0.85), 0.65);
+           // Sun-bleached gravel/terrazzo roof deck with parapet edge darkening
+           vec3 roofD = texture2D(uWallDiff, vWorldPosDeco.xz / 3.6).rgb;
+           diffuseColor.rgb = mix(stuccoCol, vec3(0.76, 0.74, 0.70), 0.72) * clamp(0.75 + dot(roofD, vec3(0.333)) * 1.7, 0.65, 1.22);
          } else if (vWorldPosDeco.y < 3.6) {
-           // Human-scale 3.6m ground floor with 2.35m pastel doors & boutique windows
-           float hX = abs(vWorldNormDeco.x) > 0.5 ? vWorldPosDeco.z : vWorldPosDeco.x;
-           float bay = fract(hX / 3.4);
-           float inOpening = step(0.18, bay) * step(bay, 0.82) * step(vWorldPosDeco.y, 2.35);
-           vec3 cafeGlow = mix(vec3(1.0, 0.86, 0.62), vec3(0.52, 0.30, 0.22), vWorldPosDeco.y / 2.35);
-           // White Art-Deco frieze band at y = 3.2..3.55m
-           float frieze = step(3.2, vWorldPosDeco.y);
-           vec3 baseWall = mix(stuccoCol, vec3(0.97, 0.96, 0.94), frieze * 0.65);
-           diffuseColor.rgb = mix(baseWall, cafeGlow, inOpening);
+           // Human-scale 3.6m ground floor: coral-limestone base plinth, bronze-framed boutique storefront glass & Art-Deco frieze
+           float bay = fract(hXD / 3.4);
+           float inWinX = smoothstep(0.16, 0.185, bay) * (1.0 - smoothstep(0.815, 0.84, bay));
+           float inWinY = smoothstep(0.32, 0.35, vWorldPosDeco.y) * (1.0 - smoothstep(2.42, 2.46, vWorldPosDeco.y));
+           float opening = inWinX * inWinY;
+           float bronzeFrame = opening * clamp(
+             (1.0 - smoothstep(0.185, 0.215, bay)) + smoothstep(0.785, 0.815, bay) +
+             (1.0 - smoothstep(0.02, 0.04, abs(bay - 0.5))) +
+             (1.0 - smoothstep(0.35, 0.39, vWorldPosDeco.y)) + smoothstep(2.38, 2.42, vWorldPosDeco.y),
+             0.0, 1.0
+           );
+           gDecoGlassMask = opening * (1.0 - bronzeFrame);
+
+           float plinth = 1.0 - smoothstep(0.55, 0.62, vWorldPosDeco.y);
+           float frieze = smoothstep(3.15, 3.22, vWorldPosDeco.y);
+           vec3 wallCol = mix(stuccoCol, bleachedLimestone, clamp(plinth * 0.55 + frieze * 0.82, 0.0, 1.0));
+
+           vec3 storeInterior = mix(vec3(0.52, 0.40, 0.26), vec3(0.07, 0.08, 0.10), clamp(vWorldPosDeco.y / 2.45, 0.0, 1.0));
+           vec3 bronzeCol = vec3(0.12, 0.10, 0.085);
+           vec3 openingCol = mix(storeInterior, bronzeCol, bronzeFrame);
+           diffuseColor.rgb = mix(wallCol, openingCol, opening);
+
+           gDecoBevel.y = (exp(-pow((vWorldPosDeco.y - 3.18) * 18.0, 2.0)) - exp(-pow((vWorldPosDeco.y - 3.56) * 18.0, 2.0))) * 0.72;
+           gDecoBevel.x = (exp(-pow((bay - 0.17) * 35.0, 2.0)) - exp(-pow((bay - 0.83) * 35.0, 2.0))) * 0.52 * inWinY;
+           gDecoCavityAO = mix(1.0, 0.68, opening * (1.0 - smoothstep(2.15, 2.42, vWorldPosDeco.y)) * 0.35 + smoothstep(2.92, 3.18, vWorldPosDeco.y) * 0.35);
          } else {
-           // Upper 3.4m hotel/apartment stories with crisp white Art-Deco eyebrow ledges!
-           float hX = abs(vWorldNormDeco.x) > 0.5 ? vWorldPosDeco.z : vWorldPosDeco.x;
-           vec2 winUv = vec2(hX / 2.9, (vWorldPosDeco.y - 3.6) / 3.4);
+           // Upper 3.4m hotel & apartment stories with sculpted 3D Art-Deco "eyebrow" sun-ledges & recessed sky-reflective windows!
+           vec2 winUv = vec2(hXD / 2.9, (vWorldPosDeco.y - 3.6) / 3.4);
            vec2 winId = floor(winUv);
            vec2 f = fract(winUv);
 
-           float eyebrow = step(0.76, f.y) * step(f.y, 0.85) * step(0.08, f.x) * step(f.x, 0.92);
-           float winPane = step(0.20, f.x) * step(f.x, 0.80) * step(0.22, f.y) * step(f.y, 0.74);
-           float mullion = winPane * (step(abs(f.x - 0.5), 0.03) + step(abs(f.y - 0.48), 0.03));
+           // Projecting horizontal Art-Deco concrete eyebrow ledge (y = 0.76..0.85) & window sill (y = 0.17..0.22)
+           float eyebrow = smoothstep(0.755, 0.775, f.y) * (1.0 - smoothstep(0.84, 0.86, f.y))
+                         * smoothstep(0.07, 0.09, f.x) * (1.0 - smoothstep(0.91, 0.93, f.x));
+           float sill = smoothstep(0.165, 0.18, f.y) * (1.0 - smoothstep(0.215, 0.23, f.y))
+                      * smoothstep(0.16, 0.18, f.x) * (1.0 - smoothstep(0.82, 0.84, f.x));
+           // Fluted vertical pilaster band between window bays
+           float pilaster = (1.0 - smoothstep(0.04, 0.06, f.x)) + smoothstep(0.94, 0.96, f.x);
+
+           // Window opening & crisp architectural muntin frame
+           float winBox = smoothstep(0.20, 0.22, f.x) * (1.0 - smoothstep(0.78, 0.80, f.x))
+                        * smoothstep(0.22, 0.24, f.y) * (1.0 - smoothstep(0.73, 0.75, f.y));
+           float frameBorder = clamp(
+             (1.0 - smoothstep(0.22, 0.255, f.x)) + smoothstep(0.745, 0.78, f.x) +
+             (1.0 - smoothstep(0.24, 0.275, f.y)) + smoothstep(0.695, 0.73, f.y) +
+             (1.0 - smoothstep(0.018, 0.032, abs(f.x - 0.5))) +
+             (1.0 - smoothstep(0.018, 0.032, abs(f.y - 0.485))),
+             0.0, 1.0
+           );
+           gDecoGlassMask = winBox * (1.0 - frameBorder);
 
            float rSeed = hash21D(winId + floor(vWorldPosDeco.xz * 0.02));
-           vec3 glassCol = rSeed > 0.38
-             ? (rSeed > 0.86 ? vec3(0.98, 0.46, 0.72) : vec3(1.0, 0.85, 0.58))
-             : vec3(0.10, 0.16, 0.24);
+           // Dark solar-tinted reflective glass in daylight + sheer curtain slats + ~24% warm golden lit rooms
+           float curtainSlat = 0.88 + 0.12 * sin(f.x * 55.0);
+           vec3 darkSkyGlass = vec3(0.038, 0.062, 0.088) * curtainSlat;
+           if (rSeed > 0.45 && rSeed <= 0.76) {
+             // Sunlit sheer white linen hotel drapes behind glass
+             float drapeMask = (1.0 - smoothstep(0.24, 0.42, f.x)) + smoothstep(0.58, 0.76, f.x);
+             darkSkyGlass = mix(darkSkyGlass, vec3(0.22, 0.21, 0.19) * curtainSlat, clamp(drapeMask, 0.0, 1.0) * 0.65);
+           }
+           vec3 warmRoomGlow = mix(vec3(0.90, 0.73, 0.46), vec3(0.32, 0.21, 0.12), 1.0 - f.y) * curtainSlat;
+           vec3 glassCol = rSeed > 0.76 ? warmRoomGlow : darkSkyGlass;
 
-           vec3 wallWithEyebrow = mix(stuccoCol, vec3(0.98, 0.98, 0.97), eyebrow * 0.85);
-           vec3 finalPane = mix(glassCol, vec3(0.92, 0.93, 0.95), clamp(mullion, 0.0, 1.0));
-           diffuseColor.rgb = mix(wallWithEyebrow, finalPane, winPane);
+           // Under-sill weathering drip stain on stucco
+           float sillStain = 1.0 - 0.14 * smoothstep(0.18, 0.82, f.x) * (1.0 - smoothstep(0.02, 0.17, f.y)) * step(f.y, 0.18);
+           vec3 trimMaskCol = mix(stuccoCol * sillStain, bleachedLimestone, clamp(eyebrow * 0.90 + sill * 0.85 + pilaster * 0.35, 0.0, 1.0));
+           vec3 muntinCol = vec3(0.82, 0.80, 0.76) * plasterGrain;
+           vec3 fullWindow = mix(glassCol, muntinCol, frameBorder);
+           diffuseColor.rgb = mix(trimMaskCol, fullWindow, winBox);
+
+           // Strong 3D normal bevels on Art-Deco eyebrows (+Y top, -Y soffit), window sills & recessed jambs!
+           float eyeTop = exp(-pow((f.y - 0.85) * 42.0, 2.0)) * step(0.07, f.x) * step(f.x, 0.93);
+           float eyeBot = exp(-pow((f.y - 0.76) * 42.0, 2.0)) * step(0.07, f.x) * step(f.x, 0.93);
+           float sillTop = exp(-pow((f.y - 0.22) * 45.0, 2.0)) * step(0.16, f.x) * step(f.x, 0.84);
+           float winTopRecess = exp(-pow((f.y - 0.73) * 45.0, 2.0)) * winBox;
+           float jambL = exp(-pow((f.x - 0.22) * 42.0, 2.0)) * winBox;
+           float jambR = exp(-pow((f.x - 0.78) * 42.0, 2.0)) * winBox;
+           gDecoBevel.y = (eyeTop - eyeBot) * 0.95 + sillTop * 0.65 - winTopRecess * 0.65;
+           gDecoBevel.x = (jambL - jambR) * 0.62;
+
+           // Real cast drop-shadow beneath Art-Deco eyebrow sun-ledge + recessed window cavity AO!
+           float eyebrowCast = (f.x > 0.08 && f.x < 0.92 && f.y > 0.58 && f.y < 0.76)
+             ? mix(1.0, 0.56, smoothstep(0.58, 0.755, f.y))
+             : 1.0;
+           float recessAO = winBox > 0.5
+             ? mix(0.68, 1.0, smoothstep(0.21, 0.30, f.x) * smoothstep(0.21, 0.30, 1.0 - f.x) * (1.0 - smoothstep(0.66, 0.74, f.y) * 0.45))
+             : 1.0;
+           gDecoCavityAO = eyebrowCast * recessAO;
          }
+        `,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `float roughnessFactor = mix(0.85, 0.04, gDecoGlassMask);`,
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        `float metalnessFactor = mix(0.03, 0.14, gDecoGlassMask);`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `vec3 worldND = normalize(vWorldNormDeco);
+         if (abs(worldND.y) < 0.7) {
+           float hXDN = abs(worldND.x) > 0.5 ? vWorldPosDeco.z : vWorldPosDeco.x;
+           vec3 stucN1 = texture2D(uWallNor, vec2(hXDN, vWorldPosDeco.y) / 3.4).xyz * 2.0 - 1.0;
+           vec3 stucN2 = texture2D(uWallNor, vec2(hXDN, vWorldPosDeco.y) / 0.88).xyz * 2.0 - 1.0;
+           vec2 stucBump = (stucN1.xy * 0.45 + stucN2.xy * 0.65) * (1.0 - gDecoGlassMask) * 0.62;
+           vec3 wUpD = vec3(0.0, 1.0, 0.0);
+           vec3 wTangD = normalize(cross(wUpD, worldND));
+           vec3 perturbedDecoN = normalize(
+             worldND
+             + wTangD * (stucBump.x + gDecoBevel.x)
+             + wUpD * (stucBump.y + gDecoBevel.y)
+           );
+           normal = normalize(mat3(viewMatrix) * perturbedDecoN);
+         }
+        `,
+      )
+      .replace(
+        '#include <clearcoat_normal_fragment_begin>',
+        `#ifdef USE_CLEARCOAT
+           vec3 clearcoatNormal = normal;
+         #endif
+        `,
+      )
+      .replace(
+        '#include <lights_physical_fragment>',
+        `#include <lights_physical_fragment>
+         #ifdef USE_CLEARCOAT
+           material.clearcoat *= gDecoGlassMask;
+         #endif
         `,
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-         if (abs(vWorldNormDeco.y) < 0.7) {
+         if (abs(vWorldNormDeco.y) < 0.7 && gDecoGlassMask > 0.5) {
            float hXE = abs(vWorldNormDeco.x) > 0.5 ? vWorldPosDeco.z : vWorldPosDeco.x;
-           if (vWorldPosDeco.y < 2.35) {
-             float bayE = fract(hXE / 3.4);
-             if (bayE > 0.18 && bayE < 0.82) {
-               totalEmissiveRadiance += vec3(0.55, 0.42, 0.26);
-             }
+           if (vWorldPosDeco.y < 2.5) {
+             totalEmissiveRadiance += vec3(0.24, 0.18, 0.11);
            } else if (vWorldPosDeco.y >= 3.6) {
-             vec2 winUvE = vec2(hXE / 2.9, (vWorldPosDeco.y - 3.6) / 3.4);
-             vec2 winIdE = floor(winUvE);
-             vec2 fE = fract(winUvE);
-             float winPaneE = step(0.20, fE.x) * step(fE.x, 0.80) * step(0.22, fE.y) * step(fE.y, 0.74);
+             vec2 winIdE = floor(vec2(hXE / 2.9, (vWorldPosDeco.y - 3.6) / 3.4));
              float rSeedE = hash21D(winIdE + floor(vWorldPosDeco.xz * 0.02));
-             if (winPaneE > 0.5 && rSeedE > 0.38) {
-               totalEmissiveRadiance += diffuseColor.rgb * 0.62;
+             if (rSeedE > 0.76) {
+               totalEmissiveRadiance += diffuseColor.rgb * 0.34;
              }
            }
          }
+        `,
+      )
+      .replace(
+        '#include <aomap_fragment>',
+        `#include <aomap_fragment>
+         float groundContactAOD = mix(0.40, 1.0, smoothstep(0.0, 4.2, vWorldPosDeco.y)) * gDecoCavityAO;
+         reflectedLight.indirectDiffuse *= groundContactAOD;
+         reflectedLight.directDiffuse *= mix(1.0, groundContactAOD, 0.45);
+         #if defined( USE_ENVMAP ) && defined( STANDARD )
+           float dotNVd = saturate( dot( geometryNormal, geometryViewDir ) );
+           reflectedLight.indirectSpecular *= computeSpecularOcclusion( dotNVd, groundContactAOD, material.roughness );
+         #endif
+         #ifdef USE_CLEARCOAT
+           clearcoatSpecularIndirect *= groundContactAOD;
+         #endif
         `,
       );
   };
@@ -601,16 +1029,26 @@ export function createArtDecoStuccoMaterial(): THREE.MeshStandardMaterial {
 }
 
 /**
- * Human-scale 1–2 story Leonida Suburban House Wall Shader (doors at 2.1m, shuttered cottage windows, pastel stucco).
+ * Photorealistic 1–2 Story Florida Residential Stucco/Clapboard Wall Shader:
+ * - Photographic stucco micro-grain & normal bump (`roughness = 0.86`)
+ * - Crisp sky-reflecting recessed windows (`roughness = 0.04, clearcoat = 1.0`), louvered shutters, foundation plinth & Ground AO!
  */
-export function createSuburbanHouseMaterial(): THREE.MeshStandardMaterial {
-  const mat = new THREE.MeshStandardMaterial({
+export function createSuburbanHouseMaterial(texLoader?: THREE.TextureLoader): THREE.MeshPhysicalMaterial {
+  const { diff: wallDiff, nor: wallNor } = getSharedDetailMaps(texLoader);
+
+  const mat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
-    roughness: 0.74,
-    metalness: 0.04,
+    roughness: 0.86,
+    metalness: 0.03,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.03,
+    envMapIntensity: 1.08,
   });
 
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWallDiff = { value: wallDiff };
+    shader.uniforms.uWallNor = { value: wallNor };
+
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -637,36 +1075,139 @@ export function createSuburbanHouseMaterial(): THREE.MeshStandardMaterial {
       .replace(
         '#include <common>',
         `#include <common>
+         uniform sampler2D uWallDiff;
+         uniform sampler2D uWallNor;
          varying vec3 vWorldPosSub;
          varying vec3 vWorldNormSub;
+         float hash21S(vec2 p) {
+           p = fract(p * vec2(312.41, 619.17));
+           p += dot(p, p + 29.43);
+           return fract(p.x * p.y);
+         }
         `,
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
+         float gSubGlassMask = 0.0;
+         vec2 gSubBevel = vec2(0.0);
+         float gSubCavityAO = 1.0;
+
          if (abs(vWorldNormSub.y) < 0.7) {
-           float hx = abs(vWorldNormSub.x) > 0.5 ? vWorldPosSub.z : vWorldPosSub.x;
-           float cellX = fract(hx / 3.1);
+           float hxS = abs(vWorldNormSub.x) > 0.5 ? vWorldPosSub.z : vWorldPosSub.x;
+           vec3 stucS = texture2D(uWallDiff, vec2(hxS, vWorldPosSub.y) / 1.8).rgb;
+           float grainS = clamp(0.76 + dot(stucS, vec3(0.333)) * 1.72, 0.66, 1.24);
+           float sidingLap = 0.96 + 0.04 * sin(vWorldPosSub.y * 28.0);
+           vec3 wallColS = diffuseColor.rgb * grainS * sidingLap;
+
+           // Concrete block foundation plinth at base (y < 0.46m)
+           float plinthS = 1.0 - smoothstep(0.42, 0.48, vWorldPosSub.y);
+           wallColS = mix(wallColS, vec3(0.48, 0.46, 0.43) * grainS, plinthS);
+
+           float cellX = fract(hxS / 3.1);
+           float cellIdX = floor(hxS / 3.1);
            float styY = mod(vWorldPosSub.y, 3.2);
-           float isWin = step(0.26, cellX) * step(cellX, 0.74) * step(0.95, styY) * step(styY, 2.15);
-           float isTrim = step(0.22, cellX) * step(cellX, 0.78) * step(0.88, styY) * step(styY, 2.22) - isWin;
-           vec3 warmLamp = vec3(0.98, 0.84, 0.55);
-           diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.95, 0.93), clamp(isTrim, 0.0, 1.0));
-           diffuseColor.rgb = mix(diffuseColor.rgb, warmLamp, isWin * 0.85);
+           float styIdY = floor(vWorldPosSub.y / 3.2);
+
+           float winBoxS = smoothstep(0.27, 0.29, cellX) * (1.0 - smoothstep(0.71, 0.73, cellX))
+                         * smoothstep(0.95, 0.98, styY) * (1.0 - smoothstep(2.12, 2.15, styY));
+           float trimBoxS = smoothstep(0.22, 0.24, cellX) * (1.0 - smoothstep(0.76, 0.78, cellX))
+                          * smoothstep(0.88, 0.91, styY) * (1.0 - smoothstep(2.20, 2.23, styY));
+           float shutterMask = (
+             smoothstep(0.13, 0.145, cellX) * (1.0 - smoothstep(0.215, 0.23, cellX)) +
+             smoothstep(0.77, 0.785, cellX) * (1.0 - smoothstep(0.855, 0.87, cellX))
+           ) * smoothstep(0.92, 0.95, styY) * (1.0 - smoothstep(2.15, 2.18, styY));
+
+           float muntinS = winBoxS * clamp(
+             (1.0 - smoothstep(0.018, 0.032, abs(cellX - 0.5))) +
+             (1.0 - smoothstep(0.025, 0.045, abs(styY - 1.55))),
+             0.0, 1.0
+           );
+           gSubGlassMask = winBoxS * (1.0 - muntinS);
+
+           float wSeed = hash21S(vec2(cellIdX, styIdY) + floor(vWorldPosSub.xz * 0.05));
+           vec3 glassDarkS = vec3(0.04, 0.065, 0.085);
+           vec3 glassLitS = vec3(0.88, 0.71, 0.44);
+           vec3 paneColS = wSeed > 0.72 ? glassLitS : glassDarkS;
+
+           float louver = 0.85 + 0.15 * sin(styY * 65.0);
+           vec3 shutterCol = vec3(0.18, 0.24, 0.22) * grainS * louver;
+           vec3 trimCol = vec3(0.88, 0.86, 0.82) * grainS;
+
+           diffuseColor.rgb = mix(wallColS, shutterCol, clamp(shutterMask, 0.0, 1.0));
+           diffuseColor.rgb = mix(diffuseColor.rgb, trimCol, clamp(trimBoxS - winBoxS + muntinS, 0.0, 1.0));
+           diffuseColor.rgb = mix(diffuseColor.rgb, paneColS, gSubGlassMask);
+
+           gSubBevel.y = (exp(-pow((styY - 0.91) * 32.0, 2.0)) - exp(-pow((styY - 2.18) * 32.0, 2.0))) * 0.62 * trimBoxS
+                       + cos(vWorldPosSub.y * 28.0) * 0.08 * (1.0 - trimBoxS);
+           gSubCavityAO = mix(1.0, 0.72, gSubGlassMask * smoothstep(1.85, 2.14, styY));
          }
+        `,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `float roughnessFactor = mix(0.86, 0.04, gSubGlassMask);`,
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        `float metalnessFactor = mix(0.03, 0.12, gSubGlassMask);`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `vec3 worldNS = normalize(vWorldNormSub);
+         if (abs(worldNS.y) < 0.7) {
+           float hxSN = abs(worldNS.x) > 0.5 ? vWorldPosSub.z : vWorldPosSub.x;
+           vec3 subN = texture2D(uWallNor, vec2(hxSN, vWorldPosSub.y) / 1.35).xyz * 2.0 - 1.0;
+           float subBump = 0.55 * (1.0 - gSubGlassMask);
+           vec3 wUpS = vec3(0.0, 1.0, 0.0);
+           vec3 wTangS = normalize(cross(wUpS, worldNS));
+           vec3 perturbedSubN = normalize(
+             worldNS + wTangS * (subN.x * subBump) + wUpS * (subN.y * subBump + gSubBevel.y)
+           );
+           normal = normalize(mat3(viewMatrix) * perturbedSubN);
+         }
+        `,
+      )
+      .replace(
+        '#include <clearcoat_normal_fragment_begin>',
+        `#ifdef USE_CLEARCOAT
+           vec3 clearcoatNormal = normal;
+         #endif
+        `,
+      )
+      .replace(
+        '#include <lights_physical_fragment>',
+        `#include <lights_physical_fragment>
+         #ifdef USE_CLEARCOAT
+           material.clearcoat *= gSubGlassMask;
+         #endif
         `,
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-         if (abs(vWorldNormSub.y) < 0.7) {
-           float hxE = abs(vWorldNormSub.x) > 0.5 ? vWorldPosSub.z : vWorldPosSub.x;
-           float cellXE = fract(hxE / 3.1);
-           float styYE = mod(vWorldPosSub.y, 3.2);
-           if (cellXE > 0.26 && cellXE < 0.74 && styYE > 0.95 && styYE < 2.15) {
-             totalEmissiveRadiance += vec3(0.42, 0.32, 0.16);
+         if (abs(vWorldNormSub.y) < 0.7 && gSubGlassMask > 0.5) {
+           float hxSE = abs(vWorldNormSub.x) > 0.5 ? vWorldPosSub.z : vWorldPosSub.x;
+           float wSeedE = hash21S(vec2(floor(hxSE / 3.1), floor(vWorldPosSub.y / 3.2)) + floor(vWorldPosSub.xz * 0.05));
+           if (wSeedE > 0.72) {
+             totalEmissiveRadiance += vec3(0.28, 0.20, 0.10);
            }
          }
+        `,
+      )
+      .replace(
+        '#include <aomap_fragment>',
+        `#include <aomap_fragment>
+         float groundContactAOS = mix(0.42, 1.0, smoothstep(0.0, 3.6, vWorldPosSub.y)) * gSubCavityAO;
+         reflectedLight.indirectDiffuse *= groundContactAOS;
+         reflectedLight.directDiffuse *= mix(1.0, groundContactAOS, 0.42);
+         #if defined( USE_ENVMAP ) && defined( STANDARD )
+           float dotNVs = saturate( dot( geometryNormal, geometryViewDir ) );
+           reflectedLight.indirectSpecular *= computeSpecularOcclusion( dotNVs, groundContactAOS, material.roughness );
+         #endif
+         #ifdef USE_CLEARCOAT
+           clearcoatSpecularIndirect *= groundContactAOS;
+         #endif
         `,
       );
   };
@@ -675,13 +1216,408 @@ export function createSuburbanHouseMaterial(): THREE.MeshStandardMaterial {
 }
 
 /**
- * Corrugated ISO Shipping Container Steel Material (supports `instanceColor` for Maersk blue, rust red, evergreen, gold).
+ * Architectural Travertine & Bronze Skyscraper Podium Material:
+ * Replaces untextured dark podium cubes with honed limestone/granite ashlar blocks, recessed sky-reflecting
+ * retail colonnade windows, 3D stone joint bevels, and heavy Ground-Contact Ambient Occlusion!
+ */
+export function createArchitecturalPodiumMaterial(texLoader?: THREE.TextureLoader): THREE.MeshPhysicalMaterial {
+  const { diff: wallDiff, nor: wallNor } = getSharedDetailMaps(texLoader);
+
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    roughness: 0.78,
+    metalness: 0.06,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.03,
+    envMapIntensity: 1.15,
+  });
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWallDiff = { value: wallDiff };
+    shader.uniforms.uWallNor = { value: wallNor };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vWorldPosPod;\nvarying vec3 vWorldNormPod;',
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+         vec4 wpPod = vec4(transformed, 1.0);
+         #ifdef USE_INSTANCING
+           wpPod = instanceMatrix * wpPod;
+         #endif
+         wpPod = modelMatrix * wpPod;
+         vWorldPosPod = wpPod.xyz;
+         mat3 nMatP = mat3(modelMatrix);
+         #ifdef USE_INSTANCING
+           nMatP = nMatP * mat3(instanceMatrix);
+         #endif
+         vWorldNormPod = normalize(nMatP * normal);
+        `,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         uniform sampler2D uWallDiff;
+         uniform sampler2D uWallNor;
+         varying vec3 vWorldPosPod;
+         varying vec3 vWorldNormPod;
+        `,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         float gPodGlass = 0.0;
+         vec2 gPodBevel = vec2(0.0);
+
+         float hXP = abs(vWorldNormPod.x) > 0.5 ? vWorldPosPod.z : vWorldPosPod.x;
+         vec3 stoneP = texture2D(uWallDiff, vec2(hXP, vWorldPosPod.y) / 2.6).rgb;
+         float grainP = clamp(0.75 + dot(stoneP, vec3(0.333)) * 1.78, 0.64, 1.26);
+
+         if (abs(vWorldNormPod.y) > 0.7) {
+           vec3 deckTex = texture2D(uWallDiff, vWorldPosPod.xz / 4.0).rgb;
+           diffuseColor.rgb = vec3(0.56, 0.54, 0.50) * clamp(0.74 + dot(deckTex, vec3(0.333)) * 1.8, 0.62, 1.24);
+         } else {
+           // Honed warm charcoal-travertine stone piers + recessed double-height retail/parking louvers & storefront glass
+           float bayP = fract(hXP / 4.0);
+           float lvlY = mod(vWorldPosPod.y, 4.5);
+           float inBayX = smoothstep(0.16, 0.19, bayP) * (1.0 - smoothstep(0.81, 0.84, bayP));
+           float inBayY = smoothstep(0.35, 0.40, lvlY) * (1.0 - smoothstep(3.65, 3.72, lvlY));
+           float openingP = inBayX * inBayY;
+           float mullionP = openingP * clamp(
+             (1.0 - smoothstep(0.015, 0.03, abs(bayP - 0.5))) +
+             (1.0 - smoothstep(0.03, 0.06, abs(lvlY - 2.45))),
+             0.0, 1.0
+           );
+           gPodGlass = openingP * (1.0 - mullionP);
+
+           // Ashlar stone block joint lines every 1.33m x 0.75m
+           vec2 ashlarF = fract(vec2(hXP / 1.333, vWorldPosPod.y / 0.75));
+           float jointP = step(ashlarF.x, 0.03) + step(ashlarF.y, 0.04);
+           vec3 honedLimestone = vec3(0.54, 0.51, 0.47) * grainP * mix(1.0, 0.76, clamp(jointP, 0.0, 1.0));
+           vec3 bronzeFrameP = vec3(0.11, 0.10, 0.09) * grainP;
+           vec3 retailGlassCol = vWorldPosPod.y < 4.6
+             ? mix(vec3(0.42, 0.33, 0.22), vec3(0.05, 0.07, 0.09), clamp(lvlY / 3.7, 0.0, 1.0))
+             : vec3(0.04, 0.065, 0.088);
+
+           diffuseColor.rgb = mix(honedLimestone, mix(retailGlassCol, bronzeFrameP, mullionP), openingP);
+           gPodBevel.x = (exp(-pow((bayP - 0.18) * 32.0, 2.0)) - exp(-pow((bayP - 0.82) * 32.0, 2.0))) * 0.65 * inBayY;
+           gPodBevel.y = -exp(-pow((lvlY - 3.68) * 28.0, 2.0)) * 0.72 * inBayX;
+         }
+        `,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `float roughnessFactor = mix(0.78, 0.04, gPodGlass);`,
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        `float metalnessFactor = mix(0.05, 0.15, gPodGlass);`,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `vec3 worldNP = normalize(vWorldNormPod);
+         if (abs(worldNP.y) < 0.7) {
+           float hXPN = abs(worldNP.x) > 0.5 ? vWorldPosPod.z : vWorldPosPod.x;
+           vec3 podN = texture2D(uWallNor, vec2(hXPN, vWorldPosPod.y) / 2.1).xyz * 2.0 - 1.0;
+           float pBump = 0.62 * (1.0 - gPodGlass);
+           vec3 wUpP = vec3(0.0, 1.0, 0.0);
+           vec3 wTangP = normalize(cross(wUpP, worldNP));
+           normal = normalize(mat3(viewMatrix) * normalize(worldNP + wTangP * (podN.x * pBump + gPodBevel.x) + wUpP * (podN.y * pBump + gPodBevel.y)));
+         }
+        `,
+      )
+      .replace(
+        '#include <clearcoat_normal_fragment_begin>',
+        `#ifdef USE_CLEARCOAT
+           vec3 clearcoatNormal = normal;
+         #endif
+        `,
+      )
+      .replace(
+        '#include <lights_physical_fragment>',
+        `#include <lights_physical_fragment>
+         #ifdef USE_CLEARCOAT
+           material.clearcoat *= gPodGlass;
+         #endif
+        `,
+      )
+      .replace(
+        '#include <aomap_fragment>',
+        `#include <aomap_fragment>
+         float podAO = mix(0.38, 1.0, smoothstep(0.0, 4.4, vWorldPosPod.y));
+         reflectedLight.indirectDiffuse *= podAO;
+         reflectedLight.directDiffuse *= mix(1.0, podAO, 0.45);
+         #if defined( USE_ENVMAP ) && defined( STANDARD )
+           float dotNVp = saturate( dot( geometryNormal, geometryViewDir ) );
+           reflectedLight.indirectSpecular *= computeSpecularOcclusion( dotNVp, podAO, material.roughness );
+         #endif
+         #ifdef USE_CLEARCOAT
+           clearcoatSpecularIndirect *= podAO;
+         #endif
+        `,
+      );
+  };
+
+  return mat;
+}
+
+/**
+ * Photorealistic Weathered Civil-Engineering Poured Concrete Material (Highway Pillars, Viaducts, Seawalls):
+ * Samples 2K stone grain + normal bump + formwork seams + vertical rain/exhaust streaks + Ground-Contact AO!
+ */
+export function createWeatheredConcreteMaterial(
+  texLoader?: THREE.TextureLoader,
+  baseHex = 0xa8a39b,
+): THREE.MeshStandardMaterial {
+  const { diff: wallDiff, nor: wallNor } = getSharedDetailMaps(texLoader);
+
+  const mat = new THREE.MeshStandardMaterial({
+    color: baseHex,
+    roughness: 0.86,
+    metalness: 0.04,
+  });
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWallDiff = { value: wallDiff };
+    shader.uniforms.uWallNor = { value: wallNor };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vWorldPosConc;\nvarying vec3 vWorldNormConc;',
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+         vec4 wpConc = vec4(transformed, 1.0);
+         #ifdef USE_INSTANCING
+           wpConc = instanceMatrix * wpConc;
+         #endif
+         wpConc = modelMatrix * wpConc;
+         vWorldPosConc = wpConc.xyz;
+         mat3 nMatCc = mat3(modelMatrix);
+         #ifdef USE_INSTANCING
+           nMatCc = nMatCc * mat3(instanceMatrix);
+         #endif
+         vWorldNormConc = normalize(nMatCc * normal);
+        `,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         uniform sampler2D uWallDiff;
+         uniform sampler2D uWallNor;
+         varying vec3 vWorldPosConc;
+         varying vec3 vWorldNormConc;
+        `,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         vec2 concUv = abs(vWorldNormConc.y) > 0.7
+           ? vWorldPosConc.xz
+           : vec2(abs(vWorldNormConc.x) > 0.5 ? vWorldPosConc.z : vWorldPosConc.x, vWorldPosConc.y);
+         vec3 cTex1 = texture2D(uWallDiff, concUv / 4.5).rgb;
+         vec3 cTex2 = texture2D(uWallDiff, concUv / 1.15).rgb;
+         float cGrain = clamp(0.74 + dot(mix(cTex1, cTex2, 0.52), vec3(0.333)) * 1.80, 0.62, 1.26);
+
+         // Concrete formwork panel seams (2.4m x 1.2m) & vertical water/exhaust streaks
+         vec2 formF = fract(concUv / vec2(2.4, 1.2));
+         float formSeam = step(formF.x, 0.025) + step(formF.y, 0.035);
+         float rainStreakC = 0.90 + 0.10 * sin(concUv.x * 3.8 + sin(concUv.x * 1.1) * 1.6);
+         diffuseColor.rgb *= cGrain * rainStreakC * mix(1.0, 0.80, clamp(formSeam, 0.0, 1.0));
+        `,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `vec3 worldNC = normalize(vWorldNormConc);
+         vec2 concUvN = abs(worldNC.y) > 0.7
+           ? vWorldPosConc.xz
+           : vec2(abs(worldNC.x) > 0.5 ? vWorldPosConc.z : vWorldPosConc.x, vWorldPosConc.y);
+         vec3 cNor = texture2D(uWallNor, concUvN / 1.8).xyz * 2.0 - 1.0;
+         if (abs(worldNC.y) > 0.7) {
+           normal = normalize(mat3(viewMatrix) * normalize(vec3(cNor.x * 0.65, worldNC.y, cNor.y * 0.65)));
+         } else {
+           vec3 wUpC = vec3(0.0, 1.0, 0.0);
+           vec3 wTangC = normalize(cross(wUpC, worldNC));
+           normal = normalize(mat3(viewMatrix) * normalize(worldNC + wTangC * (cNor.x * 0.68) + wUpC * (cNor.y * 0.68)));
+         }
+        `,
+      )
+      .replace(
+        '#include <aomap_fragment>',
+        `#include <aomap_fragment>
+         float concAO = mix(0.38, 1.0, smoothstep(-0.2, 4.2, vWorldPosConc.y));
+         reflectedLight.indirectDiffuse *= concAO;
+         reflectedLight.directDiffuse *= mix(1.0, concAO, 0.45);
+        `,
+      );
+  };
+
+  return mat;
+}
+
+/**
+ * Soft Ground-Contact Ambient Occlusion Shadow Quad Material (`depthWrite: false, polygonOffset`).
+ * Grounds parked vehicles, transit bus shelters, sidewalk props, and building footprints onto pavement!
+ */
+export function createGroundContactShadowMaterial(mode: 'vehicle' | 'building' = 'vehicle'): THREE.MeshBasicMaterial {
+  const s = 256;
+  const c = document.createElement('canvas');
+  c.width = s;
+  c.height = s;
+  const ctx = c.getContext('2d')!;
+  const img = ctx.createImageData(s, s);
+
+  for (let y = 0; y < s; y++) {
+    for (let x = 0; x < s; x++) {
+      const nx = (x / (s - 1)) * 2 - 1;
+      const ny = (y / (s - 1)) * 2 - 1;
+      let alpha: number;
+      if (mode === 'vehicle') {
+        // Rounded-box superellipse chassis contact shadow: dense under tires/sills, smooth penumbra outward
+        const rx = Math.abs(nx);
+        const ry = Math.abs(ny);
+        const qx = Math.max(0, rx - 0.46) / 0.54;
+        const qy = Math.max(0, ry - 0.58) / 0.42;
+        const dist = Math.hypot(qx, qy);
+        const core = Math.max(0, 1 - dist);
+        alpha = Math.pow(core, 1.75) * 0.78;
+      } else {
+        // Architectural building footprint perimeter AO skirt
+        const rx = Math.abs(nx);
+        const ry = Math.abs(ny);
+        const qx = Math.max(0, rx - 0.72) / 0.28;
+        const qy = Math.max(0, ry - 0.72) / 0.28;
+        const dist = Math.hypot(qx, qy);
+        const core = Math.max(0, 1 - dist);
+        alpha = Math.pow(core, 1.65) * 0.58;
+      }
+      const idx = (y * s + x) * 4;
+      img.data[idx] = 4;
+      img.data[idx + 1] = 5;
+      img.data[idx + 2] = 7;
+      img.data[idx + 3] = Math.round(alpha * 255);
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const tex = new THREE.CanvasTexture(c);
+  return new THREE.MeshBasicMaterial({
+    map: tex,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: mode === 'vehicle' ? -3 : -2,
+    polygonOffsetUnits: mode === 'vehicle' ? -3 : -2,
+  });
+}
+
+/**
+ * Procedural Botanical Royal/Coconut Palm Ringed Bark PBR Material (Albedo + Normal Map).
+ */
+export function createPalmBarkMaterial(): THREE.MeshStandardMaterial {
+  const w = 128;
+  const h = 512;
+  const cCol = document.createElement('canvas');
+  cCol.width = w;
+  cCol.height = h;
+  const ctx = cCol.getContext('2d')!;
+
+  const cNor = document.createElement('canvas');
+  cNor.width = w;
+  cNor.height = h;
+  const nctx = cNor.getContext('2d')!;
+  const nImg = nctx.createImageData(w, h);
+  const heightField = new Float32Array(w * h);
+
+  let seed = 7331;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  for (let y = 0; y < h; y++) {
+    const v = 1 - y / (h - 1); // v=0 at bottom, v=1 at crown
+    const isCrownshaft = v > 0.85;
+    const ringWave = Math.sin(v * 145.0);
+    for (let x = 0; x < w; x++) {
+      const fiber = (rand() - 0.5) * 0.25 + Math.sin((x / w) * Math.PI * 18.0) * 0.12;
+      if (isCrownshaft) {
+        // Smooth olive-green / waxy Royal Palm crownshaft at top of trunk!
+        const ct = (v - 0.85) / 0.15;
+        const r = Math.round(74 - ct * 14 + fiber * 12);
+        const g = Math.round(104 + ct * 12 + fiber * 14);
+        const b = Math.round(52 - ct * 8 + fiber * 10);
+        ctx.fillStyle = `rgb(${r},${g},${b})`;
+        ctx.fillRect(x, y, 1, 1);
+        heightField[y * w + x] = 0.5 + fiber * 0.08;
+      } else {
+        // Weathered grey-taupe ringed South Florida palm bark with darker leaf-scar crevices & moss base
+        const baseDarken = v < 0.12 ? 0.72 + (v / 0.12) * 0.28 : 1.0;
+        const scar = ringWave > 0.62 ? -18 : ringWave * 8;
+        const r = Math.min(255, Math.max(0, Math.round((132 + scar + fiber * 26) * baseDarken)));
+        const g = Math.min(255, Math.max(0, Math.round((121 + scar + fiber * 24) * baseDarken)));
+        const b = Math.min(255, Math.max(0, Math.round((107 + scar + fiber * 22) * baseDarken)));
+        ctx.fillStyle = `rgb(${r},${g},${b})`;
+        ctx.fillRect(x, y, 1, 1);
+        heightField[y * w + x] = 0.5 + ringWave * 0.28 + fiber * 0.18;
+      }
+    }
+  }
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const l = heightField[y * w + ((x - 1 + w) % w)];
+      const r = heightField[y * w + ((x + 1) % w)];
+      const t = heightField[Math.max(0, y - 1) * w + x];
+      const b = heightField[Math.min(h - 1, y + 1) * w + x];
+      const nx = (l - r) * 2.2;
+      const ny = (t - b) * 2.6;
+      const nz = 1.0;
+      const len = Math.hypot(nx, ny, nz);
+      const idx = (y * w + x) * 4;
+      nImg.data[idx] = Math.round(((nx / len) * 0.5 + 0.5) * 255);
+      nImg.data[idx + 1] = Math.round(((ny / len) * 0.5 + 0.5) * 255);
+      nImg.data[idx + 2] = Math.round(((nz / len) * 0.5 + 0.5) * 255);
+      nImg.data[idx + 3] = 255;
+    }
+  }
+  nctx.putImageData(nImg, 0, 0);
+
+  const map = new THREE.CanvasTexture(cCol);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.anisotropy = 8;
+
+  const normalMap = new THREE.CanvasTexture(cNor);
+  normalMap.wrapS = THREE.RepeatWrapping;
+  normalMap.anisotropy = 8;
+
+  return new THREE.MeshStandardMaterial({
+    map,
+    normalMap,
+    normalScale: new THREE.Vector2(1.1, 1.1),
+    roughness: 0.86,
+    metalness: 0.02,
+  });
+}
+
+/**
+ * Corrugated ISO Shipping Container Steel Material (supports `instanceColor` + Ground AO).
  */
 export function createCorrugatedContainerMaterial(): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.48,
-    metalness: 0.52,
+    roughness: 0.54,
+    metalness: 0.48,
   });
 
   mat.onBeforeCompile = (shader) => {
@@ -704,9 +1640,10 @@ export function createCorrugatedContainerMaterial(): THREE.MeshStandardMaterial 
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-         float rib = 0.84 + 0.16 * sin((vWorldPosCont.x + vWorldPosCont.z) * 22.0);
+         float rib = 0.82 + 0.18 * sin((vWorldPosCont.x + vWorldPosCont.z) * 22.0);
          float seam = step(fract(vWorldPosCont.y / 2.6), 0.06) + step(0.94, fract(vWorldPosCont.y / 2.6));
-         diffuseColor.rgb *= mix(rib, 0.62, clamp(seam, 0.0, 1.0));
+         float contAO = mix(0.55, 1.0, smoothstep(0.0, 2.2, vWorldPosCont.y));
+         diffuseColor.rgb *= mix(rib, 0.58, clamp(seam, 0.0, 1.0)) * contAO;
         `,
       );
   };
@@ -716,8 +1653,7 @@ export function createCorrugatedContainerMaterial(): THREE.MeshStandardMaterial 
 
 /**
  * 1-Draw-Call GPU Billboarded Volumetric Cloud Material for `THREE.InstancedMesh`!
- * Replaces 220+ individual `THREE.Sprite` draw calls with a single instanced draw call
- * supporting per-instance golden-peach, coral-rose, and twilight-violet cloud colors.
+ * Tuned for natural humid South Florida golden-hour cumulus (warm sunlit ivory tops, soft atmospheric taupe bases).
  */
 export function createBillboardCloudMaterial(): THREE.MeshBasicMaterial {
   const s = 256;
@@ -726,20 +1662,21 @@ export function createBillboardCloudMaterial(): THREE.MeshBasicMaterial {
   canvas.height = s;
   const ctx = canvas.getContext('2d')!;
 
-  // Multi-lobe soft cumulus puff alpha & warm core shading
   ctx.clearRect(0, 0, s, s);
   const lobes = [
-    [128, 134, 118, 0.58],
-    [92, 142, 78, 0.42],
-    [166, 140, 82, 0.42],
-    [128, 104, 84, 0.46],
+    [128, 134, 118, 0.56],
+    [92, 142, 78, 0.40],
+    [166, 140, 82, 0.40],
+    [128, 102, 86, 0.48],
+    [106, 114, 68, 0.36],
+    [152, 116, 70, 0.36],
   ];
   for (const [lx, ly, lr, alpha] of lobes) {
-    const grad = ctx.createRadialGradient(lx, ly - lr * 0.12, 6, lx, ly, lr);
-    grad.addColorStop(0, `rgba(255, 248, 242, ${alpha})`);
-    grad.addColorStop(0.48, `rgba(246, 212, 218, ${alpha * 0.55})`);
-    grad.addColorStop(0.82, `rgba(175, 132, 178, ${alpha * 0.16})`);
-    grad.addColorStop(1, 'rgba(90, 60, 120, 0.0)');
+    const grad = ctx.createRadialGradient(lx, ly - lr * 0.16, 6, lx, ly, lr);
+    grad.addColorStop(0, `rgba(255, 250, 244, ${alpha})`);
+    grad.addColorStop(0.50, `rgba(238, 224, 214, ${alpha * 0.54})`);
+    grad.addColorStop(0.84, `rgba(176, 160, 154, ${alpha * 0.18})`);
+    grad.addColorStop(1, 'rgba(158, 139, 132, 0.0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.arc(lx, ly, lr, 0, Math.PI * 2);
@@ -754,7 +1691,7 @@ export function createBillboardCloudMaterial(): THREE.MeshBasicMaterial {
     color: 0xffffff,
     transparent: true,
     depthWrite: false,
-    opacity: 0.78,
+    opacity: 0.76,
   });
 
   mat.onBeforeCompile = (shader) => {
@@ -779,7 +1716,7 @@ export function createBillboardCloudMaterial(): THREE.MeshBasicMaterial {
 }
 
 /**
- * Soft additive light-pool decal material for wet-asphalt sodium streetlamp & neon hotel reflections.
+ * Subtle warm golden-hour streetlamp ground-glint decal material (understated in daylight, zero neon circles).
  */
 export function createLightPoolDecalMaterial(): THREE.MeshBasicMaterial {
   const s = 128;
@@ -788,10 +1725,9 @@ export function createLightPoolDecalMaterial(): THREE.MeshBasicMaterial {
   c.height = s;
   const ctx = c.getContext('2d')!;
   const g = ctx.createRadialGradient(s / 2, s / 2, 2, s / 2, s / 2, s / 2);
-  g.addColorStop(0, 'rgba(255, 255, 255, 0.42)');
-  g.addColorStop(0.38, 'rgba(255, 255, 255, 0.18)');
-  g.addColorStop(0.75, 'rgba(255, 255, 255, 0.05)');
-  g.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
+  g.addColorStop(0, 'rgba(255, 240, 215, 0.16)');
+  g.addColorStop(0.42, 'rgba(255, 232, 198, 0.06)');
+  g.addColorStop(1, 'rgba(255, 232, 198, 0.0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, s, s);
 
@@ -810,36 +1746,93 @@ export function createLightPoolDecalMaterial(): THREE.MeshBasicMaterial {
   });
 }
 
+/**
+ * Sleek Architectural Brushed Dark-Bronze & Halo-Lit Channel-Letter Storefront Sign Material
+ * (Replaces flat MS-Paint neon boxes with upscale Miami architectural signage!).
+ */
 export function createNeonSignMaterial(
   text: string,
-  borderHex: string,
-  textHex: string,
-  bgHex = '#090714',
-): THREE.MeshBasicMaterial {
-  const c = document.createElement('canvas');
-  c.width = 1024;
-  c.height = 256;
-  const ctx = c.getContext('2d')!;
+  accentHex: string,
+  letterHex: string,
+  bgHex = '#191614',
+): THREE.MeshStandardMaterial {
+  const cCol = document.createElement('canvas');
+  cCol.width = 1024;
+  cCol.height = 256;
+  const ctx = cCol.getContext('2d')!;
 
-  ctx.fillStyle = bgHex;
+  const cEmissive = document.createElement('canvas');
+  cEmissive.width = 1024;
+  cEmissive.height = 256;
+  const ectx = cEmissive.getContext('2d')!;
+
+  // Brushed anodized architectural dark-bronze fascia panel
+  const bgGrad = ctx.createLinearGradient(0, 0, 0, 256);
+  bgGrad.addColorStop(0, '#24201d');
+  bgGrad.addColorStop(0.5, bgHex);
+  bgGrad.addColorStop(1, '#12100f');
+  ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, 1024, 256);
 
-  ctx.strokeStyle = borderHex;
-  ctx.lineWidth = 14;
-  ctx.strokeRect(18, 18, 988, 220);
+  // Subtle horizontal brushed-metal hairline striations
+  ctx.fillStyle = 'rgba(255, 248, 238, 0.03)';
+  for (let y = 0; y < 256; y += 3) {
+    ctx.fillRect(0, y, 1024, 1);
+  }
 
-  ctx.font = 'bold 96px sans-serif';
+  // Slim architectural bronze outer frame bezel & inner reveal
+  ctx.strokeStyle = '#5c4d3e';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(10, 10, 1004, 236);
+  ctx.strokeStyle = accentHex;
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(24, 24, 976, 208);
+
+  // 3D drop-shadow behind physical raised channel letters
+  ctx.font = '600 76px Georgia, "Times New Roman", serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.shadowColor = textHex;
-  ctx.shadowBlur = 30;
-  ctx.fillStyle = textHex;
-  ctx.fillText(text, 512, 132);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.72)';
+  ctx.fillText(text, 516, 136);
 
-  const tex = new THREE.CanvasTexture(c);
+  // Crisp backlit channel-letter face
+  ctx.shadowColor = letterHex;
+  ctx.shadowBlur = 16;
+  ctx.fillStyle = letterHex;
+  ctx.fillText(text, 512, 130);
+  ctx.shadowBlur = 0;
+
+  // Emissive map: ONLY the warm halo-lit channel letters & hairline accent glow softly
+  ectx.fillStyle = '#000000';
+  ectx.fillRect(0, 0, 1024, 256);
+  ectx.strokeStyle = accentHex;
+  ectx.lineWidth = 2;
+  ectx.strokeRect(24, 24, 976, 208);
+  ectx.font = '600 76px Georgia, "Times New Roman", serif';
+  ectx.textAlign = 'center';
+  ectx.textBaseline = 'middle';
+  ectx.shadowColor = letterHex;
+  ectx.shadowBlur = 20;
+  ectx.fillStyle = letterHex;
+  ectx.fillText(text, 512, 130);
+
+  const tex = new THREE.CanvasTexture(cCol);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 16;
-  return new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide });
+
+  const emTex = new THREE.CanvasTexture(cEmissive);
+  emTex.colorSpace = THREE.SRGBColorSpace;
+  emTex.anisotropy = 16;
+
+  return new THREE.MeshStandardMaterial({
+    map: tex,
+    emissive: new THREE.Color(0xffffff),
+    emissiveMap: emTex,
+    emissiveIntensity: 0.58,
+    roughness: 0.30,
+    metalness: 0.68,
+    side: THREE.DoubleSide,
+  });
 }
 
 /**
@@ -855,34 +1848,37 @@ export function createHighwaySignMaterial(
   c.height = 320;
   const ctx = c.getContext('2d')!;
 
-  // Reflective FDOT Interstate green
-  ctx.fillStyle = '#065f46';
+  // Authentic weathered FDOT Interstate reflective green aluminum panel
+  const g = ctx.createLinearGradient(0, 0, 0, 320);
+  g.addColorStop(0, '#06553e');
+  g.addColorStop(1, '#04402e');
+  ctx.fillStyle = g;
   ctx.fillRect(0, 0, 1024, 320);
 
-  ctx.strokeStyle = '#f8fafc';
-  ctx.lineWidth = 12;
+  ctx.strokeStyle = '#e5e7eb';
+  ctx.lineWidth = 10;
   ctx.strokeRect(14, 14, 996, 292);
 
   // Interstate shield badge
-  ctx.fillStyle = '#1d4ed8';
+  ctx.fillStyle = '#1e3a8a';
   ctx.fillRect(46, 56, 150, 120);
-  ctx.fillStyle = '#dc2626';
+  ctx.fillStyle = '#b91c1c';
   ctx.fillRect(46, 56, 150, 34);
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 5;
+  ctx.strokeStyle = '#f1f5f9';
+  ctx.lineWidth = 4;
   ctx.strokeRect(46, 56, 150, 120);
 
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 48px sans-serif';
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = 'bold 46px sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(routeBadge, 121, 142);
 
   ctx.textAlign = 'left';
-  ctx.font = 'bold 72px sans-serif';
+  ctx.font = 'bold 68px sans-serif';
   ctx.fillText(headline, 232, 132);
 
-  ctx.fillStyle = '#fde047';
-  ctx.font = 'bold 46px sans-serif';
+  ctx.fillStyle = '#facc15';
+  ctx.font = 'bold 44px sans-serif';
   ctx.fillText(subline, 232, 228);
 
   const tex = new THREE.CanvasTexture(c);
@@ -891,11 +1887,11 @@ export function createHighwaySignMaterial(
 
   return new THREE.MeshStandardMaterial({
     map: tex,
-    emissive: new THREE.Color(0x064e3b),
+    emissive: new THREE.Color(0x052e22),
     emissiveMap: tex,
-    emissiveIntensity: 0.45,
-    roughness: 0.32,
-    metalness: 0.25,
+    emissiveIntensity: 0.25,
+    roughness: 0.36,
+    metalness: 0.28,
     side: THREE.DoubleSide,
   });
 }

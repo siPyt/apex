@@ -69,13 +69,7 @@ export const PlatformUnityModal: React.FC<PlatformUnityModalProps> = ({
                 <code>Space</code> ascend, <code>C</code> descend, <code>Shift</code> Mach Boost
               </li>
               <li>
-                <strong>Kahndaq Thunderclap</strong>: <code>Q</code> sonic shockwave cone
-              </li>
-              <li>
                 <strong>Meteor Ground Slam</strong>: <code>G</code> dive crater strike
-              </li>
-              <li>
-                <strong>SHAZAM! Sky-Bolt Ultimate</strong>: <code>R</code> when Wrath hits 100%
               </li>
             </ul>
           </div>

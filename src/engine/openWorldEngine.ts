@@ -133,8 +133,10 @@ export class ApexOpenWorldEngine {
   private camera!: THREE.PerspectiveCamera;
   private renderer!: THREE.WebGLRenderer;
   private composer!: EffectComposer;
+  private colorGradePass!: ShaderPass;
   private sharpenPass!: ShaderPass;
   private sunLight!: THREE.DirectionalLight;
+  private maxDeviceDpr = 1.75;
 
   private physicsWorld!: CANNON.World;
   private worldEnv!: ViceCityEnvironment;
@@ -163,7 +165,6 @@ export class ApexOpenWorldEngine {
   private bankRoll = 0;
   private castAnimTimer = 0;
   private castHandSide = 1;
-  private clapAnimTimer = 0;
   private adaptiveDprScale = 1.0;
   // Spawn grounded on the street at true 6'2" (1.88 m) eye level (press F or hold Space to fly!)
   private playerPos = new THREE.Vector3(0, 0, 16);
@@ -171,6 +172,7 @@ export class ApexOpenWorldEngine {
   private playerYaw = Math.PI;
   private camYaw = 0;
   private camPitch = 0.12;
+  private camZoom = 1.0;
   private cameraShake = 0;
 
   private isFlying = false;
@@ -202,7 +204,6 @@ export class ApexOpenWorldEngine {
 
   private vitals: PlayerVitalState = createInitialPlayerState();
   private primaryCooldown = 0;
-  private clapCooldown = 0;
   private slamCooldown = 0;
   private zombieSpawnTimer = 0;
   private civilianSpawnTimer = 0;
@@ -243,14 +244,20 @@ export class ApexOpenWorldEngine {
   private initScene(): void {
     const width = Math.max(320, this.container.clientWidth || window.innerWidth);
     const height = Math.max(240, this.container.clientHeight || window.innerHeight);
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+    const isTouchDevice =
+      (typeof window !== 'undefined' &&
+        window.matchMedia('(pointer: coarse)').matches) ||
+      (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
+    const isPhoneScreen = Math.min(width, height) < 580;
+    this.maxDeviceDpr = isPhoneScreen ? 1.35 : isTouchDevice ? 1.5 : 1.75;
+    const dpr = Math.min(window.devicePixelRatio || 1, this.maxDeviceDpr);
 
     this.scene = new THREE.Scene();
     // GTA 6 Leonida humid golden-hour coastal haze (warm sunset mauve-amber, long draw distance)
     this.scene.fog = new THREE.FogExp2(RECOMMENDED_FOG_HEX, RECOMMENDED_FOG_DENSITY);
 
     // Hardware 24/32-bit Early-Z depth buffer (near=0.6, far=22000) — zero custom-shader Z-fighting!
-    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.6, 22000);
+    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.45, 22000);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -271,8 +278,9 @@ export class ApexOpenWorldEngine {
     // Infinite-resolution atmospheric scattering Sky + 32-bit Radiance .hdr IBL reflections!
     applyPhotorealisticHDRI(this.renderer, this.scene);
 
-    // 64-Bit HDR RGBA16F 4x-MSAA RenderTarget sized cleanly ONCE at (width * dpr) — no dpr² bloat!
-    const maxSamples = Math.min(4, this.renderer.capabilities.maxSamples || 0);
+    // 64-Bit HDR RGBA16F MSAA RenderTarget (2x on mobile tile GPUs for 60 FPS, 4x on desktop!)
+    const targetSamples = isTouchDevice ? 2 : 4;
+    const maxSamples = Math.min(targetSamples, this.renderer.capabilities.maxSamples || 0);
     const hdrRenderTarget = new THREE.WebGLRenderTarget(width, height, {
       type: THREE.HalfFloatType,
       format: THREE.RGBAFormat,
@@ -294,20 +302,22 @@ export class ApexOpenWorldEngine {
     );
     this.composer.addPass(bloomPass);
 
-    // ACESFilmic OutputPass -> GTA 6 Leonida Color Grade -> CAS sharpen!
+    // ACESFilmic OutputPass -> GTA 6 Photorealistic Cavity AO & Color Grade -> CAS sharpen!
     this.composer.addPass(new OutputPass());
-    this.composer.addPass(createLeonidaColorGradePass());
+    this.colorGradePass = createLeonidaColorGradePass(width, height, dpr);
+    this.composer.addPass(this.colorGradePass);
     this.sharpenPass = createUltraHDSharpenPass(width, height, dpr);
     this.composer.addPass(this.sharpenPass);
 
-    const hemiLight = new THREE.HemisphereLight(0xffcca8, 0x22384f, 0.92);
+    const hemiLight = new THREE.HemisphereLight(0xffe2c8, 0x384654, 0.95);
     this.scene.add(hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffb974, 2.25);
+    const shadowRes = isPhoneScreen ? 1024 : 2048;
+    this.sunLight = new THREE.DirectionalLight(0xffc994, 2.35);
     this.sunLight.position.set(85, 138, -70);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.width = 2048;
-    this.sunLight.shadow.mapSize.height = 2048;
+    this.sunLight.shadow.mapSize.width = shadowRes;
+    this.sunLight.shadow.mapSize.height = shadowRes;
     this.sunLight.shadow.camera.near = 4;
     this.sunLight.shadow.camera.far = 260;
     const d = 58;
@@ -510,18 +520,18 @@ export class ApexOpenWorldEngine {
     if (this.disposed) return;
     const w = Math.max(320, this.container.clientWidth || window.innerWidth);
     const h = Math.max(240, this.container.clientHeight || window.innerHeight);
-    const baseDpr = Math.min(window.devicePixelRatio || 1, 1.75);
-    const dpr = Math.max(0.85, baseDpr * this.adaptiveDprScale);
+    const baseDpr = Math.min(window.devicePixelRatio || 1, this.maxDeviceDpr);
+    const dpr = Math.max(0.75, baseDpr * this.adaptiveDprScale);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(w, h);
-    this.sharpenPass.uniforms['uTexel'].value.set(
-      1 / Math.max(1, w * dpr),
-      1 / Math.max(1, h * dpr),
-    );
+    const tx = 1 / Math.max(1, w * dpr);
+    const ty = 1 / Math.max(1, h * dpr);
+    this.colorGradePass.uniforms['uTexel'].value.set(tx, ty);
+    this.sharpenPass.uniforms['uTexel'].value.set(tx, ty);
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
@@ -537,12 +547,8 @@ export class ApexOpenWorldEngine {
       }
     } else if (code === 'KeyE') {
       this.triggerCarGrabOrThrow();
-    } else if (code === 'KeyQ') {
-      this.triggerThunderclap();
     } else if (code === 'KeyG') {
       this.triggerMeteorSlam();
-    } else if (code === 'KeyR') {
-      this.triggerShazamUltimate();
     }
   };
 
@@ -603,11 +609,8 @@ export class ApexOpenWorldEngine {
   };
 
   private handleWheel = (e: WheelEvent): void => {
-    this.camPitch = THREE.MathUtils.clamp(
-      this.camPitch + e.deltaY * 0.0005,
-      -1.46,
-      1.46,
-    );
+    // Scroll wheel zooms in (down to 0.42x to inspect APEX's face up close) or out (1.6x)
+    this.camZoom = THREE.MathUtils.clamp(this.camZoom + e.deltaY * 0.0007, 0.42, 1.6);
   };
 
   public setMobileMove(x: number, y: number): void {
@@ -933,54 +936,6 @@ export class ApexOpenWorldEngine {
     });
   }
 
-  public triggerThunderclap(): void {
-    if (this.clapCooldown > 0) return;
-    this.clapCooldown = 2.0;
-    this.clapAnimTimer = 0.38;
-    soundFX.playThunderclap();
-    this.cameraShake = Math.max(this.cameraShake, 0.6);
-
-    const forward = this.getAimDirection().setY(0).normalize();
-    const origin = this.playerPos.clone().add(new THREE.Vector3(0, 1.2, 0));
-
-    for (let i = 1; i <= 3; i++) {
-      const ringPos = origin.clone().addScaledVector(forward, i * 6.5);
-      this.spawnShockwaveRing(ringPos, 0x67e8f9, 4.5 + i * 3.5, 0.36);
-    }
-
-    for (const z of this.zombies) {
-      if (z.hp <= 0) continue;
-      const toZ = new THREE.Vector3(z.x - origin.x, 0, z.z - origin.z);
-      const dist = toZ.length();
-      if (dist > 30 || dist < 0.01) continue;
-      if (forward.dot(toZ.clone().normalize()) > -0.15) {
-        const impact = computeRadialImpact(dist, 30, 190, 40);
-        if (impact.hit) {
-          this.damageZombie(
-            z,
-            impact.damage,
-            toZ.normalize().multiplyScalar(impact.impulse).setY(14),
-          );
-        }
-      }
-    }
-
-    for (const v of this.vehicles) {
-      if (v.isHeld || v.exploded) continue;
-      const toV = new THREE.Vector3(
-        v.body.position.x - origin.x,
-        0,
-        v.body.position.z - origin.z,
-      );
-      const dist = toV.length();
-      if (dist < 25 && forward.dot(toV.clone().normalize()) > 0) {
-        const push = toV.normalize().multiplyScalar(34);
-        v.body.velocity.set(push.x, 14, push.z);
-        v.body.angularVelocity.set(5, 3, 4);
-      }
-    }
-  }
-
   public triggerMeteorSlam(): void {
     if (this.slamCooldown > 0) return;
     this.slamCooldown = 2.5;
@@ -1047,87 +1002,6 @@ export class ApexOpenWorldEngine {
           .setY(18);
         this.damageZombie(z, impact.damage, dir);
       }
-    }
-  }
-
-  public triggerShazamUltimate(): void {
-    if (this.vitals.wrath < 100) return;
-    this.vitals = { ...this.vitals, wrath: 0 };
-
-    soundFX.playShazamSkyBolt();
-    this.cameraShake = 1.4;
-
-    const strikePos = this.playerPos.clone();
-    // A storm of savage sky-bolts hammering down around APEX instead of a clean neon tube
-    const groundY = Math.max(0.05, strikePos.y - 0.2);
-    const mainTop = strikePos.clone().add(new THREE.Vector3(0, 320, 0));
-    this.lightning.strike(mainTop, new THREE.Vector3(strikePos.x, groundY, strikePos.z), {
-      thickness: 7.5,
-      lifetime: 0.95,
-      branches: 9,
-      restrikes: 4,
-      roughness: 0.3,
-      scorchRadius: 9,
-      intensity: 1.6,
-    });
-    for (let i = 0; i < 7; i++) {
-      const ang = (i / 7) * Math.PI * 2 + Math.random() * 0.5;
-      const r = 10 + Math.random() * 30;
-      const hit = new THREE.Vector3(
-        strikePos.x + Math.cos(ang) * r,
-        0.05,
-        strikePos.z + Math.sin(ang) * r,
-      );
-      const top = hit.clone().add(
-        new THREE.Vector3((Math.random() - 0.5) * 60, 220 + Math.random() * 120, (Math.random() - 0.5) * 60),
-      );
-      this.lightning.strike(top, hit, {
-        thickness: 2.4 + Math.random() * 1.8,
-        lifetime: 0.6 + Math.random() * 0.4,
-        branches: 5,
-        restrikes: 2,
-        scorchRadius: 3.5,
-        intensity: 1.2,
-      });
-    }
-
-    this.spawnShockwaveRing(
-      strikePos,
-      ApexOpenWorldEngine.NEON_BLUE_BOLT,
-      42,
-      0.8,
-    );
-    this.spawnSparkBurst(
-      strikePos.clone().add(new THREE.Vector3(0, 1.5, 0)),
-      ApexOpenWorldEngine.NEON_BLUE_CORE,
-      48,
-    );
-
-    this.callbacks.onAnnouncement(
-      'APEX SURGE!! NEON MEGA-BOLT',
-      'Orbital neon-blue plasma pillar vaporizes all surrounding infected!',
-    );
-
-    for (const z of this.zombies) {
-      if (z.hp <= 0) continue;
-      const dist = Math.hypot(z.x - strikePos.x, z.z - strikePos.z);
-      const impact = computeRadialImpact(dist, 45, 950, 52);
-      if (impact.hit) {
-        const dir = new THREE.Vector3(z.x - strikePos.x, 0, z.z - strikePos.z)
-          .normalize()
-          .multiplyScalar(impact.impulse)
-          .setY(24);
-        this.damageZombie(z, impact.damage, dir);
-      }
-    }
-
-    for (const v of this.vehicles) {
-      if (v.isHeld || v.exploded) continue;
-      const dist = Math.hypot(
-        v.body.position.x - strikePos.x,
-        v.body.position.z - strikePos.z,
-      );
-      if (dist < 28) this.detonateVehicle(v);
     }
   }
 
@@ -1545,7 +1419,6 @@ export class ApexOpenWorldEngine {
 
   private updatePlayerAndFlight(dt: number): void {
     this.primaryCooldown = Math.max(0, this.primaryCooldown - dt);
-    this.clapCooldown = Math.max(0, this.clapCooldown - dt);
     this.slamCooldown = Math.max(0, this.slamCooldown - dt);
 
     this.vitals = regeneratePlayerVitals(this.vitals, dt, 10);
@@ -1914,7 +1787,6 @@ export class ApexOpenWorldEngine {
     this.hero.contactShadow.visible = this.isPlayerGrounded();
 
     this.castAnimTimer = Math.max(0, this.castAnimTimer - dt);
-    this.clapAnimTimer = Math.max(0, this.clapAnimTimer - dt);
 
     const totalSpeed = this.playerVel.length();
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
@@ -2113,38 +1985,27 @@ export class ApexOpenWorldEngine {
     // Realistic Single-Handed Car Lift, Overhead Balance & Overhand Hurl Biomechanics
     this.applyOneHandCarLiftPose(horizSpeed, relHeadYaw, relHeadPitch);
 
-    // Upper-Body Combat Action Overlays (Thunderclap Slam & Chain-Lightning Gauntlet Punch!)
-    if (!this.heldVehicle && this.liftPhase === 'none' && m < 0.45) {
-      if (this.clapAnimTimer > 0) {
-        const p = 1 - this.clapAnimTimer / 0.38; // 0 -> 1
-        // Quick wind-up (0..0.28) then explosive centerline shockwave clap (0.28..1.0)!
-        const swing = p < 0.28 ? -0.65 * (p / 0.28) : THREE.MathUtils.lerp(-0.65, 0.36, Math.min(1, (p - 0.28) / 0.25));
-        poseCalibratedBone(b.spine, 0.18, 0, 0);
-        poseCalibratedBone(b.leftArm, -1.48, swing, 0.2);
-        poseCalibratedBone(b.rightArm, -1.48, -swing, -0.2);
-        poseCalibratedBone(b.leftForeArm, -0.18);
-        poseCalibratedBone(b.rightForeArm, -0.18);
-      } else if (this.castAnimTimer > 0) {
-        const punch = Math.sin((this.castAnimTimer / 0.24) * Math.PI);
-        if (this.castHandSide > 0) {
-          poseCalibratedBone(b.spine, 0.1 * punch, 0, 0.24 * punch);
-          poseCalibratedBone(
-            b.rightArm,
-            -1.56 * punch + relHeadPitch * punch,
-            0.14 * (1 - punch),
-            -0.16 * punch,
-          );
-          poseCalibratedBone(b.rightForeArm, -0.1 * punch);
-        } else {
-          poseCalibratedBone(b.spine, 0.1 * punch, 0, -0.24 * punch);
-          poseCalibratedBone(
-            b.leftArm,
-            -1.56 * punch + relHeadPitch * punch,
-            -0.14 * (1 - punch),
-            0.16 * punch,
-          );
-          poseCalibratedBone(b.leftForeArm, -0.1 * punch);
-        }
+    // Upper-Body Chain-Lightning Gauntlet Punch Overlay
+    if (!this.heldVehicle && this.liftPhase === 'none' && m < 0.45 && this.castAnimTimer > 0) {
+      const punch = Math.sin((this.castAnimTimer / 0.24) * Math.PI);
+      if (this.castHandSide > 0) {
+        poseCalibratedBone(b.spine, 0.1 * punch, 0, 0.24 * punch);
+        poseCalibratedBone(
+          b.rightArm,
+          -1.56 * punch + relHeadPitch * punch,
+          0.14 * (1 - punch),
+          -0.16 * punch,
+        );
+        poseCalibratedBone(b.rightForeArm, -0.1 * punch);
+      } else {
+        poseCalibratedBone(b.spine, 0.1 * punch, 0, -0.24 * punch);
+        poseCalibratedBone(
+          b.leftArm,
+          -1.56 * punch + relHeadPitch * punch,
+          -0.14 * (1 - punch),
+          0.16 * punch,
+        );
+        poseCalibratedBone(b.leftForeArm, -0.1 * punch);
       }
     }
 
@@ -2924,10 +2785,16 @@ export class ApexOpenWorldEngine {
       this.camera.updateProjectionMatrix();
     }
 
-    // True GTA6-style human eye-level 3rd-person framing for 6'2" (1.88 m) APEX
-    const followDist = this.heldVehicle ? 7.4 : this.isFlying ? 6.6 : 4.7;
-    const heightOffset = this.heldVehicle ? 2.32 : 1.66;
-    const lookAnchorY = this.heldVehicle ? 1.88 : 1.44;
+    // True GTA6-style human eye-level 3rd-person framing for 6'2" (1.88 m) APEX (with portrait zoom!)
+    const baseFollow = this.heldVehicle ? 7.4 : this.isFlying ? 6.6 : 4.5;
+    const followDist = baseFollow * this.camZoom;
+    const closeBlend = 1 - THREE.MathUtils.smoothstep(this.camZoom, 0.42, 0.85);
+    const heightOffset = this.heldVehicle
+      ? 2.32
+      : THREE.MathUtils.lerp(1.66, 1.68, closeBlend);
+    const lookAnchorY = this.heldVehicle
+      ? 1.88
+      : THREE.MathUtils.lerp(1.46, 1.66, closeBlend);
 
     const desiredCamPos = new THREE.Vector3(
       this.playerPos.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * followDist,

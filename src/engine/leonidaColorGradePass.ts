@@ -1,18 +1,29 @@
+import * as THREE from 'three';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
 /**
- * GTA 6 ("Leonida Golden-Hour") Cinematic Color-Grading Pass.
+ * GTA 6 ("Leonida Photorealistic") Filmic Micro-Contrast, Cavity AO & Color-Grading Pass.
  *
- * Emulates the signature Rockstar RAGE9 South-Florida look from Trailers 1 & 2:
- * - Warm sun-drenched peach/amber highlights
- * - Humid tropical rose-violet shadow lift (eliminates harsh crushed black shadows)
- * - Rich turquoise coastal & neon magenta-cyan vibrance (skin-safe vibrance curve)
- * - Subtle anamorphic edge vignette
+ * - 5-tap screen-space Cavity / Micro-Ambient-Occlusion: grounds curbs, recessed windows,
+ *   vehicle wheel wells, and facial furrows with crisp natural shadow depth (no washed-out purple lift!)
+ * - Soft filmic highlight knee (prevents pavement/sky specular blowout)
+ * - Natural sun-drenched South-Florida warmth & balanced vibrance (zero cartoon oversaturation)
+ * - Subtle optical vignette
  */
-export function createLeonidaColorGradePass(): ShaderPass {
+export function createLeonidaColorGradePass(
+  width = 1920,
+  height = 1080,
+  dpr = 1,
+): ShaderPass {
   return new ShaderPass({
     uniforms: {
       tDiffuse: { value: null },
+      uTexel: {
+        value: new THREE.Vector2(
+          1 / Math.max(1, width * dpr),
+          1 / Math.max(1, height * dpr),
+        ),
+      },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -23,37 +34,52 @@ export function createLeonidaColorGradePass(): ShaderPass {
     `,
     fragmentShader: /* glsl */ `
       uniform sampler2D tDiffuse;
+      uniform vec2 uTexel;
       varying vec2 vUv;
+
+      float getLuma(vec3 c) {
+        return dot(c, vec3(0.2126, 0.7152, 0.0722));
+      }
 
       void main() {
         vec4 tex = texture2D(tDiffuse, vUv);
         vec3 col = tex.rgb;
 
-        // 1. Soft filmic highlight knee to tame any harsh road/metal sun-glare before color-grading
-        col = col / (1.0 + max(vec3(0.0), col - 0.72) * 0.55);
+        // 1. Multi-pixel Cavity / Micro-Ambient-Occlusion (grounds edges, crevices & contact shadows!)
+        vec2 stepUv = uTexel * 2.2;
+        float lC = getLuma(col);
+        float lN = getLuma(texture2D(tDiffuse, vUv + vec2(0.0, stepUv.y)).rgb);
+        float lS = getLuma(texture2D(tDiffuse, vUv - vec2(0.0, stepUv.y)).rgb);
+        float lE = getLuma(texture2D(tDiffuse, vUv + vec2(stepUv.x, 0.0)).rgb);
+        float lW = getLuma(texture2D(tDiffuse, vUv - vec2(stepUv.x, 0.0)).rgb);
+        float localAvg = (lN + lS + lE + lW) * 0.25;
+        // Darken recessed cavities where center is darker than neighbors (pseudo-SSAO)
+        float cavity = clamp(localAvg - lC, 0.0, 0.25);
+        col *= 1.0 - cavity * 0.75;
 
-        float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        // 2. Soft filmic highlight knee to prevent road/sky blowout
+        col = col / (1.0 + max(vec3(0.0), col - 0.74) * 0.52);
 
-        // 1. Humid Leonida split-toning: warm peach-gold highlights + soft mauve-indigo shadows
-        vec3 shadowTint = vec3(0.030, 0.016, 0.038);
-        vec3 highlightTint = vec3(1.045, 1.005, 0.945);
-        col = col * mix(vec3(1.0), highlightTint, smoothstep(0.35, 0.95, luma));
-        col += shadowTint * (1.0 - smoothstep(0.0, 0.42, luma));
+        float luma = getLuma(col);
 
-        // 2. Crisp sun-drenched S-curve contrast without clipping highlights
-        col = mix(col, smoothstep(0.0, 1.0, col), 0.14);
+        // 3. Grounded natural daylight / golden-hour color balance (rich deep shadows, warm sunlight)
+        vec3 highlightTint = vec3(1.03, 1.005, 0.965);
+        vec3 shadowCool = vec3(0.96, 0.98, 1.02);
+        col *= mix(shadowCool, highlightTint, smoothstep(0.18, 0.88, luma));
 
-        // 3. Tropical vibrance (boosts muted teals, corals & palms more than already-saturated neons)
+        // 4. Crisp natural S-curve contrast (anchors black levels so materials look solid, not plastic)
+        col = mix(col, smoothstep(0.015, 0.985, col), 0.16);
+
+        // 5. Restrained photorealistic vibrance (avoids toy/Roblox primary-color clipping)
         float maxC = max(col.r, max(col.g, col.b));
         float minC = min(col.r, min(col.g, col.b));
         float sat = maxC - minC;
-        float vibrance = 0.22 * (1.0 - sat);
-        col = mix(vec3(luma), col, 1.0 + vibrance);
+        col = mix(vec3(getLuma(col)), col, 1.0 + 0.08 * (1.0 - sat) - 0.10 * smoothstep(0.55, 0.95, sat));
 
-        // 4. Subtle optical lens vignette
+        // 6. Subtle cinema lens vignette
         vec2 d = vUv - 0.5;
-        float vig = 1.0 - dot(d, d) * 0.24;
-        col *= clamp(vig, 0.82, 1.0);
+        float vig = 1.0 - dot(d, d) * 0.22;
+        col *= clamp(vig, 0.84, 1.0);
 
         gl_FragColor = vec4(clamp(col, 0.0, 1.0), tex.a);
       }

@@ -146,9 +146,6 @@ namespace ApexSovereign.Gameplay
                 if (_heldCar != null) RequestOneHandThrow();
                 else TryGrabNearestCarOneHanded();
             }
-
-            if (Input.GetKeyDown(KeyCode.Q)) TriggerThunderclap();
-            if (Input.GetKeyDown(KeyCode.R) && wrath >= 100f) TriggerShazamSkyBolt();
         }
 
         private void FireChainLightning()
@@ -336,32 +333,6 @@ namespace ApexSovereign.Gameplay
 
             var explosive = car.GetComponent<ThrowableCityVehicle>();
             if (explosive != null) explosive.ArmForImpactExplosion();
-        }
-
-        private void TriggerThunderclap()
-        {
-            Collider[] hits = Physics.OverlapSphere(transform.position, 28f, zombieMask);
-            foreach (var col in hits)
-            {
-                Vector3 toZ = col.transform.position - transform.position;
-                if (Vector3.Dot(transform.forward, toZ.normalized) > -0.1f)
-                {
-                    col.GetComponent<FastZombieAgent>()?.ApplySuperDamage(190f, toZ.normalized * 36f + Vector3.up * 14f);
-                }
-            }
-        }
-
-        private void TriggerShazamSkyBolt()
-        {
-            wrath = 0f;
-            shield = maxShield;
-            SpawnGrittyForkedLightning(transform.position + Vector3.up * 260f, transform.position, 8, 0.55f);
-            Collider[] hits = Physics.OverlapSphere(transform.position, 42f, zombieMask);
-            foreach (var col in hits)
-            {
-                Vector3 toZ = (col.transform.position - transform.position).normalized;
-                col.GetComponent<FastZombieAgent>()?.ApplySuperDamage(950f, toZ * 48f + Vector3.up * 22f);
-            }
         }
 
         /// <summary>
