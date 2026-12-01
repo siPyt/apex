@@ -11,7 +11,6 @@ import './theme/game.css';
 import { ApexOpenWorldEngine } from './engine/openWorldEngine';
 import { createInitialTelemetry, TelemetrySnapshot } from './engine/gameState';
 import { soundFX } from './engine/audioSynth';
-import { MinimapRadar } from './components/MinimapRadar';
 import { MobileTouchDeck } from './components/MobileTouchDeck';
 import { CharacterForgeModal } from './components/CharacterForgeModal';
 import { PlatformUnityModal } from './components/PlatformUnityModal';
@@ -104,10 +103,13 @@ export const App: React.FC = () => {
                     justifyContent: 'space-between',
                   }}
                 >
+                  <span style={{ color: '#93c5fd', fontWeight: 600 }}>
+                    {telemetry.districtName}
+                  </span>
                   <span className="desktop-aim-hint">
                     {telemetry.pointerLocked
-                      ? 'MOUSE AIM LOCKED ([ESC] CURSOR)'
-                      : 'CLICK SCREEN FOR 360° AIM'}
+                      ? '[ESC] UNLOCK'
+                      : 'CLICK TO AIM'}
                   </span>
                 </div>
               </div>
@@ -206,10 +208,7 @@ export const App: React.FC = () => {
             </div>
           )}
 
-          {/* GTA-Style Rotating Street, Civilian & Horde Radar */}
-          <MinimapRadar telemetry={telemetry} />
-
-          {/* Mobile Dual-Stick + Unified Flight & Superhero Power Bar */}
+          {/* Mobile & Tablet Dual-Stick + Unified Flight & Superhero Power Bar (No lower-left radar!) */}
           <MobileTouchDeck engine={engine} telemetry={telemetry} />
 
           {/* Image-to-3D Character Forge Modal */}

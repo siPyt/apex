@@ -14,6 +14,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
   const stickTouchId = useRef<number | null>(null);
   const lookTouchId = useRef<number | null>(null);
   const lookLast = useRef<{ x: number; y: number } | null>(null);
+  const pinchLastDist = useRef<number | null>(null);
 
   const pulseHaptic = (heavy = false) => {
     Haptics.impact({ style: heavy ? ImpactStyle.Heavy : ImpactStyle.Light }).catch(() => {});
@@ -41,11 +42,10 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
     const touch = e.changedTouches[0];
     if (!touch) return;
     stickTouchId.current = touch.identifier;
-    const rect = e.currentTarget.getBoundingClientRect();
-    // Floating origin centered where thumb lands (clamped inside pad) for natural phone/tablet feel
+    // True floating origin right under the player's thumb for zero initial jump on phones/tablets
     stickOrigin.current = {
-      x: rect.left + rect.width / 2,
-      y: rect.top + rect.height / 2,
+      x: touch.clientX,
+      y: touch.clientY,
     };
     updateStick(touch.clientX, touch.clientY);
   };
@@ -75,6 +75,12 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
   };
 
   const handleLookStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length >= 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinchLastDist.current = Math.hypot(dx, dy);
+      return;
+    }
     if (lookTouchId.current !== null) return;
     const t = e.changedTouches[0];
     if (!t) return;
@@ -83,6 +89,17 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
   };
 
   const handleLookMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length >= 2 && stickTouchId.current === null) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.hypot(dx, dy);
+      if (pinchLastDist.current !== null) {
+        engine?.zoomCameraByDelta((pinchLastDist.current - dist) * 0.0038);
+      }
+      pinchLastDist.current = dist;
+      return;
+    }
+    pinchLastDist.current = null;
     if (lookTouchId.current === null) return;
     for (let i = 0; i < e.changedTouches.length; i++) {
       const t = e.changedTouches[i];
@@ -100,6 +117,9 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
   };
 
   const handleLookEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length < 2) {
+      pinchLastDist.current = null;
+    }
     if (lookTouchId.current === null) return;
     for (let i = 0; i < e.changedTouches.length; i++) {
       if (e.changedTouches[i].identifier === lookTouchId.current) {
@@ -167,10 +187,15 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
             pulseHaptic(true);
             engine?.triggerCarGrabOrThrow();
           }}
+          onTouchStart={(e) => {
+            e.preventDefault();
+            pulseHaptic(true);
+            engine?.triggerCarGrabOrThrow();
+          }}
         >
           <span className="power-key">[E]</span>
           <span className="power-label">
-            {telemetry.heldVehicleName ? 'HURL CAR' : 'LIFT CAR'}
+            {telemetry.heldVehicleName ? 'HURL' : 'LIFT CAR'}
           </span>
         </button>
 
@@ -178,6 +203,11 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
           type="button"
           className="power-slot-btn"
           onClick={() => {
+            pulseHaptic(true);
+            engine?.triggerMeteorSlam();
+          }}
+          onTouchStart={(e) => {
+            e.preventDefault();
             pulseHaptic(true);
             engine?.triggerMeteorSlam();
           }}
@@ -193,6 +223,11 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
             pulseHaptic(false);
             engine?.toggleFlight();
           }}
+          onTouchStart={(e) => {
+            e.preventDefault();
+            pulseHaptic(false);
+            engine?.toggleFlight();
+          }}
         >
           <span className="power-key">[F]</span>
           <span className="power-label">{telemetry.isFlying ? 'LAND' : 'FLY'}</span>
@@ -200,7 +235,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
 
         <button
           type="button"
-          className="power-slot-btn"
+          className={`power-slot-btn ${!telemetry.isFlying ? 'flight-only-mobile' : ''}`}
           onMouseDown={() => engine?.setMobileAscend(1)}
           onMouseUp={() => engine?.setMobileAscend(0)}
           onMouseLeave={() => engine?.setMobileAscend(0)}
@@ -217,7 +252,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
 
         <button
           type="button"
-          className="power-slot-btn"
+          className={`power-slot-btn ${!telemetry.isFlying ? 'flight-only-mobile' : ''}`}
           onMouseDown={() => engine?.setMobileAscend(-1)}
           onMouseUp={() => engine?.setMobileAscend(0)}
           onMouseLeave={() => engine?.setMobileAscend(0)}

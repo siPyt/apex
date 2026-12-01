@@ -1147,50 +1147,51 @@ function sculptMuscularApexPhysique(
         normalPush += 0.008 * bell(y, 1.50, 1.61);
       }
 
-      // 2. Broad V-Taper Latissimus Dorsi ("Wings") & Sculpted Back Erectors (y = 1.13..1.46)
-      if (y > 1.13 && y < 1.46 && ax < 0.215) {
+      // 2. Broad V-Taper Latissimus Dorsi ("Wings"), Cinched Waist & Sculpted Back Erectors (y = 1.00..1.46)
+      if (y > 1.00 && y < 1.12 && ax > 0.08) {
+        // Athletic 31" cinched waist so V-taper lats & obliques pop!
+        const cinch = bell(y, 1.00, 1.12);
+        x -= sx * 0.008 * cinch;
+      }
+      if (y > 1.13 && y < 1.46 && ax < 0.22) {
         const latV = bell(y, 1.13, 1.46);
-        if (ax > 0.095) {
-          const latWing = latV * bell(ax, 0.095, 0.215);
-          x += sx * 0.028 * latWing;
-          normalPush += 0.015 * latWing;
-          crest += 0.6 * latWing;
+        if (ax > 0.092) {
+          const latWing = latV * bell(ax, 0.092, 0.22);
+          x += sx * 0.032 * latWing;
+          normalPush += 0.017 * latWing;
+          crest += 0.7 * latWing;
         }
         if (z < -0.04) {
           if (ax < 0.016) {
-            // Deep central spinal erector furrow
             const spineGroove = latV * (1 - ax / 0.016);
             normalPush -= 0.006 * spineGroove;
             crest -= 0.85 * spineGroove;
-          } else if (ax < 0.14) {
-            const backSlab = latV * bell(ax, 0.016, 0.14);
-            normalPush += 0.016 * backSlab;
-            crest += 0.55 * backSlab;
+          } else if (ax < 0.145) {
+            const backSlab = latV * bell(ax, 0.016, 0.145);
+            normalPush += 0.018 * backSlab;
+            crest += 0.6 * backSlab;
           }
         }
       }
 
       // 3. Heavy Split Shelf Pectorals + Sternal Cleavage + Lower-Pec Undercut (y = 1.285..1.465, z > 0.03)
-      if (y > 1.275 && y < 1.468 && z > 0.03 && ax < 0.162) {
+      if (y > 1.275 && y < 1.468 && z > 0.03 && ax < 0.165) {
         const pecY = bell(y, 1.285, 1.465);
         if (ax < 0.014) {
-          // Carved central sternal cleavage split!
           const sternal = pecY * (1 - ax / 0.014);
-          z -= 0.0055 * sternal;
-          crest -= 0.95 * sternal;
+          z -= 0.006 * sternal;
+          crest -= 0.98 * sternal;
         } else {
-          const pecX = bell(ax, 0.013, 0.156);
-          // Asymmetric lower-pec shelf fullness
-          const shelfBoost = y < 1.35 ? 1.22 : 1.0;
+          const pecX = bell(ax, 0.013, 0.158);
+          const shelfBoost = y < 1.355 ? 1.26 : 1.0;
           const pecBelly = pecX * pecY * shelfBoost;
-          z += 0.025 * pecBelly;
-          normalPush += 0.009 * pecBelly;
-          crest += 0.95 * pecBelly;
+          z += 0.028 * pecBelly;
+          normalPush += 0.010 * pecBelly;
+          crest += 0.98 * pecBelly;
         }
-        // Sharp lower-pectoral undercut crease at y ≈ 1.288
-        const underCut = Math.exp(-Math.pow((y - 1.288) * 145, 2)) * bell(ax, 0.012, 0.148);
-        z -= 0.005 * underCut;
-        crest -= 0.95 * underCut;
+        const underCut = Math.exp(-Math.pow((y - 1.288) * 145, 2)) * bell(ax, 0.012, 0.150);
+        z -= 0.006 * underCut;
+        crest -= 0.98 * underCut;
       }
 
       // 4. Chiseled 6-Pack Rectus Abdominis + Serratus Anterior + Obliques (y = 1.02..1.285, z > 0.035)
@@ -1232,31 +1233,26 @@ function sculptMuscularApexPhysique(
       if (ax > 0.152) {
         const armS = Math.hypot(ax - 0.152, Math.max(0, 1.468 - y));
         if (armS < 0.145) {
-          // Round 3-head Capped Superhero Deltoid!
           const delt = bell(armS, 0.0, 0.148);
-          normalPush += 0.024 * delt;
-          y += 0.006 * delt * Math.max(0, ny);
-          crest += 0.85 * delt;
+          normalPush += 0.027 * delt;
+          y += 0.007 * delt * Math.max(0, ny);
+          crest += 0.9 * delt;
         } else if (armS >= 0.135 && armS < 0.162) {
-          // Crisp Deltoid-Bicep tie-in separation groove!
           const tieGroove = bell(armS, 0.135, 0.162);
-          normalPush -= 0.0035 * tieGroove;
-          crest -= 0.85 * tieGroove;
+          normalPush -= 0.004 * tieGroove;
+          crest -= 0.9 * tieGroove;
         } else if (armS >= 0.158 && armS < 0.32) {
-          // Peaked Bicep Brachii (anterior/inner) + Horseshoe Tricep (posterior/outer)!
           const upperArm = bell(armS, 0.155, 0.32);
-          const isBicep = z > 0.005 ? 1.15 : 0.95;
-          normalPush += 0.021 * upperArm * isBicep;
-          crest += 0.82 * upperArm;
-          // Lateral bicep-tricep brachial groove along side of arm (z ≈ 0)
+          const isBicep = z > 0.005 ? 1.18 : 0.98;
+          normalPush += 0.024 * upperArm * isBicep;
+          crest += 0.88 * upperArm;
           const brachGroove = Math.exp(-Math.pow(z * 65, 2)) * upperArm;
-          normalPush -= 0.004 * brachGroove;
-          crest -= 0.75 * brachGroove;
+          normalPush -= 0.0045 * brachGroove;
+          crest -= 0.8 * brachGroove;
         } else if (armS >= 0.33 && armS < 0.52) {
-          // Meaty Brachioradialis & Forearm Flexors tapering cleanly to wrist
           const fore = bell(armS, 0.32, 0.53);
-          normalPush += 0.015 * fore;
-          crest += 0.55 * fore;
+          normalPush += 0.017 * fore;
+          crest += 0.6 * fore;
         }
       }
     }
@@ -1332,25 +1328,54 @@ function attachMuscleDefinitionShader(mat: THREE.MeshPhysicalMaterial): void {
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        '#include <common>\nvarying float vMuscleCrest;\nvarying vec3 vSuitBindPos;',
+        `#include <common>
+         varying float vMuscleCrest;
+         varying vec3 vSuitBindPos;
+         // Per-pixel continuous anatomical muscle groove & striation heightfield for razor-sharp normal lighting!
+         float evalMuscleRelief(vec3 p) {
+           float ax = abs(p.x);
+           float front = smoothstep(0.02, 0.07, p.z);
+           // Sternal cleavage + lower pectoral shelf undercut
+           float sternal = -exp(-pow(ax * 105.0, 2.0)) * smoothstep(1.28, 1.31, p.y) * (1.0 - smoothstep(1.44, 1.47, p.y)) * front;
+           float pecUnder = -exp(-pow((p.y - 1.288) * 135.0, 2.0)) * smoothstep(0.012, 0.03, ax) * (1.0 - smoothstep(0.13, 0.155, ax)) * front;
+           // 6-Pack linea alba + 3 horizontal tendinous intersections + semilunaris border
+           float inAbsY = smoothstep(1.03, 1.06, p.y) * (1.0 - smoothstep(1.26, 1.29, p.y)) * front;
+           float lineaAlba = -exp(-pow(ax * 135.0, 2.0)) * inAbsY;
+           float abTendons = -pow(max(0.0, cos((p.y - 1.035) * 40.2)), 8.0) * smoothstep(0.01, 0.02, ax) * (1.0 - smoothstep(0.062, 0.076, ax)) * inAbsY;
+           float semilunaris = -exp(-pow((ax - 0.074) * 115.0, 2.0)) * inAbsY;
+           // Diagonal serratus anterior & external oblique ribs
+           float serratus = 0.35 * sin(p.y * 84.0 + ax * 48.0) * smoothstep(0.08, 0.095, ax) * (1.0 - smoothstep(0.145, 0.165, ax)) * inAbsY;
+           // Subtle pectoral & deltoid muscle-fiber striations
+           float fibers = 0.12 * sin(p.y * 280.0 + ax * 160.0);
+           return vMuscleCrest + (sternal + pecUnder + lineaAlba + abTendons * 0.85 + semilunaris * 0.8 + serratus) * 0.85 + fibers;
+         }
+        `,
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-         float groove = clamp(-vMuscleCrest, 0.0, 1.0);
-         float crown = clamp(vMuscleCrest, 0.0, 1.0);
-         // Subtle anatomical muscle-fiber striation micro-weave across chest & deltoids
-         float striation = 0.96 + 0.04 * sin(vSuitBindPos.y * 260.0 + abs(vSuitBindPos.x) * 180.0);
-         // Deep cavity AO in sternal split, lower-pec crease, 6-pack abs & bicep/quad grooves!
-         diffuseColor.rgb *= mix(1.0, 0.36, groove) * striation;
-         // Taut stretched gunmetal-kevlar highlight across muscle peaks
-         diffuseColor.rgb += vec3(0.036, 0.042, 0.055) * pow(crown, 1.25);
+         float mRelief = evalMuscleRelief(vSuitBindPos);
+         float groove = clamp(-mRelief, 0.0, 1.0);
+         float crown = clamp(mRelief, 0.0, 1.0);
+         // Deep cavity AO in sternal split, lower-pec crease, 6-pack abs, serratus & bicep/quad grooves!
+         diffuseColor.rgb *= mix(1.0, 0.28, groove);
+         // Taut stretched gunmetal-kevlar highlight across muscle bellies so muscles pop even in dark obsidian!
+         diffuseColor.rgb += vec3(0.052, 0.060, 0.076) * pow(crown, 1.15);
         `,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-         roughnessFactor = clamp(roughnessFactor + (-vMuscleCrest) * 0.22 - max(0.0, vMuscleCrest) * 0.18, 0.36, 0.90);
+         float mR = evalMuscleRelief(vSuitBindPos);
+         roughnessFactor = clamp(roughnessFactor + (-mR) * 0.24 - max(0.0, mR) * 0.22, 0.30, 0.92);
+        `,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+         float mH = evalMuscleRelief(vSuitBindPos);
+         vec2 dM = vec2(dFdx(mH), dFdy(mH));
+         normal = normalize(normal + vec3(-dM.x * 1.65, -dM.y * 1.65, 0.0));
         `,
       );
   };

@@ -27,11 +27,6 @@ export interface TelemetrySnapshot {
   playerX: number;
   playerZ: number;
   playerHeading: number;
-  radarBlips: Array<{
-    x: number;
-    z: number;
-    kind: 'sprinter' | 'leaper' | 'brute' | 'car' | 'civilian';
-  }>;
 }
 
 export const DEFAULT_CHARACTER_SKINS: CharacterCustomSkin[] = [
@@ -113,6 +108,5 @@ export function createInitialTelemetry(): TelemetrySnapshot {
     playerX: 0,
     playerZ: 0,
     playerHeading: 0,
-    radarBlips: [],
   };
 }

@@ -630,8 +630,17 @@ export class ApexOpenWorldEngine {
   }
 
   public rotateCameraByTouch(dx: number, dy: number): void {
-    this.camYaw -= dx * 0.0052;
-    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0045, -1.46, 1.46);
+    this.camYaw -= dx * 0.0054;
+    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0046, -1.46, 1.46);
+  }
+
+  public zoomCameraByPinch(pinchRatio: number): void {
+    if (!Number.isFinite(pinchRatio) || pinchRatio <= 0) return;
+    this.camZoom = THREE.MathUtils.clamp(this.camZoom / pinchRatio, 0.42, 1.6);
+  }
+
+  public zoomCameraByDelta(delta: number): void {
+    this.camZoom = THREE.MathUtils.clamp(this.camZoom + delta, 0.42, 1.6);
   }
 
   public setMobileAscend(dir: number): void {
@@ -3097,21 +3106,10 @@ export class ApexOpenWorldEngine {
       }
     }
 
-    const radarBlips: TelemetrySnapshot['radarBlips'] = [];
     let endangeredCount = 0;
     for (const civ of this.civilians) {
-      if (civ.rescuedTimer <= 0) {
-        if (civ.endangered) endangeredCount++;
-        radarBlips.push({ x: civ.x, z: civ.z, kind: 'civilian' });
-      }
-    }
-    for (let i = 0; i < Math.min(75, this.zombies.length); i++) {
-      const z = this.zombies[i];
-      radarBlips.push({ x: z.x, z: z.z, kind: z.archetype });
-    }
-    for (const v of this.vehicles) {
-      if (!v.exploded && !v.isHeld) {
-        radarBlips.push({ x: v.body.position.x, z: v.body.position.z, kind: 'car' });
+      if (civ.rescuedTimer <= 0 && civ.endangered) {
+        endangeredCount++;
       }
     }
 
@@ -3135,7 +3133,6 @@ export class ApexOpenWorldEngine {
       playerX: this.playerPos.x,
       playerZ: this.playerPos.z,
       playerHeading: this.camYaw,
-      radarBlips,
     });
   }
 

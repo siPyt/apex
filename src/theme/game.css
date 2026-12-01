@@ -33,6 +33,7 @@ ion-content {
   inset: 0;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   z-index: 1;
   touch-action: none;
   cursor: crosshair;
@@ -330,41 +331,6 @@ ion-content {
   box-shadow: 0 0 18px rgba(255, 200, 61, 0.35);
 }
 
-/* Bottom Left Minimap Radar */
-.radar-dock {
-  position: fixed;
-  bottom: max(16px, env(safe-area-inset-bottom));
-  left: max(16px, env(safe-area-inset-left));
-  z-index: 10;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  pointer-events: none;
-}
-
-.radar-ring {
-  width: 132px;
-  height: 132px;
-  border-radius: 50%;
-  background: rgba(10, 12, 24, 0.82);
-  border: 2px solid rgba(0, 245, 212, 0.5);
-  box-shadow: 0 0 24px rgba(0, 0, 0, 0.65), inset 0 0 18px rgba(0, 245, 212, 0.15);
-  overflow: hidden;
-  position: relative;
-}
-
-.district-tag {
-  font-family: var(--font-hud);
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--vice-cyan);
-  letter-spacing: 0.07em;
-  background: rgba(10, 11, 22, 0.8);
-  padding: 4px 10px;
-  border-radius: 6px;
-  border-left: 3px solid var(--vice-pink);
-}
-
 /* Bottom Power Action Dock & Mobile Controls */
 .power-bar-dock {
   position: fixed;
@@ -437,16 +403,17 @@ ion-content {
   margin-top: 2px;
 }
 
-/* Virtual Mobile Thumbstick */
+/* Virtual Mobile & Tablet Thumbstick — Ergonomic Lower-Left Corner (Radar Removed!) */
 .mobile-joystick-zone {
   position: fixed;
-  bottom: calc(max(18px, env(safe-area-inset-bottom)) + 148px);
+  bottom: max(20px, env(safe-area-inset-bottom));
   left: max(22px, env(safe-area-inset-left));
-  width: 112px;
-  height: 112px;
+  width: 118px;
+  height: 118px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.07);
-  border: 2px solid rgba(255, 200, 61, 0.32);
+  background: rgba(14, 18, 32, 0.42);
+  border: 2px solid rgba(0, 229, 255, 0.36);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.45);
   z-index: 12;
   touch-action: none;
   display: none;
@@ -456,28 +423,27 @@ ion-content {
   position: absolute;
   top: 50%;
   left: 50%;
-  width: 44px;
-  height: 44px;
+  width: 46px;
+  height: 46px;
   border-radius: 50%;
-  background: radial-gradient(circle, var(--kahndaq-gold), #c97a00);
-  box-shadow: 0 0 14px rgba(255, 200, 61, 0.6);
+  background: radial-gradient(circle, #e0f7ff, #0284c7);
+  box-shadow: 0 0 14px rgba(0, 229, 255, 0.55);
   transform: translate(-50%, -50%);
   pointer-events: none;
 }
 
 .mobile-look-pad {
   position: fixed;
-  top: 90px;
-  right: 0;
-  width: 48vw;
-  height: calc(100vh - 190px);
+  inset: 0;
   z-index: 3;
   touch-action: none;
   display: none;
 }
 
 @media (pointer: coarse), (max-width: 960px) {
-  .desktop-aim-hint {
+  .desktop-aim-hint,
+  .power-key,
+  .flight-only-mobile {
     display: none;
   }
 
@@ -494,53 +460,53 @@ ion-content {
 
   .power-bar-dock {
     left: auto;
-    right: max(12px, env(safe-area-inset-right));
-    bottom: max(12px, env(safe-area-inset-bottom));
+    right: max(14px, env(safe-area-inset-right));
+    bottom: max(16px, env(safe-area-inset-bottom));
     transform: none;
     flex-wrap: wrap;
-    max-width: 248px;
+    max-width: 256px;
     justify-content: flex-end;
-    gap: 7px;
-    padding: 8px 10px;
+    gap: 8px;
+    padding: 9px 11px;
   }
 
   .power-slot-btn {
-    min-width: 56px;
+    min-width: 58px;
     height: 52px;
   }
 
   .vitals-bars {
-    min-width: 145px;
+    min-width: 155px;
   }
 }
 
 /* Tablet Ergonomics (iPad / Galaxy Tab) */
 @media (pointer: coarse) and (min-width: 768px) and (min-height: 540px) {
   .mobile-joystick-zone {
-    width: 132px;
-    height: 132px;
-    bottom: calc(max(20px, env(safe-area-inset-bottom)) + 158px);
-    left: max(26px, env(safe-area-inset-left));
+    width: 142px;
+    height: 142px;
+    bottom: max(26px, env(safe-area-inset-bottom));
+    left: max(28px, env(safe-area-inset-left));
   }
 
   .mobile-joystick-knob {
-    width: 52px;
-    height: 52px;
+    width: 56px;
+    height: 56px;
   }
 
   .power-bar-dock {
-    max-width: 292px;
-    gap: 9px;
-    padding: 10px 12px;
+    max-width: 306px;
+    gap: 10px;
+    padding: 11px 14px;
   }
 
   .power-slot-btn {
-    min-width: 66px;
-    height: 58px;
+    min-width: 68px;
+    height: 60px;
   }
 }
 
-/* Landscape Phone Ergonomics (zero overlap between thumbstick, radar & top HUD!) */
+/* Landscape Phone Ergonomics */
 @media (max-height: 520px) {
   .hud-top-bar {
     top: max(6px, env(safe-area-inset-top));
@@ -574,30 +540,11 @@ ion-content {
     font-size: 10px;
   }
 
-  .radar-dock {
-    bottom: auto;
-    top: max(6px, env(safe-area-inset-top));
-    left: 50%;
-    transform: translateX(-50%);
-    align-items: center;
-    gap: 3px;
-  }
-
-  .radar-ring {
-    width: 84px;
-    height: 84px;
-  }
-
-  .district-tag {
-    font-size: 9.5px;
-    padding: 2px 7px;
-  }
-
   .mobile-joystick-zone {
     bottom: max(14px, env(safe-area-inset-bottom));
     left: max(18px, env(safe-area-inset-left));
-    width: 104px;
-    height: 104px;
+    width: 108px;
+    height: 108px;
   }
 
   .power-bar-dock {
@@ -608,7 +555,7 @@ ion-content {
 
   .power-slot-btn {
     min-width: 58px;
-    height: 44px;
+    height: 45px;
   }
 }
 
@@ -637,16 +584,11 @@ ion-content {
     width: 100%;
   }
 
-  .radar-ring {
-    width: 102px;
-    height: 102px;
-  }
-
   .mobile-joystick-zone {
-    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 128px);
-    left: max(14px, env(safe-area-inset-left));
-    width: 104px;
-    height: 104px;
+    bottom: max(18px, env(safe-area-inset-bottom));
+    left: max(16px, env(safe-area-inset-left));
+    width: 112px;
+    height: 112px;
   }
 }
 
