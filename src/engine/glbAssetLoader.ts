@@ -10,6 +10,17 @@ export interface LoadedGameGLBs {
   apexTripo: GLTF | null;
   /** Tripo3D zombie (80003.png); zombies fall back to the ReadyPlayerMe rig when it is missing. */
   zombieTripo: GLTF | null;
+  zombieRiggedTripo: GLTF | null;
+  zombieLeaperTripo: GLTF | null;
+  zombieBruteTripo: GLTF | null;
+  policeOfficerTripo: GLTF | null;
+  npcLineupTripo: GLTF | null;
+  districtCoast: GLTF | null;
+  districtUrban: GLTF | null;
+  districtNewYork: GLTF | null;
+  districtMelbourne: GLTF | null;
+  districtSkyline: GLTF | null;
+  districtEnergyPlant: GLTF | null;
 }
 
 let cachedPromise: Promise<LoadedGameGLBs> | null = null;
@@ -51,12 +62,51 @@ export function loadCoreGLBAssets(): Promise<LoadedGameGLBs> {
     loadOne('/assets/models/ferrari.glb'),
     loadOptionalTripoGlb('/assets/models/apex_tripo.glb'),
     loadOptionalTripoGlb(ZOMBIE_TRIPO_URL),
-  ]).then(([readyPlayer, flamingo, ferrari, apexTripo, zombieTripo]) => ({
+    loadOptionalTripoGlb('/assets/models/zombie_rigged_tripo.glb'),
+    loadOptionalTripoGlb('/assets/models/zombie_leaper_tripo.glb'),
+    loadOptionalTripoGlb('/assets/models/zombie_brute_tripo.glb'),
+    loadOptionalTripoGlb('/assets/models/police_officer_tripo.glb'),
+    loadOptionalTripoGlb('/assets/models/npc_lineup_tripo.glb'),
+    loadOptionalTripoGlb('/assets/models/district_coast.glb'),
+    loadOptionalTripoGlb('/assets/models/district_urban.glb'),
+    loadOptionalTripoGlb('/assets/models/district_new_york.glb'),
+    loadOptionalTripoGlb('/assets/models/district_melbourne.glb'),
+    loadOptionalTripoGlb('/assets/models/district_skyline.glb'),
+    loadOptionalTripoGlb('/assets/models/district_energy_plant.glb'),
+  ]).then(([
     readyPlayer,
     flamingo,
     ferrari,
     apexTripo,
     zombieTripo,
+    zombieRiggedTripo,
+    zombieLeaperTripo,
+    zombieBruteTripo,
+    policeOfficerTripo,
+    npcLineupTripo,
+    districtCoast,
+    districtUrban,
+    districtNewYork,
+    districtMelbourne,
+    districtSkyline,
+    districtEnergyPlant,
+  ]) => ({
+    readyPlayer,
+    flamingo,
+    ferrari,
+    apexTripo,
+    zombieTripo,
+    zombieRiggedTripo,
+    zombieLeaperTripo,
+    zombieBruteTripo,
+    policeOfficerTripo,
+    npcLineupTripo,
+    districtCoast,
+    districtUrban,
+    districtNewYork,
+    districtMelbourne,
+    districtSkyline,
+    districtEnergyPlant,
   }));
 
   return cachedPromise;

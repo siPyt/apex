@@ -109,6 +109,7 @@ interface ActiveZombie {
   facingYaw: number;
   leapCooldown: number;
   ragdollTimer: number;
+  burnTimer: number;
   animPhase: number;
 }
 
@@ -229,6 +230,8 @@ export class ApexOpenWorldEngine {
   private slamCooldown = 0;
   private zombieSpawnTimer = 0;
   private zombieGroanTimer = 0.8;
+  private flameTexture: THREE.CanvasTexture | null = null;
+  private sparkTexture: THREE.CanvasTexture | null = null;
   private civilianSpawnTimer = 0;
   private nextEntityId = 1;
 
@@ -436,6 +439,7 @@ export class ApexOpenWorldEngine {
         this.hero = buildApexHero(glbs.readyPlayer, glbs.apexTripo);
         this.hero.root.position.copy(this.playerPos);
         this.scene.add(this.hero.root);
+        this.spawnImportedDistricts(glbs);
 
         // 2. Spawn 42 Live Traffic Ferraris with upright seated 3D Civilian Drivers
         const immediateConfigs: Array<{
@@ -991,7 +995,7 @@ export class ApexOpenWorldEngine {
 
       const dmg = hop === 0 ? 115 : 80;
       const knockDir = targetPt.clone().sub(origin).setY(0).normalize();
-      this.damageZombie(current, dmg, knockDir.multiplyScalar(18).setY(7.5));
+      this.damageZombie(current, dmg, knockDir.multiplyScalar(18).setY(7.5), true);
 
       prevPoint = targetPt;
       let nextCandidate: ActiveZombie | null = null;
@@ -1375,9 +1379,59 @@ export class ApexOpenWorldEngine {
       pooled.beaconMesh.visible = false;
       return pooled;
     }
-    const created = buildRealisticCivilian(this.glbs!.readyPlayer, seed);
+
+    const police = seed % 11 === 0 ? this.glbs!.policeOfficerTripo : null;
+    const customNpc = police ? null : this.glbs!.npcLineupTripo;
+    const created = buildRealisticCivilian(
+      this.glbs!.readyPlayer,
+      seed,
+      police ?? customNpc,
+      police ? undefined : `NPC_${seed % 20}`,
+    );
     this.scene.add(created.root);
     return created;
+  }
+
+  private spawnImportedDistricts(glbs: LoadedGameGLBs): void {
+    const specs = [
+      { name: 'Bayfront Coast District', model: glbs.districtCoast, x: -6400, z: -5000, footprint: 980, yaw: 0.1 },
+      { name: 'Southside Urban District', model: glbs.districtUrban, x: 4800, z: -6500, footprint: 950, yaw: -0.18 },
+      { name: 'North Manhattan District', model: glbs.districtNewYork, x: -3600, z: -8000, footprint: 900, yaw: 0.06 },
+      { name: 'Melbourne Waterfront District', model: glbs.districtMelbourne, x: 5000, z: 1700, footprint: 1050, yaw: 0.23 },
+      { name: 'Leonida Skyline District', model: glbs.districtSkyline, x: -700, z: -8500, footprint: 1150, yaw: -0.05 },
+      { name: 'Leonida Energy Quarter', model: glbs.districtEnergyPlant, x: -8200, z: 100, footprint: 760, yaw: 0.32 },
+    ] as const;
+
+    for (const spec of specs) {
+      if (!spec.model) continue;
+      const model = spec.model.scene.clone(true);
+      model.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(model);
+      const width = box.max.x - box.min.x;
+      const depth = box.max.z - box.min.z;
+      const height = box.max.y - box.min.y;
+      const ground = Math.max(0, this.worldEnv.getGroundHeightAt(spec.x, spec.z, 0));
+      if (width <= 0 || depth <= 0 || height <= 0) continue;
+
+      const scale = spec.footprint / Math.max(width, depth);
+      const root = new THREE.Group();
+      root.name = spec.name;
+      model.position.set(
+        -(box.min.x + box.max.x) * 0.5,
+        -box.min.y,
+        -(box.min.z + box.max.z) * 0.5,
+      );
+      model.traverse((obj) => {
+        if (!(obj instanceof THREE.Mesh)) return;
+        obj.receiveShadow = true;
+        obj.castShadow = false;
+      });
+      root.add(model);
+      root.scale.setScalar(scale);
+      root.rotation.y = spec.yaw;
+      root.position.set(spec.x, ground + 0.05, spec.z);
+      this.scene.add(root);
+    }
   }
 
   private releaseCivilianRig(rig: CivilianExactRig): void {
@@ -1393,17 +1447,28 @@ export class ApexOpenWorldEngine {
       pooled.hpBarGroup.visible = false;
       pooled.hpBarFill.scale.x = 1;
       pooled.hpBarFill.position.x = 0;
+      this.setZombieBurn(pooled, 0);
       return pooled;
     }
-    // Tripo3D zombie (80003.png) when its GLB loaded, else the ReadyPlayerMe zombie
-    const tripo = this.glbs!.zombieTripo;
-    const created =
-      (tripo && buildTripoZombie(tripo, archetype)) || buildRealZombie(this.glbs!.readyPlayer, archetype);
+    // Distinct Tripo zombie bodies: 80003 sprinting infected, running ghoul, and broad infected brute.
+    const roll = Math.random();
+    let created: RealZombieRig | null = null;
+    if (archetype === 'sprinter' && roll < 0.45 && this.glbs!.zombieRiggedTripo) {
+      created = buildRealZombie(this.glbs!.zombieRiggedTripo, archetype);
+    } else if (archetype === 'leaper' && this.glbs!.zombieLeaperTripo) {
+      created = buildRealZombie(this.glbs!.readyPlayer, archetype, this.glbs!.zombieLeaperTripo);
+    } else if (archetype === 'brute' && this.glbs!.zombieBruteTripo) {
+      created = buildRealZombie(this.glbs!.readyPlayer, archetype, this.glbs!.zombieBruteTripo);
+    } else if (this.glbs!.zombieTripo) {
+      created = buildTripoZombie(this.glbs!.zombieTripo, archetype);
+    }
+    created ??= buildRealZombie(this.glbs!.readyPlayer, archetype);
     this.scene.add(created.root);
     return created;
   }
 
   private releaseZombieRig(archetype: ZombieArchetype, rig: RealZombieRig): void {
+    this.setZombieBurn(rig, 0);
     rig.root.visible = false;
     rig.hpBarGroup.visible = false;
     this.zombieRigPool[archetype].push(rig);
@@ -1556,11 +1621,17 @@ export class ApexOpenWorldEngine {
       facingYaw: Math.random() * Math.PI * 2,
       leapCooldown: 2 + Math.random() * 2.5,
       ragdollTimer: 0,
+      burnTimer: 0,
       animPhase: Math.random() * Math.PI * 2,
     });
   }
 
-  private damageZombie(z: ActiveZombie, amount: number, knockback: THREE.Vector3): void {
+  private damageZombie(
+    z: ActiveZombie,
+    amount: number,
+    knockback: THREE.Vector3,
+    lightning = false,
+  ): void {
     if (z.hp <= 0) return;
     z.hp -= amount;
     z.vx = knockback.x;
@@ -1570,6 +1641,10 @@ export class ApexOpenWorldEngine {
     z.clawTimer = 0;
     z.clawStrikePending = false;
     z.isLeapingAirborne = false;
+    if (lightning) {
+      z.burnTimer = Math.max(z.burnTimer, z.hp <= 0 ? 1.15 : 0.85);
+      this.spawnZombieFire(z);
+    }
 
     z.rig.hpBarGroup.visible = true;
     const pct = Math.max(0.01, z.hp / z.maxHp);
@@ -1580,7 +1655,7 @@ export class ApexOpenWorldEngine {
       this.vitals = registerZombieKill(this.vitals, z.archetype);
       this.spawnSparkBurst(
         new THREE.Vector3(z.x, z.y + 1.1, z.z),
-        ApexOpenWorldEngine.NEON_BLUE_BOLT,
+        lightning ? 0xffb02e : ApexOpenWorldEngine.NEON_BLUE_BOLT,
         12,
       );
 
@@ -1714,6 +1789,21 @@ export class ApexOpenWorldEngine {
   }
 
   private spawnSparkBurst(center: THREE.Vector3, colorHex: number, count: number): void {
+    if (!this.sparkTexture) {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 64;
+      const ctx = c.getContext('2d')!;
+      const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 30);
+      g.addColorStop(0, 'rgba(255,255,255,1)');
+      g.addColorStop(0.14, 'rgba(255,255,255,1)');
+      g.addColorStop(0.4, 'rgba(255,255,255,0.82)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 64, 64);
+      this.sparkTexture = new THREE.CanvasTexture(c);
+      this.sparkTexture.colorSpace = THREE.SRGBColorSpace;
+    }
     const positions = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
       positions[i * 3] = center.x + (Math.random() - 0.5) * 1.6;
@@ -1727,8 +1817,13 @@ export class ApexOpenWorldEngine {
       new THREE.PointsMaterial({
         color: colorHex,
         size: 0.42,
+        map: this.sparkTexture,
+        alphaTest: 0.02,
         transparent: true,
         opacity: 1,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
       }),
     );
     this.scene.add(pts);
@@ -1738,6 +1833,121 @@ export class ApexOpenWorldEngine {
       lifetime: 0.35,
       fadeOpacity: true,
       velocity: new THREE.Vector3(0, 3.6, 0),
+    });
+  }
+
+  private getFlameTexture(): THREE.CanvasTexture {
+    if (this.flameTexture) return this.flameTexture;
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 256;
+    const ctx = c.getContext('2d')!;
+    ctx.clearRect(0, 0, c.width, c.height);
+    for (let i = 0; i < 7; i++) {
+      const x = 42 + Math.random() * 44;
+      const baseY = 224 + Math.random() * 16;
+      const height = 90 + Math.random() * 140;
+      const width = 17 + Math.random() * 27;
+      const grad = ctx.createLinearGradient(0, baseY, 0, baseY - height);
+      grad.addColorStop(0, 'rgba(255,180,24,0.95)');
+      grad.addColorStop(0.3, 'rgba(255,76,8,0.82)');
+      grad.addColorStop(0.78, 'rgba(168,18,4,0.42)');
+      grad.addColorStop(1, 'rgba(24,8,8,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(x - width, baseY);
+      ctx.bezierCurveTo(
+        x - width * 1.5,
+        baseY - height * 0.24,
+        x - width * 0.3,
+        baseY - height * 0.62,
+        x + (Math.random() - 0.5) * width,
+        baseY - height,
+      );
+      ctx.bezierCurveTo(
+        x + width * 0.18,
+        baseY - height * 0.56,
+        x + width * 1.25,
+        baseY - height * 0.25,
+        x + width,
+        baseY,
+      );
+      ctx.closePath();
+      ctx.fill();
+    }
+    const core = ctx.createRadialGradient(64, 210, 2, 64, 210, 46);
+    core.addColorStop(0, 'rgba(255,255,210,1)');
+    core.addColorStop(0.25, 'rgba(255,220,70,0.95)');
+    core.addColorStop(1, 'rgba(255,90,0,0)');
+    ctx.fillStyle = core;
+    ctx.fillRect(0, 150, 128, 106);
+    this.flameTexture = new THREE.CanvasTexture(c);
+    this.flameTexture.colorSpace = THREE.SRGBColorSpace;
+    return this.flameTexture;
+  }
+
+  private spawnZombieFire(z: ActiveZombie): void {
+    const map = this.getFlameTexture();
+    const count = 4;
+    for (let i = 0; i < count; i++) {
+      const material = new THREE.SpriteMaterial({
+        map,
+        transparent: true,
+        depthWrite: false,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      });
+      const flame = new THREE.Sprite(material);
+      flame.position.set(
+        z.x + (Math.random() - 0.5) * 0.58,
+        z.y + 0.28 + Math.random() * 1.3,
+        z.z + (Math.random() - 0.5) * 0.58,
+      );
+      const w = 0.46 + Math.random() * 0.58;
+      flame.scale.set(w, w * (1.7 + Math.random() * 0.55), 1);
+      this.scene.add(flame);
+      this.vfxList.push({
+        mesh: flame,
+        age: 0,
+        lifetime: 0.8 + Math.random() * 0.4,
+        fadeOpacity: true,
+        velocity: new THREE.Vector3(
+          (Math.random() - 0.5) * 0.5,
+          0.7 + Math.random() * 0.9,
+          (Math.random() - 0.5) * 0.5,
+        ),
+      });
+    }
+  }
+
+  private setZombieBurn(rig: RealZombieRig, strength: number): void {
+    rig.root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      const burned = mats.map((mat) => {
+        if (!(mat instanceof THREE.MeshStandardMaterial)) return mat;
+        let unique = mat;
+        if (strength <= 0 && !mat.userData.apexBurnMat) return mat;
+        if (!mat.userData.apexBurnMat) {
+          unique = mat.clone();
+          unique.userData.apexBurnMat = true;
+          unique.userData.apexBaseColor = mat.color.getHex();
+          unique.userData.apexBaseEmissive = mat.emissive.getHex();
+          unique.userData.apexBaseEmissiveIntensity = mat.emissiveIntensity;
+        }
+        const baseColor = new THREE.Color(unique.userData.apexBaseColor ?? 0xffffff);
+        const baseEmissive = new THREE.Color(unique.userData.apexBaseEmissive ?? 0);
+        unique.color.copy(baseColor).lerp(new THREE.Color(0x150904), strength * 0.86);
+        unique.emissive.copy(baseEmissive).lerp(new THREE.Color(0xff3500), strength);
+        unique.emissiveIntensity = THREE.MathUtils.lerp(
+          unique.userData.apexBaseEmissiveIntensity ?? 0,
+          2.8,
+          strength,
+        );
+        return unique;
+      });
+      obj.material = Array.isArray(obj.material) ? burned : burned[0];
     });
   }
 
@@ -3077,9 +3287,22 @@ export class ApexOpenWorldEngine {
       const z = this.zombies[i];
 
       if (z.hp <= 0) {
+        if (z.burnTimer > 0) {
+          z.burnTimer = Math.max(0, z.burnTimer - dt);
+          this.setZombieBurn(z.rig, z.burnTimer / 1.15);
+          z.rig.root.position.set(z.x, z.y, z.z);
+          if (z.burnTimer > 0) continue;
+        }
         this.releaseZombieRig(z.archetype, z.rig);
         this.zombies.splice(i, 1);
         continue;
+      }
+
+      if (z.burnTimer > 0) {
+        z.burnTimer = Math.max(0, z.burnTimer - dt);
+        this.setZombieBurn(z.rig, Math.min(1, z.burnTimer / 0.45));
+      } else {
+        this.setZombieBurn(z.rig, 0);
       }
 
       z.attackTimer = Math.max(0, z.attackTimer - dt);
@@ -3556,6 +3779,8 @@ export class ApexOpenWorldEngine {
     window.removeEventListener('mouseup', this.handleMouseUp);
     this.lightning?.dispose();
     this.composer?.dispose();
+    this.flameTexture?.dispose();
+    this.sparkTexture?.dispose();
     this.renderer.dispose();
   }
 }

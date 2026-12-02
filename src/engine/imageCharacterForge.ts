@@ -2541,14 +2541,25 @@ function makeTranslatedBox(
  * Strips any protruding handheld rifle geometry, flattens tall bat-ears, scrubs any red Batman chest insignia
  * into clean gunmetal armor, and auto-skins a Tripo3D `.glb` mesh directly onto APEX's calibrated humanoid skeleton!
  */
+interface TripoHumanMountOptions {
+  apexCleanup?: boolean;
+  meshName?: string;
+}
+
 function mountTripoGlbOnApexSkeleton(
   tripoGltf: GLTF,
   cloned: THREE.Object3D,
   skeleton: THREE.Skeleton,
+  options: TripoHumanMountOptions = {},
 ): boolean {
   const tripoScene = tripoGltf.scene.clone(true);
   tripoScene.updateMatrixWorld(true);
-  const rawBox = new THREE.Box3().setFromObject(tripoScene);
+  const rawBox = new THREE.Box3();
+  tripoScene.traverse((obj) => {
+    if (obj instanceof THREE.Mesh && (!options.meshName || obj.name === options.meshName)) {
+      rawBox.union(new THREE.Box3().setFromObject(obj));
+    }
+  });
   const rawH = rawBox.max.y - rawBox.min.y;
   if (rawH < 0.01) return false;
 
@@ -2628,6 +2639,7 @@ function mountTripoGlbOnApexSkeleton(
 
   tripoScene.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
+    if (options.meshName && obj.name !== options.meshName) return;
     const g = obj.geometry.clone();
     g.applyMatrix4(obj.matrixWorld);
 
@@ -2639,7 +2651,7 @@ function mountTripoGlbOnApexSkeleton(
       const nx = (pos.getX(i) - centerX) * normScale;
       let ny = (pos.getY(i) - rawBox.min.y) * normScale;
       const nz = (pos.getZ(i) - centerZ) * normScale;
-      if (ny > 1.805 && Math.abs(nx) > 0.022 && Math.abs(nx) < 0.095) {
+      if (options.apexCleanup && ny > 1.805 && Math.abs(nx) > 0.022 && Math.abs(nx) < 0.095) {
         ny = 1.805 + (ny - 1.805) * 0.14; // Crop pointed bat-ears to sleek tactical helmet crown!
       }
       pos.setXYZ(i, nx, ny, nz);
@@ -2653,7 +2665,7 @@ function mountTripoGlbOnApexSkeleton(
       return Math.abs(vx) > 0.235 && vy < 0.96 && (vz > 0.115 || (vy < 0.78 && vz > -0.02));
     };
 
-    if (g.index) {
+    if (options.apexCleanup && g.index) {
       const srcIdx = g.index;
       const kept: number[] = [];
       for (let f = 0; f < srcIdx.count; f += 3) {
@@ -2727,15 +2739,16 @@ function mountTripoGlbOnApexSkeleton(
         ? baseMat.clone()
         : new THREE.MeshStandardMaterial({ color: 0x262930, roughness: 0.48, metalness: 0.55 });
 
-    mat.onBeforeCompile = (shader) => {
-      shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vTripoPos;')
-        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTripoPos = position;');
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying vec3 vTripoPos;')
-        .replace(
-          '#include <color_fragment>',
-          `#include <color_fragment>
+    if (options.apexCleanup) {
+      mat.onBeforeCompile = (shader) => {
+        shader.vertexShader = shader.vertexShader
+          .replace('#include <common>', '#include <common>\nvarying vec3 vTripoPos;')
+          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTripoPos = position;');
+        shader.fragmentShader = shader.fragmentShader
+          .replace('#include <common>', '#include <common>\nvarying vec3 vTripoPos;')
+          .replace(
+            '#include <color_fragment>',
+            `#include <color_fragment>
            // Scrub red Bat-emblem on chest into weathered dark gunmetal while preserving red ocular eyes (y > 1.58)!
            float inChestLogo = step(abs(vTripoPos.x), 0.155) * step(1.16, vTripoPos.y) * step(vTripoPos.y, 1.47) * step(0.025, vTripoPos.z);
            float redExcess = diffuseColor.r - max(diffuseColor.g, diffuseColor.b) * 1.25;
@@ -2744,10 +2757,12 @@ function mountTripoGlbOnApexSkeleton(
              diffuseColor.rgb = vec3(lum * 0.42, lum * 0.44, lum * 0.48);
            }
           `,
-        );
-    };
+          );
+      };
+    }
 
     const skinned = new THREE.SkinnedMesh(g, mat);
+    skinned.userData.tripoHuman = true;
     skinned.castShadow = true;
     skinned.receiveShadow = true;
     skinned.frustumCulled = false;
@@ -2938,7 +2953,12 @@ export function buildApexHero(
   // If user dropped an exported Tripo3D `.glb` at `/assets/models/apex_tripo.glb`, auto-skin & scrub gun/insignia!
   let usingCustomTripoMesh = false;
   if (tripoGltf && headSkinMesh?.skeleton) {
-    usingCustomTripoMesh = mountTripoGlbOnApexSkeleton(tripoGltf, cloned, headSkinMesh.skeleton);
+    usingCustomTripoMesh = mountTripoGlbOnApexSkeleton(
+      tripoGltf,
+      cloned,
+      headSkinMesh.skeleton,
+      { apexCleanup: true },
+    );
     if (usingCustomTripoMesh) {
       cloned.traverse((obj) => {
         if (obj instanceof THREE.Mesh && obj.name.startsWith('Wolf3D_')) {
@@ -3467,6 +3487,7 @@ const hpBgMat = new THREE.MeshBasicMaterial({ color: 0x090910, side: THREE.Doubl
 export function buildRealZombie(
   readyPlayerGltf: GLTF,
   archetype: ZombieArchetype,
+  tripoGltf?: GLTF | null,
 ): RealZombieRig {
   initRealZombieMaterials();
 
@@ -3504,6 +3525,7 @@ export function buildRealZombie(
 
   const shadowMeshes: THREE.Mesh[] = [];
   const toRemove: THREE.Object3D[] = [];
+  let headSkinMesh: THREE.SkinnedMesh | null = null;
 
   cloned.traverse((obj) => {
     // Curl zombie fingers into splayed, crooked, ravenous hooked claws!
@@ -3529,6 +3551,7 @@ export function buildRealZombie(
         obj.material = bloodiedTeethMat;
       } else if (obj.name === 'Wolf3D_Head' || obj.name === 'Wolf3D_Body') {
         obj.material = skinMat;
+        if (obj.name === 'Wolf3D_Head' && obj instanceof THREE.SkinnedMesh) headSkinMesh = obj;
       } else if (obj.name === 'Wolf3D_Outfit_Top') {
         if (orig && orig.normalMap && !topMat.normalMap) {
           topMat.normalMap = orig.normalMap;
@@ -3554,6 +3577,22 @@ export function buildRealZombie(
     }
   });
   for (const rem of toRemove) rem.parent?.remove(rem);
+
+  const mountedHead = cloned.getObjectByName('Wolf3D_Head') as THREE.SkinnedMesh | null;
+  if (tripoGltf && mountedHead?.skeleton) {
+    const mounted = mountTripoGlbOnApexSkeleton(tripoGltf, cloned, mountedHead.skeleton);
+    if (mounted) {
+      cloned.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          if (obj.userData.tripoHuman) {
+            shadowMeshes.push(obj);
+          } else if (obj.name.startsWith('Wolf3D_') || obj.name === 'EyeLeft' || obj.name === 'EyeRight') {
+            obj.visible = false;
+          }
+        }
+      });
+    }
+  }
 
   const hpBarGroup = new THREE.Group();
   hpBarGroup.position.set(0, isBrute ? 2.22 : 1.98, 0);
@@ -3605,6 +3644,8 @@ const cachedCivSkinClones = new Map<number, THREE.MeshStandardMaterial>();
 export function buildRealisticCivilian(
   readyPlayerGltf: GLTF,
   seed: number,
+  tripoGltf?: GLTF | null,
+  tripoMeshName?: string,
 ): CivilianExactRig {
   const root = new THREE.Group();
 
@@ -3624,6 +3665,7 @@ export function buildRealisticCivilian(
   const botIdx = seed % civPantTints.length;
   const skinIdx = seed % civSkinTones.length;
   const shadowMeshes: THREE.Mesh[] = [];
+  let headSkinMesh: THREE.SkinnedMesh | null = null;
 
   cloned.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
@@ -3656,6 +3698,7 @@ export function buildRealisticCivilian(
         obj.castShadow = true;
         shadowMeshes.push(obj);
       } else if ((obj.name === 'Wolf3D_Head' || obj.name === 'Wolf3D_Body') && orig) {
+        if (obj.name === 'Wolf3D_Head' && obj instanceof THREE.SkinnedMesh) headSkinMesh = obj;
         const key = skinIdx * 2 + (obj.name === 'Wolf3D_Head' ? 0 : 1);
         let mat = cachedCivSkinClones.get(key);
         if (!mat) {
@@ -3668,6 +3711,25 @@ export function buildRealisticCivilian(
       }
     }
   });
+
+  const mountedHead = cloned.getObjectByName('Wolf3D_Head') as THREE.SkinnedMesh | null;
+  if (tripoGltf && mountedHead?.skeleton) {
+    const mounted = mountTripoGlbOnApexSkeleton(tripoGltf, cloned, mountedHead.skeleton, {
+      meshName: tripoMeshName,
+    });
+    if (mounted) {
+      cloned.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          if (obj.userData.tripoHuman) {
+            obj.castShadow = true;
+            shadowMeshes.push(obj);
+          } else if (obj.name.startsWith('Wolf3D_') || obj.name === 'EyeLeft' || obj.name === 'EyeRight') {
+            obj.visible = false;
+          }
+        }
+      });
+    }
+  }
 
   const beaconMesh = new THREE.Mesh(beaconGeo, beaconMat);
   beaconMesh.position.set(0, 2.08, 0);

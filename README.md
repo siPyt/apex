@@ -83,10 +83,22 @@ buttons, and aiming while moving or firing (the look pad ignores the joystick an
 treating them as a pinch). It keeps the 64-bit HDR target and only uses 32-bit RGBA8 on phones whose GPU cannot
 render half-float.
 
-The **zombies** are the Tripo3D model from `80003.png`. Its raw export (`assets/zombie 3d model.glb`, ~2M triangles,
-git-ignored) ships as `public/assets/models/zombie_tripo.glb` (~36k triangles, 1K WebP textures, Draco, 0.3 MB).
-The model has no skeleton and is sculpted mid-stride, so `src/engine/zombieForge.ts` skins it in code onto a skeleton
-fitted to that pose and animates the run, claw swipes, leaper pounce and knock-back; brutes are scaled up and tinted.
+The **zombies** use several Tripo3D bodies: the 80003 sprinter model, the running ghoul, the spiky brute and the
+Mixamo-rigged zombie. Static exports are auto-skinned onto the existing humanoid rig; lightning strikes now ignite
+billboard flames, char the hit materials and leave the corpse burning briefly before it disappears.
+
+The **civilian crowd** draws from the 20 independent people in `npc_lineup_tripo.glb`; one in eleven is the police
+officer from `police_officer_tripo.glb`. Static people are auto-skinned onto the same calibrated skeleton, so they
+keep the normal walk, panic and civilian-rescue behavior instead of moving as rigid props.
+
+Six optimized city dioramas form remote, visitable outer-map districts: Bayfront Coast, Southside Urban, North
+Manhattan, Melbourne Waterfront, Leonida Skyline and the Leonida Energy Quarter. Their raw 60–155 MB exports stay
+under git-ignored `/assets`; the shipped Draco/WebP copies are each under 1 MB.
+
+The 80003 zombie's raw export (`assets/zombie 3d model.glb`, ~2M triangles) ships as
+`public/assets/models/zombie_tripo.glb` (~36k triangles, 1K WebP textures, Draco, 0.3 MB). The model has no skeleton
+and is sculpted mid-stride, so `src/engine/zombieForge.ts` skins it in code onto a skeleton fitted to that pose and
+animates the run, claw swipes, leaper pounce and knock-back.
 To regenerate the GLB:
 
 ```bash
