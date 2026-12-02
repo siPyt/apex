@@ -383,6 +383,8 @@ export function buildViceCityWorld(
   );
   const integratedGroundHeight = (x: number, z: number, currentY?: number): number => {
     const terrainY = getGroundHeightAt(x, z, currentY);
+    const subwayY = transitNetwork.getSubwayHeightAt(x, z, currentY);
+    if (subwayY !== null) return subwayY;
     const highwayY = transitNetwork.getHighwayHeightAt(x, z, currentY);
     return highwayY === null ? terrainY : Math.max(terrainY, highwayY);
   };

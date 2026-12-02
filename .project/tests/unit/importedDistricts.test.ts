@@ -7,6 +7,7 @@ import { WORLD_BOUNDS } from '../../../src/engine/world/worldLayout';
 import {
   distanceToHighwayNetwork,
   getTransitNetworkScale,
+  projectMetroRampHeight,
 } from '../../../src/engine/world/transitNetwork';
 
 describe('imported city district layout', () => {
@@ -48,5 +49,23 @@ describe('imported city district layout', () => {
     for (const district of IMPORTED_DISTRICTS) {
       expect(distanceToHighwayNetwork(district.x, district.z), district.id).toBeLessThanOrEqual(1);
     }
+  });
+
+  it('provides a continuous walkable subway entrance from street level to the platform', () => {
+    const entrance = {
+      stationX: 0,
+      stationZ: 0,
+      startX: 0,
+      startZ: 44,
+      directionX: 0,
+      directionZ: -1,
+      length: 44,
+      streetY: 0,
+      subwayY: -13.5,
+    };
+    expect(projectMetroRampHeight(0, 44, 0, entrance)).toBe(0);
+    expect(projectMetroRampHeight(0, 22, -6.75, entrance)).toBeCloseTo(-6.75);
+    expect(projectMetroRampHeight(0, 0, -13.5, entrance)).toBeCloseTo(-13.5);
+    expect(projectMetroRampHeight(7, 22, -6.75, entrance)).toBeNull();
   });
 });

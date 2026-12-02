@@ -151,6 +151,18 @@ interface MovingTransitVehicle {
   lane: number;
 }
 
+export interface MetroEntrance {
+  stationX: number;
+  stationZ: number;
+  startX: number;
+  startZ: number;
+  directionX: number;
+  directionZ: number;
+  length: number;
+  streetY: number;
+  subwayY: number;
+}
+
 interface MatrixBatch {
   matrix: THREE.Matrix4;
 }
@@ -158,11 +170,43 @@ interface MatrixBatch {
 export interface TransitNetwork {
   update(dt: number): void;
   getHighwayHeightAt(x: number, z: number, currentY?: number): number | null;
+  getSubwayHeightAt(x: number, z: number, currentY?: number): number | null;
 }
 
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
 const unitX = new THREE.Vector3(1, 0, 0);
 const dummy = new THREE.Object3D();
+const SUBWAY_DEPTH = 13.5;
+const SUBWAY_RAMP_LENGTH = 44;
+
+export function projectMetroRampHeight(
+  x: number,
+  z: number,
+  currentY: number | undefined,
+  entrance: MetroEntrance,
+): number | null {
+  const dx = entrance.stationX - entrance.startX;
+  const dz = entrance.stationZ - entrance.startZ;
+  const lengthSq = dx * dx + dz * dz;
+  const t = THREE.MathUtils.clamp(
+    ((x - entrance.startX) * dx + (z - entrance.startZ) * dz) /
+      Math.max(0.001, lengthSq),
+    0,
+    1,
+  );
+  const rampX = entrance.startX + dx * t;
+  const rampZ = entrance.startZ + dz * t;
+  if (Math.hypot(x - rampX, z - rampZ) > 4.75) return null;
+  const floor = THREE.MathUtils.lerp(entrance.streetY, entrance.subwayY, t);
+  if (
+    currentY === undefined ||
+    Math.abs(currentY - floor) <= 2.25 ||
+    t < 0.05
+  ) {
+    return floor;
+  }
+  return null;
+}
 
 function routeLength(points: readonly RoutePoint[]): number {
   let length = 0;
@@ -328,6 +372,8 @@ function buildBoxNetwork(
   const columns: MatrixBatch[] = [];
   const metroBeds: MatrixBatch[] = [];
   const metroRails: MatrixBatch[] = [];
+  const metroWalls: MatrixBatch[] = [];
+  const metroCeilings: MatrixBatch[] = [];
 
   for (const route of highwayRoutes) {
     for (let i = 1; i < route.samples.length; i++) {
@@ -403,6 +449,34 @@ function buildBoxNetwork(
         -1.35,
         0.3,
       );
+      for (const side of [-4.75, 4.75]) {
+        makeBoxInstance(
+          metroWalls,
+          a.x,
+          a.y,
+          a.z,
+          b.x,
+          b.y,
+          b.z,
+          0.42,
+          6.8,
+          side,
+          3.4,
+        );
+      }
+      makeBoxInstance(
+        metroCeilings,
+        a.x,
+        a.y,
+        a.z,
+        b.x,
+        b.y,
+        b.z,
+        9.9,
+        0.36,
+        0,
+        6.7,
+      );
       makeBoxInstance(
         metroRails,
         a.x,
@@ -462,6 +536,18 @@ function buildBoxNetwork(
     }),
     'Metro Guide Rails',
   );
+  addInstancedBatch(
+    scene,
+    metroWalls,
+    new THREE.MeshStandardMaterial({ color: 0x26313b, roughness: 0.9 }),
+    'Metro Tunnel Walls',
+  );
+  addInstancedBatch(
+    scene,
+    metroCeilings,
+    new THREE.MeshStandardMaterial({ color: 0x1b252d, roughness: 0.95 }),
+    'Metro Tunnel Ceilings',
+  );
 }
 
 function makeStationSignTexture(): THREE.CanvasTexture {
@@ -493,11 +579,27 @@ function buildMetroStations(
   scene: THREE.Scene,
   subwayRoutes: readonly TransitRoute[],
   groundHeight: (x: number, z: number) => number,
-): void {
-  const stations = new Map<string, { x: number; z: number }>();
+): MetroEntrance[] {
+  const stations = new Map<
+    string,
+    { x: number; z: number; directionX: number; directionZ: number }
+  >();
   for (const route of subwayRoutes) {
-    for (const [x, z] of route.points) {
-      stations.set(`${Math.round(x / 100)}:${Math.round(z / 100)}`, { x, z });
+    for (let index = 0; index < route.points.length; index++) {
+      const [x, z] = route.points[index];
+      const neighbor =
+        index + 1 < route.points.length
+          ? route.points[index + 1]
+          : route.points[index - 1] ?? route.points[index];
+      let directionX = x - neighbor[0];
+      let directionZ = z - neighbor[1];
+      const length = Math.hypot(directionX, directionZ) || 1;
+      directionX /= length;
+      directionZ /= length;
+      const key = `${Math.round(x / 100)}:${Math.round(z / 100)}`;
+      if (!stations.has(key)) {
+        stations.set(key, { x, z, directionX, directionZ });
+      }
     }
   }
 
@@ -514,12 +616,15 @@ function buildMetroStations(
   });
   const glowMaterial = new THREE.MeshBasicMaterial({ color: 0x00d9ff });
   const stationGeometry = new THREE.BoxGeometry(1, 1, 1);
+  const rampSteps: MatrixBatch[] = [];
+  const entrances: MetroEntrance[] = [];
 
   for (const station of stations.values()) {
     const ground = groundHeight(station.x, station.z);
     const group = new THREE.Group();
     group.name = 'Leonida Metro Station';
-    group.position.set(station.x, ground + 0.2, station.z);
+    const stationFloor = ground - SUBWAY_DEPTH;
+    group.position.set(station.x, stationFloor + 0.2, station.z);
 
     const platform = new THREE.Mesh(stationGeometry, platformMaterial);
     platform.scale.set(22, 0.8, 36);
@@ -551,11 +656,61 @@ function buildMetroStations(
         depthWrite: false,
       }),
     );
-    sign.scale.set(46, 14.4, 1);
-    sign.position.set(0, 13, 19);
+    sign.scale.set(34, 10.6, 1);
+    const startX = station.x + station.directionX * SUBWAY_RAMP_LENGTH;
+    const startZ = station.z + station.directionZ * SUBWAY_RAMP_LENGTH;
+    sign.position.set(startX - station.x, groundHeight(startX, startZ) - stationFloor + 9, startZ - station.z);
     group.add(sign);
     scene.add(group);
+
+    const entranceStreetY = groundHeight(startX, startZ);
+    entrances.push({
+      stationX: station.x,
+      stationZ: station.z,
+      startX,
+      startZ,
+      directionX: -station.directionX,
+      directionZ: -station.directionZ,
+      length: SUBWAY_RAMP_LENGTH,
+      streetY: entranceStreetY,
+      subwayY: stationFloor + 0.18,
+    });
+
+    const rampDirection = new THREE.Vector3(
+      -station.directionX,
+      0,
+      -station.directionZ,
+    ).normalize();
+    const stepQuaternion = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 0, 1),
+      rampDirection,
+    );
+    for (let step = 0; step < 22; step++) {
+      const t = (step + 0.5) / 22;
+      const x = THREE.MathUtils.lerp(startX, station.x, t);
+      const z = THREE.MathUtils.lerp(startZ, station.z, t);
+      const y = THREE.MathUtils.lerp(entranceStreetY, stationFloor + 0.4, t);
+      rampSteps.push({
+        matrix: new THREE.Matrix4().compose(
+          new THREE.Vector3(x, y, z),
+          stepQuaternion,
+          new THREE.Vector3(6.8, 0.55, 2.25),
+        ),
+      });
+    }
   }
+
+  addInstancedBatch(
+    scene,
+    rampSteps,
+    new THREE.MeshStandardMaterial({
+      color: 0x6f808b,
+      roughness: 0.86,
+      metalness: 0.15,
+    }),
+    'Leonida Metro Stair Entrances',
+  );
+  return entrances;
 }
 
 function makeMovingVehicles(
@@ -690,9 +845,14 @@ export function buildTransitNetwork(
   registerCollider: (collider: BuildingCollider) => void,
 ): TransitNetwork {
   const highwayRoutes = sampleRoutes(HIGHWAY_ROUTES, groundHeight, 18, 110);
-  const subwayRoutes = sampleRoutes(SUBWAY_ROUTES, groundHeight, 0.7, 75);
+  const subwayRoutes = sampleRoutes(
+    SUBWAY_ROUTES,
+    groundHeight,
+    -SUBWAY_DEPTH,
+    75,
+  );
   buildBoxNetwork(scene, highwayRoutes, subwayRoutes, groundHeight, registerCollider);
-  buildMetroStations(scene, SUBWAY_ROUTES, groundHeight);
+  const metroEntrances = buildMetroStations(scene, SUBWAY_ROUTES, groundHeight);
 
   const highwayCount = deviceTier === 'phone' ? 18 : deviceTier === 'tablet' ? 28 : 42;
   const trainCount = deviceTier === 'phone' ? 12 : deviceTier === 'tablet' ? 18 : 24;
@@ -738,6 +898,35 @@ export function buildTransitNetwork(
           if ((x - px) ** 2 + (z - pz) ** 2 > 17 ** 2) continue;
           const deckY = THREE.MathUtils.lerp(a.y, b.y, t) + 0.65;
           if (currentY === undefined || currentY >= deckY - 5.5) return deckY;
+        }
+      }
+      return null;
+    },
+    getSubwayHeightAt: (x, z, currentY) => {
+      for (const entrance of metroEntrances) {
+        const floor = projectMetroRampHeight(x, z, currentY, entrance);
+        if (floor !== null) return floor;
+      }
+
+      if (currentY === undefined) return null;
+      for (const route of subwayRoutes) {
+        for (let index = 1; index < route.samples.length; index++) {
+          const a = route.samples[index - 1];
+          const b = route.samples[index];
+          const dx = b.x - a.x;
+          const dz = b.z - a.z;
+          const lengthSq = dx * dx + dz * dz;
+          if (lengthSq < 0.01) continue;
+          const t = THREE.MathUtils.clamp(
+            ((x - a.x) * dx + (z - a.z) * dz) / lengthSq,
+            0,
+            1,
+          );
+          const floorX = a.x + dx * t;
+          const floorZ = a.z + dz * t;
+          if (Math.hypot(x - floorX, z - floorZ) > 4.75) continue;
+          const floor = THREE.MathUtils.lerp(a.y, b.y, t) + 0.18;
+          if (Math.abs(currentY - floor) <= 2.25) return floor;
         }
       }
       return null;

@@ -78,6 +78,7 @@ export interface CivilianExactRig {
   animPhase: number;
   beaconMesh: THREE.Mesh;
   shadowMeshes: THREE.Mesh[];
+  isPolice: boolean;
 }
 
 const pbrCache = new Map<string, Promise<DerivedPBRMaps>>();
@@ -3646,6 +3647,7 @@ export function buildRealisticCivilian(
   seed: number,
   tripoGltf?: GLTF | null,
   tripoMeshName?: string,
+  isPolice = false,
 ): CivilianExactRig {
   const root = new THREE.Group();
 
@@ -3742,6 +3744,7 @@ export function buildRealisticCivilian(
     animPhase: (seed % 11) * 0.6,
     beaconMesh,
     shadowMeshes,
+    isPolice,
   };
 }
 

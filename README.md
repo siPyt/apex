@@ -91,7 +91,10 @@ The procedural world now spans an 18-site imported-city network, more than 100 k
 highways, and more than 50 km of metro routes with moving trains and station interchanges. Downtown AI traffic
 uses lane-aware following distance, staggered red/yellow/green lights, safe recycling positions and collision
 filtering so vehicles queue instead of colliding and piling into each other. Device tiers keep the same city and
-transit layout while reducing phone/tablet traffic counts, draw distance and render resolution.
+transit layout while reducing phone/tablet traffic counts, draw distance and render resolution. Metro stations
+include walkable stair entrances, descending ramps, underground platforms, enclosed tunnels and exit ramps for
+APEX. The island is the starting area; dense civilians, officers, traffic and roving zombie hordes stream in as
+each populated city district is approached.
 
 The **civilian crowd** draws from the 20 independent people in `npc_lineup_tripo.glb`; one in eleven is the police
 officer from `police_officer_tripo.glb`. Static people are auto-skinned onto the same calibrated skeleton, so they

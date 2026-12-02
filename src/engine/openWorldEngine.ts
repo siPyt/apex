@@ -73,11 +73,11 @@ const LIFT_REACH_TIME = 0.34; // Crouch, plant feet, hand slides under the sill 
 const LIFT_PRESS_TIME = 0.62; // Leg drive -> shoulder rack -> one-arm overhead press lockout
 const LIFT_WINDUP_TIME = 0.24; // Elbow cocks back behind head, torso arches
 const LIFT_FOLLOW_TIME = 0.34; // Release + follow-through
-const MOUNT_LEONIDA_SPAWN = {
-  x: -355,
-  z: -5555,
+const MOUNT_VICE_ISLAND_SPAWN = {
+  x: 4460,
+  z: -2160,
   playerYaw: 0,
-  cameraYaw: Math.PI,
+  cameraYaw: Math.PI * 0.78,
 } as const;
 
 type ZombieBehaviorRole = 'roving_horde' | 'lone_prowler';
@@ -210,6 +210,7 @@ export class ApexOpenWorldEngine {
     root: THREE.Group;
     x: number;
     z: number;
+    footprint: number;
   }> = [];
   private districtVisibilityTimer = 0;
   private resizeObserver: ResizeObserver | null = null;
@@ -225,11 +226,11 @@ export class ApexOpenWorldEngine {
   private adaptiveDprScale = 1.0;
   private lowFpsStreak = 0;
   private camOcclusionFrac = 1.0;
-  // Start on Mount Leonida's summit observatory deck, beside the cross-shaped aviation beacon.
-  private playerPos = new THREE.Vector3(MOUNT_LEONIDA_SPAWN.x, 0, MOUNT_LEONIDA_SPAWN.z);
+  // Start on the Mount Vice island beacon and fly into the metropolitan districts.
+  private playerPos = new THREE.Vector3(MOUNT_VICE_ISLAND_SPAWN.x, 0, MOUNT_VICE_ISLAND_SPAWN.z);
   private playerVel = new THREE.Vector3();
-  private playerYaw: number = MOUNT_LEONIDA_SPAWN.playerYaw;
-  private camYaw: number = MOUNT_LEONIDA_SPAWN.cameraYaw;
+  private playerYaw: number = MOUNT_VICE_ISLAND_SPAWN.playerYaw;
+  private camYaw: number = MOUNT_VICE_ISLAND_SPAWN.cameraYaw;
   private camPitch = 0.12;
   private camZoom = 1.0;
   private cameraShake = 0;
@@ -415,27 +416,30 @@ export class ApexOpenWorldEngine {
     this.worldEnv = buildViceCityWorld(this.scene, this.physicsWorld, this.deviceTier);
     this.lightning = new GrittyLightningSystem(this.scene);
     const summitGround = this.worldEnv.getGroundHeightAt(
-      MOUNT_LEONIDA_SPAWN.x,
-      MOUNT_LEONIDA_SPAWN.z,
+      MOUNT_VICE_ISLAND_SPAWN.x,
+      MOUNT_VICE_ISLAND_SPAWN.z,
     );
     const summitDeck = this.worldEnv.queryBuildingAt(
-      MOUNT_LEONIDA_SPAWN.x,
-      MOUNT_LEONIDA_SPAWN.z,
+      MOUNT_VICE_ISLAND_SPAWN.x,
+      MOUNT_VICE_ISLAND_SPAWN.z,
       0.42,
       summitGround + 3,
     );
     this.playerPos.y = summitDeck?.roofY ?? summitGround;
-    this.prevPlayerYaw = MOUNT_LEONIDA_SPAWN.playerYaw;
+    this.prevPlayerYaw = MOUNT_VICE_ISLAND_SPAWN.playerYaw;
     this.wasGrounded = true;
 
-    this.rovingHordes = HORDE_SPAWN_CONFIGS.map((c) => ({
-      id: c.id,
-      x: c.x,
-      z: c.z,
-      dirX: c.dirX,
-      dirZ: c.dirZ,
-      speed: c.speed,
-    }));
+    this.rovingHordes = HORDE_SPAWN_CONFIGS.map((c) => {
+      const directionLength = Math.hypot(c.dirX, c.dirZ) || 1;
+      return {
+        id: c.id,
+        x: c.x,
+        z: c.z,
+        dirX: c.dirX / directionLength,
+        dirZ: c.dirZ / directionLength,
+        speed: c.speed,
+      };
+    });
 
     // Electric Neon-Blue Car Tether, Ballistic Throw Arc & Mach Contrails!
     this.holdTetherLine = new THREE.Line(
@@ -1504,21 +1508,25 @@ export class ApexOpenWorldEngine {
     }
   }
 
-  private acquireCivilianRig(seed: number): CivilianExactRig {
-    const pooled = this.civilianRigPool.pop();
-    if (pooled) {
+  private acquireCivilianRig(seed: number, isPolice: boolean): CivilianExactRig {
+    const pooledIndex = this.civilianRigPool.findIndex(
+      (candidate) => candidate.isPolice === isPolice,
+    );
+    if (pooledIndex >= 0) {
+      const [pooled] = this.civilianRigPool.splice(pooledIndex, 1);
       pooled.root.visible = true;
       pooled.beaconMesh.visible = false;
       return pooled;
     }
 
-    const police = seed % 11 === 0 ? this.glbs!.policeOfficerTripo : null;
+    const police = isPolice ? this.glbs!.policeOfficerTripo : null;
     const customNpc = police ? null : this.glbs!.npcLineupTripo;
     const created = buildRealisticCivilian(
       this.glbs!.readyPlayer,
       seed,
       police ?? customNpc,
       police ? undefined : `NPC_${seed % 20}`,
+      isPolice,
     );
     this.scene.add(created.root);
     return created;
@@ -1564,7 +1572,12 @@ export class ApexOpenWorldEngine {
       root.rotation.y = spec.yaw;
       root.position.set(spec.x, ground + 0.05, spec.z);
       this.scene.add(root);
-      this.importedDistrictRoots.push({ root, x: spec.x, z: spec.z });
+      this.importedDistrictRoots.push({
+        root,
+        x: spec.x,
+        z: spec.z,
+        footprint: spec.footprint,
+      });
     }
 
     this.districtVisibilityTimer = 0.5;
@@ -1630,39 +1643,64 @@ export class ApexOpenWorldEngine {
     exactZ?: number,
     panicked = false,
   ): void {
-    const maxCivs = this.isPhoneDevice ? 4 : this.isMobileDevice ? 9 : 14;
+    const maxCivs = this.isPhoneDevice ? 8 : this.isMobileDevice ? 16 : 24;
     if (!this.glbs || this.civilians.length >= maxCivs) return;
 
     let cx = exactX ?? 0;
     let cz = exactZ ?? 0;
 
     if (exactX === undefined || exactZ === undefined) {
+      const nearbyImportedDistrict = this.importedDistrictRoots.find(
+        (district) =>
+          Math.hypot(
+            district.x - this.playerPos.x,
+            district.z - this.playerPos.z,
+          ) <= district.footprint * 0.9,
+      );
       let foundLand = false;
       for (let attempt = 0; attempt < 10; attempt++) {
-        const baseAveX =
-          Math.round(
-            THREE.MathUtils.clamp(
-              this.playerPos.x,
-              -2480,
-              2360,
-            ) / 80,
-          ) * 80;
-        const offsetAve = (((this.nextEntityId + attempt) % 3) - 1) * 80;
-        const sidewalkSide = (this.nextEntityId + attempt) % 2 === 0 ? 15.5 : -15.5;
-        const candX = THREE.MathUtils.clamp(
-          baseAveX + offsetAve + sidewalkSide,
-          -2560,
-          2440,
-        );
-        const candZ =
-          THREE.MathUtils.clamp(
-            this.playerPos.z,
-            -2380,
-            3160,
-          ) +
-          (Math.random() - 0.5) * 200;
+        const playerInCore =
+          this.playerPos.x >= -2640 &&
+          this.playerPos.x <= 2520 &&
+          this.playerPos.z >= -2480 &&
+          this.playerPos.z <= 3360;
+        if (!playerInCore && !nearbyImportedDistrict) return;
+        let candX: number;
+        let candZ: number;
+        if (playerInCore) {
+          const baseAveX =
+            Math.round(
+              THREE.MathUtils.clamp(
+                this.playerPos.x,
+                -2480,
+                2360,
+              ) / 80,
+            ) * 80;
+          const offsetAve = (((this.nextEntityId + attempt) % 3) - 1) * 80;
+          const sidewalkSide = (this.nextEntityId + attempt) % 2 === 0 ? 15.5 : -15.5;
+          candX = THREE.MathUtils.clamp(
+            baseAveX + offsetAve + sidewalkSide,
+            -2560,
+            2440,
+          );
+          candZ =
+            this.playerPos.z +
+            (this.nextEntityId % 2 === 0 ? -1 : 1) * (24 + attempt * 17) +
+            (Math.random() - 0.5) * 10;
+        } else {
+          const angle =
+            this.nextEntityId * 2.39996 + attempt * 0.71 + Math.random() * 0.25;
+          const distance = 34 + attempt * 13 + Math.random() * 8;
+          candX = nearbyImportedDistrict!.x + Math.cos(angle) * distance;
+          candZ = nearbyImportedDistrict!.z + Math.sin(angle) * distance;
+        }
         const gh = this.worldEnv.getGroundHeightAt(candX, candZ, 0);
-        if (gh >= -0.05 && gh <= 4.5 && !this.worldEnv.queryBuildingAt(candX, candZ, 1.0)) {
+        const maxLocalGround = playerInCore ? 4.5 : Math.max(this.playerPos.y + 1.5, 4.5);
+        if (
+          gh >= -0.05 &&
+          gh <= maxLocalGround &&
+          !this.worldEnv.queryBuildingAt(candX, candZ, 1.0)
+        ) {
           cx = candX;
           cz = candZ;
           foundLand = true;
@@ -1673,8 +1711,14 @@ export class ApexOpenWorldEngine {
     }
 
     const id = this.nextEntityId++;
-    const rig = this.acquireCivilianRig(id);
-    const isPolice = id % 11 === 0;
+    const maxPolice = this.isPhoneDevice ? 2 : this.isMobileDevice ? 3 : 5;
+    const activePolice = this.civilians.filter((civilian) => civilian.isPolice).length;
+    const desiredPolice = Math.min(
+      maxPolice,
+      Math.ceil((this.civilians.length + 1) * 0.3),
+    );
+    const isPolice = !panicked && activePolice < desiredPolice;
+    const rig = this.acquireCivilianRig(id, isPolice);
     const groundY = Math.max(0, this.worldEnv.getGroundHeightAt(cx, cz, 0));
     rig.root.position.set(cx, groundY, cz);
 
@@ -1701,7 +1745,7 @@ export class ApexOpenWorldEngine {
   }
 
   private spawnZombie(role: ZombieBehaviorRole, hordeId: number): void {
-    const maxZombies = this.isPhoneDevice ? 16 : this.isMobileDevice ? 30 : 48;
+    const maxZombies = this.isPhoneDevice ? 24 : this.isMobileDevice ? 42 : 72;
     if (!this.glbs || this.zombies.length >= maxZombies) return;
 
     const archetype = pickZombieArchetype(this.vitals.threatLevel, Math.random());
@@ -3393,8 +3437,11 @@ export class ApexOpenWorldEngine {
   private updateCivilians(dt: number): void {
     this.civilianSpawnTimer -= dt;
     if (this.civilianSpawnTimer <= 0) {
-      this.civilianSpawnTimer = 1.8;
-      this.spawnSidewalkCivilian();
+      this.civilianSpawnTimer = 0.55;
+      const spawnBurst = this.isPhoneDevice ? 1 : 2;
+      for (let i = 0; i < spawnBurst; i++) {
+        this.spawnSidewalkCivilian();
+      }
     }
 
     for (let i = this.civilians.length - 1; i >= 0; i--) {
@@ -3518,13 +3565,15 @@ export class ApexOpenWorldEngine {
         desiredZ /= desiredLength;
       }
       if (targetSpeed > 0) {
+        const pedestrianAxis: 'x' | 'z' =
+          Math.abs(desiredX) > Math.abs(desiredZ) ? 'x' : 'z';
         const trafficSlowdown = this.worldEnv.trafficSignals.shouldStop(
-          'x',
-          Math.sign(desiredX) || 1,
+          pedestrianAxis,
+          Math.sign(pedestrianAxis === 'x' ? desiredX : desiredZ) || 1,
           civ.x,
           civ.z,
         );
-        if (Math.abs(desiredX) > Math.abs(desiredZ) * 1.2 && trafficSlowdown) {
+        if (trafficSlowdown) {
           targetSpeed = 0;
         }
       }
@@ -3652,13 +3701,14 @@ export class ApexOpenWorldEngine {
       this.pendingSpawnQueue.length === 0 &&
       this.playerPos.y < 240
     ) {
-      this.zombieSpawnTimer = 0.35;
+      this.zombieSpawnTimer = 0.28;
       const hordeCount = this.zombies.filter((z) => z.role === 'roving_horde').length;
       const nearbyHorde = this.rovingHordes.find(
         (horde) =>
           Math.hypot(horde.x - this.playerPos.x, horde.z - this.playerPos.z) < 210,
       );
-      if (hordeCount < 48 && nearbyHorde) {
+      const maxHordeZombies = this.isPhoneDevice ? 18 : this.isMobileDevice ? 34 : 60;
+      if (hordeCount < maxHordeZombies && nearbyHorde) {
         this.spawnZombie('roving_horde', nearbyHorde.id);
       } else {
         this.spawnZombie('lone_prowler', 0);
@@ -3764,12 +3814,24 @@ export class ApexOpenWorldEngine {
           (z.role === 'roving_horde' ? distToHero2D < 40 : distToHero2D < 24);
 
         let chasedCiv: ActiveCivilian | null = null;
+        for (const civ of this.civilians) {
+          if (civ.rescuedTimer > 0) continue;
+          const civilDist = Math.hypot(civ.x - z.x, civ.z - z.z);
+          if (civilDist < (civ.isPolice ? 18 : 30)) {
+            chasedCiv = civ;
+            break;
+          }
+        }
         if (heroClose) {
           // Pack tightly within arm's reach (1.3m–2.1m) so zombies actively surround & claw APEX!
           const slotAngle = z.id * 2.39996;
           const slotRadius = 1.32 + (z.id % 3) * 0.36;
           goalX = this.playerPos.x + Math.cos(slotAngle) * slotRadius;
           goalZ = this.playerPos.z + Math.sin(slotAngle) * slotRadius;
+        } else if (chasedCiv) {
+          goalX = chasedCiv.x;
+          goalZ = chasedCiv.z;
+          desiredSpeed = z.speed * 0.9;
         } else if (z.role === 'roving_horde') {
           const horde =
             this.rovingHordes.find((h) => h.id === z.hordeId) || this.rovingHordes[0];
@@ -3777,27 +3839,14 @@ export class ApexOpenWorldEngine {
           goalZ = horde.z + z.hordeOffsetZ;
           desiredSpeed = z.speed * 0.72;
         } else {
-          for (const civ of this.civilians) {
-            if (civ.rescuedTimer <= 0 && Math.hypot(civ.x - z.x, civ.z - z.z) < 24) {
-              chasedCiv = civ;
-              break;
-            }
+          z.wanderTimer -= dt;
+          if (z.wanderTimer <= 0) {
+            z.wanderTimer = 3 + Math.random() * 4;
+            z.wanderAngle += (Math.random() - 0.5) * 1.8;
           }
-
-          if (chasedCiv) {
-            goalX = chasedCiv.x;
-            goalZ = chasedCiv.z;
-          } else {
-            z.wanderTimer -= dt;
-            if (z.wanderTimer <= 0) {
-              z.wanderTimer = 3 + Math.random() * 4;
-              z.wanderAngle += (Math.random() - 0.5) * 1.8;
-            }
-            goalX = z.x + Math.cos(z.wanderAngle) * 15;
-            goalZ = z.z + Math.sin(z.wanderAngle) * 15;
-            // Slow shambling dragging-leg limp when prowling unalerted!
-            desiredSpeed = z.speed * 0.42;
-          }
+          goalX = z.x + Math.cos(z.wanderAngle) * 15;
+          goalZ = z.z + Math.sin(z.wanderAngle) * 15;
+          desiredSpeed = z.speed * 0.42;
         }
 
         let dirX = goalX - z.x;
