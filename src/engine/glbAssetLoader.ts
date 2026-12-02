@@ -1,5 +1,6 @@
 import { GLTFLoader, GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { ZOMBIE_TRIPO_URL } from './zombieForge';
 
 export interface LoadedGameGLBs {
   readyPlayer: GLTF;
@@ -7,6 +8,8 @@ export interface LoadedGameGLBs {
   ferrari: GLTF;
   /** Optional custom Tripo3D hero `.glb` dropped at `public/assets/models/apex_tripo.glb`. */
   apexTripo: GLTF | null;
+  /** Tripo3D zombie (80003.png); zombies fall back to the ReadyPlayerMe rig when it is missing. */
+  zombieTripo: GLTF | null;
 }
 
 let cachedPromise: Promise<LoadedGameGLBs> | null = null;
@@ -47,11 +50,13 @@ export function loadCoreGLBAssets(): Promise<LoadedGameGLBs> {
     loadOne('/assets/models/Flamingo.glb'),
     loadOne('/assets/models/ferrari.glb'),
     loadOptionalTripoGlb('/assets/models/apex_tripo.glb'),
-  ]).then(([readyPlayer, flamingo, ferrari, apexTripo]) => ({
+    loadOptionalTripoGlb(ZOMBIE_TRIPO_URL),
+  ]).then(([readyPlayer, flamingo, ferrari, apexTripo, zombieTripo]) => ({
     readyPlayer,
     flamingo,
     ferrari,
     apexTripo,
+    zombieTripo,
   }));
 
   return cachedPromise;

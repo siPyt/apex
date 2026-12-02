@@ -33,6 +33,7 @@ import {
   poseCalibratedBone,
   synthesizePBRFromImage,
 } from './imageCharacterForge';
+import { animateTripoZombie, buildTripoZombie, isTripoZombieRig } from './zombieForge';
 import {
   BuildingCollider,
   DestructibleProp,
@@ -1394,7 +1395,10 @@ export class ApexOpenWorldEngine {
       pooled.hpBarFill.position.x = 0;
       return pooled;
     }
-    const created = buildRealZombie(this.glbs!.readyPlayer, archetype);
+    // Tripo3D zombie (80003.png) when its GLB loaded, else the ReadyPlayerMe zombie
+    const tripo = this.glbs!.zombieTripo;
+    const created =
+      (tripo && buildTripoZombie(tripo, archetype)) || buildRealZombie(this.glbs!.readyPlayer, archetype);
     this.scene.add(created.root);
     return created;
   }
@@ -3308,7 +3312,7 @@ export class ApexOpenWorldEngine {
       }
 
       if (distToHero2D < 56 || z.clawTimer > 0 || (this.animTick + z.id) % 2 === 0) {
-        animateZombieBiomechanics(z.rig, {
+        const animParams = {
           phase: z.animPhase,
           speedRatio: z.currentMoveRatio,
           seedId: z.id,
@@ -3317,7 +3321,9 @@ export class ApexOpenWorldEngine {
           clawVariant: z.clawVariant,
           isLeaping: z.isLeapingAirborne,
           isRagdolling: z.ragdollTimer > 0 && !z.isLeapingAirborne,
-        });
+        };
+        if (isTripoZombieRig(z.rig)) animateTripoZombie(z.rig, animParams);
+        else animateZombieBiomechanics(z.rig, animParams);
       }
 
       if (z.rig.hpBarGroup.visible) {

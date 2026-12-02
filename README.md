@@ -83,6 +83,18 @@ buttons, and aiming while moving or firing (the look pad ignores the joystick an
 treating them as a pinch). It keeps the 64-bit HDR target and only uses 32-bit RGBA8 on phones whose GPU cannot
 render half-float.
 
+The **zombies** are the Tripo3D model from `80003.png`. Its raw export (`assets/zombie 3d model.glb`, ~2M triangles,
+git-ignored) ships as `public/assets/models/zombie_tripo.glb` (~36k triangles, 1K WebP textures, Draco, 0.3 MB).
+The model has no skeleton and is sculpted mid-stride, so `src/engine/zombieForge.ts` skins it in code onto a skeleton
+fitted to that pose and animates the run, claw swipes, leaper pounce and knock-back; brutes are scaled up and tinted.
+To regenerate the GLB:
+
+```bash
+npx @gltf-transform/cli optimize "assets/zombie 3d model.glb" public/assets/models/zombie_tripo.glb --compress draco --texture-compress webp --texture-size 1024 --simplify-ratio 0.018 --simplify-error 0.01
+```
+
+The joint table in `zombieForge.ts` is fitted to this model, so a different model needs new joints.
+
 ## Quick start & deployment
 
 ```bash

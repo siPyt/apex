@@ -1,884 +1,498 @@
 import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { ZombieArchetype } from './combatMath';
+import type { RealZombieRig, ZombieAnimParams } from './imageCharacterForge';
 
 /**
- * Zombie looks for the three archetypes, matched to the Tripo3D reference renders in the repo root:
- *  - sprinter -> 80003.png: pale, bloodied ghoul with short black hair, glowing red eyes, a torn charcoal tee
- *    and ripped jeans.
- *  - brute    -> 80004.png: broad olive-skinned undead with a skull-like face, glowing yellow eyes, exposed ribs,
- *    a gaping gut wound, crossed leather straps, a ragged scarf, shoulder guards, bandage wraps, torn shorts and
- *    bare clawed feet.
- *  - leaper   -> 80005.png: gaunt, bald, ivory/clay-coloured ghoul in a shredded vest and trousers, barefoot,
- *    snarling in a deep hunched crouch.
+ * Zombies built from the Tripo3D model shown in 80003.png. The raw export (`assets/zombie 3d model.glb`: a static
+ * ~2M-triangle mesh) ships as `public/assets/models/zombie_tripo.glb` (~36k triangles, 1K WebP textures, Draco):
  *
- * The ReadyPlayerMe rig is re-dressed in code: every surface is painted in the shader from bind-pose positions
- * (character metres, +Y up, +Z front, +X = character left), so no UVs or extra textures are needed. A real Tripo3D
- * export dropped at `public/assets/models/zombie_<archetype>_tripo.glb` replaces the procedural look: rigged
- * humanoid exports keep their own skeleton (straightened into the RPM A-pose); static meshes are auto-skinned
- * onto the RPM skeleton.
+ *   npx @gltf-transform/cli optimize "assets/zombie 3d model.glb" public/assets/models/zombie_tripo.glb \
+ *     --compress draco --texture-compress webp --texture-size 1024 --simplify-ratio 0.018 --simplify-error 0.01
+ *
+ * The mesh has no skeleton and is sculpted mid-stride, so it is skinned here onto a skeleton fitted to that pose
+ * (TRIPO_ZOMBIE_JOINTS) and the run cycle is written as offsets that pass back through the sculpt at phase π/2.
  */
+export const ZOMBIE_TRIPO_URL = '/assets/models/zombie_tripo.glb';
 
-/** Optional Tripo3D exports (one per archetype) that replace the built-in procedural looks. */
-export const ZOMBIE_TRIPO_GLB_URLS: Record<ZombieArchetype, string> = {
-  sprinter: '/assets/models/zombie_sprinter_tripo.glb', // 80003.png
-  brute: '/assets/models/zombie_brute_tripo.glb', // 80004.png
-  leaper: '/assets/models/zombie_leaper_tripo.glb', // 80005.png
+type V3 = [number, number, number];
+
+/** The sculpt runs ~38° off +Z; this yaw makes it run straight down +Z (the engine's facing direction). */
+const MODEL_YAW = THREE.MathUtils.degToRad(-38);
+
+/** Joint centres in the normalised model (1 unit tall, feet at y = 0) after MODEL_YAW: +Y up, +Z forward, +X = its left. */
+export const TRIPO_ZOMBIE_JOINTS: Record<string, V3> = {
+  hips: [0, 0.49, -0.06],
+  spine: [0, 0.59, -0.01],
+  chest: [0, 0.7, 0.05],
+  neck: [0, 0.8, 0.13],
+  head: [0, 0.855, 0.19],
+  crown: [0.01, 0.99, 0.24],
+  lShoulder: [0.16, 0.81, 0.09],
+  lElbow: [0.303, 0.72, -0.021],
+  lWrist: [0.395, 0.582, -0.015],
+  lFingers: [0.43, 0.47, 0],
+  rShoulder: [-0.16, 0.82, 0.1],
+  rElbow: [-0.269, 0.653, 0.155],
+  rWrist: [-0.225, 0.538, 0.28],
+  rFingers: [-0.17, 0.44, 0.35],
+  lHip: [0.085, 0.47, -0.05],
+  lKnee: [0.062, 0.356, 0.181],
+  lAnkle: [0.052, 0.094, 0.059],
+  lToe: [0.02, 0.03, 0.22],
+  rHip: [-0.085, 0.47, -0.07],
+  rKnee: [-0.085, 0.273, -0.203],
+  rAnkle: [-0.06, 0.205, -0.435],
+  rToe: [-0.04, 0.04, -0.45],
 };
 
-/** Up to 48 zombies share the screen, so raw multi-million-triangle Tripo exports must be decimated first. */
-export const ZOMBIE_TRIPO_MAX_TRIANGLES = 150_000;
+export type TripoZombieBoneName =
+  | 'hips' | 'spine' | 'chest' | 'neck' | 'head'
+  | 'lUpperArm' | 'lForeArm' | 'lHand' | 'rUpperArm' | 'rForeArm' | 'rHand'
+  | 'lThigh' | 'lShin' | 'lFoot' | 'rThigh' | 'rShin' | 'rFoot';
 
-/** Unscaled RPM avatar height (top of the head) in bind-pose metres. */
-const RPM_STANDING_HEIGHT = 1.849;
-
-export function countSceneTriangles(root: THREE.Object3D): number {
-  let tris = 0;
-  root.traverse((obj) => {
-    const mesh = obj as THREE.Mesh;
-    if (!mesh.isMesh || !mesh.geometry) return;
-    const g = mesh.geometry;
-    tris += Math.floor((g.index ? g.index.count : (g.attributes.position?.count ?? 0)) / 3);
-  });
-  return tris;
+interface TripoBoneDef {
+  name: TripoZombieBoneName;
+  parent: number;
+  from: string;
+  to: string;
+  /** Rough limb radius; skinning compares distances to each bone relative to it. */
+  radius: number;
 }
 
-export interface ZombiePosture {
-  /** Extra forward spine pitch (rad). */
-  hunch: number;
-  /** 0..1 hip & knee flexion that lowers the body into a crouch. */
-  crouch: number;
-  /** Arm abduction away from the body (rad). */
-  armSpread: number;
-  /** Arms raised forward (rad). */
-  reach: number;
-  /** Resting `mouthOpen` morph influence (values above 1 overdrive the RPM jaw into a snarl). */
-  snarl: number;
-  /** `mouthSmile` influence that pulls the lips back off the teeth. */
-  grimace: number;
-}
+export const TRIPO_ZOMBIE_BONES: TripoBoneDef[] = [
+  { name: 'hips', parent: -1, from: 'hips', to: 'spine', radius: 0.12 },
+  { name: 'spine', parent: 0, from: 'spine', to: 'chest', radius: 0.13 },
+  { name: 'chest', parent: 1, from: 'chest', to: 'neck', radius: 0.13 },
+  { name: 'neck', parent: 2, from: 'neck', to: 'head', radius: 0.07 },
+  // Generous so the jaw & chin follow the head rather than the hunched chest below them
+  { name: 'head', parent: 3, from: 'head', to: 'crown', radius: 0.13 },
+  { name: 'lUpperArm', parent: 2, from: 'lShoulder', to: 'lElbow', radius: 0.05 },
+  { name: 'lForeArm', parent: 5, from: 'lElbow', to: 'lWrist', radius: 0.042 },
+  { name: 'lHand', parent: 6, from: 'lWrist', to: 'lFingers', radius: 0.04 },
+  { name: 'rUpperArm', parent: 2, from: 'rShoulder', to: 'rElbow', radius: 0.05 },
+  { name: 'rForeArm', parent: 8, from: 'rElbow', to: 'rWrist', radius: 0.042 },
+  { name: 'rHand', parent: 9, from: 'rWrist', to: 'rFingers', radius: 0.04 },
+  { name: 'lThigh', parent: 0, from: 'lHip', to: 'lKnee', radius: 0.08 },
+  { name: 'lShin', parent: 11, from: 'lKnee', to: 'lAnkle', radius: 0.06 },
+  { name: 'lFoot', parent: 12, from: 'lAnkle', to: 'lToe', radius: 0.05 },
+  { name: 'rThigh', parent: 0, from: 'rHip', to: 'rKnee', radius: 0.08 },
+  { name: 'rShin', parent: 14, from: 'rKnee', to: 'rAnkle', radius: 0.06 },
+  { name: 'rFoot', parent: 15, from: 'rAnkle', to: 'rToe', radius: 0.05 },
+];
 
-export const ZOMBIE_POSTURES: Record<ZombieArchetype, ZombiePosture> = {
-  sprinter: { hunch: 0.1, crouch: 0.2, armSpread: 0.05, reach: 0.15, snarl: 1.15, grimace: 0.25 },
-  brute: { hunch: 0.02, crouch: 0.14, armSpread: 0.3, reach: -0.12, snarl: 0.7, grimace: 0.1 },
-  leaper: { hunch: 0.28, crouch: 0.6, armSpread: 0.08, reach: 0.3, snarl: 1.55, grimace: 0.35 },
-};
+/** World height of the crouched sculpt per archetype (a ~1.8 m man in a deep running crouch; the brute is bigger). */
+const ARCHETYPE_SCALE: Record<ZombieArchetype, number> = { sprinter: 1.6, leaper: 1.55, brute: 1.95 };
+const ARCHETYPE_TINT: Record<ZombieArchetype, number> = { sprinter: 0xffffff, leaper: 0xe2e5ea, brute: 0xc4c9b0 };
 
-/** Body proportions applied to the RPM clone: lean ghoul, broad 6'9" brute, gaunt crawler. */
-export const ZOMBIE_BODY_SCALE: Record<ZombieArchetype, [number, number, number]> = {
-  sprinter: [0.97, 0.97, 0.97],
-  brute: [1.16, 1.11, 1.15],
-  leaper: [0.93, 1.0, 0.9],
-};
-
-let zombieLiteShading = false;
-
-/** Phones & tablets get 2-octave noise in the zombie shaders. Call before the first zombie is built. */
-export function setZombieLiteShading(lite: boolean): void {
-  zombieLiteShading = lite;
-}
-
-// ------------------------------------------------------------------------------------------------
-// Small CPU-side helpers (mirroring the GLSL region functions so shells line up with the paint)
-// ------------------------------------------------------------------------------------------------
-
-function sstep(e0: number, e1: number, x: number): number {
-  const t = THREE.MathUtils.clamp((x - e0) / (e1 - e0), 0, 1);
-  return t * t * (3 - 2 * t);
-}
-
-function hash3(x: number, y: number, z: number): number {
-  const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453;
-  return s - Math.floor(s);
-}
-
-function noise3(x: number, y: number, z: number): number {
-  const ix = Math.floor(x);
-  const iy = Math.floor(y);
-  const iz = Math.floor(z);
-  const fx = x - ix;
-  const fy = y - iy;
-  const fz = z - iz;
-  const ux = fx * fx * (3 - 2 * fx);
-  const uy = fy * fy * (3 - 2 * fy);
-  const uz = fz * fz * (3 - 2 * fz);
-  const n = (dx: number, dy: number, dz: number): number => hash3(ix + dx, iy + dy, iz + dz);
-  const l = (a: number, b: number, t: number): number => a + (b - a) * t;
-  return l(
-    l(l(n(0, 0, 0), n(1, 0, 0), ux), l(n(0, 1, 0), n(1, 1, 0), ux), uy),
-    l(l(n(0, 0, 1), n(1, 0, 1), ux), l(n(0, 1, 1), n(1, 1, 1), ux), uy),
-    uz,
+/**
+ * Adds skinIndex / skinWeight to geometry in the joint space above. Each vertex follows the bone whose segment is
+ * nearest relative to that bone's radius, blended with a parent or child bone only, so limbs that merely touch
+ * (a hand beside a thigh) never pull on each other.
+ */
+export function skinTripoZombieGeometry(geometry: THREE.BufferGeometry): void {
+  const pos = geometry.attributes.position;
+  const bones = TRIPO_ZOMBIE_BONES;
+  const segs = bones.map(
+    (b) => new THREE.Line3(new THREE.Vector3(...TRIPO_ZOMBIE_JOINTS[b.from]), new THREE.Vector3(...TRIPO_ZOMBIE_JOINTS[b.to])),
   );
-}
-
-/** Height of the sprinter's hairline around the skull (front 1.786 m, above the ears 1.735 m, nape 1.632 m). */
-function hairlineY(x: number, z: number): number {
-  const a = Math.abs(Math.atan2(x, z - 0.015));
-  let line = 1.786 - 0.048 * sstep(0.3, 1.2, a);
-  line += (1.735 - line) * sstep(1.1, 1.6, a);
-  return line + (1.632 - line) * sstep(1.75, 2.7, a);
-}
-
-/** Brute's scarf: a V-shaped drape over the chest, lower and straighter across the back. */
-function scarfWeight(x: number, y: number, z: number, margin: number): number {
-  const ax = Math.abs(x);
-  const th = Math.abs(Math.atan2(x, z + 0.02));
-  const front = 1.375 + 0.5 * ax;
-  const edge = front + (1.37 + 0.2 * ax - front) * sstep(1.2, 2.0, th);
-  return sstep(edge - 0.004 - margin, edge + 0.004, y) * (1 - sstep(0.185, 0.2, ax));
-}
-
-/** Brute's leather shoulder guards. */
-function padWeight(x: number, y: number, z: number): number {
-  const d = Math.hypot(Math.abs(x) - 0.205, (y - 1.468) * 1.25, z + 0.03);
-  return (1 - sstep(0.056, 0.066, d)) * sstep(1.39, 1.41, y);
-}
-
-/** Averages normals of coincident vertices (UV-seam splits) so offsets and shading never crack. */
-function averageSeamNormals(geo: THREE.BufferGeometry): void {
-  const pos = geo.attributes.position;
-  const nrm = geo.attributes.normal;
-  if (!nrm) return;
-  const groups = new Map<string, number[]>();
+  const adjacent = bones.map((b, i) => bones.map((c, k) => k === b.parent || c.parent === i));
+  const skinIndex = new Uint16Array(pos.count * 4);
+  const skinWeight = new Float32Array(pos.count * 4);
+  const dist = new Float32Array(bones.length);
+  const p = new THREE.Vector3();
+  const q = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
-    const k = `${Math.round(pos.getX(i) * 20000)},${Math.round(pos.getY(i) * 20000)},${Math.round(pos.getZ(i) * 20000)}`;
-    const g = groups.get(k);
-    if (g) g.push(i);
-    else groups.set(k, [i]);
+    p.fromBufferAttribute(pos, i);
+    let best = 0;
+    for (let b = 0; b < bones.length; b++) {
+      dist[b] = segs[b].closestPointToPoint(p, true, q).distanceTo(p) / bones[b].radius;
+      if (dist[b] < dist[best]) best = b;
+    }
+    let second = -1;
+    for (let b = 0; b < bones.length; b++) {
+      if (adjacent[best][b] && (second < 0 || dist[b] < dist[second])) second = b;
+    }
+    const w1 = 1 / (dist[best] * dist[best] + 1e-4);
+    const w2 = second >= 0 && dist[second] < dist[best] * 2.5 ? 1 / (dist[second] * dist[second] + 1e-4) : 0;
+    skinIndex[i * 4] = best;
+    skinIndex[i * 4 + 1] = Math.max(0, second);
+    skinWeight[i * 4] = w1 / (w1 + w2);
+    skinWeight[i * 4 + 1] = w2 / (w1 + w2);
   }
-  const acc = new THREE.Vector3();
-  for (const idx of groups.values()) {
-    if (idx.length < 2) continue;
-    acc.set(0, 0, 0);
-    for (const i of idx) acc.set(acc.x + nrm.getX(i), acc.y + nrm.getY(i), acc.z + nrm.getZ(i));
-    acc.normalize();
-    for (const i of idx) nrm.setXYZ(i, acc.x, acc.y, acc.z);
-  }
-  nrm.needsUpdate = true;
+  geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndex, 4));
+  geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeight, 4));
 }
 
 // ------------------------------------------------------------------------------------------------
-// GLSL: shared library. All coordinates are bind-pose character metres (the `position` attribute).
+// Leg cycle. Angles live in the sagittal (YZ) plane: alpha = thigh forward of straight down, beta = shin forward of
+// straight down, kappa = knee flexion (alpha - beta), delta = toe below horizontal. A bone's rotation.x of +θ swings
+// a downward limb back by θ, so the thigh takes alpha_rest - alpha and the shin kappa - kappa_rest.
 // ------------------------------------------------------------------------------------------------
 
-const ZOMBIE_GLSL_LIB = /* glsl */ `
-varying vec3 vZp;
-varying vec3 vZn;
-float zPx;
-
-vec3 zLin(vec3 c) {
-  return c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878);
+interface LegRest {
+  hipY: number;
+  thigh: number;
+  shin: number;
+  foot: number;
+  alpha: number;
+  beta: number;
+  kappa: number;
+  delta: number;
 }
 
-float zHash(vec3 p) {
-  p = fract(p * 0.3183099 + vec3(0.71, 0.113, 0.419));
-  p *= 17.0;
-  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+function legRest(side: 'l' | 'r'): LegRest {
+  const J = TRIPO_ZOMBIE_JOINTS;
+  const hip = J[`${side}Hip`];
+  const knee = J[`${side}Knee`];
+  const ankle = J[`${side}Ankle`];
+  const toe = J[`${side}Toe`];
+  const alpha = Math.atan2(knee[2] - hip[2], hip[1] - knee[1]);
+  const beta = Math.atan2(ankle[2] - knee[2], knee[1] - ankle[1]);
+  return {
+    hipY: hip[1],
+    thigh: Math.hypot(knee[2] - hip[2], knee[1] - hip[1]),
+    shin: Math.hypot(ankle[2] - knee[2], ankle[1] - knee[1]),
+    foot: Math.hypot(toe[2] - ankle[2], toe[1] - ankle[1]),
+    alpha,
+    beta,
+    kappa: alpha - beta,
+    delta: Math.atan2(ankle[1] - toe[1], toe[2] - ankle[2]),
+  };
 }
 
-float zNoise(vec3 x) {
-  vec3 i = floor(x);
-  vec3 f = fract(x);
-  f = f * f * (3.0 - 2.0 * f);
-  return mix(
-    mix(mix(zHash(i), zHash(i + vec3(1.0, 0.0, 0.0)), f.x),
-        mix(zHash(i + vec3(0.0, 1.0, 0.0)), zHash(i + vec3(1.0, 1.0, 0.0)), f.x), f.y),
-    mix(mix(zHash(i + vec3(0.0, 0.0, 1.0)), zHash(i + vec3(1.0, 0.0, 1.0)), f.x),
-        mix(zHash(i + vec3(0.0, 1.0, 1.0)), zHash(i + vec3(1.0, 1.0, 1.0)), f.x), f.y),
-    f.z);
+const LEG_L = legRest('l');
+const LEG_R = legRest('r');
+
+type CycleCurve = [number, number, number, number];
+
+/** Smooth periodic curve through k0..k3 at ψ = 0, π/2, π, 3π/2 (mid-swing, foot strike, mid-stance, toe-off). */
+function cycleCurve(k0: number, k1: number, k2: number, k3: number): CycleCurve {
+  return [(k0 + k1 + k2 + k3) / 4, (k0 - k2) / 2, (k1 - k3) / 2, (k0 - k1 + k2 - k3) / 4];
 }
 
-float zFbm(vec3 p) {
-  float s = 0.0;
-  float a = 0.5;
-  float norm = 0.0;
-  for (int i = 0; i < Z_OCTAVES; i++) {
-    s += a * zNoise(p);
-    norm += a;
-    p = p * 2.03 + vec3(1.7, 9.2, 3.1);
-    a *= 0.5;
+function evalCycle(c: CycleCurve, psi: number): number {
+  return c[0] + c[1] * Math.cos(psi) + c[2] * Math.sin(psi) + c[3] * Math.cos(2 * psi);
+}
+
+// The sculpt is foot strike on the left leg and toe-off on the right, so one shared cycle passes through both.
+const THIGH_MID = (LEG_L.alpha + LEG_R.alpha) / 2;
+const THIGH_AMP = (LEG_L.alpha - LEG_R.alpha) / 2;
+const KNEE_CYCLE = cycleCurve(1.95, LEG_L.kappa, (LEG_L.kappa + LEG_R.kappa) / 2 + 0.12, LEG_R.kappa);
+const FOOT_CYCLE = cycleCurve(0.95, LEG_L.delta, LEG_L.delta, LEG_R.delta);
+/** Ankle height above the sole when the foot is flat. */
+const HEEL_DROP = 0.085;
+
+function lowestFootY(leg: LegRest, thigh: number, shin: number, foot: number): number {
+  const a = leg.alpha - thigh;
+  const b = leg.beta - thigh - shin;
+  const d = leg.delta + thigh + shin + foot;
+  const ankleY = leg.hipY - leg.thigh * Math.cos(a) - leg.shin * Math.cos(b);
+  return Math.min(ankleY - leg.foot * Math.sin(d), ankleY - HEEL_DROP * Math.max(0.2, Math.cos(d - LEG_L.delta)));
+}
+
+const REST_LOWEST = Math.min(lowestFootY(LEG_L, 0, 0, 0), lowestFootY(LEG_R, 0, 0, 0));
+
+function setLeg(
+  b: Record<TripoZombieBoneName, THREE.Bone>,
+  side: 'l' | 'r',
+  alpha: number,
+  kappa: number,
+  delta: number,
+  weight = 1,
+): number {
+  const leg = side === 'l' ? LEG_L : LEG_R;
+  const thigh = weight * (leg.alpha - alpha);
+  const shin = weight * (kappa - leg.kappa);
+  const foot = weight * (delta - leg.delta) - thigh - shin;
+  const [t, k, f] = side === 'l' ? [b.lThigh, b.lShin, b.lFoot] : [b.rThigh, b.rShin, b.rFoot];
+  t.rotation.x = thigh;
+  k.rotation.x = shin;
+  f.rotation.x = foot;
+  return lowestFootY(leg, thigh, shin, foot);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Template (shared skinned geometry & materials) and per-zombie rigs
+// ------------------------------------------------------------------------------------------------
+
+interface TripoTemplate {
+  geometry: THREE.BufferGeometry;
+  bounds: THREE.Sphere;
+  materials: Record<ZombieArchetype, THREE.Material>;
+}
+
+const templateCache = new WeakMap<GLTF, TripoTemplate | null>();
+
+function tinted(base: THREE.Material, hex: number): THREE.Material {
+  if (hex === 0xffffff || !(base instanceof THREE.MeshStandardMaterial)) return base;
+  const m = base.clone();
+  m.color.multiply(new THREE.Color(hex));
+  return m;
+}
+
+function getTripoTemplate(gltf: GLTF): TripoTemplate | null {
+  const cached = templateCache.get(gltf);
+  if (cached !== undefined) return cached;
+  let tpl: TripoTemplate | null = null;
+  gltf.scene.updateMatrixWorld(true);
+  const src = gltf.scene.getObjectByProperty('isMesh', true) as THREE.Mesh | undefined;
+  if (src) {
+    const geometry = src.geometry.clone().applyMatrix4(src.matrixWorld);
+    geometry.computeBoundingBox();
+    const box = geometry.boundingBox!;
+    const h = box.max.y - box.min.y;
+    if (h > 1e-4) {
+      geometry.translate(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
+      geometry.scale(1 / h, 1 / h, 1 / h);
+      geometry.rotateY(MODEL_YAW);
+      skinTripoZombieGeometry(geometry);
+      geometry.computeBoundingSphere();
+      const bounds = geometry.boundingSphere!.clone();
+      bounds.radius *= 1.6; // room for swinging limbs
+      const base = Array.isArray(src.material) ? src.material[0] : src.material;
+      tpl = {
+        geometry,
+        bounds,
+        materials: {
+          sprinter: tinted(base, ARCHETYPE_TINT.sprinter),
+          leaper: tinted(base, ARCHETYPE_TINT.leaper),
+          brute: tinted(base, ARCHETYPE_TINT.brute),
+        },
+      };
+    }
   }
-  return s / norm;
+  templateCache.set(gltf, tpl);
+  return tpl;
 }
 
-// 1 on thin wandering lines (veins, cracks, wrinkles)
-float zRidge(vec3 p, float width) {
-  return 1.0 - smoothstep(0.0, width, abs(zNoise(p) - 0.5));
+export interface TripoZombieRig extends RealZombieRig {
+  tripo: {
+    bones: Record<TripoZombieBoneName, THREE.Bone>;
+    /** World metres per model unit. */
+    scale: number;
+  };
 }
 
-// Fades out detail of a given world-space period once a pixel covers too much of it (no shimmer)
-float zFade(float period) {
-  return 1.0 - smoothstep(0.25 * period, 0.6 * period, zPx);
+export function isTripoZombieRig(rig: RealZombieRig): rig is TripoZombieRig {
+  return 'tripo' in rig;
 }
 
-float zSeg(vec3 p, vec3 a, vec3 b, out float t) {
-  vec3 ab = b - a;
-  t = clamp(dot(p - a, ab) / dot(ab, ab), 0.0, 1.0);
-  return length(p - a - ab * t);
+const hpBgGeo = new THREE.PlaneGeometry(0.92, 0.09);
+const hpFillGeo = new THREE.PlaneGeometry(0.88, 0.06);
+const hpBgMat = new THREE.MeshBasicMaterial({ color: 0x090910, side: THREE.DoubleSide });
+const hpFillMats: Record<ZombieArchetype, THREE.MeshBasicMaterial> = {
+  sprinter: new THREE.MeshBasicMaterial({ color: 0xff1a3c, side: THREE.DoubleSide }),
+  leaper: new THREE.MeshBasicMaterial({ color: 0x00ffe1, side: THREE.DoubleSide }),
+  brute: new THREE.MeshBasicMaterial({ color: 0xff6600, side: THREE.DoubleSide }),
+};
+const contactGeo = new THREE.PlaneGeometry(1.4, 1.4).rotateX(-Math.PI / 2);
+let contactMat: THREE.MeshBasicMaterial | null = null;
+
+function getContactMaterial(): THREE.MeshBasicMaterial {
+  if (contactMat) return contactMat;
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const g = ctx.createRadialGradient(64, 64, 6, 64, 64, 62);
+    g.addColorStop(0, 'rgba(0, 0, 0, 0.7)');
+    g.addColorStop(0.55, 'rgba(0, 0, 0, 0.32)');
+    g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+  }
+  contactMat = new THREE.MeshBasicMaterial({
+    map: ctx ? new THREE.CanvasTexture(canvas) : null,
+    transparent: true,
+    opacity: ctx ? 1 : 0,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  return contactMat;
 }
 
-const vec3 Z_SHO = vec3(0.166, 1.503, -0.038);
-const vec3 Z_ELB = vec3(0.31, 1.258, -0.06);
-const vec3 Z_WRI = vec3(0.45, 1.069, 0.031);
-const vec3 Z_HIP = vec3(0.095, 1.024, 0.007);
-const vec3 Z_KNE = vec3(0.125, 0.567, 0.001);
-const vec3 Z_ANK = vec3(0.152, 0.126, -0.042);
-const float Z_FOOT_CX = 0.166;
+/** Builds one zombie from the Tripo GLB (null when the GLB holds no usable mesh, so callers can fall back). */
+export function buildTripoZombie(gltf: GLTF, archetype: ZombieArchetype): TripoZombieRig | null {
+  const tpl = getTripoTemplate(gltf);
+  if (!tpl) return null;
+  const scale = ARCHETYPE_SCALE[archetype];
 
-// Limb coordinates on the mirrored (character-left) side: x = distance to the bone chain,
-// y = 0 at the root joint / 0.5 at the middle joint / 1 at the end joint, z = angle around the bone,
-// w = metres along the chain.
-vec4 zLimb(vec3 p, vec3 a, vec3 b, vec3 c, vec3 side) {
-  vec3 q = vec3(abs(p.x), p.y, p.z);
-  float t1;
-  float t2;
-  float d1 = zSeg(q, a, b, t1);
-  float d2 = zSeg(q, b, c, t2);
-  float l1 = length(b - a);
-  bool upper = d1 < d2;
-  vec3 s0 = upper ? a : b;
-  vec3 s1 = upper ? b : c;
-  float t = upper ? t1 : t2;
-  vec3 axis = normalize(s1 - s0);
-  vec3 r = q - (s0 + (s1 - s0) * t);
-  vec3 u = normalize(cross(axis, side));
-  vec3 v = cross(axis, u);
-  return vec4(
-    upper ? d1 : d2,
-    upper ? 0.5 * t : 0.5 + 0.5 * t,
-    atan(dot(r, v), dot(r, u)),
-    upper ? t * l1 : l1 + t * length(c - b));
+  const root = new THREE.Group();
+  const contact = new THREE.Mesh(contactGeo, getContactMaterial());
+  contact.position.y = 0.03;
+  contact.scale.setScalar(scale / 1.6);
+  root.add(contact);
+
+  const bodyPivot = new THREE.Group();
+  root.add(bodyPivot);
+  const model = new THREE.Group();
+  model.scale.setScalar(scale);
+  bodyPivot.add(model);
+
+  const J = TRIPO_ZOMBIE_JOINTS;
+  const boneList = TRIPO_ZOMBIE_BONES.map((def) => {
+    const bone = new THREE.Bone();
+    bone.name = def.name;
+    return bone;
+  });
+  TRIPO_ZOMBIE_BONES.forEach((def, i) => {
+    const head = J[def.from];
+    const origin = def.parent < 0 ? [0, 0, 0] : J[TRIPO_ZOMBIE_BONES[def.parent].from];
+    boneList[i].position.set(head[0] - origin[0], head[1] - origin[1], head[2] - origin[2]);
+    if (def.parent >= 0) boneList[def.parent].add(boneList[i]);
+  });
+
+  const mesh = new THREE.SkinnedMesh(tpl.geometry, tpl.materials[archetype]);
+  mesh.add(boneList[0]);
+  mesh.bind(new THREE.Skeleton(boneList));
+  mesh.boundingSphere = tpl.bounds.clone();
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  model.add(mesh);
+
+  const hpBarGroup = new THREE.Group();
+  hpBarGroup.position.y = scale + 0.22;
+  hpBarGroup.add(new THREE.Mesh(hpBgGeo, hpBgMat));
+  const hpBarFill = new THREE.Mesh(hpFillGeo, hpFillMats[archetype]);
+  hpBarFill.position.z = 0.006;
+  hpBarGroup.add(hpBarFill);
+  hpBarGroup.visible = false;
+  root.add(hpBarGroup);
+
+  const bones = {} as Record<TripoZombieBoneName, THREE.Bone>;
+  TRIPO_ZOMBIE_BONES.forEach((def, i) => {
+    bones[def.name] = boneList[i];
+  });
+
+  return {
+    root,
+    bodyPivot,
+    bones: { modelRoot: model },
+    hpBarGroup,
+    hpBarFill,
+    shadowMeshes: [mesh],
+    tripo: { bones, scale },
+  };
 }
 
-vec4 zArm(vec3 p) { return zLimb(p, Z_SHO, Z_ELB, Z_WRI, vec3(0.0, 0.0, 1.0)); }
-vec4 zLeg(vec3 p) { return zLimb(p, Z_HIP, Z_KNE, Z_ANK, vec3(1.0, 0.0, 0.0)); }
+const smooth = THREE.MathUtils.smoothstep;
 
-// Seamless noise around a limb (the angle wraps without a seam)
-float zRing(float ang, float along, float freq, float seed) {
-  return zNoise(vec3(cos(ang) * freq, sin(ang) * freq, along * freq + seed));
-}
+/**
+ * Animates a Tripo zombie from the same inputs as the ReadyPlayerMe zombies: a crouched sprint whose stride grows
+ * with speed (lowest foot kept on the ground), counter-swinging arms, a canted twitching head, heaving breath when
+ * standing, three claw swipes, the leaper's pounce and the knock-back flail.
+ */
+export function animateTripoZombie(rig: TripoZombieRig, p: ZombieAnimParams): void {
+  const b = rig.tripo.bones;
+  for (const def of TRIPO_ZOMBIE_BONES) b[def.name].rotation.set(0, 0, 0);
+  const pivot = rig.bodyPivot;
+  pivot.position.set(0, 0, 0);
+  pivot.rotation.set(0, 0, 0);
 
-// Height-field bump in metres (Mikkelsen surface-gradient form, scale-correct at any distance)
-vec3 zBump(vec3 surfPos, vec3 surfNorm, float h, float faceDir) {
-  vec3 sx = dFdx(surfPos);
-  vec3 sy = dFdy(surfPos);
-  vec3 r1 = cross(sy, surfNorm);
-  vec3 r2 = cross(surfNorm, sx);
-  float det = dot(sx, r1) * faceDir;
-  vec3 grad = sign(det) * (dFdx(h) * r1 + dFdy(h) * r2);
-  return normalize(abs(det) * surfNorm - grad);
-}
+  const seed = p.seedId;
+  const twitch = Math.sin(p.time * 6.3 + seed * 3.7) > 0.92 ? Math.sin(p.time * 48 + seed) * 0.14 : 0;
+  b.head.rotation.z = ((seed % 5) - 2) * 0.07 + twitch;
+  b.head.rotation.y = twitch * 0.5;
 
-void zBlood(float amount, float fresh, inout vec3 col, inout float rough, inout float h) {
-  float k = clamp(amount, 0.0, 1.0);
-  col = mix(col, mix(zLin(vec3(0.2, 0.03, 0.025)), zLin(vec3(0.45, 0.025, 0.02)), fresh), k);
-  rough = mix(rough, mix(0.55, 0.18, fresh), k);
-  h += k * 0.0003;
-}
+  if (p.isLeaping) {
+    // Pounce: body pitched at the prey, legs tucked, both claws reaching
+    pivot.position.set(0, 0.08, 0.1);
+    pivot.rotation.x = 0.32;
+    b.spine.rotation.x = 0.15;
+    b.head.rotation.x = -0.3;
+    b.rUpperArm.rotation.x = -0.9;
+    b.lUpperArm.rotation.set(-0.55, -0.8, 0);
+    setLeg(b, 'l', 0.95, 1.75, 0.9);
+    setLeg(b, 'r', 0.75, 1.5, 0.9);
+    return;
+  }
+  if (p.isRagdolling) {
+    // Blasted backwards: arched spine and flailing limbs
+    const flail = Math.sin(p.time * 18 + seed);
+    pivot.position.y = 0.1;
+    pivot.rotation.set(-0.45, 0, flail * 0.18);
+    b.spine.rotation.x = -0.3;
+    b.chest.rotation.y = flail * 0.25;
+    b.head.rotation.x = -0.35;
+    b.rUpperArm.rotation.x = -0.8 + flail * 0.4;
+    b.lUpperArm.rotation.set(-0.5, -0.5 - flail * 0.4, 0);
+    setLeg(b, 'l', 0.7 + flail * 0.3, 1.0, 0.6);
+    setLeg(b, 'r', 0.3 - flail * 0.3, 0.8, 0.6);
+    return;
+  }
 
-// Spiral cloth wrap (bandages) along a limb: returns the position across one turn; hh = per-turn bulge
-float zWrap(vec4 limb, float pitch, float tilt, out float hh) {
-  float w = fract(limb.w / pitch + limb.z * 0.159155 * tilt);
-  hh = sin(w * 3.14159265) * 0.0014;
-  return w;
-}
+  const spd = THREE.MathUtils.clamp(p.speedRatio, 0, 1);
+  const move = smooth(spd, 0.03, 0.35);
+  const stride = move * THREE.MathUtils.lerp(0.55, 1, smooth(spd, 0.4, 0.9));
+  const phi = p.phase;
+  const s = Math.sin(phi);
 
-vec3 zBandageCol(vec3 p, float w) {
-  vec3 c = mix(zLin(vec3(0.63, 0.56, 0.44)), zLin(vec3(0.38, 0.29, 0.19)), smoothstep(0.5, 0.85, zFbm(p * 16.0)) * 0.8);
-  return c * (0.72 + 0.28 * smoothstep(0.0, 0.12, w) * (1.0 - smoothstep(0.88, 1.0, w)));
-}
+  // Right leg runs half a cycle behind the left; stride blends from the sculpted pose into the full cycle
+  const lowest = Math.min(
+    setLeg(b, 'l', THIGH_MID + THIGH_AMP * s, evalCycle(KNEE_CYCLE, phi), evalCycle(FOOT_CYCLE, phi), stride),
+    setLeg(
+      b,
+      'r',
+      THIGH_MID - THIGH_AMP * s,
+      evalCycle(KNEE_CYCLE, phi + Math.PI),
+      evalCycle(FOOT_CYCLE, phi + Math.PI),
+      stride,
+    ),
+  );
+  pivot.position.y = (REST_LOWEST - lowest) * rig.tripo.scale;
 
-vec3 zLeather(vec3 p) {
-  return zLin(vec3(0.24, 0.145, 0.082)) * (0.8 + 0.35 * zFbm(p * 50.0));
-}
+  // Pelvis & shoulders counter-rotate and the arms swing opposite the legs; all are zero at the sculpted phase
+  // (right arm forward) and peak half a cycle later
+  const mirror = ((1 - s) / 2) * stride;
+  b.hips.rotation.y = 0.24 * mirror;
+  b.chest.rotation.y = -0.32 * mirror;
+  b.spine.rotation.x = 0.05 * stride * Math.sin(2 * phi);
+  const back = mirror * (0.85 + ((seed * 37) % 10) / 33);
+  const flail = Math.sin(phi * 2 + seed) * 0.08 * stride;
+  b.rUpperArm.rotation.x = back + flail;
+  b.rForeArm.rotation.x = -back * 0.3;
+  b.lUpperArm.rotation.x = -back * 0.35 - flail;
+  b.lUpperArm.rotation.y = -back * 0.9;
+  b.head.rotation.x = -0.05 * stride * Math.sin(2 * phi);
+  b.head.rotation.y -= (b.hips.rotation.y + b.chest.rotation.y) * 0.7;
 
-// Straight leather strap in the body's xy plane: coverage, distance to its centre line and length along it
-float zStrap(vec2 xy, vec2 a, vec2 b, float w, out float dist, out float along) {
-  vec2 ab = b - a;
-  float len = length(ab);
-  vec2 d = ab / len;
-  along = dot(xy - a, d);
-  dist = abs(d.x * (xy.y - a.y) - d.y * (xy.x - a.x));
-  return (1.0 - smoothstep(w - 0.0025, w, dist)) * step(0.0, along) * step(along, len);
-}
+  // Heaving breath & sway when standing
+  const calm = 1 - move;
+  const heave = Math.sin(p.time * 4.2 + seed);
+  b.chest.rotation.x += heave * 0.035 * calm;
+  b.rUpperArm.rotation.x += heave * 0.06 * calm;
+  b.lUpperArm.rotation.y += heave * 0.05 * calm;
+  b.head.rotation.x -= heave * 0.03 * calm;
 
-// Painted toes for bare feet on the shoe mesh: grooves across the toe box, nails at the tips, dirty soles
-void zToes(vec3 p, inout vec3 col, inout float rough, inout float h, vec3 nailCol) {
-  float toes = smoothstep(0.12, 0.15, p.z);
-  float gx = abs(fract((abs(p.x) - Z_FOOT_CX) / 0.019 + 0.5) - 0.5);
-  float groove = (1.0 - smoothstep(0.03, 0.12, gx)) * toes * smoothstep(0.012, 0.025, p.y);
-  col *= 1.0 - groove * 0.45;
-  h -= groove * 0.0015;
-  float nail = smoothstep(0.195, 0.21, p.z) * smoothstep(0.018, 0.03, p.y);
-  col = mix(col, nailCol, nail);
-  rough = mix(rough, 0.35, nail);
-  col *= 1.0 - (1.0 - smoothstep(0.006, 0.014, p.y)) * 0.3;
-}
-
-float zHairline(vec3 p) {
-  float a = abs(atan(p.x, p.z - 0.015));
-  float line = 1.786 - 0.048 * smoothstep(0.3, 1.2, a);
-  line = mix(line, 1.735, smoothstep(1.1, 1.6, a));
-  return mix(line, 1.632, smoothstep(1.75, 2.7, a));
-}
-
-float zScarf(vec3 p) {
-  float ax = abs(p.x);
-  float th = abs(atan(p.x, p.z + 0.02));
-  float edge = mix(1.375 + 0.5 * ax, 1.37 + 0.2 * ax, smoothstep(1.2, 2.0, th));
-  edge += (zNoise(vec3(p.x * 28.0, 0.0, p.z * 28.0)) - 0.5) * 0.05;
-  return smoothstep(edge - 0.004, edge + 0.004, p.y) * (1.0 - smoothstep(0.185, 0.2, ax));
-}
-
-vec3 zScarfCol(vec3 p) {
-  float folds = sin(atan(p.x, p.z + 0.02) * 9.0 + zNoise(p * vec3(30.0, 10.0, 30.0)) * 3.0) * 0.5 + 0.5;
-  return mix(zLin(vec3(0.3, 0.22, 0.15)), zLin(vec3(0.42, 0.33, 0.23)), folds) * (0.8 + 0.3 * zFbm(p * 20.0));
-}
-
-float zPad(vec3 p) {
-  vec3 q = vec3(abs(p.x), p.y, p.z);
-  return (1.0 - smoothstep(0.056, 0.066, length((q - vec3(0.205, 1.468, -0.03)) * vec3(1.0, 1.25, 1.0))))
-    * smoothstep(1.39, 1.41, p.y);
-}
-`;
-
-// ------------------------------------------------------------------------------------------------
-// GLSL per archetype. Each block defines: zSkinTone, zSkinFX, zFaceFX, zHandFX, zTop, zBottom, zFeet, zShell.
-// ------------------------------------------------------------------------------------------------
-
-/** 80003: pale bloodied ghoul — short black hair, red eyes, torn charcoal tee, ripped jeans, worn shoes. */
-const ZOMBIE_GLSL_SPRINTER = /* glsl */ `
-#define Z_SKIN_ROUGH 0.52
-#define Z_FACE_DETAIL 0.85
-
-vec3 zSkinTone(vec3 p) {
-  float m = zFbm(p * 13.0);
-  float m2 = zFbm(p * 37.0 + 4.0);
-  vec3 c = mix(zLin(vec3(0.78, 0.75, 0.72)), zLin(vec3(0.56, 0.5, 0.57)), smoothstep(0.52, 0.85, m));
-  c = mix(c, zLin(vec3(0.74, 0.7, 0.6)), smoothstep(0.55, 0.8, m2) * 0.35);
-  return mix(c, zLin(vec3(0.4, 0.42, 0.55)), zRidge(p * vec3(48.0, 20.0, 48.0), 0.03) * 0.28 * zFade(0.02));
-}
-
-void zSkinFX(vec3 p, inout vec3 col, inout float rough, inout float h) {
-  float g = zFbm(p * 7.5 + 11.0);
-  float gash = smoothstep(0.69, 0.74, g);
-  col *= 1.0 - 0.4 * (smoothstep(0.62, 0.69, g) - gash);
-  zBlood(gash, 0.85, col, rough, h);
-  h -= gash * 0.0015;
-  zBlood(smoothstep(0.76, 0.82, zFbm(p * 55.0 + 2.0)) * 0.8, 0.3, col, rough, h);
-}
-
-void zFaceFX(vec3 p, inout vec3 col, inout float rough, inout float h) {
-  vec3 q = vec3(abs(p.x), p.y, p.z);
-  float front = smoothstep(0.04, 0.09, p.z);
-  float sock = 1.0 - smoothstep(0.012, 0.034, length((q - vec3(0.031, 1.724, 0.1)) * vec3(1.0, 1.35, 0.8)));
-  col = mix(col, zLin(vec3(0.3, 0.2, 0.24)), sock * 0.65);
-  h -= sock * 0.0012;
-  float lips = (1.0 - smoothstep(0.004, 0.012, abs(p.y - 1.656))) * (1.0 - smoothstep(0.02, 0.036, q.x)) * front;
-  col = mix(col, zLin(vec3(0.28, 0.07, 0.07)), lips * 0.75);
-  // blood smeared around the mouth and running down the chin & neck
-  float mouth = 1.0 - smoothstep(0.016, 0.05, length((p - vec3(0.0, 1.646, 0.12)) * vec3(0.85, 1.2, 1.0)));
-  float sel = zNoise(vec3(p.x * 95.0, 0.5, 2.0));
-  float len = 0.03 + 0.12 * zNoise(vec3(p.x * 60.0, 3.5, 1.0));
-  float drip = step(0.45, sel) * smoothstep(1.645 - len, 1.657 - len, p.y) * step(p.y, 1.652)
-    * (1.0 - smoothstep(0.022, 0.05, q.x)) * smoothstep(-0.02, 0.03, p.z);
-  float spl = smoothstep(0.7, 0.78, zFbm(p * 70.0)) * (1.0 - smoothstep(1.62, 1.77, p.y)) * front;
-  float gash = smoothstep(0.6, 0.66, zFbm(p * 24.0 + 7.0)) * (1.0 - smoothstep(0.0, 0.032, length(p - vec3(-0.055, 1.75, 0.085))));
-  zBlood(mouth * 0.95 + drip + spl * 0.8 + gash, 0.75, col, rough, h);
-  h -= gash * 0.002;
-  // the hair is a separate shell; darken the scalp beneath it so gaps never flash skin
-  float line = zHairline(p);
-  float scalp = smoothstep(line - 0.004, line + 0.006, p.y);
-  col = mix(col, zLin(vec3(0.05, 0.045, 0.04)), scalp);
-  rough = mix(rough, 0.7, scalp);
-}
-
-void zHandFX(vec3 p, inout vec3 col, inout float rough, inout float h) {
-  vec3 q = vec3(abs(p.x), p.y, p.z);
-  float tip = smoothstep(0.03, 0.17, dot(q - Z_WRI, normalize(Z_WRI - Z_ELB)));
-  zBlood(smoothstep(0.42, 0.72, zFbm(p * 22.0) + tip * 0.4), 0.7, col, rough, h);
-}
-
-void zTop(vec3 p, vec3 n, inout vec3 col, inout float rough, inout float metal, inout float h, inout float cut) {
-  vec4 a = zArm(p);
-  float onArm = step(a.x, 0.075) * smoothstep(0.05, 0.09, a.y);
-  float torso = 1.0 - onArm;
-  // short sleeves with a ragged hem; bare, scratched forearms below
-  float hem = 0.25 + (zRing(a.z, 0.0, 1.6, 3.0) - 0.5) * 0.1;
-  float bare = onArm * smoothstep(hem - 0.008, hem + 0.008, a.y);
-  float grime = zFbm(p * 6.0);
-  vec3 cloth = mix(zLin(vec3(0.22, 0.22, 0.23)), zLin(vec3(0.34, 0.34, 0.34)), smoothstep(0.55, 0.85, grime) * 0.6);
-  cloth = mix(cloth, zLin(vec3(0.11, 0.1, 0.09)), (1.0 - smoothstep(0.15, 0.45, grime)) * 0.55);
-  float knit = zNoise(p * vec3(520.0, 380.0, 520.0)) * zFade(0.004);
-  cloth *= 0.92 + knit * 0.16;
-  float folds = zFbm(vec3(p.x * 14.0, p.y * 38.0, p.z * 14.0));
-  // rips over the chest, belly and flank expose gashed skin
-  float ripF = zFbm(p * 8.0 + vec3(3.0, 1.0, 7.0))
-    + 0.17 * (1.0 - smoothstep(0.0, 0.09, length(p - vec3(0.07, 1.31, 0.1))))
-    + 0.17 * (1.0 - smoothstep(0.0, 0.08, length(p - vec3(-0.06, 1.13, 0.1))))
-    + 0.13 * (1.0 - smoothstep(0.0, 0.07, length(p - vec3(-0.15, 1.24, 0.0))));
-  float rip = smoothstep(0.7, 0.72, ripF) * torso;
-  float ripEdge = (smoothstep(0.64, 0.7, ripF) - rip) * torso;
-  col = mix(cloth, cloth * 0.45, ripEdge);
-  rough = 0.92;
-  h += (folds - 0.5) * 0.004 + knit * 0.00025 - ripEdge * 0.0008;
-  // blood running from the mouth down the chest, plus spatter
-  float sel = zNoise(vec3(p.x * 70.0, 0.0, 3.0));
-  float len = 0.06 + 0.3 * zNoise(vec3(p.x * 45.0, 5.0, 1.0));
-  float drip = step(0.5, sel) * smoothstep(1.5 - len, 1.52 - len, p.y) * (1.0 - smoothstep(0.03, 0.1, abs(p.x)));
-  float stain = smoothstep(0.5, 0.72, zFbm(p * 11.0)) * (1.0 - smoothstep(0.04, 0.13, length((p.xy - vec2(0.0, 1.43)) * vec2(1.0, 1.7))));
-  float spat = smoothstep(0.74, 0.8, zFbm(p * 48.0 + 6.0));
-  zBlood((drip + stain + spat * 0.8) * smoothstep(-0.02, 0.05, p.z) * torso, 0.5, col, rough, h);
-  vec3 sc = zSkinTone(p);
-  float sr = Z_SKIN_ROUGH;
-  float sh = 0.0;
-  zSkinFX(p, sc, sr, sh);
-  zBlood(rip * smoothstep(0.74, 0.8, ripF), 0.9, sc, sr, sh);
-  zBlood(bare * smoothstep(0.55, 0.8, zFbm(p * 14.0 + 3.0)) * smoothstep(0.55, 0.95, a.y), 0.6, sc, sr, sh);
-  float skinMask = max(rip, bare);
-  col = mix(col, sc, skinMask);
-  rough = mix(rough, sr, skinMask);
-  h = mix(h, sh - rip * 0.0015, skinMask);
-  float hemBand = onArm * (1.0 - bare) * smoothstep(hem - 0.04, hem, a.y);
-  col *= 1.0 - hemBand * 0.35;
-  h += hemBand * 0.0015;
-  // ragged bottom hem: the jeans' waistband shows through
-  float hemY = 1.052 + 0.03 * zNoise(vec3(p.x * 30.0, 0.0, p.z * 30.0)) + 0.012 * zNoise(vec3(p.x * 90.0, 2.0, p.z * 90.0));
-  if (torso > 0.5 && p.y < hemY) cut = 1.0;
-}
-
-void zBottom(vec3 p, vec3 n, inout vec3 col, inout float rough, inout float metal, inout float h, inout float cut) {
-  vec3 q = vec3(abs(p.x), p.y, p.z);
-  float wear = zFbm(p * 5.0);
-  vec3 denim = mix(zLin(vec3(0.17, 0.19, 0.24)), zLin(vec3(0.29, 0.32, 0.37)), smoothstep(0.55, 0.85, wear) * 0.7);
-  denim = mix(denim, zLin(vec3(0.3, 0.33, 0.38)),
-    smoothstep(0.02, 0.09, p.z) * smoothstep(0.62, 0.8, p.y) * (1.0 - smoothstep(0.88, 0.98, p.y)) * 0.35);
-  float weave = zNoise(vec3(p.x * 700.0 + p.y * 500.0, p.y * 900.0, p.z * 700.0)) * zFade(0.003);
-  denim *= 0.9 + weave * 0.2;
-  float mud = (1.0 - smoothstep(0.12, 0.42, p.y)) * smoothstep(0.4, 0.7, zFbm(p * 9.0 + 5.0));
-  denim = mix(denim, zLin(vec3(0.16, 0.13, 0.1)), mud * 0.8);
-  // blown-out knees with white thread across the holes
-  float kneeD = length((q - vec3(0.125, 0.56, 0.07)) * vec3(1.0, 0.7, 1.0));
-  float ripF = zFbm(p * 10.0 + 2.0) + 0.32 * (1.0 - smoothstep(0.02, 0.09, kneeD));
-  float rip = smoothstep(0.78, 0.8, ripF);
-  float ripEdge = smoothstep(0.72, 0.78, ripF) - rip;
-  float threads = smoothstep(0.6, 1.0, sin(p.y * 900.0) * 0.5 + 0.5) * rip * zFade(0.007);
-  col = mix(denim, zLin(vec3(0.75, 0.73, 0.7)), ripEdge * 0.7);
-  rough = 0.9;
-  vec3 sc = zSkinTone(p);
-  float sr = Z_SKIN_ROUGH;
-  float sh = 0.0;
-  zSkinFX(p, sc, sr, sh);
-  zBlood(smoothstep(0.82, 0.9, ripF), 0.6, sc, sr, sh);
-  col = mix(col, sc, rip * (1.0 - threads));
-  col = mix(col, zLin(vec3(0.8, 0.78, 0.74)), threads);
-  rough = mix(rough, sr, rip);
-  h += (zFbm(vec3(p.x * 16.0, p.y * 45.0, p.z * 16.0)) - 0.5) * 0.003 + weave * 0.0002 - rip * 0.0015;
-  zBlood(smoothstep(0.75, 0.82, zFbm(p * 40.0 + 9.0)) * smoothstep(0.6, 0.9, p.y), 0.4, col, rough, h);
-}
-
-void zFeet(vec3 p, vec3 n, inout vec3 col, inout float rough, inout float metal, inout float h, inout float cut) {
-  float scuff = smoothstep(0.55, 0.85, zFbm(p * 30.0));
-  col = mix(zLin(vec3(0.17, 0.12, 0.09)), zLin(vec3(0.34, 0.28, 0.22)), scuff * 0.6);
-  rough = mix(0.55, 0.85, scuff);
-  col = mix(col, zLin(vec3(0.07, 0.06, 0.06)), 1.0 - smoothstep(0.018, 0.026, p.y));
-  float mud = (1.0 - smoothstep(0.0, 0.06, p.y)) * smoothstep(0.4, 0.7, zFbm(p * 18.0));
-  col = mix(col, zLin(vec3(0.2, 0.16, 0.12)), mud * 0.6);
-  h += (scuff - 0.5) * 0.0008;
-}
-
-// Shell = short, messy black hair
-void zShell(vec3 p, vec3 n, inout vec3 col, inout float rough, inout float metal, inout float h, inout float cut) {
-  float line = zHairline(p);
-  float edge = smoothstep(line - 0.002, line + 0.01, p.y) + (zNoise(p * 220.0) - 0.5) * 0.7 + (zNoise(p * 60.0) - 0.5) * 0.5;
-  if (edge < 0.5) cut = 1.0;
-  float strands = zNoise(vec3(p.x * 420.0, p.y * 70.0, p.z * 420.0)) * zFade(0.003);
-  float clumps = zFbm(p * 45.0);
-  col = mix(zLin(vec3(0.045, 0.038, 0.034)), zLin(vec3(0.13, 0.11, 0.09)), clumps * 0.6 + strands * 0.35);
-  rough = 0.6 + strands * 0.2;
-  h += (strands - 0.5) * 0.0006 + (clumps - 0.5) * 0.003;
-}
-`;
-
-/** 80005: gaunt, bald ivory/clay ghoul — shredded vest & trousers, bare feet, deep wrinkles, sunken eyes. */
-const ZOMBIE_GLSL_LEAPER = /* glsl */ `
-#define Z_SKIN_ROUGH 0.8
-#define Z_FACE_DETAIL 0.3
-
-vec3 zSkinTone(vec3 p) {
-  float m = zFbm(p * 9.0);
-  float m2 = zFbm(p * 31.0 + 2.0);
-  vec3 c = mix(zLin(vec3(0.82, 0.78, 0.71)), zLin(vec3(0.66, 0.62, 0.55)), smoothstep(0.45, 0.8, m) * 0.7);
-  return c * (0.94 + 0.08 * m2);
-}
-
-void zSkinFX(vec3 p, inout vec3 col, inout float rough, inout float h) {
-  // deep sculpted wrinkles, cracks and sinew of a dried-out corpse
-  float wr = zRidge(vec3(p.x * 70.0, p.y * 26.0, p.z * 70.0), 0.05) * zFade(0.02);
-  float cr = zRidge(p * 38.0 + 5.0, 0.03) * zFade(0.03);
-  col *= 1.0 - 0.22 * wr - 0.3 * cr;
-  h -= wr * 0.0009 + cr * 0.0012;
-  h += zRidge(vec3(p.x * 30.0, p.y * 8.0, p.z * 30.0) + 2.0, 0.06) * 0.0012;
-  col *= 1.0 - 0.18 * (1.0 - smoothstep(0.1, 0.35, zFbm(p * 12.0)));
-}
-
-void zFaceFX(vec3 p, inout vec3 col, inout float rough, inout float h) {
-  vec3 q = vec3(abs(p.x), p.y, p.z);
-  float front = smoothstep(0.04, 0.09, p.z);
-  float sock = 1.0 - smoothstep(0.012, 0.036, length((q - vec3(0.031, 1.724, 0.1)) * vec3(1.0, 1.3, 0.8)));
-  col *= 1.0 - 0.5 * sock;
-  h -= sock * 0.0015;
-  float forehead = smoothstep(1.755, 1.77, p.y) * (1.0 - smoothstep(1.8, 1.815, p.y)) * front * (1.0 - smoothstep(0.02, 0.06, q.x));
-  float fw = sin(p.y * 520.0 + zNoise(p * 40.0) * 3.0) * 0.5 + 0.5;
-  col *= 1.0 - forehead * fw * 0.12;
-  h -= forehead * fw * 0.0008;
-  float fold = (1.0 - smoothstep(0.0, 0.004, abs(q.x - 0.026 - (1.69 - p.y) * 0.35)))
-    * smoothstep(1.64, 1.655, p.y) * (1.0 - smoothstep(1.685, 1.7, p.y)) * front;
-  col *= 1.0 - fold * 0.25;
-  h -= fold * 0.001;
-  float lips = (1.0 - smoothstep(0.004, 0.012, abs(p.y - 1.656))) * (1.0 - smoothstep(0.02, 0.036, q.x)) * front;
-  col *= 1.0 - lips * 0.45;
-}
-
-void zHandFX(vec3 p, inout vec3 col, inout float rough, inout float h) {
-  vec3 q = vec3(abs(p.x), p.y, p.z);
-  float nail = smoothstep(0.15, 0.17, dot(q - Z_WRI, normalize(Z_WRI - Z_ELB)));
-  col = mix(col, zLin(vec3(0.6, 0.55, 0.45)), nail);
-  rough = mix(rough, 0.45, nail);
-  col *= 1.0 - 0.25 * smoothstep(0.6, 0.85, zFbm(p * 30.0));
-}
-
-void zTop(vec3 p, vec3 n, inout vec3 col, inout float rough, inout float metal, inout float h, inout float cut) {
-  vec4 a = zArm(p);
-  float onArm = step(a.x, 0.075) * smoothstep(0.03, 0.07, a.y);
-  float torso = 1.0 - onArm;
-  // sleeveless: bare arms from a ragged armhole
-  float armhole = 0.075 + (zRing(a.z, 0.0, 2.0, 3.0) - 0.5) * 0.07;
-  float bare = onArm * smoothstep(armhole - 0.01, armhole + 0.01, a.y);
-  vec3 cloth = mix(zLin(vec3(0.74, 0.71, 0.65)), zLin(vec3(0.57, 0.54, 0.49)), smoothstep(0.5, 0.85, zFbm(p * 7.0)) * 0.6);
-  float folds = zFbm(vec3(p.x * 18.0, p.y * 46.0, p.z * 18.0));
-  // long vertical shreds
-  float shred = zFbm(vec3(p.x * 16.0, p.y * 4.5, p.z * 16.0) + 5.0);
-  float rip = smoothstep(0.64, 0.67, shred) * torso;
-  float edge = (smoothstep(0.58, 0.64, shred) - rip) * torso;
-  col = mix(cloth, cloth * 0.55, edge);
-  rough = 0.88;
-  h += (folds - 0.5) * 0.006 - edge * 0.0015;
-  vec3 sc = zSkinTone(p);
-  float sr = Z_SKIN_ROUGH;
-  float sh = 0.0;
-  zSkinFX(p, sc, sr, sh);
-  // ribs press through the starved flanks
-  float flank = smoothstep(0.03, 0.09, abs(p.x)) * smoothstep(1.06, 1.16, p.y) * (1.0 - smoothstep(1.36, 1.42, p.y));
-  float rv = fract((p.y - 1.14 + 1.4 * p.x * p.x) / 0.03);
-  float rib = smoothstep(0.2, 0.4, rv) * (1.0 - smoothstep(0.6, 0.8, rv)) * flank;
-  sc *= 1.0 - (flank - rib) * 0.14;
-  sh += rib * 0.0025;
-  float skinMask = max(rip, bare);
-  col = mix(col, sc, skinMask);
-  rough = mix(rough, sr, skinMask);
-  h = mix(h, sh - rip * 0.002, skinMask);
-  float hemY = 1.052 + 0.034 * zNoise(vec3(p.x * 26.0, 0.0, p.z * 26.0)) + 0.01 * zNoise(vec3(p.x * 80.0, 1.0, p.z * 80.0));
-  if (torso > 0.5 && p.y < hemY) cut = 1.0;
-}
-
-void zBottom(vec3 p, vec3 n, inout vec3 col, inout float rough, inout float metal, inout float h, inout float cut) {
-  vec4 l = zLeg(p);
-  vec3 cloth = mix(zLin(vec3(0.7, 0.67, 0.61)), zLin(vec3(0.55, 0.52, 0.47)), smoothstep(0.5, 0.85, zFbm(p * 6.0)) * 0.6);
-  float folds = zFbm(vec3(p.x * 16.0, p.y * 40.0, p.z * 16.0));
-  // trousers shredded away below the knee into strips of uneven length
-  float hemY = 0.44 - zRing(l.z, 0.0, 1.3, 7.0) * 0.18 + (zRing(l.z, p.y, 6.0, 2.0) - 0.5) * 0.05;
-  float bare = 1.0 - smoothstep(hemY - 0.008, hemY + 0.008, p.y);
-  float shred = zFbm(vec3(p.x * 14.0, p.y * 5.0, p.z * 14.0) + 9.0);
-  float rip = smoothstep(0.66, 0.69, shred) * (1.0 - bare);
-  float edge = clamp(smoothstep(0.6, 0.66, shred) - rip + (1.0 - smoothstep(0.0, 0.025, p.y - hemY)), 0.0, 1.0) * (1.0 - bare);
-  col = mix(cloth, cloth * 0.55, edge);
-  rough = 0.88;
-  h += (folds - 0.5) * 0.006;
-  vec3 sc = zSkinTone(p);
-  float sr = Z_SKIN_ROUGH;
-  float sh = 0.0;
-  zSkinFX(p, sc, sr, sh);
-  float skinMask = max(bare, rip);
-  col = mix(col, sc, skinMask);
-  rough = mix(rough, sr, skinMask);
-  h = mix(h, sh, skinMask);
-}
-
-void zFeet(vec3 p, vec3 n, inout vec3 col, inout float rough, inout float metal, inout float h, inout float cut) {
-  col = zSkinTone(p);
-  rough = Z_SKIN_ROUGH;
-  zSkinFX(p, col, rough, h);
-  zToes(p, col, rough, h, zLin(vec3(0.6, 0.55, 0.45)));
-}
-
-void zShell(vec3 p, vec3 n, inout vec3 col, inout float rough, inout float metal, inout float h, inout float cut) {
-  cut = 1.0;
-}
-`;
-
-/** 80004: olive-skinned skeletal brute — skull face, ribs, gut wound, straps, scarf, guards, bandages, shorts. */
-const ZOMBIE_GLSL_BRUTE = /* glsl */ `
-#define Z_SKIN_ROUGH 0.62
-#define Z_FACE_DETAIL 0.25
-
-vec3 zSkinTone(vec3 p) {
-  float m = zFbm(p * 11.0);
-  float m2 = zFbm(p * 33.0 + 7.0);
-  vec3 c = mix(zLin(vec3(0.52, 0.49, 0.31)), zLin(vec3(0.33, 0.33, 0.19)), smoothstep(0.5, 0.8, m));
-  return mix(c, zLin(vec3(0.64, 0.58, 0.39)), smoothstep(0.55, 0.85, m2) * 0.5);
-}
-
-void zSkinFX(vec3 p, inout vec3 col, inout float rough, inout float h) {
-  float cr = zRidge(p * 34.0 + 3.0, 0.035) * zFade(0.03);
-  col *= 1.0 - 0.45 * cr;
-  h -= cr * 0.0012;
-  float vein = zRidge(vec3(p.x * 40.0, p.y * 14.0, p.z * 40.0), 0.04) * zFade(0.02);
-  col = mix(col, zLin(vec3(0.25, 0.28, 0.16)), vein * 0.4);
-  h += vein * 0.0008;
-  float rot = smoothstep(0.7, 0.76, zFbm(p * 9.0 + 13.0));
-  col = mix(col, zLin(vec3(0.26, 0.12, 0.07)), rot);
-  rough = mix(rough, 0.35, rot);
-  h -= rot * 0.0015;
-}
-
-void zFaceFX(vec3 p, inout vec3 col, inout float rough, inout float h) {
-  vec3 q = vec3(abs(p.x), p.y, p.z);
-  float front = smoothstep(0.04, 0.09, p.z);
-  // hollow black sockets
-  float sock = 1.0 - smoothstep(0.016, 0.034, length((q - vec3(0.032, 1.724, 0.1)) * vec3(1.0, 1.15, 0.7)));
-  col = mix(col, zLin(vec3(0.06, 0.05, 0.03)), sock * 0.85);
-  h -= sock * 0.002;
-  // bone showing through over the cheekbones, brow and jaw
-  float bn = smoothstep(0.32, 0.58, zFbm(p * 32.0));
-  float cheek = 1.0 - smoothstep(0.008, 0.03, length(q - vec3(0.054, 1.696, 0.092)));
-  float brow = (1.0 - smoothstep(0.0, 0.016, abs(p.y - 1.757))) * (1.0 - smoothstep(0.03, 0.065, q.x)) * front;
-  float jaw = 1.0 - smoothstep(0.006, 0.024, length((q - vec3(0.034, 1.618, 0.1)) * vec3(1.0, 1.5, 1.0)));
-  float bone = clamp(max(max(cheek, brow), jaw) * bn * 1.5, 0.0, 1.0);
-  col = mix(col, zLin(vec3(0.8, 0.74, 0.6)), bone);
-  h += bone * 0.0012;
-  // lipless mouth: a row of bared teeth
-  float teeth = (1.0 - smoothstep(0.006, 0.013, abs(p.y - 1.656))) * (1.0 - smoothstep(0.026, 0.04, q.x)) * front;
-  float gaps = 1.0 - smoothstep(0.08, 0.2, abs(fract(p.x * 105.0) - 0.5));
-  col = mix(col, mix(zLin(vec3(0.76, 0.69, 0.52)), zLin(vec3(0.12, 0.06, 0.04)), gaps), teeth);
-  // rotted-away nose
-  float nose = 1.0 - smoothstep(0.006, 0.017, length((p - vec3(0.0, 1.692, 0.135)) * vec3(1.0, 0.75, 1.0)));
-  col = mix(col, zLin(vec3(0.05, 0.03, 0.02)), nose * 0.92);
-  h -= nose * 0.003;
-  // dirty bandage wound across the brow
-  float ang = atan(p.x, p.z);
-  float bv = p.y - 1.779 + 0.2 * (p.z - 0.05) + 0.006 * sin(ang * 2.0);
-  float band = 1.0 - smoothstep(0.009, 0.013, abs(bv));
-  col = mix(col, zBandageCol(p, fract(bv / 0.009 + ang * 0.35)), band);
-  rough = mix(rough, 0.92, band);
-  h += band * 0.002;
-}
-
-void zHandFX(vec3 p, inout vec3 col, inout float rough, inout float h) {
-  vec3 q = vec3(abs(p.x), p.y, p.z);
-  float claw = smoothstep(0.145, 0.16, dot(q - Z_WRI, normalize(Z_WRI - Z_ELB)));
-  col = mix(col, zLin(vec3(0.09, 0.075, 0.055)), claw);
-  rough = mix(rough, 0.3, claw);
-  col *= 1.0 - 0.3 * smoothstep(0.55, 0.8, zFbm(p * 28.0));
-}
-
-void zBelt(vec3 p, inout vec3 col, inout float rough, inout float metal, inout float h) {
-  float belt = smoothstep(1.032, 1.036, p.y) * (1.0 - smoothstep(1.084, 1.088, p.y));
-  float plate = (1.0 - smoothstep(0.024, 0.028, abs(p.x))) * (1.0 - smoothstep(0.019, 0.023, abs(p.y - 1.06))) * smoothstep(0.03, 0.06, p.z);
-  float hole = (1.0 - smoothstep(0.014, 0.017, abs(p.x))) * (1.0 - smoothstep(0.01, 0.013, abs(p.y - 1.06)));
-  float frame = plate * (1.0 - hole);
-  col = mix(col, zLeather(p), belt);
-  rough = mix(rough, 0.6, belt);
-  h += belt * 0.003;
-  col = mix(col, zLin(vec3(0.42, 0.38, 0.32)), frame);
-  metal = mix(metal, 0.85, frame);
-  rough = mix(rough, 0.38, frame);
-  h += frame * 0.002;
-}
-
-void zTop(vec3 p, vec3 n, inout vec3 col, inout float rough, inout float metal, inout float h, inout float cut) {
-  vec4 a = zArm(p);
-  float onArm = step(a.x, 0.075) * smoothstep(0.06, 0.1, a.y);
-  float torso = 1.0 - onArm;
-  vec3 q = vec3(abs(p.x), p.y, p.z);
-  float front = smoothstep(-0.02, 0.04, p.z);
-  col = zSkinTone(p);
-  rough = Z_SKIN_ROUGH;
-  zSkinFX(p, col, rough, h);
-  // exposed ribcage
-  float win = 1.0 - smoothstep(0.78, 1.0, length(vec2(q.x / 0.15, (p.y - 1.275) / 0.15)) + (zFbm(p * 18.0) - 0.5) * 0.4);
-  win *= front * torso;
-  float rv = fract((p.y - 1.13 + 1.6 * q.x * q.x) / 0.034);
-  float band = smoothstep(0.15, 0.32, rv) * (1.0 - smoothstep(0.66, 0.84, rv));
-  float sternum = (1.0 - smoothstep(0.009, 0.014, q.x)) * smoothstep(1.16, 1.19, p.y);
-  float bone = max(band * smoothstep(0.012, 0.016, q.x), sternum);
-  vec3 boneCol = zLin(vec3(0.78, 0.71, 0.56)) * (0.82 + 0.25 * zFbm(p * 60.0));
-  col = mix(col, mix(zLin(vec3(0.2, 0.06, 0.04)), boneCol, bone), win);
-  rough = mix(rough, mix(0.4, 0.55, bone), win);
-  h += win * (bone * 0.003 - (1.0 - bone) * 0.003);
-  // gaping wound through the abdomen
-  float hd = length(vec2(p.x / 0.055, (p.y - 1.105) / 0.04)) + (zFbm(p * 30.0) - 0.5) * 0.5;
-  float hole = (1.0 - smoothstep(0.85, 1.0, hd)) * front * torso;
-  float rim = (1.0 - smoothstep(1.0, 1.4, hd)) * (1.0 - hole) * front * torso;
-  col = mix(col, zLin(vec3(0.4, 0.08, 0.05)), rim);
-  rough = mix(rough, 0.3, rim);
-  col = mix(col, zLin(vec3(0.07, 0.02, 0.015)), hole);
-  h += rim * 0.002 - hole * 0.012 * clamp(1.0 - hd, 0.0, 1.0);
-  // crossed leather straps with stitching and iron buckles
-  float d1;
-  float l1;
-  float d2;
-  float l2;
-  float s1 = zStrap(p.xy, vec2(0.155, 1.49), vec2(-0.17, 1.02), 0.021, d1, l1);
-  float s2 = zStrap(p.xy, vec2(-0.155, 1.49), vec2(0.17, 1.02), 0.021, d2, l2);
-  float strap = max(s1, s2) * torso;
-  float sd = s1 > s2 ? d1 : d2;
-  float sl = s1 > s2 ? l1 : l2;
-  vec3 leather = zLeather(p) * (1.0 - 0.35 * smoothstep(0.014, 0.021, sd));
-  float stitch = (1.0 - smoothstep(0.0007, 0.0014, abs(sd - 0.0155))) * step(0.45, fract(sl * 110.0)) * zFade(0.009);
-  leather = mix(leather, zLin(vec3(0.55, 0.47, 0.35)), stitch);
-  col = mix(col, leather, strap);
-  rough = mix(rough, 0.55, strap);
-  h += strap * (0.0035 - 0.0015 * smoothstep(0.016, 0.021, sd));
-  vec2 bc = vec2(p.x, p.y - 1.265);
-  float plate = (1.0 - smoothstep(0.022, 0.026, max(abs(bc.x), abs(bc.y)))) * front * torso;
-  float rivet = (1.0 - smoothstep(0.0025, 0.004, length(abs(bc) - vec2(0.015)))) * plate;
-  float buckle = (1.0 - smoothstep(0.011, 0.014, max(abs(sl - 0.085), sd * 0.9))) * strap;
-  float iron = max(plate, buckle);
-  vec3 ironCol = mix(zLin(vec3(0.36, 0.34, 0.31)), zLin(vec3(0.36, 0.2, 0.1)), smoothstep(0.5, 0.8, zFbm(p * 70.0)));
-  col = mix(col, ironCol, iron);
-  col = mix(col, zLin(vec3(0.6, 0.57, 0.52)), rivet);
-  metal = mix(metal, 0.8, iron);
-  rough = mix(rough, 0.4, iron);
-  h += iron * 0.004 + rivet * 0.0015;
-  // ragged scarf & leather shoulder guards (the gear shell adds their volume)
-  float sw = zScarf(p);
-  col = mix(col, zScarfCol(p), sw);
-  rough = mix(rough, 0.9, sw);
-  float pad = zPad(p);
-  col = mix(col, zLeather(p) * 0.8, pad);
-  rough = mix(rough, 0.5, pad);
-  // bandage wraps on the upper arm & forearm, leather cuffs at the wrists
-  float hh;
-  float w = zWrap(a, 0.028, 1.1, hh);
-  float upper = smoothstep(0.17, 0.19, a.y + (zRing(a.z, 0.0, 1.5, 1.0) - 0.5) * 0.03)
-    * (1.0 - smoothstep(0.4, 0.42, a.y + (zRing(a.z, 0.0, 1.5, 2.0) - 0.5) * 0.03));
-  float lower = smoothstep(0.6, 0.62, a.y + (zRing(a.z, 0.0, 1.5, 5.0) - 0.5) * 0.03) * (1.0 - smoothstep(0.92, 0.935, a.y));
-  float wrap = onArm * max(upper, lower);
-  col = mix(col, zBandageCol(p, w), wrap);
-  rough = mix(rough, 0.92, wrap);
-  h += wrap * (0.003 + hh);
-  float cuff = onArm * smoothstep(0.935, 0.945, a.y);
-  col = mix(col, zLeather(p), cuff);
-  rough = mix(rough, 0.6, cuff);
-  h += cuff * 0.004;
-  zBelt(p, col, rough, metal, h);
-}
-
-void zBottom(vec3 p, vec3 n, inout vec3 col, inout float rough, inout float metal, inout float h, inout float cut) {
-  vec4 l = zLeg(p);
-  col = zSkinTone(p);
-  rough = Z_SKIN_ROUGH;
-  zSkinFX(p, col, rough, h);
-  float hemY = 0.6 + (zRing(l.z, 0.0, 2.0, 4.0) - 0.5) * 0.07 + (zRing(l.z, 0.0, 7.0, 1.0) - 0.5) * 0.025;
-  float shorts = smoothstep(hemY - 0.004, hemY + 0.004, p.y);
-  // bandaged knees & shins, leather cuffs above the ankles
-  float hh;
-  float w = zWrap(l, 0.03, 1.2, hh);
-  float knee = smoothstep(0.43, 0.45, l.y) * (1.0 - smoothstep(0.57, 0.59, l.y));
-  float shin = smoothstep(0.63, 0.65, l.y + (zRing(l.z, 0.0, 1.5, 6.0) - 0.5) * 0.03) * (1.0 - smoothstep(0.86, 0.88, l.y));
-  float wrap = max(knee, shin) * (1.0 - shorts);
-  col = mix(col, zBandageCol(p, w), wrap);
-  rough = mix(rough, 0.92, wrap);
-  h += wrap * (0.003 + hh);
-  float cuff = smoothstep(0.9, 0.91, l.y);
-  col = mix(col, zLeather(p), cuff);
-  rough = mix(rough, 0.6, cuff);
-  h += cuff * 0.004;
-  // torn dark-brown shorts
-  vec3 cloth = zLin(vec3(0.25, 0.18, 0.12)) * (0.8 + 0.3 * zFbm(p * 9.0));
-  float folds = zFbm(vec3(p.x * 16.0, p.y * 40.0, p.z * 16.0));
-  float tear = smoothstep(0.7, 0.72, zFbm(p * 9.0 + 4.0)) * smoothstep(hemY + 0.03, hemY + 0.08, p.y);
-  cloth *= 1.0 - 0.35 * (1.0 - smoothstep(0.0, 0.02, p.y - hemY));
-  float cover = shorts * (1.0 - tear);
-  col = mix(col, cloth, cover);
-  rough = mix(rough, 0.9, cover);
-  h += cover * ((folds - 0.5) * 0.005 + 0.002);
-  zBelt(p, col, rough, metal, h);
-}
-
-void zFeet(vec3 p, vec3 n, inout vec3 col, inout float rough, inout float metal, inout float h, inout float cut) {
-  col = zSkinTone(p);
-  rough = Z_SKIN_ROUGH;
-  zSkinFX(p, col, rough, h);
-  zToes(p, col, rough, h, zLin(vec3(0.1, 0.08, 0.06)));
-  float wrap = smoothstep(0.085, 0.095, p.y);
-  col = mix(col, zLeather(p), wrap);
-  rough = mix(rough, 0.6, wrap);
-  h += wrap * 0.003;
-}
-
-// Shell = scarf & studded shoulder guards
-void zShell(vec3 p, vec3 n, inout vec3 col, inout float rough, inout float metal, inout float h, inout float cut) {
-  float sw = zScarf(p);
-  float pad = zPad(p);
-  if (max(sw, pad) < 0.5) cut = 1.0;
-  if (pad > sw) {
-    vec3 q = vec3(abs(p.x), p.y, p.z);
-    vec2 g = fract((abs(n.y) > abs(n.x) ? q.xz : q.yz) / 0.022) - 0.5;
-    float stud = (1.0 - smoothstep(0.12, 0.2, length(g))) * zFade(0.01);
-    col = mix(zLeather(p) * 0.85, zLin(vec3(0.5, 0.47, 0.42)), stud);
-    metal = stud * 0.85;
-    rough = mix(0.5, 0.35, stud);
-    h += stud * 0.0015 + (zFbm(p * 40.0) - 0.5) * 0.001;
-  } else {
-    col = zScarfCol(p);
-    rough = 0.92;
-    float folds = sin(atan(p.x, p.z + 0.02) * 9.0 + zNoise(p * vec3(30.0, 10.0, 30.0)) * 3.0);
-    h += folds * 0.002 + (zFbm(p * 25.0) - 0.5) * 0.002;
+  if (p.clawProgress > 0.001) {
+    // Windup -> slash -> recovery, lunging into the strike
+    const t = p.clawProgress;
+    const wind = t < 0.28 ? smooth(t, 0, 0.28) : 1 - smooth(t, 0.28, 0.42);
+    const slash = smooth(t, 0.28, 0.5) * (1 - smooth(t, 0.65, 1));
+    pivot.position.z += 0.2 * slash - 0.05 * wind;
+    // Arms stop short of straight overhead, where linear-blend skinning would crush the shoulder
+    if (p.clawVariant === 0) {
+      // Right-hand overhead rake
+      b.rUpperArm.rotation.x += -1.05 * wind + 0.5 * slash;
+      b.rForeArm.rotation.x += -0.6 * wind;
+      b.chest.rotation.y += -0.35 * wind + 0.45 * slash;
+      b.spine.rotation.x += -0.12 * wind + 0.22 * slash;
+    } else if (p.clawVariant === 1) {
+      // Left-hand horizontal rip across the body
+      b.lUpperArm.rotation.y += 0.6 * wind - 1.25 * slash;
+      b.lUpperArm.rotation.x += -0.5 * wind - 0.3 * slash;
+      b.chest.rotation.y += 0.35 * wind - 0.45 * slash;
+      b.spine.rotation.x += 0.18 * slash;
+    } else {
+      // Twin-claw overhead tear
+      b.rUpperArm.rotation.x += -1.0 * wind + 0.45 * slash;
+      b.lUpperArm.rotation.x += -0.9 * wind + 0.35 * slash;
+      b.lUpperArm.rotation.y += -0.4 * wind;
+      b.spine.rotation.x += -0.2 * wind + 0.32 * slash;
+    }
   }
 }
-`;
-
-/** Dispatch per surface (ZSURF): 0 head, 1 hands, 2 top, 3 bottom, 4 feet, 5 shell (hair / gear). */
-const ZOMBIE_GLSL_PAINT = /* glsl */ `
-void zPaint(vec3 p, vec3 n, vec3 texel, inout vec3 col, inout float rough, inout float metal, inout float h, inout float cut) {
-#if ZSURF == 0
-  // skin tone x the avatar texture's own facial detail (brows, lids, nostrils, lips)
-  float detail = clamp(dot(texel, vec3(0.2126, 0.7152, 0.0722)) / 0.254, 0.45, 1.5);
-  col = zSkinTone(p) * mix(1.0, detail, Z_FACE_DETAIL);
-  col = mix(col, zLin(vec3(0.22, 0.04, 0.04)), smoothstep(3.0, 5.0, texel.r / max(texel.g, 0.004)));
-  rough = Z_SKIN_ROUGH;
-  zSkinFX(p, col, rough, h);
-  zFaceFX(p, col, rough, h);
-#elif ZSURF == 1
-  col = zSkinTone(p);
-  rough = Z_SKIN_ROUGH;
-  zSkinFX(p, col, rough, h);
-  zHandFX(p, col, rough, h);
-#elif ZSURF == 2
-  zTop(p, n, col, rough, metal, h, cut);
-#elif ZSURF == 3
-  zBottom(p, n, col, rough, metal, h, cut);
-#elif ZSURF == 4
-  zFeet(p, n, col, rough, metal, h, cut);
-#else
-  zShell(p, n, col, rough, metal, h, cut);
-#endif
-}
-`;
-
-const ZOMBIE_GLSL_MAIN = /* glsl */ `
-zPx = length(fwidth(vZp));
-vec3 zCol = diffuseColor.rgb;
-float zRough = 0.8;
-float zMetal = 0.0;
-float zH = 0.0;
-float zCut = 0.0;
-zPaint(vZp, normalize(vZn), diffuseColor.rgb, zCol, zRough, zMetal, zH, zCut);
-if (zCut > 0.5) discard;
-diffuseColor.rgb = zCol;
-`;
-
-//__ZOMBIE_FORGE_APPEND__
