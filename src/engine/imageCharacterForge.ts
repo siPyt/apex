@@ -783,111 +783,446 @@ function createGrittyBattleArmorMaps(): {
 }
 
 /**
- * Generates 512x512 coarse masculine charcoal + salt-and-pepper hair/beard strand PBR maps
- * (albedo + Sobel hair-lock normal map + strand roughness) matching APEX's portrait.
+ * APEX's gritty, ear-less Batman-style tactical cowl. Region helpers work in the ReadyPlayerMe
+ * head's bind-pose metres (face = +Z, skull centre ≈ (0, 1.735, 0.022)).
  */
-function createCoarseHairAndBeardPBR(): {
-  albedo: THREE.CanvasTexture;
-  normal: THREE.CanvasTexture;
-  roughness: THREE.CanvasTexture;
-} {
-  const s = 512;
-  const cAlb = document.createElement('canvas');
-  cAlb.width = s;
-  cAlb.height = s;
-  const ctx = cAlb.getContext('2d')!;
+const COWL_EDGE_THETA_DEG = [0, 4, 8, 12, 20, 30, 40, 50, 58, 64, 70];
+// Nose piece dives to a sharp point over the nose tip, then the cheek plates sweep down to the jaw angle
+const COWL_UPPER_EDGE_Y = [1.683, 1.692, 1.7, 1.704, 1.699, 1.686, 1.668, 1.648, 1.633, 1.624, 1.61];
+// Chin-strap line where the cowl wraps back under the jaw and over the throat
+const COWL_JAW_EDGE_Y = [1.598, 1.598, 1.598, 1.599, 1.6, 1.603, 1.606, 1.612, 1.618, 1.624, 1.636];
 
-  const cRough = document.createElement('canvas');
-  cRough.width = s;
-  cRough.height = s;
-  const rctx = cRough.getContext('2d')!;
-
-  ctx.fillStyle = '#111217';
-  ctx.fillRect(0, 0, s, s);
-  rctx.fillStyle = '#cfcfcf';
-  rctx.fillRect(0, 0, s, s);
-
-  const heightField = new Float32Array(s * s);
-  let seed = 7919;
-  const rand = () => {
-    seed = (seed * 48271) % 2147483647;
-    return (seed - 1) / 2147483646;
-  };
-
-  // Rich, dense prime-age charcoal-black & dark-espresso hair locks (ZERO grey salt-and-pepper!)
-  for (let i = 0; i < 3800; i++) {
-    const x = rand() * s;
-    const y = rand() * s;
-    const len = 24 + rand() * 78;
-    const tilt = (rand() - 0.5) * 4.2;
-    const isHighlight = rand() > 0.78;
-    const rCh = isHighlight ? 32 + Math.floor(rand() * 16) : 11 + Math.floor(rand() * 14);
-    const gCh = Math.max(8, rCh - 2);
-    const bCh = isHighlight ? gCh - 1 : rCh + 3;
-    ctx.strokeStyle = `rgba(${rCh}, ${gCh}, ${bCh}, ${isHighlight ? 0.62 : 0.88})`;
-    ctx.lineWidth = 1.3 + rand() * 1.6;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + tilt, y + len);
-    ctx.stroke();
-
-    const rVal = isHighlight ? 182 : 208 + Math.floor(rand() * 32);
-    rctx.strokeStyle = `rgb(${rVal},${rVal},${rVal})`;
-    rctx.lineWidth = 1.5;
-    ctx.beginPath();
-    rctx.beginPath();
-    rctx.moveTo(x, y);
-    rctx.lineTo(x + tilt, y + len);
-    rctx.stroke();
-  }
-
-  const img = ctx.getImageData(0, 0, s, s);
-  for (let i = 0; i < s * s; i++) {
-    heightField[i] = img.data[i * 4] / 255;
-  }
-
-  const cNorm = document.createElement('canvas');
-  cNorm.width = s;
-  cNorm.height = s;
-  const nctx = cNorm.getContext('2d')!;
-  const nImg = nctx.createImageData(s, s);
-  for (let y = 0; y < s; y++) {
-    for (let x = 0; x < s; x++) {
-      const idx = (y * s + x) * 4;
-      const l = heightField[y * s + ((x - 1 + s) % s)];
-      const r = heightField[y * s + ((x + 1) % s)];
-      const t = heightField[((y - 1 + s) % s) * s + x];
-      const b = heightField[((y + 1) % s) * s + x];
-      const nx = (l - r) * 3.8;
-      const ny = (t - b) * 1.6;
-      const nz = 1.0;
-      const len = Math.hypot(nx, ny, nz);
-      nImg.data[idx] = Math.round(((nx / len) * 0.5 + 0.5) * 255);
-      nImg.data[idx + 1] = Math.round(((ny / len) * 0.5 + 0.5) * 255);
-      nImg.data[idx + 2] = Math.round(((nz / len) * 0.5 + 0.5) * 255);
-      nImg.data[idx + 3] = 255;
+function sampleCowlEdge(table: number[], thetaDeg: number): number {
+  if (thetaDeg <= COWL_EDGE_THETA_DEG[0]) return table[0];
+  for (let i = 1; i < COWL_EDGE_THETA_DEG.length; i++) {
+    if (thetaDeg <= COWL_EDGE_THETA_DEG[i]) {
+      const t =
+        (thetaDeg - COWL_EDGE_THETA_DEG[i - 1]) / (COWL_EDGE_THETA_DEG[i] - COWL_EDGE_THETA_DEG[i - 1]);
+      return THREE.MathUtils.lerp(table[i - 1], table[i], t);
     }
   }
-  nctx.putImageData(nImg, 0, 0);
+  return table[table.length - 1];
+}
 
-  const albedo = new THREE.CanvasTexture(cAlb);
-  albedo.colorSpace = THREE.SRGBColorSpace;
-  albedo.wrapS = THREE.RepeatWrapping;
-  albedo.wrapT = THREE.RepeatWrapping;
-  albedo.repeat.set(3, 2);
-  albedo.anisotropy = 8;
+/** Signed distance (m) to the exposed mouth/chin window: > 0 where the cowl covers. */
+function cowlFaceOpeningSd(ax: number, y: number, z: number): number {
+  const thetaDeg = THREE.MathUtils.radToDeg(Math.atan2(ax, z + 0.005));
+  const upper = sampleCowlEdge(COWL_UPPER_EDGE_Y, thetaDeg);
+  const jaw = sampleCowlEdge(COWL_JAW_EDGE_Y, thetaDeg);
+  return -Math.min(upper - y, y - jaw);
+}
 
-  const normal = new THREE.CanvasTexture(cNorm);
-  normal.wrapS = THREE.RepeatWrapping;
-  normal.wrapT = THREE.RepeatWrapping;
-  normal.repeat.set(3, 2);
+/** Signed distance (m) to the narrow, inward-slanted scowling eye slits: > 0 where the cowl covers. */
+function cowlEyeSlitSd(ax: number, y: number, z: number): number {
+  if (z < 0.055) return 1;
+  const u = ax - 0.0305;
+  const v = y - 1.7262;
+  const top = 0.0058 + 0.3 * u; // upper lid line dives toward the nose for a permanent glare
+  const bottom = -0.0066 + 0.06 * u;
+  return Math.max(v - top, bottom - v, -0.0165 - u, u - 0.0175);
+}
 
-  const roughness = new THREE.CanvasTexture(cRough);
-  roughness.wrapS = THREE.RepeatWrapping;
-  roughness.wrapT = THREE.RepeatWrapping;
-  roughness.repeat.set(3, 2);
+/** 0..1 weight over the pinna so the ears press flat beneath the cowl (no bat ears / horns). */
+function cowlEarZoneWeight(ax: number, y: number, z: number): number {
+  const ss = THREE.MathUtils.smoothstep;
+  return (
+    ss(y, 1.66, 1.672) *
+    (1 - ss(y, 1.76, 1.77)) *
+    ss(z, -0.016, -0.006) *
+    (1 - ss(z, 0.034, 0.044)) *
+    ss(ax, 0.062, 0.068)
+  );
+}
 
-  return { albedo, normal, roughness };
+function weldKeyAt(pos: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, i: number): string {
+  return `${Math.round(pos.getX(i) * 20000)},${Math.round(pos.getY(i) * 20000)},${Math.round(pos.getZ(i) * 20000)}`;
+}
+
+/** Averages normals of coincident vertices (UV-seam splits) so offsets and shading never crack. */
+function averageNormalsAcrossSeams(geo: THREE.BufferGeometry): void {
+  const pos = geo.attributes.position;
+  const nrm = geo.attributes.normal;
+  const groups = new Map<string, number[]>();
+  for (let i = 0; i < pos.count; i++) {
+    const k = weldKeyAt(pos, i);
+    const g = groups.get(k);
+    if (g) g.push(i);
+    else groups.set(k, [i]);
+  }
+  const acc = new THREE.Vector3();
+  for (const idx of groups.values()) {
+    if (idx.length < 2) continue;
+    acc.set(0, 0, 0);
+    for (const i of idx) acc.set(acc.x + nrm.getX(i), acc.y + nrm.getY(i), acc.z + nrm.getZ(i));
+    acc.normalize();
+    for (const i of idx) nrm.setXYZ(i, acc.x, acc.y, acc.z);
+  }
+  nrm.needsUpdate = true;
+}
+
+/** Splits every triangle into four (merging bone influences) so the cowl can carry sculpted folds. */
+function subdivideSkinnedGeometry(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const index = geo.index!;
+  const pos = geo.attributes.position;
+  const nrm = geo.attributes.normal;
+  const si = geo.attributes.skinIndex;
+  const sw = geo.attributes.skinWeight;
+  const vCount = pos.count;
+  const P: number[] = [];
+  const N: number[] = [];
+  const SI: number[] = [];
+  const SW: number[] = [];
+  for (let i = 0; i < vCount; i++) {
+    P.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+    N.push(nrm.getX(i), nrm.getY(i), nrm.getZ(i));
+    SI.push(si.getX(i), si.getY(i), si.getZ(i), si.getW(i));
+    SW.push(sw.getX(i), sw.getY(i), sw.getZ(i), sw.getW(i));
+  }
+  const midCache = new Map<number, number>();
+  const influences = new Map<number, number>();
+  const mid = (a: number, b: number): number => {
+    const key = a < b ? a * vCount + b : b * vCount + a;
+    const hit = midCache.get(key);
+    if (hit !== undefined) return hit;
+    const id = P.length / 3;
+    P.push((P[a * 3] + P[b * 3]) / 2, (P[a * 3 + 1] + P[b * 3 + 1]) / 2, (P[a * 3 + 2] + P[b * 3 + 2]) / 2);
+    const nx = N[a * 3] + N[b * 3];
+    const ny = N[a * 3 + 1] + N[b * 3 + 1];
+    const nz = N[a * 3 + 2] + N[b * 3 + 2];
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    N.push(nx / nl, ny / nl, nz / nl);
+    influences.clear();
+    for (const v of [a, b]) {
+      for (let k = 0; k < 4; k++) {
+        const w = SW[v * 4 + k];
+        if (w > 0) influences.set(SI[v * 4 + k], (influences.get(SI[v * 4 + k]) ?? 0) + w * 0.5);
+      }
+    }
+    const top = [...influences.entries()].sort((p, q) => q[1] - p[1]).slice(0, 4);
+    const total = top.reduce((s, e) => s + e[1], 0) || 1;
+    for (let k = 0; k < 4; k++) {
+      SI.push(top[k] ? top[k][0] : 0);
+      SW.push(top[k] ? top[k][1] / total : 0);
+    }
+    midCache.set(key, id);
+    return id;
+  };
+  const out: number[] = [];
+  for (let f = 0; f < index.count; f += 3) {
+    const a = index.getX(f);
+    const b = index.getX(f + 1);
+    const c = index.getX(f + 2);
+    const ab = mid(a, b);
+    const bc = mid(b, c);
+    const ca = mid(c, a);
+    out.push(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
+  g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(SI, 4));
+  g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(SW, 4));
+  g.setIndex(out);
+  return g;
+}
+
+/** Volume-preserving Taubin smoothing over welded positions (open borders stay pinned). */
+function taubinSmoothWelded(
+  geo: THREE.BufferGeometry,
+  iterations: number,
+  weightAt?: (x: number, y: number, z: number) => number,
+): void {
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const index = geo.index!;
+  const keyToId = new Map<string, number>();
+  const canon = new Int32Array(pos.count);
+  const cp: number[] = [];
+  for (let i = 0; i < pos.count; i++) {
+    const k = weldKeyAt(pos, i);
+    let id = keyToId.get(k);
+    if (id === undefined) {
+      id = keyToId.size;
+      keyToId.set(k, id);
+      cp.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+    }
+    canon[i] = id;
+  }
+  const n = keyToId.size;
+  const nbrs: Array<Set<number>> = Array.from({ length: n }, () => new Set<number>());
+  const edgeUse = new Map<number, number>();
+  for (let f = 0; f < index.count; f += 3) {
+    for (let e = 0; e < 3; e++) {
+      const a = canon[index.getX(f + e)];
+      const b = canon[index.getX(f + ((e + 1) % 3))];
+      if (a === b) continue;
+      nbrs[a].add(b);
+      nbrs[b].add(a);
+      const key = a < b ? a * n + b : b * n + a;
+      edgeUse.set(key, (edgeUse.get(key) ?? 0) + 1);
+    }
+  }
+  const pinned = new Uint8Array(n);
+  for (const [key, uses] of edgeUse) {
+    if (uses === 1) {
+      pinned[Math.floor(key / n)] = 1;
+      pinned[key % n] = 1;
+    }
+  }
+  const weights = new Float32Array(n).fill(1);
+  if (weightAt) {
+    for (let v = 0; v < n; v++) weights[v] = weightAt(cp[v * 3], cp[v * 3 + 1], cp[v * 3 + 2]);
+  }
+  const next = new Float64Array(n * 3);
+  for (let it = 0; it < iterations; it++) {
+    for (const lambda of [0.5, -0.53]) {
+      for (let v = 0; v < n; v++) {
+        let sx = 0;
+        let sy = 0;
+        let sz = 0;
+        for (const w of nbrs[v]) {
+          sx += cp[w * 3];
+          sy += cp[w * 3 + 1];
+          sz += cp[w * 3 + 2];
+        }
+        const deg = nbrs[v].size;
+        const k = pinned[v] || deg === 0 ? 0 : lambda * weights[v];
+        next[v * 3] = cp[v * 3] + k * (deg ? sx / deg - cp[v * 3] : 0);
+        next[v * 3 + 1] = cp[v * 3 + 1] + k * (deg ? sy / deg - cp[v * 3 + 1] : 0);
+        next[v * 3 + 2] = cp[v * 3 + 2] + k * (deg ? sz / deg - cp[v * 3 + 2] : 0);
+      }
+      for (let j = 0; j < n * 3; j++) cp[j] = next[j];
+    }
+  }
+  for (let i = 0; i < pos.count; i++) {
+    const id = canon[i];
+    pos.setXYZ(i, cp[id * 3], cp[id * 3 + 1], cp[id * 3 + 2]);
+  }
+  pos.needsUpdate = true;
+}
+
+/**
+ * Builds the molded cowl shell from the sculpted head: subdivided & smoothed, then sculpted with
+ * overhanging brow plates, deep "11" scowl creases, diagonal anger folds, a hard nose ridge,
+ * sagittal crest, rolled rims and flattened ear cups. Bakes `aCowl` = (signed distance to openings,
+ * eye-slit proximity).
+ */
+function buildApexCowlGeometry(headGeo: THREE.BufferGeometry): THREE.BufferGeometry {
+  const ss = THREE.MathUtils.smoothstep;
+  const src = headGeo.clone();
+  averageNormalsAcrossSeams(src);
+  const geo = subdivideSkinnedGeometry(src);
+  taubinSmoothWelded(geo, 6);
+  geo.computeVertexNormals();
+  averageNormalsAcrossSeams(geo);
+
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const nrm = geo.attributes.normal as THREE.BufferAttribute;
+  const count = pos.count;
+  const cowlData = new Float32Array(count * 2);
+  const earWeights = new Float32Array(count);
+  const n = new THREE.Vector3();
+  const lateral = new THREE.Vector3();
+
+  for (let i = 0; i < count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const ax = Math.abs(x);
+    n.set(nrm.getX(i), nrm.getY(i), nrm.getZ(i)).normalize();
+    const earW = cowlEarZoneWeight(ax, y, z);
+    earWeights[i] = earW;
+    if (earW > 0) n.lerp(lateral.set(Math.sign(x) || 1, 0, 0), earW).normalize();
+
+    const sdFace = cowlFaceOpeningSd(ax, y, z);
+    const sdEye = cowlEyeSlitSd(ax, y, z);
+    let t = y > 1.76 ? 0.0065 : 0.0055;
+
+    if (z > 0.05) {
+      // Brow line plunges in a steep angry V toward the bridge of the nose
+      const above = y - (1.7315 + 0.5 * Math.max(0, ax - 0.008));
+      const browBand = ss(ax, 0.003, 0.011) * (1 - ss(ax, 0.052, 0.064));
+      // Heavy angular brow plates: crisp overhang lip at the slit, flat planar ramp up the forehead
+      const plate = above < 0.002 ? ss(above, -0.0008, 0.002) : Math.max(0, 1 - (above - 0.002) / 0.024);
+      t += 0.0072 * plate * browBand;
+      // Deep vertical "11" scowl creases with the procerus bulge between them
+      const glabY = ss(y, 1.731, 1.738) * (1 - ss(y, 1.762, 1.772));
+      t -= 0.0021 * Math.exp(-(((ax - 0.0062) / 0.0017) ** 2)) * glabY;
+      t += 0.0009 * Math.exp(-((ax / 0.0028) ** 2)) * glabY;
+      // Diagonal anger folds radiating up and out from the brow pinch
+      for (let k = 0; k < 3; k++) {
+        const ox = 0.009 + k * 0.0055;
+        const oy = 1.742 + k * 0.0035;
+        const dist = (ax - ox) * 0.8192 - (y - oy) * 0.5736;
+        const along = (ax - ox) * 0.5736 + (y - oy) * 0.8192;
+        t -= 0.0012 * Math.exp(-((dist / 0.0014) ** 2)) * ss(along, -0.004, 0.0) * (1 - ss(along, 0.01, 0.02));
+      }
+      // Knife-edge nose ridge with planar flanks running down to the point
+      if (y > 1.683 && y < 1.74) t += 0.0034 * Math.max(0, 1 - ax / 0.01) * ss(y, 1.683, 1.694);
+    }
+    if (ax < 0.009 && y > 1.77) t += 0.0012 * (1 - ax / 0.009); // sagittal crest
+    // Tight taper onto the skin at the face window; slits keep a firm molded lip
+    t *= THREE.MathUtils.lerp(0.3, 1, ss(sdFace, 0, 0.0032)) * THREE.MathUtils.lerp(0.55, 1, ss(sdEye, 0, 0.006));
+
+    pos.setXYZ(i, x + n.x * t, y + n.y * t, z + n.z * t);
+    cowlData[i * 2] = Math.min(sdFace, sdEye);
+    cowlData[i * 2 + 1] = z > 0.055 ? 1 - ss(sdEye, 0, 0.007) : 0;
+  }
+
+  // Bridge the concave eye sockets & under-eye plates into clean molded surfaces (offsetting a
+  // concave socket folds the shell, so relax that zone hard while the brow plates stay crisp)
+  taubinSmoothWelded(geo, 8, (x, y, z) =>
+    z < 0.04
+      ? 0
+      : Math.exp(-(((Math.abs(x) - 0.03) / 0.024) ** 2) - (((y - 1.71) / 0.016) ** 2)) * ss(Math.abs(x), 0.008, 0.016),
+  );
+
+  // Drop triangles entirely inside the face window / eye slits (keeps their shadows off the face too)
+  const index = geo.index!;
+  const kept: number[] = [];
+  for (let f = 0; f < index.count; f += 3) {
+    const a = index.getX(f);
+    const b = index.getX(f + 1);
+    const c = index.getX(f + 2);
+    if (Math.max(cowlData[a * 2], cowlData[b * 2], cowlData[c * 2]) > -0.0015) kept.push(a, b, c);
+  }
+  geo.setIndex(kept);
+  geo.setAttribute('aCowl', new THREE.BufferAttribute(cowlData, 2));
+  geo.computeVertexNormals();
+  averageNormalsAcrossSeams(geo);
+
+  // Flattened ear cups shade as one smooth molded surface
+  for (let i = 0; i < count; i++) {
+    const w = earWeights[i];
+    if (w <= 0) continue;
+    n.set(nrm.getX(i), nrm.getY(i), nrm.getZ(i));
+    n.lerp(lateral.set(Math.sign(pos.getX(i)) || 1, 0, 0), w).normalize();
+    nrm.setXYZ(i, n.x, n.y, n.z);
+  }
+  return geo;
+}
+
+const COWL_GLSL_COMMON = `
+  varying vec2 vCowl;
+  varying vec3 vCowlPos;
+  float cowlHash(vec3 p) {
+    p = fract(p * vec3(443.897, 441.423, 437.195));
+    p += dot(p, p.yzx + 19.19);
+    return fract((p.x + p.y) * p.z);
+  }
+  float cowlNoise(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = mix(cowlHash(i), cowlHash(i + vec3(1.0, 0.0, 0.0)), f.x);
+    float b = mix(cowlHash(i + vec3(0.0, 1.0, 0.0)), cowlHash(i + vec3(1.0, 1.0, 0.0)), f.x);
+    float c = mix(cowlHash(i + vec3(0.0, 0.0, 1.0)), cowlHash(i + vec3(1.0, 0.0, 1.0)), f.x);
+    float d = mix(cowlHash(i + vec3(0.0, 1.0, 1.0)), cowlHash(i + vec3(1.0, 1.0, 1.0)), f.x);
+    return mix(mix(a, b, f.y), mix(c, d, f.y), f.z);
+  }
+  // Hairline scuffs streaking in a few dominant directions
+  float cowlScratches(vec3 p) {
+    float s = 0.0;
+    for (int k = 0; k < 3; k++) {
+      float fk = float(k);
+      vec3 dir = normalize(vec3(0.7 - 0.5 * fk, -0.6 + 0.45 * fk, 0.3 + 0.2 * fk));
+      vec3 q = p - dir * dot(p, dir);
+      float nq = cowlNoise(q * (700.0 + 150.0 * fk) + fk * 11.0);
+      float line = 1.0 - smoothstep(0.0, 0.035, abs(nq - 0.5));
+      float gate = smoothstep(0.55, 0.75, cowlNoise(p * 45.0 + fk * 5.7));
+      s = max(s, line * gate);
+    }
+    return s;
+  }
+`;
+
+/**
+ * Rain-soaked molded black leather cowl: glossy wet clearcoat, pebbled grain, scuffs, worn rims,
+ * a stitched sagittal seam and raised rain droplets catching every highlight.
+ */
+function createGrittyCowlMaterial(): THREE.MeshPhysicalMaterial {
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    roughness: 0.55,
+    metalness: 0.0,
+    specularIntensity: 0.7,
+    clearcoat: 0.45,
+    clearcoatRoughness: 0.32,
+    side: THREE.DoubleSide, // inner lining shows at the rims so edges read thick, not paper-thin
+  });
+
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec2 aCowl;\nvarying vec2 vCowl;\nvarying vec3 vCowlPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCowl = aCowl;\nvCowlPos = position;');
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${COWL_GLSL_COMMON}`)
+      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (vCowl.x < 0.0) discard;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         vec3 cp = vCowlPos;
+         float cowlHF = 1.0 - smoothstep(0.0004, 0.0022, length(fwidth(cp)));
+         float mott = cowlNoise(cp * 120.0);
+         float grain = cowlNoise(cp * 900.0);
+         float pebble = cowlNoise(cp * 380.0);
+         float scr = cowlScratches(cp) * cowlHF;
+         float edgeWear = (1.0 - smoothstep(0.0, 0.003, vCowl.x)) * (0.5 + 0.5 * grain);
+         float seam = (1.0 - smoothstep(0.0006, 0.0016, abs(cp.x))) * step(1.765, cp.y);
+         vec3 cowlCol = vec3(0.02, 0.021, 0.024) * (0.82 + 0.36 * mott) * (0.94 + 0.12 * grain);
+         cowlCol = mix(cowlCol, vec3(0.09, 0.092, 0.1), scr * 0.4);
+         cowlCol = mix(cowlCol, vec3(0.07, 0.07, 0.075), edgeWear * 0.45);
+         cowlCol *= (1.0 - seam * 0.5) * (1.0 - 0.6 * vCowl.y);
+         diffuseColor.rgb = cowlCol;
+        `,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+         roughnessFactor = clamp(0.55 + 0.12 * (mott - 0.5) + 0.08 * grain + 0.1 * scr - 0.1 * edgeWear, 0.35, 0.8);
+        `,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+         // Height-field bump (soft dents, leather grain & pebbling, scuffs, seam) via screen-space derivatives
+         float cowlH = cowlNoise(cp * 55.0) * 0.00025
+           + (grain - 0.5) * 0.00006 * cowlHF
+           + (pebble - 0.5) * 0.00006 * cowlHF
+           - scr * 0.0001
+           - seam * 0.0004;
+         vec3 cowlDpx = dFdx(-vViewPosition);
+         vec3 cowlDpy = dFdy(-vViewPosition);
+         vec3 cowlR1 = cross(cowlDpy, normal);
+         vec3 cowlR2 = cross(normal, cowlDpx);
+         float cowlDet = dot(cowlDpx, cowlR1);
+         vec3 cowlGrad = sign(cowlDet) * (dFdx(cowlH) * cowlR1 + dFdy(cowlH) * cowlR2);
+         normal = normalize(abs(cowlDet) * normal - cowlGrad);
+        `,
+      )
+      .replace(
+        '#include <clearcoat_normal_fragment_begin>',
+        `#include <clearcoat_normal_fragment_begin>
+         clearcoatNormal = normal; // wet coat follows every fold, grain & droplet
+        `,
+      );
+  };
+
+  return mat;
+}
+
+/** Shadow-pass twin of the cowl material so the eye slits & face window never cast phantom shadows. */
+function createCowlDepthMaterial(): THREE.MeshDepthMaterial {
+  const mat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec2 aCowl;\nvarying float vCowlEdge;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCowlEdge = aCowl.x;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying float vCowlEdge;')
+      .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (vCowlEdge < 0.0) discard;');
+  };
+  return mat;
 }
 
 /**
@@ -899,15 +1234,15 @@ function createCoarseHairAndBeardPBR(): {
  */
 function createGrittyApexFaceMaterial(baseMat: THREE.MeshStandardMaterial): THREE.MeshPhysicalMaterial {
   const mat = new THREE.MeshPhysicalMaterial({
-    color: 0xc99f89,
+    color: 0x9c7562,
     map: baseMat.map,
-    roughness: 0.58,
+    roughness: 0.5,
     metalness: 0.0,
     sheen: 0.28,
     sheenRoughness: 0.52,
     sheenColor: new THREE.Color(0xc97860),
-    clearcoat: 0.12,
-    clearcoatRoughness: 0.36,
+    clearcoat: 0.3,
+    clearcoatRoughness: 0.3,
   });
 
   mat.onBeforeCompile = (shader) => {
@@ -952,10 +1287,10 @@ function createGrittyApexFaceMaterial(baseMat: THREE.MeshStandardMaterial): THRE
          diffuseColor.rgb *= 0.92 + 0.12 * pores;
          diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.95, 0.85, 0.80), complexion * 0.22);
 
-         // 2. Deep dark recessed eye-socket shadow + subtle electric cyan eye-glow bounce (matching apex_hero.jpg!)
-         vec2 eyeDelta = vec2((ax - 0.0305) * 1.15, (cp.y - 1.724) * 1.65);
-         float socketAO = exp(-dot(eyeDelta, eyeDelta) * 2100.0) * frontMask;
-         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.09, 0.08, 0.11), socketAO * 0.68);
+         // 2. Black greasepaint around the eyes so only APEX's glare reads through the cowl slits
+         vec2 eyeDelta = vec2((ax - 0.0305) * 0.85, (cp.y - 1.726) * 1.25);
+         float greasepaint = clamp(exp(-dot(eyeDelta, eyeDelta) * 1100.0) * 1.6, 0.0, 1.0) * frontMask;
+         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.012, 0.012, 0.014), greasepaint * 0.96);
 
          // 3. Thick, low, fierce jet-black scowling eyebrows angled inward toward bridge
          float browCenterY = 1.737 + clamp(ax - 0.008, 0.0, 0.050) * 0.20;
@@ -976,18 +1311,11 @@ function createGrittyApexFaceMaterial(baseMat: THREE.MeshStandardMaterial): THRE
          float onTempleSideburn = smoothstep(0.054, 0.060, ax) * smoothstep(0.012, 0.025, cp.z) * smoothstep(1.660, 1.670, cp.y) * (1.0 - smoothstep(1.774, 1.780, cp.y));
          float cheekBeardLine = 1.652 + smoothstep(0.025, 0.065, ax) * 0.038;
          float onBeardJaw = (1.0 - smoothstep(cheekBeardLine - 0.004, cheekBeardLine + 0.005, cp.y)) * smoothstep(1.545, 1.565, cp.y) * smoothstep(-0.015, 0.025, cp.z);
-         float hairRootMask = clamp(max(max(onTopScalp, onBackScalp), max(onTempleSideburn, onBeardJaw)), 0.0, 1.0);
+         float lipMask = (1.0 - smoothstep(0.022, 0.028, ax)) * smoothstep(1.641, 1.647, cp.y) * (1.0 - smoothstep(1.664, 1.67, cp.y)) * smoothstep(0.1, 0.11, cp.z);
+         float hairRootMask = clamp(max(max(onTopScalp, onBackScalp), max(onTempleSideburn, onBeardJaw)), 0.0, 1.0) * (1.0 - lipMask);
+         // Patchy, gritty stubble shadow (scalp roots sit under the cowl)
          float rootTex = 0.78 + 0.22 * hashSkin(floor(cp * 1100.0));
-         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.045, 0.045, 0.055) * rootTex, hairRootMask * 0.94);
-        `,
-      )
-      .replace(
-        '#include <emissivemap_fragment>',
-        `#include <emissivemap_fragment>
-         // Subtle blazing electric-cyan light cast from APEX's superhuman eyes onto his lower brow & eyelids!
-         vec2 eGlowD = vec2((abs(vCranialPos.x) - 0.0305) * 1.1, (vCranialPos.y - 1.724) * 1.55);
-         float eyeSpill = exp(-dot(eGlowD, eGlowD) * 1450.0) * smoothstep(0.06, 0.10, vCranialPos.z);
-         totalEmissiveRadiance += vec3(0.0, 0.58, 1.0) * eyeSpill * 0.52;
+         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.04, 0.038, 0.04) * rootTex, hairRootMask * (0.5 + 0.35 * hashSkin(floor(cp * 2600.0))));
         `,
       )
       .replace(
@@ -1023,7 +1351,7 @@ function createGrittyApexFaceMaterial(baseMat: THREE.MeshStandardMaterial): THRE
  */
 function createApexIrisGlowMaterial(origEyeMat: THREE.MeshStandardMaterial): THREE.MeshPhysicalMaterial {
   const mat = new THREE.MeshPhysicalMaterial({
-    color: 0x9beeff,
+    color: 0x8f989e,
     map: origEyeMat.map,
     roughness: 0.04,
     metalness: 0.0,
@@ -1041,10 +1369,9 @@ function createApexIrisGlowMaterial(origEyeMat: THREE.MeshStandardMaterial): THR
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
          float rEye = length(vEyeUv - vec2(0.5, 0.5));
-         float fullEyeGlow = 1.0 - smoothstep(0.18, 0.48, rEye);
-         float hotCore = 1.0 - smoothstep(0.0, 0.18, rEye);
-         vec3 cyanFire = mix(vec3(0.0, 0.72, 1.0), vec3(0.88, 0.99, 1.0), hotCore);
-         totalEmissiveRadiance += cyanFire * (0.85 + fullEyeGlow * 5.2);
+         // Cold, piercing pale-cyan iris glint (real eye texture stays visible — no cartoon glow)
+         float iris = (1.0 - smoothstep(0.13, 0.17, rEye)) * smoothstep(0.035, 0.06, rEye);
+         totalEmissiveRadiance += vec3(0.05, 0.55, 0.85) * iris * 0.3;
         `,
       );
   };
@@ -1084,9 +1411,19 @@ function sculptRuggedApexHeadGeometry(srcGeo: THREE.BufferGeometry): THREE.Buffe
         z += 0.002;
       }
     }
+    // Downturned scowl at the mouth corners
+    if (z > 0.08 && ax > 0.012 && ax < 0.034 && y > 1.642 && y < 1.672) {
+      y -= 0.0024 * THREE.MathUtils.smoothstep(ax, 0.012, 0.027);
+    }
     // Squared masculine jawline
     if (y > 1.565 && y < 1.64 && ax > 0.036) {
       x *= 1.055;
+    }
+
+    // Press the ears flat so the cowl stays sleek (no bat ears / horns)
+    const earW = cowlEarZoneWeight(Math.abs(x), y, z);
+    if (earW > 0 && Math.abs(x) > 0.0735) {
+      x = Math.sign(x) * (0.0735 + (Math.abs(x) - 0.0735) * (1 - 0.88 * earW));
     }
 
     pos.setXYZ(i, x, y, z);
@@ -1441,17 +1778,6 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
     roughness: 0.16,
   });
 
-  const coarseHair = createCoarseHairAndBeardPBR();
-  const darkBeardMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    map: coarseHair.albedo,
-    normalMap: coarseHair.normal,
-    normalScale: new THREE.Vector2(2.15, 2.15),
-    roughnessMap: coarseHair.roughness,
-    roughness: 0.88,
-    metalness: 0.03,
-  });
-
   let hipsBone: THREE.Object3D | undefined;
   let spine1Bone: THREE.Object3D | undefined;
   let spine2Bone: THREE.Object3D | undefined;
@@ -1470,6 +1796,7 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
 
   let sharedEyeGlowMat: THREE.MeshPhysicalMaterial | null = null;
   let sculptedHeadGeo = null as THREE.BufferGeometry | null;
+  let headSkinMesh = null as THREE.SkinnedMesh | null;
 
   cloned.traverse((obj) => {
     if (obj.name === 'Hips') hipsBone = obj;
@@ -1530,6 +1857,7 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
       } else if (obj.name === 'Wolf3D_Head') {
         sculptedHeadGeo = sculptRuggedApexHeadGeometry(obj.geometry);
         obj.geometry = sculptedHeadGeo;
+        if (obj instanceof THREE.SkinnedMesh) headSkinMesh = obj;
         if (origMat) {
           obj.material = createGrittyApexFaceMaterial(origMat);
         }
@@ -1546,199 +1874,19 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
     }
   });
 
-  // Conformal Portrait-Matched Short Spiky Dark Hair + Temple Bars + Sideburns + Full Warrior Beard (matching apex_hero.jpg!)
-  if (headBoneObj) {
-    cloned.updateMatrixWorld(true);
-    headBoneObj.parent?.updateMatrixWorld(true);
-    headBoneObj.updateMatrixWorld(true);
-
-    const sxScale = cloned.scale.x;
-    const syScale = cloned.scale.y;
-    const szScale = cloned.scale.z;
-    const tmpWorld = new THREE.Vector3();
-
-    // Sample actual Wolf3D_Head skull surface radii around C=(0, 1.735, 0.022) so hair NEVER sinks inside forehead or temples!
-    const cx = 0;
-    const cy = 1.735;
-    const cz = 0.022;
-    const azBins = 36;
-    const elBins = 20;
-    const rawGrid = new Float32Array(azBins * elBins).fill(0.088);
-
-    if (sculptedHeadGeo) {
-      const hp = sculptedHeadGeo.attributes.position;
-      for (let i = 0; i < hp.count; i++) {
-        const vy = hp.getY(i);
-        if (vy < 1.63) continue;
-        const dx = hp.getX(i) - cx;
-        const dy = vy - cy;
-        const dz = hp.getZ(i) - cz;
-        const r = Math.hypot(dx, dy, dz);
-        if (r < 0.02) continue;
-        const az = (Math.atan2(dx, dz) + Math.PI) / (Math.PI * 2); // 0..1
-        const el = THREE.MathUtils.clamp((dy / r + 1) * 0.5, 0, 0.999); // 0..1
-        const ai = Math.floor(az * azBins) % azBins;
-        const ei = Math.floor(el * elBins);
-        const idx = ei * azBins + ai;
-        if (r > rawGrid[idx]) rawGrid[idx] = r;
-      }
-    }
-
-    // Dilate/smooth skull envelope across 1-ring neighbors so every angle clears the skin cleanly
-    const smoothGrid = new Float32Array(azBins * elBins);
-    for (let ei = 0; ei < elBins; ei++) {
-      for (let ai = 0; ai < azBins; ai++) {
-        let maxN = rawGrid[ei * azBins + ai];
-        for (let de = -1; de <= 1; de++) {
-          const ne = THREE.MathUtils.clamp(ei + de, 0, elBins - 1);
-          for (let da = -1; da <= 1; da++) {
-            const na = (ai + da + azBins) % azBins;
-            maxN = Math.max(maxN, rawGrid[ne * azBins + na] * 0.985);
-          }
-        }
-        smoothGrid[ei * azBins + ai] = maxN;
-      }
-    }
-
-    const sampleSkullRadius = (nx: number, ny: number, nz: number): number => {
-      const az = (Math.atan2(nx, nz) + Math.PI) / (Math.PI * 2);
-      const el = THREE.MathUtils.clamp((ny + 1) * 0.5, 0, 0.999);
-      const af = az * azBins;
-      const ef = el * (elBins - 1);
-      const a0 = Math.floor(af) % azBins;
-      const a1 = (a0 + 1) % azBins;
-      const e0 = Math.floor(ef);
-      const e1 = Math.min(elBins - 1, e0 + 1);
-      const tx = af - Math.floor(af);
-      const ty = ef - e0;
-      const r0 = THREE.MathUtils.lerp(smoothGrid[e0 * azBins + a0], smoothGrid[e0 * azBins + a1], tx);
-      const r1 = THREE.MathUtils.lerp(smoothGrid[e1 * azBins + a0], smoothGrid[e1 * azBins + a1], tx);
-      return THREE.MathUtils.lerp(r0, r1, ty);
-    };
-
-    // 1. Thick Short Textured Dark Crop Hair + Squared Masculine Hairline + Sideburns (100% outside skull!)
-    const hairGeo = new THREE.SphereGeometry(1, 52, 36);
-    const hPos = hairGeo.attributes.position;
-    for (let i = 0; i < hPos.count; i++) {
-      const nx = hPos.getX(i);
-      const ny = hPos.getY(i);
-      const nz = hPos.getZ(i);
-
-      const skullR = sampleSkullRadius(nx, ny, nz);
-      // Choppy spiky/cropped hair lock tufts on crown & forward-swept fringe (matching apex_hero.jpg!)
-      const topWeight = THREE.MathUtils.smoothstep(ny, -0.1, 0.55);
-      const tufts =
-        0.0042 * Math.sin(nx * 54.0 + nz * 46.0) * (0.35 + 0.65 * topWeight) +
-        0.0026 * Math.cos(nx * 92.0 - ny * 42.0);
-      const baseLoft = THREE.MathUtils.lerp(0.0075, 0.0155, topWeight) + tufts;
-
-      let wx = cx + nx * (skullR + baseLoft);
-      let wy = cy + ny * (skullR + baseLoft);
-      let wz = cz + nz * (skullR + baseLoft);
-      const ax = Math.abs(wx);
-
-      // Low, straight-across warrior hairline at y = 1.770m (~3.2cm above scowling brows, subtle central peak, ZERO temple recession!)
-      const frontHairlineY = 1.770 - 0.005 * Math.exp(-wx * wx * 1700.0);
-      const inFaceWindow = wz > 0.016 && ax < 0.056 && wy < frontHairlineY;
-      // Clean ear cutout around pinna while keeping thick 3D sideburn bar in front of ear (wz = 0.016..0.095, ax >= 0.056)!
-      const inEarCutout = wz > -0.038 && wz <= 0.016 && wy > 1.672 && wy < 1.748 && ax > 0.062;
-      const belowNapeOrSideburn = wy < (wz > 0.016 ? 1.662 : 1.640);
-
-      if (inFaceWindow || inEarCutout || belowNapeOrSideburn) {
-        // Tuck non-hair vertices cleanly inside skull so zero stray polygons float on face/ears
-        wx = cx + nx * (skullR - 0.022);
-        wy = cy + ny * (skullR - 0.022);
-        wz = cz + nz * (skullR - 0.022);
-      } else if (wz > 0.06 && wy < frontHairlineY + 0.014 && ax < 0.060) {
-        // Crisp forward-cropped front fringe edge sitting proud in front of forehead!
-        wz += 0.0035;
-      }
-
-      tmpWorld.set(wx * sxScale, wy * syScale, wz * szScale);
-      headBoneObj.worldToLocal(tmpWorld);
-      hPos.setXYZ(i, tmpWorld.x, tmpWorld.y, tmpWorld.z);
-    }
-    hairGeo.computeVertexNormals();
-
-    const hairMesh = new THREE.Mesh(hairGeo, darkBeardMat);
-    hairMesh.castShadow = true;
-    headBoneObj.add(hairMesh);
-
-    // 2. Full High-Cheek Blunt-Squared Dark Warrior Beard (projects to z = +0.146m, zero chin poke-through!)
-    const beardGeo = new THREE.SphereGeometry(1, 48, 32);
-    const bPos = beardGeo.attributes.position;
-    for (let i = 0; i < bPos.count; i++) {
-      const nx = bPos.getX(i);
-      const ny = bPos.getY(i);
-      const nz = bPos.getZ(i);
-
-      const ang = Math.atan2(nx, Math.max(0.08, nz + 0.25));
-      const flutes =
-        1.0 +
-        0.048 * Math.sin(ang * 30.0) +
-        0.024 * Math.cos(ang * 61.0 + ny * 8.0);
-
-      let wx = nx * 0.084 * flutes;
-      let wy = 1.622 + ny * 0.076;
-      let wz = 0.066 + nz * 0.079 * flutes; // reaches z = +0.145m in front of 0.129m chin!
-      const ax = Math.abs(wx);
-
-      // Squared-off blunt Spartan/warrior lower beard mass (like apex_hero.jpg)
-      if (ny < -0.05) {
-        const lowT = Math.min(1, (-ny - 0.05) / 0.95);
-        wx *= 1.0 - lowT * 0.20;
-        wz += lowT * 0.014 * Math.max(0, nz);
-        if (wy < 1.552) {
-          wy = 1.550 + 0.0035 * Math.sin(wx * 520.0);
-        }
-      }
-
-      // High cheekline rising from y = 1.650m below lower lip up to y = 1.694m at sideburns!
-      const cheekTopY = 1.648 + THREE.MathUtils.smoothstep(ax, 0.020, 0.062) * 0.046;
-      if (wz > 0.025 && wy > cheekTopY) {
-        // Tuck inside jaw/mouth hollow so nose, upper cheeks & cheekbones stay clean
-        wz = 0.045;
-        wy = Math.min(wy, 1.646);
-        wx *= 0.72;
-      }
-      // Recess back of neck behind jaw angle
-      if (wz < 0.015) {
-        wz = 0.015;
-        wx *= 0.80;
-      }
-
-      tmpWorld.set(wx * sxScale, wy * syScale, wz * szScale);
-      headBoneObj.worldToLocal(tmpWorld);
-      bPos.setXYZ(i, tmpWorld.x, tmpWorld.y, tmpWorld.z);
-    }
-    beardGeo.computeVertexNormals();
-
-    const fullBeardMesh = new THREE.Mesh(beardGeo, darkBeardMat);
-    fullBeardMesh.castShadow = true;
-    headBoneObj.add(fullBeardMesh);
-
-    // 3. Heavy Drooping Chevron Mustache + Soul-Patch Cleft (sits proud at z = +0.147m in front of upper lip!)
-    const stacheGeo = new THREE.BoxGeometry(0.074, 0.022, 0.026, 18, 5, 4);
-    const sPos = stacheGeo.attributes.position;
-    for (let i = 0; i < sPos.count; i++) {
-      const lx = sPos.getX(i);
-      const ly = sPos.getY(i);
-      const lz = sPos.getZ(i);
-      const t = Math.abs(lx) / 0.037;
-      const wx = lx;
-      // Droop outer mustache wings downward around mouth corners to merge seamlessly into full beard!
-      const wy = 1.670 + ly * (1.0 - t * 0.22) - t * t * 0.016;
-      const wz = 0.135 + lz - t * t * 0.015 + 0.0022 * Math.sin(lx * 440.0);
-
-      tmpWorld.set(wx * sxScale, wy * syScale, wz * szScale);
-      headBoneObj.worldToLocal(tmpWorld);
-      sPos.setXYZ(i, tmpWorld.x, tmpWorld.y, tmpWorld.z);
-    }
-    stacheGeo.computeVertexNormals();
-    const stacheMesh = new THREE.Mesh(stacheGeo, darkBeardMat);
-    stacheMesh.castShadow = true;
-    headBoneObj.add(stacheMesh);
+  // Gritty ear-less Batman-style tactical cowl: a conformal shell of APEX's own sculpted head,
+  // skinned to the same skeleton so it rides every head & neck motion (replaces hair & beard).
+  if (headSkinMesh && sculptedHeadGeo) {
+    const cowl = headSkinMesh.clone();
+    cowl.name = 'Apex_Cowl';
+    cowl.geometry = buildApexCowlGeometry(sculptedHeadGeo);
+    cowl.material = createGrittyCowlMaterial();
+    cowl.customDepthMaterial = createCowlDepthMaterial();
+    cowl.castShadow = true;
+    cowl.receiveShadow = true;
+    headSkinMesh.parent?.add(cowl);
   }
+  void headBoneObj;
 
   // Brushed Gunmetal Shoulder Cloak Clasps (lets the sculpted 35k-triangle pectoral & 6-pack muscles show cleanly without boxy plates!)
   if (spine2Bone) {
