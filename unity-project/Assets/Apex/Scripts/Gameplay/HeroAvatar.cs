@@ -7,7 +7,7 @@ namespace Apex
 {
     /// <summary>
     /// APEX: the Ready Player Me rig from the original game (loaded with <see cref="GlbModel"/>), dressed
-    /// in the obsidian armour suit, with generated short hair + full beard caps, glowing cyan eyes,
+    /// in the form-fitting sculpted compression suit, with a generated short hair cap, glowing cyan eyes,
     /// a simulated cape and crackling arcs around the fists.
     /// </summary>
     public sealed class HeroAvatar : MonoBehaviour
@@ -63,6 +63,18 @@ namespace Apex
             return tex;
         }
 
+        private static void SculptPhysique(GlbModel model, string nodeName, MuscleSculpt.Part part, bool bakeCrest)
+        {
+            int node = model.FindNode(nodeName);
+            if (node < 0 || model.Nodes[node].Mesh < 0) return;
+            foreach (var prim in model.Meshes[model.Nodes[node].Mesh].Primitives)
+            {
+                if (prim.Positions == null || prim.Indices == null) continue;
+                float[] crests = MuscleSculpt.Apply(prim, part);
+                if (bakeCrest) prim.Crest = crests;
+            }
+        }
+
         public bool Build(bool mobile)
         {
             var asset = Resources.Load<TextAsset>("Characters/ApexHero");
@@ -114,12 +126,17 @@ namespace Apex
                     case "EyeLeft":
                     case "EyeRight": return new GlbInstantiator.PrimitiveStyle { Material = eyeMat, VertexColor = MeshBuilder.Rgba(0.55f, 0.92f, 1f), Param = new Vector2(0f, Emit.Neon) };
                     case "Wolf3D_Teeth": return new GlbInstantiator.PrimitiveStyle { Material = plainMat, VertexColor = MeshBuilder.Rgba(0.86f, 0.83f, 0.76f, 0.55f) };
-                    case "Wolf3D_Beard": return new GlbInstantiator.PrimitiveStyle { Material = plainMat, VertexColor = MeshBuilder.Rgba(0.07f, 0.055f, 0.045f, 0.3f) };
                     default: return new GlbInstantiator.PrimitiveStyle { Material = SuitMaterial, VertexColor = white };
                 }
             }
 
-            var result = GlbInstantiator.Instantiate(model, transform, n => n.Name != "Wolf3D_Headwear", StyleFor);
+            // Form-fitting compression suit: sculpt the physique into the outfit (crest -> suit cavity shading)
+            // and the matching arm/leg forms into the exposed body skin.
+            SculptPhysique(model, "Wolf3D_Outfit_Top", MuscleSculpt.Part.Top, true);
+            SculptPhysique(model, "Wolf3D_Outfit_Bottom", MuscleSculpt.Part.Bottom, true);
+            SculptPhysique(model, "Wolf3D_Body", MuscleSculpt.Part.Body, false);
+
+            var result = GlbInstantiator.Instantiate(model, transform, n => n.Name != "Wolf3D_Headwear" && n.Name != "Wolf3D_Beard", StyleFor);
             ModelRoot = result.Root.transform;
 
             // Scale the rig to a true 6'2" (1.88 m) frame.
@@ -185,23 +202,11 @@ namespace Apex
                 return p.y > line;
             }
 
-            bool Beard(Vector3 p)
-            {
-                if (p.y > eyeY - 0.05f || p.y < eyeY - 0.18f) return false;
-                if (p.z < centerZ - 0.012f) return false;
-                bool lips = Mathf.Abs(p.x) < 0.027f && p.y > eyeY - 0.092f && p.y < eyeY - 0.063f && p.z > frontZ - 0.03f;
-                return !lips;
-            }
-
             var skin = model.Skins[node.Skin];
             var hairPrim = Subset(head, Hair, 0.0045f);
-            var beardPrim = Subset(head, Beard, 0.0042f);
             var hairMat = Own(new Material(plainMat));
-            var beardMat = Own(new Material(plainMat));
             hairMat.SetFloat("_Smoothness", 1f);
-            beardMat.SetFloat("_Smoothness", 1f);
             AddCap(model, skin, result, hairPrim, hairMat, MeshBuilder.Rgba(0.035f, 0.03f, 0.026f, 0.34f), "HairCap");
-            AddCap(model, skin, result, beardPrim, beardMat, MeshBuilder.Rgba(0.05f, 0.04f, 0.034f, 0.22f), "BeardCap");
         }
 
         private static GlbModel.Primitive Subset(GlbModel.Primitive src, Func<Vector3, bool> keep, float offset)

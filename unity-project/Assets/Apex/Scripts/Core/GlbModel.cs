@@ -33,6 +33,7 @@ namespace Apex
             public int[] Joints;   // 4 per vertex (skin-joint indices)
             public float[] Weights; // 4 per vertex
             public int[] Indices;   // already flipped to Unity winding
+            public float[] Crest;   // optional per-vertex muscle crest (-1 groove .. +1 belly), baked into UV2.x
             public int Material = -1;
         }
 

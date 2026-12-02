@@ -207,7 +207,9 @@ namespace Apex
             if (!Valid) return;
             float s = Mathf.Clamp(p.Speed, 0f, 3f);
             float walk = Mathf.Clamp01(s);
-            float run = Mathf.Clamp01((s - 1f) / 2f);
+            // Running mechanics blend in from a jog (speed 0.6) and are full by ~9 m/s, not only at sprint.
+            float run = Mathf.Clamp01((s - 0.6f) / 1.0f);
+            float stride = Mathf.Clamp01(s - 2f); // extra reach & drive when sprinting
             float sinP = Mathf.Sin(p.Phase), cosP = Mathf.Cos(p.Phase);
             float breath = Mathf.Sin(p.Time * 2.1f);
             float fly = Mathf.Clamp01(p.Fly), hover = Mathf.Clamp01(p.Hover) * (1f - fly), crouch = Mathf.Clamp01(p.Crouch), air = Mathf.Clamp01(p.Airborne) * (1f - fly) * (1f - hover);
@@ -238,14 +240,22 @@ namespace Apex
             SetOffset(B.Head, fHead);
 
             // ---- legs (character space) ----
-            float A = Mathf.Lerp(0.42f * walk, 0.78f, run);
-            float K = Mathf.Lerp(0.8f * walk, 1.55f, run);
+            // Natural gait: the thigh swings further forward than back; the knee folds hard during the forward
+            // swing (heel tucks under the glute when running) and stays nearly straight, with a soft loading
+            // bend, while the foot is planted and driving back.
+            float thighCenter = Mathf.Lerp(0.06f * walk, 0.3f + 0.08f * stride, run);
+            float thighAmp = Mathf.Lerp(0.36f * walk, 0.6f + 0.12f * stride, run);
+            float kneeSwing = Mathf.Lerp(0.95f * walk, 1.85f + 0.3f * stride, run);
+            float kneeStance = Mathf.Lerp(0.12f, 0.38f, run) * walk;
             for (int side = 0; side < 2; side++)
             {
                 bool left = side == 0;
-                float sign = left ? 1f : -1f;
-                float a = sinP * A * sign;
-                float k = 0.08f + Mathf.Max(0f, left ? -cosP : cosP) * K * walk;
+                float legPhase = left ? p.Phase : p.Phase + Mathf.PI;
+                float a = thighCenter + thighAmp * Mathf.Sin(legPhase);
+                // Swing = thigh travelling forward; peak flexion just after toe-off, straightening before strike.
+                float swingFold = Mathf.Max(0f, Mathf.Cos(legPhase + 0.4f));
+                float stanceLoad = Mathf.Max(0f, -Mathf.Cos(legPhase + 0.4f));
+                float k = 0.06f + swingFold * swingFold * kneeSwing + stanceLoad * kneeStance;
                 if (s < 0.05f) { a = 0f; k = 0.05f; }
                 float spread = (left ? -1f : 1f) * (0.05f + p.Heroic * 0.04f * (1f - walk));
                 // Crouch / airborne / flight / hover variants.
@@ -268,17 +278,20 @@ namespace Apex
             }
 
             // ---- arms (chest space, then right-arm overrides in character space) ----
-            float Bw = Mathf.Lerp(0.38f * walk, 0.95f, run);
-            float elbowRun = Mathf.Lerp(0.25f + 0.25f * walk, 1.45f, run);
+            // Contra-lateral swing with a forward bias; elbows lock near 90° when running and close further on the
+            // forward swing instead of flailing straight-armed.
+            float Bw = Mathf.Lerp(0.34f * walk, 0.62f + 0.15f * stride, run);
+            float elbowRun = Mathf.Lerp(0.3f + 0.2f * walk, 1.5f, run);
             for (int side = 0; side < 2; side++)
             {
                 bool left = side == 0;
                 float x = left ? -1f : 1f;
-                float sw = -sinP * Bw * (left ? 1f : -1f);
+                float sw = -sinP * Bw * (left ? 1f : -1f) + 0.12f * run;
                 if (s < 0.05f) sw = 0.03f * breath;
+                float elbow = elbowRun + Mathf.Max(0f, sw) * 0.35f * run;
                 float outward = 0.15f + p.Heroic * 0.17f * (1f - walk);
                 Vector3 upper = Dir(x * outward, -Mathf.Cos(sw), Mathf.Sin(sw));
-                Vector3 fore = Dir(x * outward * 0.5f, -Mathf.Cos(sw + elbowRun), Mathf.Sin(sw + elbowRun));
+                Vector3 fore = Dir(x * outward * 0.5f, -Mathf.Cos(sw + elbow), Mathf.Sin(sw + elbow));
                 Vector3 upperC = fChest * upper;
                 Vector3 foreC = fChest * fore;
                 // Flight: right fist forward (superman), left arm tucked back along the body.

@@ -29,6 +29,7 @@ Shader "Apex/Suit"
             float4 positionOS : POSITION;
             float3 normalOS   : NORMAL;
             float2 uv0        : TEXCOORD0;
+            float2 uv2        : TEXCOORD2;  // x = baked muscle crest (-1 groove .. +1 taut belly; 0 when absent)
             UNITY_VERTEX_INPUT_INSTANCE_ID
         };
 
@@ -39,6 +40,7 @@ Shader "Apex/Suit"
             half3  normalWS    : TEXCOORD1;
             float2 uv0         : TEXCOORD2;
             half3  vertexLight : TEXCOORD3;
+            half   crest       : TEXCOORD4;
             UNITY_VERTEX_INPUT_INSTANCE_ID
             UNITY_VERTEX_OUTPUT_STEREO
         };
@@ -75,6 +77,7 @@ Shader "Apex/Suit"
                 o.positionWS = pos.positionWS;
                 o.normalWS = (half3)TransformObjectToWorldNormal(v.normalOS);
                 o.uv0 = v.uv0;
+                o.crest = (half)v.uv2.x;
                 o.vertexLight = ApexVertexLights(pos.positionWS, o.normalWS);
                 return o;
             }
@@ -97,10 +100,15 @@ Shader "Apex/Suit"
                 half weaveFade = (half)saturate(1.0 - max(fw.x, fw.y));
 
                 half3 albedo = _SuitTint.rgb * lerp(0.82h, 1.12h, cell.r) * lerp(1.0h, lerp(0.85h, 1.1h, weave), weaveFade);
-                albedo = lerp(albedo, _EdgeColor.rgb, edge * 0.8h);
-                albedo *= 1.0h - seam * 0.65h;
-                half smoothness = lerp(0.52h, 0.36h, seam) + fine.g * 0.08h;
-                half metallic = lerp(0.55h, 0.85h, edge);
+                // Form-fitting compression panels: subtle seams so the sculpted anatomy reads first.
+                albedo = lerp(albedo, _EdgeColor.rgb, edge * 0.35h);
+                albedo *= 1.0h - seam * 0.35h;
+                // Muscle definition: carved grooves sink into cavity shadow, taut bellies catch a stretched-fabric sheen.
+                half groove = saturate(-i.crest);
+                half belly = saturate(i.crest);
+                albedo *= lerp(1.0h, 0.4h, groove) * (1.0h + belly * 0.22h);
+                half smoothness = saturate(lerp(0.52h, 0.36h, seam) + fine.g * 0.08h + belly * 0.16h - groove * 0.14h);
+                half metallic = lerp(0.3h, 0.6h, edge);
                 ApexApplyWetness(albedo, smoothness, 0.15h, 0);
 
                 // Energy veins along a subset of the seams, pulsing; brighter while charging.

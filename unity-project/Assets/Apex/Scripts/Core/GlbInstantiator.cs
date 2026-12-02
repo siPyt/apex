@@ -60,12 +60,15 @@ namespace Apex
             var nrm = new List<Vector3>();
             var uv = new List<Vector2>();
             var uv1 = new List<Vector2>();
+            var uv2 = new List<Vector2>();
+            bool anyCrest = false;
             var col = new List<Color32>();
             var weights = new List<BoneWeight>();
             var subs = new List<List<int>>();
             for (int p = 0; p < prims.Count; p++)
             {
                 var prim = prims[p];
+                anyCrest |= prim.Crest != null;
                 int baseIndex = pos.Count;
                 var style = styles[p];
                 for (int v = 0; v < prim.Positions.Length; v++)
@@ -75,6 +78,7 @@ namespace Apex
                     uv.Add(prim.Uvs != null ? prim.Uvs[v] : Vector2.zero);
                     uv1.Add(style.Param);
                     col.Add(style.VertexColor);
+                    uv2.Add(new Vector2(prim.Crest != null && v < prim.Crest.Length ? prim.Crest[v] : 0f, 0f));
                     if (skin != null)
                     {
                         var bw = new BoneWeight();
@@ -106,6 +110,7 @@ namespace Apex
             mesh.SetNormals(nrm);
             mesh.SetUVs(0, uv);
             mesh.SetUVs(1, uv1);
+            if (anyCrest) mesh.SetUVs(2, uv2);
             mesh.SetColors(col);
             mesh.subMeshCount = subs.Count;
             for (int s = 0; s < subs.Count; s++) mesh.SetTriangles(subs[s], s, false);
