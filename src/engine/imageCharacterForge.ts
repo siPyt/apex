@@ -2493,7 +2493,274 @@ function attachMuscleDefinitionShader(mat: THREE.MeshPhysicalMaterial): void {
   };
 }
 
-export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
+/**
+ * Places a geometry authored in unscaled bind-pose character metres (`0..1.84m` Y, `+Z` front, `+X` hero left)
+ * directly into `targetBone`'s exact local space so it rides skeletal animation with zero offset/rotation error!
+ */
+function buildBoneMountedMesh(
+  geo: THREE.BufferGeometry,
+  cloned: THREE.Object3D,
+  targetBone: THREE.Object3D,
+  mat: THREE.Material,
+): THREE.Mesh {
+  const g = geo.clone();
+  const p = g.attributes.position;
+  const v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) {
+    v.set(p.getX(i) * cloned.scale.x, p.getY(i) * cloned.scale.y, p.getZ(i) * cloned.scale.z);
+    targetBone.worldToLocal(v);
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals();
+  const mesh = new THREE.Mesh(g, mat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+function makeTranslatedBox(
+  w: number,
+  h: number,
+  d: number,
+  cx: number,
+  cy: number,
+  cz: number,
+  rx = 0,
+  ry = 0,
+  rz = 0,
+): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(w, h, d);
+  if (rx !== 0) g.rotateX(rx);
+  if (ry !== 0) g.rotateY(ry);
+  if (rz !== 0) g.rotateZ(rz);
+  g.translate(cx, cy, cz);
+  return g;
+}
+
+/**
+ * Strips any protruding handheld rifle geometry, flattens tall bat-ears, scrubs any red Batman chest insignia
+ * into clean gunmetal armor, and auto-skins a Tripo3D `.glb` mesh directly onto APEX's calibrated humanoid skeleton!
+ */
+function mountTripoGlbOnApexSkeleton(
+  tripoGltf: GLTF,
+  cloned: THREE.Object3D,
+  skeleton: THREE.Skeleton,
+): boolean {
+  const tripoScene = tripoGltf.scene.clone(true);
+  tripoScene.updateMatrixWorld(true);
+  const rawBox = new THREE.Box3().setFromObject(tripoScene);
+  const rawH = rawBox.max.y - rawBox.min.y;
+  if (rawH < 0.01) return false;
+
+  // Normalize into bind-pose character metres matching `cloned` (`height = RPM_UNSCALED_HAIR_TOP ≈ 1.84m`)
+  const targetUnscaledH = RPM_UNSCALED_HAIR_TOP;
+  const normScale = targetUnscaledH / rawH;
+  const centerX = (rawBox.min.x + rawBox.max.x) * 0.5;
+  const centerZ = (rawBox.min.z + rawBox.max.z) * 0.5;
+
+  // Collect bone bind-pose segments in `cloned` world space for smooth 2-bone auto-skinning!
+  cloned.updateMatrixWorld(true);
+  const allowedBoneNames = new Set([
+    'Hips',
+    'Spine',
+    'Spine1',
+    'Spine2',
+    'Neck',
+    'Head',
+    'LeftShoulder',
+    'LeftArm',
+    'LeftForeArm',
+    'LeftHand',
+    'RightShoulder',
+    'RightArm',
+    'RightForeArm',
+    'RightHand',
+    'LeftUpLeg',
+    'LeftLeg',
+    'LeftFoot',
+    'RightUpLeg',
+    'RightLeg',
+    'RightFoot',
+  ]);
+
+  interface BoneSeg {
+    boneIdx: number;
+    name: string;
+    a: THREE.Vector3;
+    b: THREE.Vector3;
+  }
+  const segs: BoneSeg[] = [];
+  skeleton.bones.forEach((b, idx) => {
+    if (!allowedBoneNames.has(b.name)) return;
+    const a = b.getWorldPosition(new THREE.Vector3());
+    let bEnd = a.clone();
+    const childBone = b.children.find((ch) => ch instanceof THREE.Bone && allowedBoneNames.has(ch.name));
+    if (childBone) {
+      bEnd = childBone.getWorldPosition(new THREE.Vector3());
+    } else if (b.name === 'Head') {
+      bEnd = a.clone().add(new THREE.Vector3(0, 0.16, 0));
+    }
+    segs.push({ boneIdx: idx, name: b.name, a, b: bEnd });
+  });
+  if (segs.length === 0) return false;
+
+  const segPointDistSq = (p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3): number => {
+    const abx = b.x - a.x;
+    const aby = b.y - a.y;
+    const abz = b.z - a.z;
+    const lenSq = abx * abx + aby * aby + abz * abz;
+    if (lenSq < 1e-6) return p.distanceToSquared(a);
+    const t = THREE.MathUtils.clamp(
+      ((p.x - a.x) * abx + (p.y - a.y) * aby + (p.z - a.z) * abz) / lenSq,
+      0,
+      1,
+    );
+    const qx = a.x + abx * t - p.x;
+    const qy = a.y + aby * t - p.y;
+    const qz = a.z + abz * t - p.z;
+    return qx * qx + qy * qy + qz * qz;
+  };
+
+  let mountedCount = 0;
+  const invCloneMat = new THREE.Matrix4().copy(cloned.matrixWorld).invert();
+
+  tripoScene.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
+    const g = obj.geometry.clone();
+    g.applyMatrix4(obj.matrixWorld);
+
+    const pos = g.attributes.position;
+    if (!pos || pos.count === 0) return;
+
+    // Normalize vertices into `0..1.84m` unscaled character coordinates + flatten any tall bat-ears!
+    for (let i = 0; i < pos.count; i++) {
+      const nx = (pos.getX(i) - centerX) * normScale;
+      let ny = (pos.getY(i) - rawBox.min.y) * normScale;
+      const nz = (pos.getZ(i) - centerZ) * normScale;
+      if (ny > 1.805 && Math.abs(nx) > 0.022 && Math.abs(nx) < 0.095) {
+        ny = 1.805 + (ny - 1.805) * 0.14; // Crop pointed bat-ears to sleek tactical helmet crown!
+      }
+      pos.setXYZ(i, nx, ny, nz);
+    }
+
+    // Strip protruding handheld rifle/gun triangles (`|x| > 0.235 && y < 0.96 && (z > 0.115 || y < 0.78)`)
+    const isGunVertex = (idx: number): boolean => {
+      const vx = pos.getX(idx);
+      const vy = pos.getY(idx);
+      const vz = pos.getZ(idx);
+      return Math.abs(vx) > 0.235 && vy < 0.96 && (vz > 0.115 || (vy < 0.78 && vz > -0.02));
+    };
+
+    if (g.index) {
+      const srcIdx = g.index;
+      const kept: number[] = [];
+      for (let f = 0; f < srcIdx.count; f += 3) {
+        const i0 = srcIdx.getX(f);
+        const i1 = srcIdx.getX(f + 1);
+        const i2 = srcIdx.getX(f + 2);
+        if (isGunVertex(i0) && isGunVertex(i1) && isGunVertex(i2)) continue;
+        kept.push(i0, i1, i2);
+      }
+      g.setIndex(kept);
+    }
+
+    // Compute smooth 2-bone skinIndex & skinWeight per vertex!
+    const vCount = pos.count;
+    const skinIndices = new Uint16Array(vCount * 4);
+    const skinWeights = new Float32Array(vCount * 4);
+    const wp = new THREE.Vector3();
+
+    for (let i = 0; i < vCount; i++) {
+      const ux = pos.getX(i);
+      const uy = pos.getY(i);
+      const uz = pos.getZ(i);
+      wp.set(ux * cloned.scale.x, uy * cloned.scale.y, uz * cloned.scale.z);
+      const isCapeBack = uz < -0.095 && uy < 1.46;
+
+      let best1 = segs[0].boneIdx;
+      let best2 = segs[0].boneIdx;
+      let d1 = Infinity;
+      let d2 = Infinity;
+
+      for (const s of segs) {
+        if (isCapeBack && (s.name.includes('Leg') || s.name.includes('Foot') || s.name.includes('Arm') || s.name.includes('Hand'))) {
+          continue;
+        }
+        const dSq = segPointDistSq(wp, s.a, s.b);
+        if (dSq < d1) {
+          d2 = d1;
+          best2 = best1;
+          d1 = dSq;
+          best1 = s.boneIdx;
+        } else if (dSq < d2) {
+          d2 = dSq;
+          best2 = s.boneIdx;
+        }
+      }
+
+      const r1 = Math.sqrt(d1) + 1e-4;
+      const r2 = Math.sqrt(d2) + 1e-4;
+      const inv1 = 1 / (r1 * r1);
+      const inv2 = r2 < r1 * 2.1 ? 1 / (r2 * r2) : 0;
+      const sum = inv1 + inv2;
+
+      skinIndices[i * 4] = best1;
+      skinIndices[i * 4 + 1] = best2;
+      skinWeights[i * 4] = inv1 / sum;
+      skinWeights[i * 4 + 1] = inv2 / sum;
+
+      // Convert vertex into `cloned` local space so it matches `skeleton.boneInverses`!
+      wp.applyMatrix4(invCloneMat);
+      pos.setXYZ(i, wp.x, wp.y, wp.z);
+    }
+
+    g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
+    g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
+    g.computeVertexNormals();
+
+    // Clone material & scrub any red Batman chest insignia (`|x| < 0.15, y ∈ [1.18, 1.46], z > 0.03`) into dark gunmetal!
+    const baseMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+    const mat =
+      baseMat instanceof THREE.MeshStandardMaterial
+        ? baseMat.clone()
+        : new THREE.MeshStandardMaterial({ color: 0x262930, roughness: 0.48, metalness: 0.55 });
+
+    mat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vTripoPos;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTripoPos = position;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vTripoPos;')
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+           // Scrub red Bat-emblem on chest into weathered dark gunmetal while preserving red ocular eyes (y > 1.58)!
+           float inChestLogo = step(abs(vTripoPos.x), 0.155) * step(1.16, vTripoPos.y) * step(vTripoPos.y, 1.47) * step(0.025, vTripoPos.z);
+           float redExcess = diffuseColor.r - max(diffuseColor.g, diffuseColor.b) * 1.25;
+           if (inChestLogo > 0.5 && redExcess > 0.04) {
+             float lum = dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2));
+             diffuseColor.rgb = vec3(lum * 0.42, lum * 0.44, lum * 0.48);
+           }
+          `,
+        );
+    };
+
+    const skinned = new THREE.SkinnedMesh(g, mat);
+    skinned.castShadow = true;
+    skinned.receiveShadow = true;
+    skinned.frustumCulled = false;
+    skinned.bind(skeleton, cloned.matrixWorld);
+    cloned.add(skinned);
+    mountedCount++;
+  });
+
+  return mountedCount > 0;
+}
+
+export function buildApexHero(
+  readyPlayerGltf: GLTF,
+  tripoGltf?: GLTF | null,
+): ApexHeroRig {
   const root = new THREE.Group();
 
   const contactShadow = new THREE.Mesh(contactDiscGeo, getContactShadowMaterial());
@@ -2558,6 +2825,10 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
   let rightForeArm: THREE.Object3D | undefined;
   let leftHandBone: THREE.Object3D | undefined;
   let rightHandBone: THREE.Object3D | undefined;
+  let leftUpLegBone: THREE.Object3D | undefined;
+  let rightUpLegBone: THREE.Object3D | undefined;
+  let leftLegBone: THREE.Object3D | undefined;
+  let rightLegBone: THREE.Object3D | undefined;
   // Per-finger open (bind) and clenched quaternions so each hand can blend fist <-> open palm
   const fingerPoses: Record<'left' | 'right', Array<{ bone: THREE.Object3D; open: THREE.Quaternion; fist: THREE.Quaternion }>> = {
     left: [],
@@ -2580,6 +2851,10 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
     if (obj.name === 'RightForeArm') rightForeArm = obj;
     if (obj.name === 'LeftHand') leftHandBone = obj;
     if (obj.name === 'RightHand') rightHandBone = obj;
+    if (obj.name === 'LeftUpLeg') leftUpLegBone = obj;
+    if (obj.name === 'RightUpLeg') rightUpLegBone = obj;
+    if (obj.name === 'LeftLeg') leftLegBone = obj;
+    if (obj.name === 'RightLeg') rightLegBone = obj;
 
     // Clench APEX's fingers into tight heroic combat/flight fists!
     const fingerMatch = /^(Left|Right)Hand(Index|Middle|Ring|Pinky)[123]$/.exec(obj.name);
@@ -2658,45 +2933,322 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
     suitGeos.push(piece.geometry);
   }
 
-  // Brushed Gunmetal Shoulder Cloak Clasps (lets the sculpted 35k-triangle pectoral & 6-pack muscles show cleanly without boxy plates!)
-  if (spine2Bone) {
-    for (const side of [-1, 1]) {
-      const clasp = new THREE.Mesh(
-        new THREE.BoxGeometry(0.06, 0.024, 0.045),
-        darkTitaniumMat,
-      );
-      clasp.position.set(side * 0.155, 0.148, -0.065);
-      spine2Bone.add(clasp);
+  // If user dropped an exported Tripo3D `.glb` at `/assets/models/apex_tripo.glb`, auto-skin & scrub gun/insignia!
+  let usingCustomTripoMesh = false;
+  if (tripoGltf && headSkinMesh?.skeleton) {
+    usingCustomTripoMesh = mountTripoGlbOnApexSkeleton(tripoGltf, cloned, headSkinMesh.skeleton);
+    if (usingCustomTripoMesh) {
+      cloned.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.name.startsWith('Wolf3D_')) {
+          obj.visible = false;
+        }
+        if (obj.name === 'Apex_Cowl' || obj.name === 'EyeLeft' || obj.name === 'EyeRight') {
+          obj.visible = false;
+        }
+      });
     }
   }
-  void spine1Bone;
 
-  // Gunmetal tactical belt cinched around the suit's waist (hides the top/bottom panel seam)
-  if (hipsBone) {
-    hipsBone.add(buildSuitBelt(suitGeos, cloned, hipsBone, darkTitaniumMat));
+  // ============================================================================
+  // 80002.PNG HELGHAST-STYLE HEAVY TACTICAL ARMORED JUGGERNAUT SUIT (NO GUN, NO BAT INSIGNIA!)
+  // ============================================================================
+  if (!usingCustomTripoMesh) {
+    cloned.updateMatrixWorld(true);
+
+    const gunmetalPlateMat = new THREE.MeshStandardMaterial({
+      color: 0x22252b,
+      roughnessMap: grittyArmor.roughness,
+      normalMap: carbonNorm,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughness: 0.38,
+      metalness: 0.72,
+    });
+    const darkRubberHoseMat = new THREE.MeshStandardMaterial({
+      color: 0x15171a,
+      roughness: 0.68,
+      metalness: 0.24,
+    });
+    const crimsonTrimMat = new THREE.MeshStandardMaterial({
+      color: 0x881318,
+      roughness: 0.42,
+      metalness: 0.48,
+    });
+    const crimsonOcularMat = new THREE.MeshStandardMaterial({
+      color: 0xff2a2a,
+      emissive: new THREE.Color(0xff1111),
+      emissiveIntensity: 3.8,
+      roughness: 0.1,
+    });
+
+    // 1. HEAD: Armored Tactical Brow, Blazing Red Helghast Ocular Goggles, Rebreather Gas-Mask & Twin Corrugated Hoses!
+    if (headBoneObj) {
+      // Tactical brow plate & cropped ear-less crown rails
+      headBoneObj.add(
+        buildBoneMountedMesh(makeTranslatedBox(0.118, 0.024, 0.048, 0, 1.752, 0.095, 0.15, 0, 0), cloned, headBoneObj, gunmetalPlateMat),
+      );
+      for (const s of [-1, 1]) {
+        // Cropped low-profile tactical helmet crown ridges (NO Batman ears!)
+        headBoneObj.add(
+          buildBoneMountedMesh(makeTranslatedBox(0.016, 0.022, 0.115, s * 0.046, 1.812, 0.015), cloned, headBoneObj, gunmetalPlateMat),
+        );
+        // Side tactical comms ear-pods
+        const podGeo = new THREE.CylinderGeometry(0.022, 0.024, 0.018, 12);
+        podGeo.rotateZ(Math.PI / 2);
+        podGeo.translate(s * 0.082, 1.705, 0.008);
+        headBoneObj.add(buildBoneMountedMesh(podGeo, cloned, headBoneObj, gunmetalPlateMat));
+
+        // Armored Gunmetal Goggle Bezel + Blazing Crimson-Red Convex Ocular Lens!
+        const bezelGeo = new THREE.TorusGeometry(0.0175, 0.0048, 8, 16);
+        bezelGeo.rotateZ(s * -0.16);
+        bezelGeo.translate(s * 0.032, 1.725, 0.101);
+        headBoneObj.add(buildBoneMountedMesh(bezelGeo, cloned, headBoneObj, gunmetalPlateMat));
+
+        const lensGeo = new THREE.SphereGeometry(0.0155, 12, 10);
+        lensGeo.scale(1.12, 0.82, 0.55);
+        lensGeo.translate(s * 0.032, 1.725, 0.103);
+        headBoneObj.add(buildBoneMountedMesh(lensGeo, cloned, headBoneObj, crimsonOcularMat));
+      }
+
+      // Helghast Armored Rebreather Faceplate + Central Intake Snout + Side Filter Canisters!
+      headBoneObj.add(
+        buildBoneMountedMesh(makeTranslatedBox(0.098, 0.068, 0.065, 0, 1.652, 0.094, 0.12, 0, 0), cloned, headBoneObj, gunmetalPlateMat),
+        buildBoneMountedMesh(makeTranslatedBox(0.048, 0.056, 0.046, 0, 1.648, 0.122, 0.18, 0, 0), cloned, headBoneObj, darkTitaniumMat),
+        buildBoneMountedMesh(makeTranslatedBox(0.038, 0.010, 0.008, 0, 1.660, 0.146), cloned, headBoneObj, crimsonTrimMat),
+      );
+
+      // Twin Thick Corrugated Respirator Hoses curving from Mask Cheek-Ports down into Chest Collar!
+      for (const s of [-1, 1]) {
+        const canGeo = new THREE.CylinderGeometry(0.018, 0.019, 0.034, 12);
+        canGeo.rotateX(Math.PI * 0.42);
+        canGeo.rotateZ(s * -0.38);
+        canGeo.translate(s * 0.042, 1.638, 0.106);
+        headBoneObj.add(buildBoneMountedMesh(canGeo, cloned, headBoneObj, gunmetalPlateMat));
+
+        const hoseCurve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(s * 0.044, 1.632, 0.108),
+          new THREE.Vector3(s * 0.084, 1.585, 0.096),
+          new THREE.Vector3(s * 0.096, 1.525, 0.082),
+          new THREE.Vector3(s * 0.064, 1.478, 0.088),
+        ]);
+        const hoseGeo = new THREE.TubeGeometry(hoseCurve, 18, 0.0145, 10, false);
+        // Sculpt corrugated hose ribs along tube!
+        const hp = hoseGeo.attributes.position;
+        const hn = hoseGeo.attributes.normal;
+        for (let vi = 0; vi < hp.count; vi++) {
+          const ringIdx = Math.floor(vi / 11);
+          const rib = ringIdx % 2 === 0 ? 0.0026 : -0.0012;
+          hp.setXYZ(
+            vi,
+            hp.getX(vi) + hn.getX(vi) * rib,
+            hp.getY(vi) + hn.getY(vi) * rib,
+            hp.getZ(vi) + hn.getZ(vi) * rib,
+          );
+        }
+        headBoneObj.add(buildBoneMountedMesh(hoseGeo, cloned, headBoneObj, darkRubberHoseMat));
+      }
+    }
+
+    // 2. CHEST & TORSO: Clean Segmented Gunmetal Ballistic Pectoral, Sternum & 6-Tile Ab Plates (ZERO Bat Insignia!)
+    if (spine2Bone) {
+      // Armored neck gorget collar + hose docking ports
+      spine2Bone.add(
+        buildBoneMountedMesh(makeTranslatedBox(0.185, 0.036, 0.135, 0, 1.472, 0.022), cloned, spine2Bone, gunmetalPlateMat),
+        // Central Clean Beveled Sternum Trauma Plate (strictly utilitarian military geometry — NO bat symbol!)
+        buildBoneMountedMesh(makeTranslatedBox(0.064, 0.115, 0.026, 0, 1.378, 0.104, -0.08, 0, 0), cloned, spine2Bone, darkTitaniumMat),
+      );
+      for (const s of [-1, 1]) {
+        // Left & Right Heavy Angled Pectoral Ballistic Plates + Subtle Crimson Rim Bevel
+        spine2Bone.add(
+          buildBoneMountedMesh(
+            makeTranslatedBox(0.108, 0.118, 0.028, s * 0.082, 1.384, 0.095, -0.1, s * 0.22, s * -0.08),
+            cloned,
+            spine2Bone,
+            gunmetalPlateMat,
+          ),
+          buildBoneMountedMesh(
+            makeTranslatedBox(0.096, 0.012, 0.030, s * 0.084, 1.438, 0.088, -0.1, s * 0.22, s * -0.12),
+            cloned,
+            spine2Bone,
+            crimsonTrimMat,
+          ),
+          // Upper back scapular armor plates
+          buildBoneMountedMesh(
+            makeTranslatedBox(0.105, 0.135, 0.024, s * 0.075, 1.385, -0.106, 0.08, s * -0.18, 0),
+            cloned,
+            spine2Bone,
+            gunmetalPlateMat,
+          ),
+        );
+      }
+    }
+
+    if (spine1Bone) {
+      // 3 Stacked Pairs of Articulated Abdominal Armor Plates + Oblique Flank Guards
+      for (const [rowIdx, ay] of [
+        [0, 1.258],
+        [1, 1.196],
+        [2, 1.134],
+      ] as const) {
+        const wTile = 0.058 - rowIdx * 0.004;
+        for (const s of [-1, 1]) {
+          spine1Bone.add(
+            buildBoneMountedMesh(
+              makeTranslatedBox(wTile, 0.048, 0.024, s * 0.038, ay, 0.097 - rowIdx * 0.003, 0.04, s * 0.1, 0),
+              cloned,
+              spine1Bone,
+              gunmetalPlateMat,
+            ),
+          );
+        }
+      }
+      for (const s of [-1, 1]) {
+        spine1Bone.add(
+          buildBoneMountedMesh(
+            makeTranslatedBox(0.032, 0.155, 0.095, s * 0.138, 1.205, 0.025, 0, 0, s * 0.08),
+            cloned,
+            spine1Bone,
+            darkTitaniumMat,
+          ),
+        );
+      }
+    }
+
+    // 3. LAYERED HEAVY SHOULDER PAULDRONS + BICEP CUFFS (Left & Right Arms)
+    for (const [s, armBone] of [
+      [1, leftArmBone],
+      [-1, rightArmBone],
+    ] as const) {
+      if (!armBone) continue;
+      // Upper curved pauldron cap + lower overlapping deltoid plate + crimson tactical trim!
+      armBone.add(
+        buildBoneMountedMesh(
+          makeTranslatedBox(0.108, 0.095, 0.138, s * 0.192, 1.505, -0.032, 0, 0, s * -0.42),
+          cloned,
+          armBone,
+          gunmetalPlateMat,
+        ),
+        buildBoneMountedMesh(
+          makeTranslatedBox(0.096, 0.078, 0.124, s * 0.235, 1.432, -0.038, 0, 0, s * -0.52),
+          cloned,
+          armBone,
+          darkTitaniumMat,
+        ),
+        buildBoneMountedMesh(
+          makeTranslatedBox(0.102, 0.014, 0.132, s * 0.212, 1.468, -0.034, 0, 0, s * -0.46),
+          cloned,
+          armBone,
+          crimsonTrimMat,
+        ),
+      );
+    }
+
+    // 4. WAIST: Molded Tactical Utility Pouch Belt with Subtle Crimson Latches!
+    if (hipsBone) {
+      hipsBone.add(buildSuitBelt(suitGeos, cloned, hipsBone, gunmetalPlateMat));
+      // Central heavy tactical buckle
+      hipsBone.add(
+        buildBoneMountedMesh(makeTranslatedBox(0.068, 0.058, 0.028, 0, 1.055, 0.102), cloned, hipsBone, gunmetalPlateMat),
+        buildBoneMountedMesh(makeTranslatedBox(0.044, 0.014, 0.032, 0, 1.055, 0.104), cloned, hipsBone, crimsonTrimMat),
+      );
+      // 6 Tactical Utility / Charge Pouches around waist ring!
+      const pouchAngles = [-2.2, -1.45, -0.68, 0.68, 1.45, 2.2];
+      for (const ang of pouchAngles) {
+        const px = Math.sin(ang) * 0.156;
+        const pz = 0.012 + Math.cos(ang) * 0.104;
+        hipsBone.add(
+          buildBoneMountedMesh(
+            makeTranslatedBox(0.046, 0.064, 0.036, px, 1.052, pz, 0, ang, 0),
+            cloned,
+            hipsBone,
+            darkTitaniumMat,
+          ),
+          buildBoneMountedMesh(
+            makeTranslatedBox(0.032, 0.012, 0.039, px, 1.072, pz, 0, ang, 0),
+            cloned,
+            hipsBone,
+            crimsonTrimMat,
+          ),
+        );
+      }
+    }
+
+    // 5. LEGS: Outer Thigh Tactical Armor Plates + Faceted Knee Guards & Shin Greaves!
+    for (const [s, upLeg, lowLeg] of [
+      [1, leftUpLegBone, leftLegBone],
+      [-1, rightUpLegBone, rightLegBone],
+    ] as const) {
+      if (upLeg) {
+        upLeg.add(
+          buildBoneMountedMesh(
+            makeTranslatedBox(0.034, 0.165, 0.105, s * 0.172, 0.80, 0.012, 0, 0, s * -0.06),
+            cloned,
+            upLeg,
+            gunmetalPlateMat,
+          ),
+          buildBoneMountedMesh(
+            makeTranslatedBox(0.145, 0.024, 0.148, s * 0.112, 0.82, 0.008),
+            cloned,
+            upLeg,
+            darkRubberHoseMat,
+          ),
+        );
+      }
+      if (lowLeg) {
+        // Faceted angular knee guard + armored shin greave
+        lowLeg.add(
+          buildBoneMountedMesh(
+            makeTranslatedBox(0.088, 0.095, 0.042, s * 0.126, 0.568, 0.062, -0.08, 0, 0),
+            cloned,
+            lowLeg,
+            gunmetalPlateMat,
+          ),
+          buildBoneMountedMesh(
+            makeTranslatedBox(0.082, 0.195, 0.038, s * 0.138, 0.365, 0.044, 0.08, 0, 0),
+            cloned,
+            lowLeg,
+            darkTitaniumMat,
+          ),
+        );
+      }
+    }
+  } else if (hipsBone) {
+    void spine1Bone;
+    void spine2Bone;
+    void leftArmBone;
+    void rightArmBone;
+    void leftUpLegBone;
+    void rightUpLegBone;
+    void leftLegBone;
+    void rightLegBone;
   }
-  void leftArmBone;
-  void rightArmBone;
 
-  // Gunmetal-and-Cobalt Bracers + Crackling Electric NEON-BLUE Plasma Arcs!
+  // Heavy Bladed Forearm Tactical Gauntlets (BOTH HANDS FREE — ZERO GUN!) + Electric Plasma Arcs!
   const fistArcs: THREE.Line[] = [];
-  for (const fa of [leftForeArm, rightForeArm]) {
+  for (const [sideSign, fa] of [
+    [1, leftForeArm],
+    [-1, rightForeArm],
+  ] as const) {
     if (!fa) continue;
-    const bracer = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.048, 0.062, 0.165, 20),
-      darkTitaniumMat,
-    );
-    bracer.position.set(0, 0.145, 0);
-    bracer.castShadow = true;
-    fa.add(bracer);
+    if (!usingCustomTripoMesh) {
+      const bracer = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.052, 0.066, 0.185, 16),
+        darkTitaniumMat,
+      );
+      bracer.position.set(0, 0.142, 0);
+      bracer.castShadow = true;
+      fa.add(bracer);
 
-    // Glowing neon-blue conduit strip on gauntlet
-    const conduit = new THREE.Mesh(
-      new THREE.BoxGeometry(0.015, 0.145, 0.112),
-      neonBlueGlowMat,
-    );
-    conduit.position.set(0, 0.145, 0);
-    fa.add(conduit);
+      // 3 Angled Utilitarian Combat Gauntlet Deflector Fins along outer forearm!
+      for (const fIdx of [0, 1, 2]) {
+        const fin = new THREE.Mesh(
+          new THREE.BoxGeometry(0.008, 0.044, 0.036),
+          darkTitaniumMat,
+        );
+        fin.position.set(sideSign * 0.058, 0.085 + fIdx * 0.052, -0.012);
+        fin.rotation.z = sideSign * -0.35;
+        fa.add(fin);
+      }
+    }
 
     const pts = Array.from({ length: 13 }, () => new THREE.Vector3(0, 0.24, 0));
     const arc = new THREE.Line(

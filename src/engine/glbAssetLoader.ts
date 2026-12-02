@@ -5,13 +5,15 @@ export interface LoadedGameGLBs {
   readyPlayer: GLTF;
   flamingo: GLTF;
   ferrari: GLTF;
+  /** Optional custom Tripo3D hero `.glb` dropped at `public/assets/models/apex_tripo.glb`. */
+  apexTripo: GLTF | null;
 }
 
 let cachedPromise: Promise<LoadedGameGLBs> | null = null;
 
 /**
- * Loads only the active HD 3D GLB models (Draco Ferrari supercar, 35k-tri ReadyPlayerMe human rig,
- * and animated South Beach Flamingos) — cutting initial Vercel CDN download by 70% (-8.0 MB)!
+ * Loads core HD 3D GLB models plus an optional Tripo3D exported `.glb` at `/assets/models/apex_tripo.glb`
+ * (verifying binary content-type first so Vite's SPA HTML fallback never triggers a parse error when absent).
  */
 export function loadCoreGLBAssets(): Promise<LoadedGameGLBs> {
   if (cachedPromise) return cachedPromise;
@@ -28,14 +30,28 @@ export function loadCoreGLBAssets(): Promise<LoadedGameGLBs> {
       loader.load(url, resolve, undefined, reject);
     });
 
+  const loadOptionalTripoGlb = async (url: string): Promise<GLTF | null> => {
+    try {
+      const head = await fetch(url, { method: 'HEAD' });
+      if (!head.ok) return null;
+      const ctype = (head.headers.get('content-type') || '').toLowerCase();
+      if (ctype.includes('text/html')) return null;
+      return await loadOne(url);
+    } catch {
+      return null;
+    }
+  };
+
   cachedPromise = Promise.all([
     loadOne('/assets/models/readyplayer.me.glb'),
     loadOne('/assets/models/Flamingo.glb'),
     loadOne('/assets/models/ferrari.glb'),
-  ]).then(([readyPlayer, flamingo, ferrari]) => ({
+    loadOptionalTripoGlb('/assets/models/apex_tripo.glb'),
+  ]).then(([readyPlayer, flamingo, ferrari, apexTripo]) => ({
     readyPlayer,
     flamingo,
     ferrari,
+    apexTripo,
   }));
 
   return cachedPromise;

@@ -426,8 +426,8 @@ export class ApexOpenWorldEngine {
         if (this.disposed) return;
         this.glbs = glbs;
 
-        // 1. Spawn Real 35k-Triangle Sculpted Human APEX (no chest bolt, neon-blue lightning!)
-        this.hero = buildApexHero(glbs.readyPlayer);
+        // 1. Spawn Helghast-Style Tactical Armored APEX (auto-uses `/assets/models/apex_tripo.glb` if exported from Tripo3D!)
+        this.hero = buildApexHero(glbs.readyPlayer, glbs.apexTripo);
         this.hero.root.position.copy(this.playerPos);
         this.scene.add(this.hero.root);
 
