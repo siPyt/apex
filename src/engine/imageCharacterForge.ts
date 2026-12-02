@@ -2552,9 +2552,11 @@ function mountTripoGlbOnApexSkeleton(
   const rawH = rawBox.max.y - rawBox.min.y;
   if (rawH < 0.01) return false;
 
-  // Normalize into bind-pose character metres matching `cloned` (`height = RPM_UNSCALED_HAIR_TOP ≈ 1.84m`)
+  // Normalize into bind-pose character metres matching `cloned` (`height = RPM_UNSCALED_HAIR_TOP ≈ 1.84m`).
+  // A legacy headless body export may occupy ~86% of its original one-metre authoring height.
   const targetUnscaledH = RPM_UNSCALED_HAIR_TOP;
-  const normScale = targetUnscaledH / rawH;
+  const sourceFullH = rawH > 0.8 && rawH < 0.9 ? 1 : rawH;
+  const normScale = targetUnscaledH / sourceFullH;
   const centerX = (rawBox.min.x + rawBox.max.x) * 0.5;
   const centerZ = (rawBox.min.z + rawBox.max.z) * 0.5;
 
