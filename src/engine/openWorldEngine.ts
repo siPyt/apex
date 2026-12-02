@@ -66,6 +66,7 @@ import {
   getImportedDistrictsForTier,
 } from './world/importedDistricts';
 import { approachAngle, approachPlanarVelocity } from './locomotionMath';
+import { getCityDensityBudget } from './cityDensity';
 
 /** One-handed car lift state machine (realistic body mechanics). */
 type CarLiftPhase = 'none' | 'reach' | 'press' | 'hold' | 'windup' | 'follow';
@@ -496,7 +497,8 @@ export class ApexOpenWorldEngine {
         this.scene.add(this.hero.root);
         this.spawnImportedDistricts(glbs);
 
-        // 2. Spawn 42 Live Traffic Ferraris with upright seated 3D Civilian Drivers
+        // 2. Fill the avenues with live, signal-aware traffic.
+        const densityBudget = getCityDensityBudget(this.deviceTier);
         const immediateConfigs: Array<{
           axis: 'x' | 'z';
           avenue: number;
@@ -513,8 +515,7 @@ export class ApexOpenWorldEngine {
 
         const coreAvenuesX = [-320, -240, -160, -80, 0, 80, 160, 240, 320];
         const coreAvenuesZ = [-320, -240, -160, -80, 0, 80, 160, 240, 320];
-        const vehicleTotal = this.isPhoneDevice ? 10 : this.isMobileDevice ? 18 : 28;
-        for (let i = 0; i < vehicleTotal; i++) {
+        for (let i = 0; i < densityBudget.roadVehicles; i++) {
           let axis: 'x' | 'z';
           let avenue: number;
           let along: number;
@@ -532,33 +533,38 @@ export class ApexOpenWorldEngine {
                 ? coreAvenuesX[i % coreAvenuesX.length]
                 : coreAvenuesZ[i % coreAvenuesZ.length];
             dir = i % 3 === 0 ? 1 : -1;
-            along = -240 + ((i * 37) % 480);
+            along = -300 + ((i * 53) % 600);
             if (Math.abs(along) < 12) along += 22;
           }
 
-          const laneCoord = avenue + (dir > 0 ? 5.2 : -5.2);
-          const vx = axis === 'z' ? laneCoord : along;
-          const vz = axis === 'z' ? along : laneCoord;
-
-          const car = spawnFerrariVehicle(
-            i + 1,
-            glbs.ferrari,
-            glbs.readyPlayer,
-            vx,
-            vz,
-            axis,
-            laneCoord,
-            dir,
-            this.scene,
-            this.physicsWorld,
-            this.isMobileDevice,
-          );
-          this.vehicles.push(car);
+          const spawnCar = () => {
+            const laneCoord = avenue + (dir > 0 ? 5.2 : -5.2);
+            const vx = axis === 'z' ? laneCoord : along;
+            const vz = axis === 'z' ? along : laneCoord;
+            const car = spawnFerrariVehicle(
+              i + 1,
+              glbs.ferrari,
+              glbs.readyPlayer,
+              vx,
+              vz,
+              axis,
+              laneCoord,
+              dir,
+              this.scene,
+              this.physicsWorld,
+              this.isMobileDevice,
+            );
+            this.vehicles.push(car);
+          };
+          if (i < densityBudget.initialRoadVehicles) {
+            spawnCar();
+          } else {
+            this.pendingSpawnQueue.push(spawnCar);
+          }
         }
 
-        // 3. Spawn Upright Pedestrians + Roving Hordes (tight mobile budget for locked 60 FPS on phones/tablets!)
-        const initCivs = this.isPhoneDevice ? 3 : this.isMobileDevice ? 5 : 6;
-        for (let c = 0; c < initCivs; c++) {
+        // 3. Populate sidewalks without blocking the first playable frame.
+        for (let c = 0; c < densityBudget.initialPedestrians; c++) {
           this.spawnSidewalkCivilian();
         }
         const hordeTotal = this.rovingHordes.length;
@@ -574,10 +580,12 @@ export class ApexOpenWorldEngine {
           }
         }
 
+        const queuedCivilians = densityBudget.pedestrians - densityBudget.initialPedestrians;
+        for (let c = 0; c < queuedCivilians; c++) {
+          this.pendingSpawnQueue.push(() => this.spawnSidewalkCivilian());
+        }
+
         if (!this.isMobileDevice) {
-          for (let c = 0; c < 8; c++) {
-            this.pendingSpawnQueue.push(() => this.spawnSidewalkCivilian());
-          }
           for (let h = 1; h <= hordeTotal; h++) {
             for (let m = 0; m < 3; m++) {
               const hordeId = h;
@@ -1643,7 +1651,7 @@ export class ApexOpenWorldEngine {
     exactZ?: number,
     panicked = false,
   ): void {
-    const maxCivs = this.isPhoneDevice ? 8 : this.isMobileDevice ? 16 : 24;
+    const maxCivs = getCityDensityBudget(this.deviceTier).pedestrians;
     if (!this.glbs || this.civilians.length >= maxCivs) return;
 
     let cx = exactX ?? 0;
@@ -1711,7 +1719,7 @@ export class ApexOpenWorldEngine {
     }
 
     const id = this.nextEntityId++;
-    const maxPolice = this.isPhoneDevice ? 2 : this.isMobileDevice ? 3 : 5;
+    const maxPolice = getCityDensityBudget(this.deviceTier).policeOfficers;
     const activePolice = this.civilians.filter((civilian) => civilian.isPolice).length;
     const desiredPolice = Math.min(
       maxPolice,
@@ -3437,8 +3445,8 @@ export class ApexOpenWorldEngine {
   private updateCivilians(dt: number): void {
     this.civilianSpawnTimer -= dt;
     if (this.civilianSpawnTimer <= 0) {
-      this.civilianSpawnTimer = 0.55;
-      const spawnBurst = this.isPhoneDevice ? 1 : 2;
+      this.civilianSpawnTimer = 0.35;
+      const spawnBurst = this.isPhoneDevice ? 2 : this.isMobileDevice ? 4 : 8;
       for (let i = 0; i < spawnBurst; i++) {
         this.spawnSidewalkCivilian();
       }

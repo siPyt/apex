@@ -96,9 +96,14 @@ include walkable stair entrances, descending ramps, underground platforms, enclo
 APEX. The island is the starting area; dense civilians, officers, traffic and roving zombie hordes stream in as
 each populated city district is approached.
 
-The **civilian crowd** draws from the 20 independent people in `npc_lineup_tripo.glb`; one in eleven is the police
-officer from `police_officer_tripo.glb`. Static people are auto-skinned onto the same calibrated skeleton, so they
-keep the normal walk, panic and civilian-rescue behavior instead of moving as rigid props.
+The **civilian crowd** draws from the 20 independent people in `npc_lineup_tripo.glb` and scales from 24 people on
+phones to 128 on desktop. Police are mixed into the active crowd, and static people are auto-skinned onto the same
+calibrated skeleton, so they keep the normal walk, panic and civilian-rescue behavior instead of moving as rigid
+props.
+
+City avenues sustain 24/48/96 detailed signal-aware cars by device tier, with vehicles recycled around the active
+player district instead of leaving the streets empty. The elevated highway network uses bidirectional instanced
+traffic at 480/960/1,920 cars per tier, with varied paint colors and same-lane following gaps.
 
 Six optimized GLB city dioramas populate eighteen visitable outer-map districts: Bayfront Coast, Southside Urban, North
 Manhattan, Melbourne Waterfront, Leonida Skyline and the Leonida Energy Quarter. Their raw 60–155 MB exports stay

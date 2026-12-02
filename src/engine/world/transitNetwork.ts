@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { DeviceTier } from './importedDistricts';
 import type { BuildingCollider } from '../viceCityWorld';
+import { getCityDensityBudget } from '../cityDensity';
 
 type RoutePoint = readonly [number, number];
 
@@ -149,6 +150,7 @@ interface MovingTransitVehicle {
   distance: number;
   speed: number;
   lane: number;
+  direction: 1 | -1;
 }
 
 export interface MetroEntrance {
@@ -176,6 +178,9 @@ export interface TransitNetwork {
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
 const unitX = new THREE.Vector3(1, 0, 0);
 const dummy = new THREE.Object3D();
+const sampledPosition = new THREE.Vector3();
+const sampledDirection = new THREE.Vector3();
+const transitSide = new THREE.Vector3();
 const SUBWAY_DEPTH = 13.5;
 const SUBWAY_RAMP_LENGTH = 44;
 
@@ -300,12 +305,12 @@ function sampleRoute(
   const b = route.samples[high];
   const span = Math.max(0.0001, b.distance - a.distance);
   const t = THREE.MathUtils.clamp((distance - a.distance) / span, 0, 1);
-  const position = new THREE.Vector3(
+  const position = sampledPosition.set(
     THREE.MathUtils.lerp(a.x, b.x, t),
     THREE.MathUtils.lerp(a.y, b.y, t),
     THREE.MathUtils.lerp(a.z, b.z, t),
   );
-  const direction = new THREE.Vector3(b.x - a.x, b.y - a.y, b.z - a.z).normalize();
+  const direction = sampledDirection.set(b.x - a.x, b.y - a.y, b.z - a.z).normalize();
   return { position, direction };
 }
 
@@ -785,13 +790,22 @@ function makeMovingVehicles(
   for (let i = 0; i < count; i++) {
     const routeIndex = i % routes.length;
     const route = routes[routeIndex];
+    const routeOrdinal = Math.floor(i / routes.length);
+    const laneIndex = routeOrdinal % 4;
+    const vehiclesPerRoute = Math.ceil(count / routes.length);
+    const lane = train ? (laneIndex % 2 === 0 ? -1.35 : 1.35) : [-11, -7, 7, 11][laneIndex];
     vehicles.push({
       routeIndex,
-      distance: (i / count) * route.totalLength + (i % 5) * 190,
-      speed: train ? 34 + (i % 4) * 5 : 42 + (i % 6) * 4,
-      lane: train ? (i % 2 === 0 ? -1.35 : 1.35) : [-11, -7, 7, 11][i % 4],
+      distance: ((routeOrdinal / vehiclesPerRoute) * route.totalLength) % route.totalLength,
+      speed: train ? 34 + (laneIndex % 4) * 5 : 42 + (routeOrdinal % 6) * 4,
+      lane,
+      direction: train ? 1 : laneIndex < 2 ? -1 : 1,
     });
-    mesh.setColorAt(i, new THREE.Color(train ? route.route.color : 0xb9c7d1));
+    const highwayColors = [0xf0f2f4, 0x1c2f48, 0x9d1d2c, 0xd8a72f, 0x4b5563, 0x168a8a];
+    mesh.setColorAt(
+      i,
+      new THREE.Color(train ? route.route.color : highwayColors[i % highwayColors.length]),
+    );
   }
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   scene.add(mesh);
@@ -805,32 +819,49 @@ function updateMovingVehicles(
   dt: number,
   verticalOffset: number,
 ): void {
+  const queues = new Map<string, MovingTransitVehicle[]>();
+  for (const vehicle of vehicles) {
+    const key = `${vehicle.routeIndex}:${vehicle.lane}`;
+    const queue = queues.get(key);
+    if (queue) queue.push(vehicle);
+    else queues.set(key, [vehicle]);
+  }
+  const leadGaps = new Map<MovingTransitVehicle, number>();
+  for (const queue of queues.values()) {
+    queue.sort((a, b) => a.distance - b.distance);
+    const routeLength = routes[queue[0].routeIndex].totalLength;
+    for (let i = 0; i < queue.length; i++) {
+      const vehicle = queue[i];
+      const aheadIndex = vehicle.direction > 0
+        ? (i + 1) % queue.length
+        : (i - 1 + queue.length) % queue.length;
+      let gap = (queue[aheadIndex].distance - vehicle.distance) * vehicle.direction;
+      if (gap <= 0) gap += routeLength;
+      leadGaps.set(vehicle, gap);
+    }
+  }
+
   for (let i = 0; i < vehicles.length; i++) {
     const vehicle = vehicles[i];
     const route = routes[vehicle.routeIndex];
-    let leadGap = route.totalLength;
-    for (const other of vehicles) {
-      if (
-        other === vehicle ||
-        other.routeIndex !== vehicle.routeIndex ||
-        Math.abs(other.lane - vehicle.lane) > 0.5
-      ) {
-        continue;
-      }
-      let gap = other.distance - vehicle.distance;
-      if (gap <= 0) gap += route.totalLength;
-      if (gap < leadGap) leadGap = gap;
-    }
+    const leadGap = leadGaps.get(vehicle) ?? route.totalLength;
     const safeSpeed = leadGap < 34
       ? vehicle.speed * THREE.MathUtils.clamp((leadGap - 8) / 20, 0, 1)
       : vehicle.speed;
-    vehicle.distance = (vehicle.distance + safeSpeed * dt) % route.totalLength;
+    vehicle.distance =
+      (vehicle.distance + safeSpeed * vehicle.direction * dt + route.totalLength) %
+      route.totalLength;
     const sampled = sampleRoute(route, vehicle.distance);
-    const side = new THREE.Vector3(-sampled.direction.z, 0, sampled.direction.x).normalize();
-    sampled.position.addScaledVector(side, vehicle.lane);
+    transitSide.set(-sampled.direction.z, 0, sampled.direction.x).normalize();
+    sampled.position.addScaledVector(transitSide, vehicle.lane);
     sampled.position.y += verticalOffset;
     dummy.position.copy(sampled.position);
-    dummy.rotation.set(0, Math.atan2(sampled.direction.x, sampled.direction.z), 0);
+    dummy.rotation.set(
+      0,
+      Math.atan2(sampled.direction.x, sampled.direction.z) +
+        (vehicle.direction < 0 ? Math.PI : 0),
+      0,
+    );
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     mesh.setMatrixAt(i, dummy.matrix);
@@ -854,10 +885,14 @@ export function buildTransitNetwork(
   buildBoxNetwork(scene, highwayRoutes, subwayRoutes, groundHeight, registerCollider);
   const metroEntrances = buildMetroStations(scene, SUBWAY_ROUTES, groundHeight);
 
-  const highwayCount = deviceTier === 'phone' ? 18 : deviceTier === 'tablet' ? 28 : 42;
-  const trainCount = deviceTier === 'phone' ? 12 : deviceTier === 'tablet' ? 18 : 24;
-  const highwayTraffic = makeMovingVehicles(scene, highwayRoutes, highwayCount, false);
-  const metroTrains = makeMovingVehicles(scene, subwayRoutes, trainCount, true);
+  const densityBudget = getCityDensityBudget(deviceTier);
+  const highwayTraffic = makeMovingVehicles(
+    scene,
+    highwayRoutes,
+    densityBudget.highwayVehicles,
+    false,
+  );
+  const metroTrains = makeMovingVehicles(scene, subwayRoutes, densityBudget.metroTrains, true);
 
   updateMovingVehicles(
     highwayTraffic.mesh,
