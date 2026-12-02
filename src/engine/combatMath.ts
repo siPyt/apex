@@ -40,7 +40,7 @@ export const ZOMBIE_ARCHETYPE_BASE: Record<ZombieArchetype, ZombieStats> = {
   sprinter: {
     archetype: 'sprinter',
     maxHp: 65,
-    speed: 15.5,
+    speed: 13.2,
     attackDamage: 0,
     attackRange: 2.3,
     attackCooldown: 0.75,
@@ -52,7 +52,7 @@ export const ZOMBIE_ARCHETYPE_BASE: Record<ZombieArchetype, ZombieStats> = {
   leaper: {
     archetype: 'leaper',
     maxHp: 95,
-    speed: 18.5,
+    speed: 15.7,
     attackDamage: 0,
     attackRange: 3.1,
     attackCooldown: 0.95,
@@ -64,7 +64,7 @@ export const ZOMBIE_ARCHETYPE_BASE: Record<ZombieArchetype, ZombieStats> = {
   brute: {
     archetype: 'brute',
     maxHp: 320,
-    speed: 11.2,
+    speed: 9.5,
     attackDamage: 0,
     attackRange: 3.6,
     attackCooldown: 1.25,

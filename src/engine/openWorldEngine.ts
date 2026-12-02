@@ -3235,8 +3235,8 @@ export class ApexOpenWorldEngine {
           z.leapCooldown = 3.4;
           const toHeroX = (this.playerPos.x - z.x) / distToHero2D;
           const toHeroZ = (this.playerPos.z - z.z) / distToHero2D;
-          z.vx = toHeroX * 20;
-          z.vz = toHeroZ * 20;
+          z.vx = toHeroX * 17;
+          z.vz = toHeroZ * 17;
           z.vy = 11.5;
           z.ragdollTimer = 0.35;
           z.isLeapingAirborne = true;

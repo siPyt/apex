@@ -224,10 +224,29 @@ interface TripoTemplate {
 
 const templateCache = new WeakMap<GLTF, TripoTemplate | null>();
 
-function tinted(base: THREE.Material, hex: number): THREE.Material {
-  if (hex === 0xffffff || !(base instanceof THREE.MeshStandardMaterial)) return base;
+/**
+ * Per-archetype copy of the Tripo material, brightened so the dark clothes read clearly in the city: dark texels are
+ * lifted far more than light ones (luma^0.7, hue kept, so skin doesn't wash out) plus a little self-lit fill for
+ * building shadows.
+ */
+function zombieMaterial(base: THREE.Material, tint: number): THREE.Material {
+  if (!(base instanceof THREE.MeshStandardMaterial)) return base;
   const m = base.clone();
-  m.color.multiply(new THREE.Color(hex));
+  m.color.multiply(new THREE.Color(tint));
+  m.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        float zLuma = max(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+        diffuseColor.rgb *= min(pow(zLuma, -0.3), 3.0);`,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        totalEmissiveRadiance += diffuseColor.rgb * 0.18;`,
+      );
+  };
   return m;
 }
 
@@ -255,9 +274,9 @@ function getTripoTemplate(gltf: GLTF): TripoTemplate | null {
         geometry,
         bounds,
         materials: {
-          sprinter: tinted(base, ARCHETYPE_TINT.sprinter),
-          leaper: tinted(base, ARCHETYPE_TINT.leaper),
-          brute: tinted(base, ARCHETYPE_TINT.brute),
+          sprinter: zombieMaterial(base, ARCHETYPE_TINT.sprinter),
+          leaper: zombieMaterial(base, ARCHETYPE_TINT.leaper),
+          brute: zombieMaterial(base, ARCHETYPE_TINT.brute),
         },
       };
     }
