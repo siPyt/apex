@@ -294,7 +294,7 @@ export class ApexOpenWorldEngine {
     this.renderer.setSize(width, height);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.96;
+    this.renderer.toneMappingExposure = 0.72;
     // Phones/tablets rely on baked Ground-Contact AO decals instead of costly shadow-map depth passes!
     this.renderer.shadowMap.enabled = !isTouchDevice;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -335,12 +335,12 @@ export class ApexOpenWorldEngine {
     }
     void FXAAShader;
 
-    const hemiLight = new THREE.HemisphereLight(0xdbf0ff, 0x5f6b7a, 1.08);
+    const hemiLight = new THREE.HemisphereLight(0x7c96b4, 0x1c2026, 0.38);
     this.scene.add(hemiLight);
 
     const shadowRes = 2048;
-    this.sunLight = new THREE.DirectionalLight(0xfff9ee, 2.55);
-    this.sunLight.position.set(88, 148, -72);
+    this.sunLight = new THREE.DirectionalLight(0xfff0dc, 1.32);
+    this.sunLight.position.set(88, 108, -72);
     this.sunLight.castShadow = !isTouchDevice;
     this.sunLight.shadow.mapSize.width = shadowRes;
     this.sunLight.shadow.mapSize.height = shadowRes;

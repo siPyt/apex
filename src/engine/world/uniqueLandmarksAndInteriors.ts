@@ -1443,8 +1443,8 @@ export function createLandmarkAndInteriorBuilder(
     // ==========================================================================
 
     // A) 3D Raised Concrete Sidewalk Plinths (`52.4m x 52.4m x 0.14m`) framing curbed street canyons!
-    const sidewalkCol = new THREE.Color(0xc9c5bc);
-    const curbBorderCol = new THREE.Color(0xa6a29a);
+    const sidewalkCol = new THREE.Color(0x5e6269);
+    const curbBorderCol = new THREE.Color(0x41454c);
     for (let sbx = -920; sbx <= 280; sbx += 80) {
       for (let sbz = -1000; sbz <= 680; sbz += 80) {
         if (isReservedCorridorBlock(sbx, sbz)) continue;

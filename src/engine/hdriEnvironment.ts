@@ -2,11 +2,11 @@ import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
-export const LEONIDA_SUN_ELEVATION_DEG = 46.5;
+export const LEONIDA_SUN_ELEVATION_DEG = 24.5;
 export const LEONIDA_SUN_AZIMUTH_DEG = 132;
 
 /**
- * Computes the shared normalized Leonida bright daytime sun direction vector
+ * Computes the shared normalized Leonida daytime sun direction vector
  * so Sky scattering, directional sunlight, and shadows align identically.
  */
 export function getLeonidaSunDirection(target = new THREE.Vector3()): THREE.Vector3 {
@@ -17,10 +17,9 @@ export function getLeonidaSunDirection(target = new THREE.Vector3()): THREE.Vect
 
 /**
  * Sets up:
- * 1) Mathematically infinite-resolution Preetham Atmospheric Scattering `Sky` scaled to 34,000m
- *    tuned for crisp, brilliant South Florida daytime skies (deep azure zenith, bright sunlit coastal horizon).
- * 2) Crisp Daytime PMREM IBL Reflection Probe on `scene.environment` built from the sunlit daytime sky
- *    and warm limestone ground bounce so skyscrapers, glass, clearcoat cars, and ocean water reflect true daylight!
+ * 1) Deep, rich daytime Preetham `Sky` (deep cobalt-slate zenith, zero white-out glare).
+ * 2) Physically bounded Daytime Urban PMREM Environment (`scene.environmentIntensity = 0.52`)
+ *    with dark asphalt ground bounce so city streets, concrete, and towers stay moody & grounded, never overexposed!
  */
 export function applyPhotorealisticHDRI(
   renderer: THREE.WebGLRenderer,
@@ -34,35 +33,56 @@ export function applyPhotorealisticHDRI(
   const sunDirection = getLeonidaSunDirection();
 
   const skyUniforms = sky.material.uniforms;
-  skyUniforms['turbidity'].value = 2.6;
-  skyUniforms['rayleigh'].value = 1.18;
-  skyUniforms['mieCoefficient'].value = 0.0024;
-  skyUniforms['mieDirectionalG'].value = 0.78;
+  skyUniforms['turbidity'].value = 3.8;
+  skyUniforms['rayleigh'].value = 2.15;
+  skyUniforms['mieCoefficient'].value = 0.0032;
+  skyUniforms['mieDirectionalG'].value = 0.82;
   skyUniforms['sunPosition'].value.copy(sunDirection);
 
-  // Build crisp daytime PMREM environment (vivid blue sky + sunlit warm pavement/sand bounce — zero sunset darkness!)
+  // Calibrated bounded PBR environment dome (avoids raw Preetham Sky's 10x HDR irradiance blowout!)
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
 
   const envProbeScene = new THREE.Scene();
-  const envSky = new Sky();
-  envSky.scale.setScalar(500);
-  envSky.material.uniforms['turbidity'].value = 2.6;
-  envSky.material.uniforms['rayleigh'].value = 1.18;
-  envSky.material.uniforms['mieCoefficient'].value = 0.0024;
-  envSky.material.uniforms['mieDirectionalG'].value = 0.78;
-  envSky.material.uniforms['sunPosition'].value.copy(sunDirection);
-  envProbeScene.add(envSky);
+  const skyDomeGeo = new THREE.SphereGeometry(480, 24, 16);
+  const pos = skyDomeGeo.attributes.position;
+  const cols = new Float32Array(pos.count * 3);
+  const zenithCol = new THREE.Color(0x2f4b6e);
+  const horizonCol = new THREE.Color(0x6c8096);
+  const groundCol = new THREE.Color(0x16191f);
+  const tmp = new THREE.Color();
 
-  const groundBounce = new THREE.Mesh(
-    new THREE.SphereGeometry(480, 16, 8, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5),
-    new THREE.MeshBasicMaterial({ color: 0x9aa3ad, side: THREE.BackSide }),
+  for (let i = 0; i < pos.count; i++) {
+    const ny = pos.getY(i) / 480;
+    if (ny >= 0) {
+      tmp.copy(horizonCol).lerp(zenithCol, Math.pow(ny, 0.65));
+    } else {
+      tmp.copy(horizonCol).lerp(groundCol, Math.min(1, -ny * 3.5));
+    }
+    cols[i * 3] = tmp.r;
+    cols[i * 3 + 1] = tmp.g;
+    cols[i * 3 + 2] = tmp.b;
+  }
+  skyDomeGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  envProbeScene.add(
+    new THREE.Mesh(
+      skyDomeGeo,
+      new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide }),
+    ),
   );
-  envProbeScene.add(groundBounce);
+
+  // Specular sun highlight card for crisp windshield & clearcoat glints without flooding diffuse albedo
+  const sunDisc = new THREE.Mesh(
+    new THREE.SphereGeometry(26, 12, 10),
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(2.2, 2.05, 1.85) }),
+  );
+  sunDisc.position.copy(sunDirection).multiplyScalar(440);
+  envProbeScene.add(sunDisc);
 
   scene.environment = pmrem.fromScene(envProbeScene, 0.02).texture;
-  scene.environmentIntensity = 1.12;
+  skyDomeGeo.dispose();
   pmrem.dispose();
+  scene.environmentIntensity = 0.52;
 
   return sunDirection;
 }
