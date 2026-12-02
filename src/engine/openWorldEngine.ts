@@ -35,6 +35,8 @@ import {
 } from './imageCharacterForge';
 import {
   BuildingCollider,
+  DestructibleProp,
+  LiftableWorldAsset,
   WorldVehicle,
   AnimatedFlamingo,
   ViceCityEnvironment,
@@ -128,6 +130,8 @@ interface TransientVFX {
   expandRate?: number;
   fadeOpacity?: boolean;
   velocity?: THREE.Vector3;
+  gravity?: number;
+  spin?: THREE.Vector3;
 }
 
 export interface EngineCallbacks {
@@ -331,12 +335,12 @@ export class ApexOpenWorldEngine {
     }
     void FXAAShader;
 
-    const hemiLight = new THREE.HemisphereLight(0xffe2c8, 0x384654, 0.95);
+    const hemiLight = new THREE.HemisphereLight(0xdbf0ff, 0x5f6b7a, 1.08);
     this.scene.add(hemiLight);
 
     const shadowRes = 2048;
-    this.sunLight = new THREE.DirectionalLight(0xffc994, 2.35);
-    this.sunLight.position.set(85, 138, -70);
+    this.sunLight = new THREE.DirectionalLight(0xfff9ee, 2.55);
+    this.sunLight.position.set(88, 148, -72);
     this.sunLight.castShadow = !isTouchDevice;
     this.sunLight.shadow.mapSize.width = shadowRes;
     this.sunLight.shadow.mapSize.height = shadowRes;
@@ -739,6 +743,148 @@ export class ApexOpenWorldEngine {
 
   // --- APEX Electric Neon-Blue Powers ---
 
+  private raycastDestructibleProp(
+    rayOrigin: THREE.Vector3,
+    rayDir: THREE.Vector3,
+    maxDist: number,
+  ): { prop: DestructibleProp; dist: number; hitPoint: THREE.Vector3 } | null {
+    let best: { prop: DestructibleProp; dist: number; hitPoint: THREE.Vector3 } | null = null;
+    const bestT = maxDist;
+    const invX = Math.abs(rayDir.x) > 1e-6 ? 1 / rayDir.x : 1e6;
+    const invY = Math.abs(rayDir.y) > 1e-6 ? 1 / rayDir.y : 1e6;
+    const invZ = Math.abs(rayDir.z) > 1e-6 ? 1 / rayDir.z : 1e6;
+
+    // Ignore any barrier strictly behind the player relative to the camera
+    const minCamDist = Math.max(0.2, rayOrigin.distanceTo(this.playerPos) - 1.6);
+
+    for (const d of this.worldEnv.destructibles) {
+      if (d.broken) continue;
+      const dx = d.x - rayOrigin.x;
+      const dz = d.z - rayOrigin.z;
+      if (dx * dx + dz * dz > (maxDist + 10) * (maxDist + 10)) continue;
+
+      const pad = 0.52;
+      const minX = d.collider.minX - pad;
+      const maxX = d.collider.maxX + pad;
+      const minY = -0.25;
+      const maxY = d.collider.roofY + pad;
+      const minZ = d.collider.minZ - pad;
+      const maxZ = d.collider.maxZ + pad;
+
+      const t1 = (minX - rayOrigin.x) * invX;
+      const t2 = (maxX - rayOrigin.x) * invX;
+      const t3 = (minY - rayOrigin.y) * invY;
+      const t4 = (maxY - rayOrigin.y) * invY;
+      const t5 = (minZ - rayOrigin.z) * invZ;
+      const t6 = (maxZ - rayOrigin.z) * invZ;
+
+      const tmin = Math.max(Math.min(t1, t2), Math.min(t3, t4), Math.min(t5, t6));
+      const tmax = Math.min(Math.max(t1, t2), Math.max(t3, t4), Math.max(t5, t6));
+
+      if (tmax >= Math.max(minCamDist, tmin) && tmin < bestT && (!best || tmin < best.dist)) {
+        const hitT = Math.max(minCamDist, tmin);
+        best = {
+          prop: d,
+          dist: hitT,
+          hitPoint: rayOrigin.clone().addScaledVector(rayDir, hitT),
+        };
+      }
+    }
+    return best;
+  }
+
+  private shatterDestructibleProp(prop: DestructibleProp, blastDir: THREE.Vector3): void {
+    if (prop.broken) return;
+    prop.broken = true;
+    prop.collider.disabled = true;
+    prop.hideInstance();
+
+    // If this is half of a double wrought-iron or chain-link gate, blow its twin leaf open too!
+    if (prop.kind === 'iron_gate' || prop.kind === 'chain_gate') {
+      for (const other of this.worldEnv.destructibles) {
+        if (!other.broken && other.kind === prop.kind) {
+          if (Math.hypot(other.x - prop.x, other.z - prop.z) < 4.3) {
+            other.broken = true;
+            other.collider.disabled = true;
+            other.hideInstance();
+          }
+        }
+      }
+    }
+
+    const center = new THREE.Vector3(prop.x, prop.y, prop.z);
+    const push = blastDir.clone().setY(0);
+    if (push.lengthSq() < 1e-4) push.set(0, 0, 1);
+    push.normalize();
+
+    soundFX.playThunderclap();
+    this.cameraShake = Math.max(this.cameraShake, 0.34);
+    this.spawnSparkBurst(center, ApexOpenWorldEngine.NEON_BLUE_CORE, 20);
+    this.spawnShockwaveRing(center, ApexOpenWorldEngine.NEON_BLUE_BOLT, 4.5, 0.28);
+    this.lightning.spawnScorch(new THREE.Vector3(prop.x, 0.05, prop.z), 1.15);
+
+    const isDoor =
+      prop.kind === 'door' || prop.kind === 'glass_door' || prop.kind === 'rollup_door';
+    const pieceCount = isDoor ? 3 : 7;
+
+    for (let i = 0; i < pieceCount; i++) {
+      const cw = isDoor ? Math.max(0.7, prop.w * 0.44) : 0.45 + Math.random() * 0.65;
+      const ch = isDoor ? Math.max(0.9, prop.h * 0.48) : 0.38 + Math.random() * 0.55;
+      const cd = isDoor ? 0.14 : 0.26 + Math.random() * 0.28;
+
+      const chunk = new THREE.Mesh(
+        new THREE.BoxGeometry(cw, ch, cd),
+        new THREE.MeshStandardMaterial({
+          color: prop.kind === 'glass_door' ? 0x93c5fd : prop.colorHex,
+          roughness: prop.kind === 'glass_door' ? 0.15 : 0.78,
+          metalness: prop.kind === 'iron_gate' || prop.kind === 'rollup_door' ? 0.65 : 0.15,
+          transparent: true,
+          opacity: prop.kind === 'glass_door' ? 0.78 : 1.0,
+        }),
+      );
+      chunk.position.set(
+        prop.x + (Math.random() - 0.5) * Math.min(2.4, prop.w * 0.6),
+        Math.max(0.45, prop.y + (Math.random() - 0.5) * prop.h * 0.5),
+        prop.z + (Math.random() - 0.5) * Math.min(2.4, prop.w * 0.4),
+      );
+      chunk.rotation.y = prop.rotY;
+      this.scene.add(chunk);
+
+      const speed = isDoor ? 14 + Math.random() * 9 : 11 + Math.random() * 12;
+      const vel = push
+        .clone()
+        .multiplyScalar(speed)
+        .add(new THREE.Vector3((Math.random() - 0.5) * 7, 4.5 + Math.random() * 5.5, (Math.random() - 0.5) * 7));
+
+      this.vfxList.push({
+        mesh: chunk,
+        age: 0,
+        lifetime: 1.45,
+        fadeOpacity: true,
+        velocity: vel,
+        gravity: 24,
+        spin: new THREE.Vector3(
+          (Math.random() - 0.5) * 11,
+          (Math.random() - 0.5) * 9,
+          (Math.random() - 0.5) * 11,
+        ),
+      });
+    }
+  }
+
+  private shatterDestructiblesInRadius(center: THREE.Vector3, radius: number): void {
+    const rSq = radius * radius;
+    for (const d of this.worldEnv.destructibles) {
+      if (d.broken) continue;
+      const dx = d.x - center.x;
+      const dy = d.y - center.y;
+      const dz = d.z - center.z;
+      if (dx * dx + dy * dy + dz * dz <= rSq) {
+        this.shatterDestructibleProp(d, new THREE.Vector3(dx, 0, dz));
+      }
+    }
+  }
+
   public fireChainLightning(): void {
     if (this.primaryCooldown > 0) return;
     this.primaryCooldown = 0.2;
@@ -749,8 +895,12 @@ export class ApexOpenWorldEngine {
     const origin = this.getCastingFistPosition();
     const aimDir = this.getAimDirection();
 
+    // Check if aiming at a destructible door, roll-up garage bay, security gate, fence, or wall!
+    const barrierHit = this.raycastDestructibleProp(this.camera.position, aimDir, 54);
+
     let firstTarget: ActiveZombie | null = null;
     let bestScore = Infinity;
+    let firstTargetDist = Infinity;
 
     for (const z of this.zombies) {
       if (z.hp <= 0) continue;
@@ -764,8 +914,22 @@ export class ApexOpenWorldEngine {
         if (score < bestScore) {
           bestScore = score;
           firstTarget = z;
+          firstTargetDist = dist;
         }
       }
+    }
+
+    const barrierDistFromOrigin = barrierHit ? barrierHit.hitPoint.distanceTo(origin) : Infinity;
+    if (barrierHit && (!firstTarget || barrierDistFromOrigin < firstTargetDist + 1.5)) {
+      this.lightning.strike(origin, barrierHit.hitPoint, {
+        thickness: 1.3,
+        lifetime: 0.34,
+        branches: 4,
+        restrikes: 2,
+        scorchRadius: 0,
+      });
+      this.shatterDestructibleProp(barrierHit.prop, aimDir);
+      return;
     }
 
     if (!firstTarget) {
@@ -864,26 +1028,104 @@ export class ApexOpenWorldEngine {
     return target;
   }
 
+  private promoteLiftableAsset(asset: LiftableWorldAsset): WorldVehicle {
+    asset.claimed = true;
+    const { group, paintMat, wheels } = asset.materializeMesh();
+    const mass =
+      asset.category === 'boat'
+        ? 2600
+        : asset.category === 'bus'
+          ? 4200
+          : asset.category === 'truck'
+            ? 2200
+            : 1350;
+    const body = new CANNON.Body({
+      mass,
+      shape: new CANNON.Box(new CANNON.Vec3(asset.halfW, asset.halfH, asset.halfL)),
+      position: new CANNON.Vec3(asset.x, Math.max(asset.halfH + 0.05, asset.y), asset.z),
+      linearDamping: 0.16,
+      angularDamping: 0.32,
+    });
+    body.quaternion.setFromEuler(0, asset.rotY, 0);
+    this.physicsWorld.addBody(body);
+
+    const veh: WorldVehicle = {
+      id: this.nextEntityId++,
+      name: asset.name,
+      mesh: group,
+      driverMesh: new THREE.Group(),
+      hasDriver: false,
+      wheels,
+      body,
+      paintMat,
+      originalColor: asset.colorHex,
+      isHeld: false,
+      isThrown: false,
+      exploded: false,
+      respawnTimer: 0,
+      driveAxis: 'z',
+      laneCoord: asset.x,
+      driveDir: 1,
+      baseSpeed: 0,
+      sillOffsetY: asset.sillOffsetY,
+      isPromotedAsset: true,
+    };
+    this.vehicles.push(veh);
+    return veh;
+  }
+
   public triggerCarGrabOrThrow(): void {
     if (this.heldVehicle) {
       this.requestCarThrow();
       return;
     }
 
-    let closest: WorldVehicle | null = null;
-    let bestDist = 18.0;
+    const aimDir = this.getAimDirection();
+    let closestVeh: WorldVehicle | null = null;
+    let closestAsset: LiftableWorldAsset | null = null;
+    let bestScore = Infinity;
+
     for (const v of this.vehicles) {
       if (v.exploded) continue;
-      const dist = Math.hypot(
-        v.body.position.x - this.playerPos.x,
-        v.body.position.y - this.playerPos.y,
-        v.body.position.z - this.playerPos.z,
-      );
-      if (dist < bestDist) {
-        bestDist = dist;
-        closest = v;
+      const shape = v.body.shapes[0];
+      const halfSpan =
+        shape instanceof CANNON.Box ? Math.max(shape.halfExtents.x, shape.halfExtents.z) : 2.25;
+      const dx = v.body.position.x - this.playerPos.x;
+      const dy = v.body.position.y - (this.playerPos.y + 1.0);
+      const dz = v.body.position.z - this.playerPos.z;
+      const centerDist = Math.hypot(dx, dy, dz);
+      const surfDist = Math.max(0, centerDist - halfSpan * 0.72);
+      if (surfDist > 19.5) continue;
+
+      const align = centerDist > 0.1 ? (dx * aimDir.x + dy * aimDir.y + dz * aimDir.z) / centerDist : 1;
+      const score = surfDist * (1.35 - 0.55 * Math.max(0, align));
+      if (score < bestScore) {
+        bestScore = score;
+        closestVeh = v;
+        closestAsset = null;
       }
     }
+
+    for (const asset of this.worldEnv.liftableAssets) {
+      if (asset.claimed) continue;
+      const halfSpan = Math.max(asset.halfW, asset.halfL);
+      const dx = asset.x - this.playerPos.x;
+      const dy = asset.y - (this.playerPos.y + 1.0);
+      const dz = asset.z - this.playerPos.z;
+      const centerDist = Math.hypot(dx, dy, dz);
+      const surfDist = Math.max(0, centerDist - halfSpan * 0.75);
+      if (surfDist > 19.5) continue;
+
+      const align = centerDist > 0.1 ? (dx * aimDir.x + dy * aimDir.y + dz * aimDir.z) / centerDist : 1;
+      const score = surfDist * (1.35 - 0.55 * Math.max(0, align));
+      if (score < bestScore) {
+        bestScore = score;
+        closestAsset = asset;
+        closestVeh = null;
+      }
+    }
+
+    const closest = closestAsset ? this.promoteLiftableAsset(closestAsset) : closestVeh;
 
     if (closest) {
       if (closest.hasDriver) {
@@ -1011,6 +1253,7 @@ export class ApexOpenWorldEngine {
     soundFX.playLightningZap();
 
     const center = this.playerPos.clone();
+    this.shatterDestructiblesInRadius(center, blastRadius * 0.85);
     this.spawnShockwaveRing(
       center,
       ApexOpenWorldEngine.NEON_BLUE_BOLT,
@@ -1072,6 +1315,7 @@ export class ApexOpenWorldEngine {
     v.paintMat.clearcoat = 0.0;
 
     const pos = new THREE.Vector3(v.body.position.x, v.body.position.y, v.body.position.z);
+    this.shatterDestructiblesInRadius(pos, 14);
     soundFX.playCarExplosion(true);
     this.cameraShake = Math.max(this.cameraShake, 0.9);
 
@@ -1526,6 +1770,37 @@ export class ApexOpenWorldEngine {
       y.position.y = -0.22 + Math.sin(this.elapsedTotal * 1.6 + i) * 0.16;
       y.rotation.z = Math.cos(this.elapsedTotal * 1.2 + i) * 0.03;
     }
+    // Glide daytime Elevated Skyway Maglev Transit Trains along the Downtown elevated guideways!
+    for (const tr of this.worldEnv.skywayTrains) {
+      tr.pos += tr.dir * tr.speed * dt;
+      if (tr.pos > tr.maxRange) {
+        tr.pos = tr.maxRange;
+        tr.dir = -1;
+      } else if (tr.pos < tr.minRange) {
+        tr.pos = tr.minRange;
+        tr.dir = 1;
+      }
+      if (tr.axis === 'z') {
+        tr.mesh.position.set(tr.fixedCoord, tr.y, tr.pos);
+        tr.mesh.rotation.y = tr.dir > 0 ? 0 : Math.PI;
+      } else {
+        tr.mesh.position.set(tr.pos, tr.y, tr.fixedCoord);
+        tr.mesh.rotation.y = tr.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+      }
+    }
+    // Cruise & bank 3D Quad-Rotor City Camera / Delivery Drones through the sunlit Downtown canyons!
+    for (const dr of this.worldEnv.cityDrones) {
+      dr.phase += dr.speed * dt;
+      const dx = dr.centerX + Math.cos(dr.phase) * dr.radiusX;
+      const dz = dr.centerZ + Math.sin(dr.phase) * dr.radiusZ;
+      const vx = -Math.sin(dr.phase) * dr.radiusX;
+      const vz = Math.cos(dr.phase) * dr.radiusZ;
+      dr.mesh.position.set(dx, dr.baseY + Math.sin(dr.phase * 2.4) * 0.85, dz);
+      dr.mesh.rotation.set(0.09, Math.atan2(vx, vz), Math.sin(dr.phase) * 0.14);
+      for (const r of dr.rotors) {
+        r.rotation.y += dt * 36;
+      }
+    }
     this.worldEnv.cloudGroup.position.x = Math.sin(this.elapsedTotal * 0.015) * 140;
 
     if (this.composer) {
@@ -1677,6 +1952,20 @@ export class ApexOpenWorldEngine {
       this.playerPos.z = nextZ;
     }
 
+    // Indoor ceiling / overpass soffit head-bump check so jumping inside a 4.5m room never snags upper floors!
+    if (this.playerVel.y > 0) {
+      const ceilHit = this.worldEnv.queryBuildingAt(this.playerPos.x, this.playerPos.z, 0.35, nextY);
+      if (
+        ceilHit &&
+        ceilHit.minY !== undefined &&
+        this.playerPos.y + 1.72 < ceilHit.minY &&
+        nextY + 1.72 >= ceilHit.minY
+      ) {
+        nextY = ceilHit.minY - 1.74;
+        this.playerVel.y = 0;
+      }
+    }
+
     if (nextY <= supportFloor) {
       const impactSpeed = Math.abs(this.playerVel.y);
       nextY = supportFloor;
@@ -1747,8 +2036,7 @@ export class ApexOpenWorldEngine {
     const shape = car.body.shapes[0];
     const halfH = shape instanceof CANNON.Box ? shape.halfExtents.y : 0.58;
     const halfW = shape instanceof CANNON.Box ? shape.halfExtents.x : 1.02;
-    // car.mesh has tire bottoms at local y=0 and metal floor pan / rocker sill at y≈0.14m
-    const floorPanY = 0.14;
+    const floorPanY = car.sillOffsetY ?? 0.14;
 
     const yaw = this.playerYaw;
     const fwd = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
@@ -2406,11 +2694,15 @@ export class ApexOpenWorldEngine {
   private updateVehicles(dt: number): void {
     const strobeOn = Math.floor(this.elapsedTotal * 10) % 2 === 0;
 
-    for (const v of this.vehicles) {
+    for (let vi = this.vehicles.length - 1; vi >= 0; vi--) {
+      const v = this.vehicles[vi];
       if (v.policeStrobe && !v.exploded) {
         v.policeStrobe.left.visible = strobeOn;
         v.policeStrobe.right.visible = !strobeOn;
       }
+
+      const shape = v.body.shapes[0];
+      const halfH = shape instanceof CANNON.Box ? shape.halfExtents.y : 0.58;
 
       const distFromPlayer = Math.hypot(
         v.body.position.x - this.playerPos.x,
@@ -2421,9 +2713,21 @@ export class ApexOpenWorldEngine {
       if (v.exploded) {
         v.respawnTimer -= dt;
         if (v.respawnTimer <= 0) {
+          if (v.isPromotedAsset) {
+            this.scene.remove(v.mesh);
+            this.physicsWorld.removeBody(v.body);
+            this.vehicles.splice(vi, 1);
+            continue;
+          }
           this.recycleCarNearPlayer(v);
         }
-      } else if (!v.isHeld && !v.isThrown && distFromPlayer > maxCarRadius && this.playerPos.y < 300) {
+      } else if (
+        !v.isPromotedAsset &&
+        !v.isHeld &&
+        !v.isThrown &&
+        distFromPlayer > maxCarRadius &&
+        this.playerPos.y < 300
+      ) {
         this.recycleCarNearPlayer(v);
       } else if (!v.isHeld && !v.isThrown) {
         if (v.body.position.y < 1.5 && v.hasDriver) {
@@ -2456,6 +2760,10 @@ export class ApexOpenWorldEngine {
         }
       } else if (v.isThrown) {
         const speed = v.body.velocity.length();
+        this.shatterDestructiblesInRadius(
+          new THREE.Vector3(v.body.position.x, v.body.position.y, v.body.position.z),
+          Math.max(3.6, halfH * 2.4),
+        );
         for (const z of this.zombies) {
           if (z.hp <= 0) continue;
           const d = Math.hypot(
@@ -2463,7 +2771,7 @@ export class ApexOpenWorldEngine {
             z.y + 1 - v.body.position.y,
             z.z - v.body.position.z,
           );
-          if (d < 4.0) {
+          if (d < 4.0 + halfH) {
             if (z.archetype === 'brute' || speed < 45) {
               this.detonateVehicle(v);
               break;
@@ -2479,7 +2787,7 @@ export class ApexOpenWorldEngine {
 
         if (
           !v.exploded &&
-          (v.body.position.y <= 0.8 ||
+          (v.body.position.y <= halfH + 0.22 ||
             speed < 20 ||
             this.worldEnv.queryBuildingAt(v.body.position.x, v.body.position.z, 1.8) !== null)
         ) {
@@ -2495,14 +2803,14 @@ export class ApexOpenWorldEngine {
           v.body.quaternion.w,
         );
         if (v.isThrown) {
-          const off = new THREE.Vector3(0, -0.58, 0).applyQuaternion(v.mesh.quaternion);
+          const off = new THREE.Vector3(0, -halfH, 0).applyQuaternion(v.mesh.quaternion);
           v.mesh.position.set(
             v.body.position.x + off.x,
             v.body.position.y + off.y,
             v.body.position.z + off.z,
           );
         } else {
-          v.mesh.position.set(v.body.position.x, v.body.position.y - 0.58, v.body.position.z);
+          v.mesh.position.set(v.body.position.x, v.body.position.y - halfH, v.body.position.z);
         }
       }
     }
@@ -3025,7 +3333,21 @@ export class ApexOpenWorldEngine {
         fx.mesh.scale.setScalar(1 + fx.expandRate * fx.age);
       }
       if (fx.velocity) {
+        if (fx.gravity) {
+          fx.velocity.y -= fx.gravity * dt;
+          if (fx.mesh.position.y < 0.16 && fx.velocity.y < 0) {
+            fx.mesh.position.y = 0.16;
+            fx.velocity.y *= -0.32;
+            fx.velocity.x *= 0.65;
+            fx.velocity.z *= 0.65;
+          }
+        }
         fx.mesh.position.addScaledVector(fx.velocity, dt);
+      }
+      if (fx.spin) {
+        fx.mesh.rotation.x += fx.spin.x * dt;
+        fx.mesh.rotation.y += fx.spin.y * dt;
+        fx.mesh.rotation.z += fx.spin.z * dt;
       }
       if (fx.fadeOpacity && 'material' in fx.mesh) {
         const mat = (fx.mesh as THREE.Mesh).material as THREE.Material & { opacity?: number };
@@ -3045,12 +3367,17 @@ export class ApexOpenWorldEngine {
       this.camera.updateProjectionMatrix();
     }
 
-    // True GTA6-style human eye-level 3rd-person framing for 6'2" (1.88 m) APEX (with portrait zoom!)
-    const baseFollow = this.heldVehicle ? 7.4 : this.isFlying ? 6.6 : 4.5;
+    // True GTA6-style human eye-level 3rd-person framing for 6'2" (1.88 m) APEX (scales cleanly when hoisting buses/trucks/boats!)
+    const heldHalfL =
+      this.heldVehicle && this.heldVehicle.body.shapes[0] instanceof CANNON.Box
+        ? this.heldVehicle.body.shapes[0].halfExtents.z
+        : 2.25;
+    const heldExtraDist = this.heldVehicle ? Math.min(7.5, Math.max(0, heldHalfL - 2.4) * 0.88) : 0;
+    const baseFollow = this.heldVehicle ? 7.4 + heldExtraDist : this.isFlying ? 6.6 : 4.5;
     const followDist = baseFollow * this.camZoom;
     const closeBlend = 1 - THREE.MathUtils.smoothstep(this.camZoom, 0.42, 0.85);
     const heightOffset = this.heldVehicle
-      ? 2.32
+      ? 2.32 + heldExtraDist * 0.22
       : THREE.MathUtils.lerp(1.66, 1.68, closeBlend);
     const lookAnchorY = this.heldVehicle
       ? 1.88
@@ -3148,6 +3475,17 @@ export class ApexOpenWorldEngine {
             v.body.position.z - this.playerPos.z,
           );
           if (d < 17.5) {
+            nearbyVehiclePrompt = true;
+            break;
+          }
+        }
+      }
+      if (!nearbyVehiclePrompt) {
+        for (const a of this.worldEnv.liftableAssets) {
+          if (a.claimed) continue;
+          const halfSpan = Math.max(a.halfW, a.halfL);
+          const d = Math.hypot(a.x - this.playerPos.x, a.y - this.playerPos.y, a.z - this.playerPos.z);
+          if (Math.max(0, d - halfSpan * 0.75) < 18.0) {
             nearbyVehiclePrompt = true;
             break;
           }

@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
-import type { BuildingCollider } from '../viceCityWorld';
+import type {
+  BuildingCollider,
+  DestructibleProp,
+  LiftableWorldAsset,
+} from '../viceCityWorld';
 import {
   CANAL_CROSS_BRIDGES_Z,
   MARINA_FINGER_PIERS_Z,
@@ -22,9 +26,12 @@ import {
   buildDiverseBuildingsAndNeighborhoods,
   getCustomNeighborhoodBlockInfo,
 } from './neighborhoodsAndGates';
+import type { AerialDroneActor, SkywayTrainActor } from './uniqueLandmarksAndInteriors';
 
 export interface DistrictBuildOutput {
   yachts: THREE.Group[];
+  skywayTrains: SkywayTrainActor[];
+  cityDrones: AerialDroneActor[];
   storefrontAnchorBlocks: Array<{ x: number; z: number; halfW: number; halfD: number; style: 'downtown' | 'artdeco' | 'havana' }>;
   suburbanDriveways: Array<{ x: number; z: number; rotY: number }>;
 }
@@ -81,6 +88,8 @@ export function buildLandmarksAndDistricts(
   physicsWorld: CANNON.World,
   texLoader: THREE.TextureLoader,
   registerCollider: (b: BuildingCollider) => void,
+  destructibles: DestructibleProp[],
+  liftableAssets: LiftableWorldAsset[],
   rand: () => number,
 ): DistrictBuildOutput {
   const dummy = new THREE.Object3D();
@@ -1306,6 +1315,115 @@ export function buildLandmarksAndDistricts(
   if (glassTierInst.instanceColor) glassTierInst.instanceColor.needsUpdate = true;
   scene.add(podiumInst, glassTierInst, spireInst, helipadInst);
 
+  // Daytime 3D Exoskeleton Structural Columns, Floor-Slab Spandrel Ledges, Rooftop Chillers & Halo Crown Rings (`80001.png` 3D detail!)
+  const exoBoxes: Array<{ x: number; y: number; z: number; w: number; h: number; d: number; rotY?: number; color: THREE.Color }> = [];
+  const crownHalos: Array<{ x: number; y: number; z: number; r: number }> = [];
+  const exoStoneCol = new THREE.Color(0xded9cf);
+  const exoSteelCol = new THREE.Color(0x94a3b8);
+  const exoDarkMullion = new THREE.Color(0x334155);
+
+  for (const t of glassTowers) {
+    const midH = Math.max(8, t.shaftH - t.podiumH);
+    const upperH = Math.max(4, t.topH - t.shaftH);
+    const isRot45 = t.archetype === 'diag_prism';
+    const rot = isRot45 ? Math.PI / 4 : 0;
+    const sw = isRot45 ? t.podiumW * 0.58 : t.shaftW;
+    const sd = isRot45 ? t.podiumW * 0.58 : t.shaftD * (t.archetype === 'stepped' ? 0.86 : 0.92);
+
+    // Street-level projecting sunshade canopy & 4 corner podium pilasters!
+    exoBoxes.push({ x: t.x, y: 4.8, z: t.z, w: t.podiumW + 2.2, h: 0.42, d: t.podiumD + 2.2, color: exoStoneCol });
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        exoBoxes.push({
+          x: t.x + sx * (t.podiumW * 0.5 + 0.15),
+          y: t.podiumH * 0.5,
+          z: t.z + sz * (t.podiumD * 0.5 + 0.15),
+          w: 1.25,
+          h: t.podiumH + 0.4,
+          d: 1.25,
+          color: exoStoneCol,
+        });
+        if (t.archetype !== 'twin_wing') {
+          exoBoxes.push({
+            x: t.x + sx * (sw * 0.48) * Math.cos(rot) - sz * (sd * 0.48) * Math.sin(rot),
+            y: t.podiumH + midH * 0.5,
+            z: t.z + sx * (sw * 0.48) * Math.sin(rot) + sz * (sd * 0.48) * Math.cos(rot),
+            w: 1.35,
+            h: midH,
+            d: 1.35,
+            rotY: rot,
+            color: exoDarkMullion,
+          });
+        }
+      }
+    }
+
+    // Horizontal 3D extruded floor-slab spandrel bands every 14m up the shaft + upper crown!
+    if (t.archetype !== 'twin_wing') {
+      for (let fy = t.podiumH + 10; fy < t.shaftH - 3; fy += 14) {
+        exoBoxes.push({ x: t.x, y: fy, z: t.z, w: sw + 0.78, h: 0.44, d: sd + 0.78, rotY: rot, color: exoStoneCol });
+      }
+      const tw = isRot45 ? sw * 0.68 : t.topW;
+      const td = isRot45 ? sd * 0.68 : t.topD * 0.86;
+      for (let uy = t.shaftH + 8; uy < t.topH - 2; uy += 11) {
+        exoBoxes.push({ x: t.x, y: uy, z: t.z, w: tw + 0.68, h: 0.38, d: td + 0.68, rotY: rot, color: exoStoneCol });
+      }
+      // Rooftop mechanical chiller penthouse + open circular architectural halo crown ring!
+      exoBoxes.push({ x: t.x, y: t.topH + 1.8, z: t.z, w: tw * 0.48, h: 3.4, d: td * 0.48, rotY: rot, color: exoSteelCol });
+      if (t.topH > 105) {
+        crownHalos.push({ x: t.x, y: t.topH + 4.2, z: t.z, r: Math.min(tw, td) * 0.44 });
+      }
+    }
+  }
+
+  // Also add 3D horizontal sunshade eyebrow ledges & corner pilasters onto Art-Deco / Havana mid-rise blocks!
+  for (const d of decoBlocks) {
+    for (let ey = 4.2; ey < d.h - 1.2; ey += 4.2) {
+      exoBoxes.push({ x: d.x, y: ey, z: d.z, w: d.w + 0.58, h: 0.24, d: d.d + 0.58, color: exoStoneCol });
+    }
+    exoBoxes.push({ x: d.x - d.w * 0.22, y: d.h + 0.95, z: d.z - d.d * 0.18, w: 3.4, h: 1.7, d: 2.8, color: exoSteelCol });
+  }
+
+  if (exoBoxes.length > 0) {
+    const exoInst = new THREE.InstancedMesh(
+      unitBox,
+      createArchitecturalPodiumMaterial(texLoader),
+      exoBoxes.length,
+    );
+    exoInst.frustumCulled = false;
+    exoInst.castShadow = true;
+    exoInst.receiveShadow = true;
+    exoBoxes.forEach((eb, idx) => {
+      dummy.position.set(eb.x, eb.y, eb.z);
+      dummy.rotation.set(0, eb.rotY ?? 0, 0);
+      dummy.scale.set(eb.w, eb.h, eb.d);
+      dummy.updateMatrix();
+      exoInst.setMatrixAt(idx, dummy.matrix);
+      exoInst.setColorAt(idx, eb.color);
+    });
+    if (exoInst.instanceColor) exoInst.instanceColor.needsUpdate = true;
+    scene.add(exoInst);
+  }
+
+  if (crownHalos.length > 0) {
+    const haloGeo = new THREE.TorusGeometry(1, 0.055, 8, 28);
+    haloGeo.rotateX(Math.PI / 2);
+    const haloInst = new THREE.InstancedMesh(
+      haloGeo,
+      new THREE.MeshStandardMaterial({ color: 0xdbe4ee, roughness: 0.25, metalness: 0.78 }),
+      crownHalos.length,
+    );
+    haloInst.frustumCulled = false;
+    crownHalos.forEach((ch, idx) => {
+      dummy.position.set(ch.x, ch.y, ch.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(ch.r, 1, ch.r);
+      dummy.updateMatrix();
+      haloInst.setMatrixAt(idx, dummy.matrix);
+    });
+    scene.add(haloInst);
+  }
+
   // Render Sun-Drenched Art-Deco Hotels, Rounded Corner Rotundas, Little Havana Storefronts & Star Island Villas
   const decoMat = createArtDecoStuccoMaterial(texLoader);
   const decoExtraFins = decoBlocks.filter((d) => d.hasFinTower).length;
@@ -1758,52 +1876,104 @@ export function buildLandmarksAndDistricts(
     metalness: 0.52,
   });
 
-  const vesselSpots: Array<[number, number, number, number]> = [];
+  const vesselSpots: Array<[number, number, number, number, string, number]> = [
+    // Close-in accessible Speedboats & Cabin Cruisers right off Ocean Drive, Causeway & Showroom!
+    [138, 134, 0.35, 0.54, 'Vice Offshore Cigarette Boat', 0xe11d48],
+    [328, 22, 0.0, 0.52, 'Ocean Dr Rescue Jet-Boat', 0x0284c7],
+    [356, -24, Math.PI / 2, 0.62, 'Causeway Sport Cruiser', 0xf8fafc],
+    [356, 26, -Math.PI / 2, 0.58, 'Biscayne Interceptor Boat', 0x1d4ed8],
+    [362, -120, 0.15, 0.60, 'South Beach Scarab Speedboat', 0xf8fafc],
+    [362, 110, -0.2, 0.65, 'Atlantic Cabin Cruiser', 0xf8fafc],
+    [-1080, -75, 0, 0.56, 'Bayshore Canal Patrol Boat', 0x0f172a],
+    [-1080, 65, Math.PI, 0.58, 'Canal Smuggler Speedboat', 0xd97706],
+  ];
   // Moored neatly in Vice Marina slips!
   for (const pz of MARINA_FINGER_PIERS_Z) {
     for (let sx = 455; sx <= 685; sx += 75) {
-      vesselSpots.push([sx, pz + 21, Math.PI / 2, 1.0]);
-      vesselSpots.push([sx + 34, pz - 21, -Math.PI / 2, 0.62]); // Sleek speedboat scale
+      vesselSpots.push([sx, pz + 21, Math.PI / 2, 1.0, 'Leonida 65ft Luxury Superyacht', 0xf8fafc]);
+      vesselSpots.push([sx + 34, pz - 21, -Math.PI / 2, 0.62, 'Vice Marina Cigarette Boat', 0xf8fafc]);
     }
   }
   // Cruising Biscayne Bay & Star Island anchorages
   for (let b = 0; b < 10; b++) {
-    vesselSpots.push([510 + (b % 3) * 95, -520 + b * 95, (b % 4) * 0.55, 1.15]);
+    vesselSpots.push([510 + (b % 3) * 95, -520 + b * 95, (b % 4) * 0.55, 1.15, 'Star Island Megayacht', 0xf8fafc]);
   }
 
-  for (let i = 0; i < Math.min(28, vesselSpots.length); i++) {
-    const [vx, vz, vRot, vScale] = vesselSpots[i];
+  for (let i = 0; i < Math.min(36, vesselSpots.length); i++) {
+    const [vx, vz, vRot, vScale, vesselName, accentHex] = vesselSpots[i];
     const yg = new THREE.Group();
+    const isDryTrailer = vx < 340 && vx > -1000;
 
+    // Shift child meshes so keel bottom sits cleanly at local `y = 0` for flush palm lifting!
     const hull = new THREE.Mesh(new THREE.BoxGeometry(5.4, 2.1, 18.5), yachtHullMat);
-    hull.position.y = 0.8;
+    hull.position.y = 1.05;
     yg.add(hull);
 
     const bow = new THREE.Mesh(new THREE.ConeGeometry(3.8, 7.2, 4), yachtHullMat);
     bow.rotation.x = Math.PI / 2;
     bow.rotation.z = Math.PI / 4;
-    bow.position.set(0, 0.95, 12.6);
+    bow.position.set(0, 1.2, 12.6);
     yg.add(bow);
 
     const cabin = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.95, 9.6), yachtGlassMat);
-    cabin.position.set(0, 2.55, -0.5);
+    cabin.position.set(0, 2.8, -0.5);
     yg.add(cabin);
+
+    const stripeMat =
+      accentHex === 0xf8fafc
+        ? yachtAccentMat
+        : new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.28, metalness: 0.48 });
 
     if (vScale >= 0.95) {
       const upperDeck = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.95, 5.8), yachtHullMat);
-      upperDeck.position.set(0, 3.85, -1.4);
+      upperDeck.position.set(0, 4.1, -1.4);
       yg.add(upperDeck);
     } else {
-      const sportStripe = new THREE.Mesh(new THREE.BoxGeometry(5.55, 0.28, 15.0), yachtAccentMat);
-      sportStripe.position.set(0, 1.25, 0.5);
+      const sportStripe = new THREE.Mesh(new THREE.BoxGeometry(5.55, 0.32, 15.0), stripeMat);
+      sportStripe.position.set(0, 1.5, 0.5);
       yg.add(sportStripe);
     }
 
     yg.scale.setScalar(vScale);
-    yg.position.set(vx, -0.22, vz);
+    const baseY = isDryTrailer ? 0.12 : -0.22;
+    yg.position.set(vx, baseY, vz);
     yg.rotation.y = vRot;
     scene.add(yg);
-    yachts.push(yg);
+    if (!isDryTrailer) {
+      yachts.push(yg);
+    }
+
+    const halfW = 2.7 * vScale;
+    const halfH = (vScale >= 0.95 ? 2.3 : 1.9) * vScale;
+    const halfL = 11.2 * vScale;
+    liftableAssets.push({
+      id: 5000 + i,
+      name: vesselName,
+      category: 'boat',
+      x: vx,
+      y: baseY + halfH,
+      z: vz,
+      rotY: vRot,
+      halfW,
+      halfH,
+      halfL,
+      sillOffsetY: 0.06,
+      colorHex: accentHex,
+      claimed: false,
+      materializeMesh: () => {
+        const yIdx = yachts.indexOf(yg);
+        if (yIdx >= 0) yachts.splice(yIdx, 1);
+        const clonedPaint = new THREE.MeshPhysicalMaterial({
+          color: 0xf8fafc,
+          roughness: 0.12,
+          metalness: 0.25,
+          clearcoat: 1.0,
+        });
+        hull.material = clonedPaint;
+        bow.material = clonedPaint;
+        return { group: yg, paintMat: clonedPaint, wheels: [] };
+      },
+    });
   }
 
   // ============================================================================
@@ -1814,12 +1984,15 @@ export function buildLandmarksAndDistricts(
     physicsWorld,
     texLoader,
     registerCollider,
+    destructibles,
     rand,
   );
   suburbanDriveways.push(...diverseWorld.extraDriveways);
 
   return {
     yachts,
+    skywayTrains: diverseWorld.skywayTrains,
+    cityDrones: diverseWorld.cityDrones,
     storefrontAnchorBlocks,
     suburbanDriveways,
   };

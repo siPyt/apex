@@ -16,6 +16,7 @@ import {
 } from './world/worldLayout';
 import { buildLandmarksAndDistricts } from './world/landmarksAndDistricts';
 import { buildStreetPropsAndAtmosphere } from './world/streetPropsAndVehicles';
+import type { AerialDroneActor, SkywayTrainActor } from './world/uniqueLandmarksAndInteriors';
 
 export {
   WORLD_BOUNDS,
@@ -34,8 +35,60 @@ export interface BuildingCollider {
   minZ: number;
   maxZ: number;
   roofY: number;
-  /** Optional underside clearance (e.g. gas canopies & overhead industrial pipe bridges you can walk under). */
+  /** Optional underside clearance (e.g. gas canopies, upper building stories & overhead pipe bridges you walk under). */
   minY?: number;
+  /** Disabled dynamically when a destructible gate/wall/door is blasted open or a parked vehicle is lifted. */
+  disabled?: boolean;
+  /** Skip camera spring-arm pull-in for see-through iron/chain-link gates and low curbside vehicles. */
+  skipCameraCollide?: boolean;
+}
+
+export type DestructiblePropKind =
+  | 'iron_gate'
+  | 'chain_gate'
+  | 'stone_wall'
+  | 'cinder_wall'
+  | 'wood_fence'
+  | 'door'
+  | 'rollup_door'
+  | 'glass_door';
+
+export interface DestructibleProp {
+  id: number;
+  kind: DestructiblePropKind;
+  x: number;
+  y: number;
+  z: number;
+  w: number;
+  h: number;
+  d: number;
+  rotY: number;
+  colorHex: number;
+  broken: boolean;
+  collider: BuildingCollider;
+  hideInstance: () => void;
+}
+
+export interface LiftableWorldAsset {
+  id: number;
+  name: string;
+  category: 'car' | 'truck' | 'bus' | 'boat';
+  x: number;
+  y: number;
+  z: number;
+  rotY: number;
+  halfW: number;
+  halfH: number;
+  halfL: number;
+  sillOffsetY: number;
+  colorHex: number;
+  claimed: boolean;
+  collider?: BuildingCollider;
+  materializeMesh: () => {
+    group: THREE.Group;
+    paintMat: THREE.MeshPhysicalMaterial;
+    wheels: THREE.Object3D[];
+  };
 }
 
 export interface WorldVehicle {
@@ -57,6 +110,10 @@ export interface WorldVehicle {
   driveDir: number;
   baseSpeed: number;
   policeStrobe?: { left: THREE.Mesh; right: THREE.Mesh };
+  sillOffsetY?: number;
+  halfHeight?: number;
+  hitRadius?: number;
+  isPromotedAsset?: boolean;
 }
 
 export interface AnimatedFlamingo {
@@ -72,6 +129,10 @@ export interface ViceCityEnvironment {
   waterNormals: THREE.Texture;
   cloudGroup: THREE.Group;
   yachts: THREE.Group[];
+  skywayTrains: SkywayTrainActor[];
+  cityDrones: AerialDroneActor[];
+  destructibles: DestructibleProp[];
+  liftableAssets: LiftableWorldAsset[];
   roadAvenuesX: number[];
   roadAvenuesZ: number[];
   queryBuildingAt: (x: number, z: number, pad?: number, actorFootY?: number) => BuildingCollider | null;
@@ -102,6 +163,8 @@ export function buildViceCityWorld(
 ): ViceCityEnvironment {
   const cellSize = 80;
   const spatialCells = new Map<string, BuildingCollider[]>();
+  const destructibles: DestructibleProp[] = [];
+  const liftableAssets: LiftableWorldAsset[] = [];
 
   const registerCollider = (b: BuildingCollider) => {
     const minCX = Math.floor((b.minX - 4) / cellSize);
@@ -134,6 +197,7 @@ export function buildViceCityWorld(
     let bestRoofSupport: BuildingCollider | null = null;
 
     for (const b of list) {
+      if (b.disabled) continue;
       if (x > b.minX - pad && x < b.maxX + pad && z > b.minZ - pad && z < b.maxZ + pad) {
         if (actorFootY !== undefined) {
           // Walk cleanly underneath elevated canopies, catwalks & industrial pipe racks!
@@ -180,6 +244,7 @@ export function buildViceCityWorld(
       const list = spatialCells.get(`${Math.floor(sx / cellSize)}:${Math.floor(sz / cellSize)}`);
       if (!list) continue;
       for (const b of list) {
+        if (b.disabled || b.skipCameraCollide) continue;
         const minY = b.minY ?? -1;
         if (
           sy > minY - 0.25 &&
@@ -283,14 +348,18 @@ export function buildViceCityWorld(
     physicsWorld,
     texLoader,
     registerCollider,
+    destructibles,
+    liftableAssets,
     rand,
   );
 
-  // 5. Build Human-Scale Street Vehicles, Bus Stops, Lifeguard Towers, Palms, Lights & Cumulonimbus Clouds
+  // 5. Build Human-Scale Street Vehicles, Trucks, Bus Stops, Lifeguard Towers, Palms, Lights & Cumulonimbus Clouds
   const cloudGroup = buildStreetPropsAndAtmosphere(
     scene,
     texLoader,
     districtOut,
+    registerCollider,
+    liftableAssets,
     rand,
   );
 
@@ -306,6 +375,10 @@ export function buildViceCityWorld(
     waterNormals,
     cloudGroup,
     yachts: districtOut.yachts,
+    skywayTrains: districtOut.skywayTrains,
+    cityDrones: districtOut.cityDrones,
+    destructibles,
+    liftableAssets,
     roadAvenuesX: TRAFFIC_AVENUES_X,
     roadAvenuesZ: TRAFFIC_AVENUES_Z,
     queryBuildingAt,

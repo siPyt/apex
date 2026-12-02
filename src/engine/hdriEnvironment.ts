@@ -1,14 +1,13 @@
 import * as THREE from 'three';
-import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 
-export const LEONIDA_SUN_ELEVATION_DEG = 14.2;
-export const LEONIDA_SUN_AZIMUTH_DEG = 128;
+export const LEONIDA_SUN_ELEVATION_DEG = 46.5;
+export const LEONIDA_SUN_AZIMUTH_DEG = 132;
 
 /**
- * Computes the shared normalized GTA6 Leonida golden-hour sun direction vector
- * so Sky scattering, directional sunlight, and horizon corona flares align identically.
+ * Computes the shared normalized Leonida bright daytime sun direction vector
+ * so Sky scattering, directional sunlight, and shadows align identically.
  */
 export function getLeonidaSunDirection(target = new THREE.Vector3()): THREE.Vector3 {
   const phi = THREE.MathUtils.degToRad(90 - LEONIDA_SUN_ELEVATION_DEG);
@@ -19,9 +18,9 @@ export function getLeonidaSunDirection(target = new THREE.Vector3()): THREE.Vect
 /**
  * Sets up:
  * 1) Mathematically infinite-resolution Preetham Atmospheric Scattering `Sky` scaled to 34,000m
- *    tuned for natural humid South Florida golden-hour atmospheric perspective (warm coastal horizon haze, crisp azure zenith).
- * 2) Real 32-bit Radiance `.hdr` PMREM IBL Reflection Probe on `scene.environment` with balanced specular intensity
- *    so raked windshields, clearcoat vehicles, curtain-wall skyscrapers, and ocean swells reflect real sky & clouds.
+ *    tuned for crisp, brilliant South Florida daytime skies (deep azure zenith, bright sunlit coastal horizon).
+ * 2) Crisp Daytime PMREM IBL Reflection Probe on `scene.environment` built from the sunlit daytime sky
+ *    and warm limestone ground bounce so skyscrapers, glass, clearcoat cars, and ocean water reflect true daylight!
  */
 export function applyPhotorealisticHDRI(
   renderer: THREE.WebGLRenderer,
@@ -35,34 +34,35 @@ export function applyPhotorealisticHDRI(
   const sunDirection = getLeonidaSunDirection();
 
   const skyUniforms = sky.material.uniforms;
-  skyUniforms['turbidity'].value = 5.4;
-  skyUniforms['rayleigh'].value = 1.75;
-  skyUniforms['mieCoefficient'].value = 0.0038;
-  skyUniforms['mieDirectionalG'].value = 0.81;
+  skyUniforms['turbidity'].value = 2.6;
+  skyUniforms['rayleigh'].value = 1.18;
+  skyUniforms['mieCoefficient'].value = 0.0024;
+  skyUniforms['mieDirectionalG'].value = 0.78;
   skyUniforms['sunPosition'].value.copy(sunDirection);
 
-  // Instant PMREM from golden-hour Sky, seamlessly upgraded once 32-bit Radiance .hdr finishes loading
+  // Build crisp daytime PMREM environment (vivid blue sky + sunlit warm pavement/sand bounce — zero sunset darkness!)
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
-  scene.environment = pmrem.fromScene(sky as unknown as THREE.Scene).texture;
-  scene.environmentIntensity = 1.08;
 
-  const rgbe = new RGBELoader();
-  rgbe.load(
-    '/assets/textures/venice_sunset_1k.hdr',
-    (hdrTex) => {
-      hdrTex.mapping = THREE.EquirectangularReflectionMapping;
-      const envRT = pmrem.fromEquirectangular(hdrTex);
-      scene.environment = envRT.texture;
-      // Crisp golden-hour IBL intensity for automotive clearcoat & architectural low-E glass
-      scene.environmentIntensity = 1.15;
-      pmrem.dispose();
-    },
-    undefined,
-    () => {
-      pmrem.dispose();
-    },
+  const envProbeScene = new THREE.Scene();
+  const envSky = new Sky();
+  envSky.scale.setScalar(500);
+  envSky.material.uniforms['turbidity'].value = 2.6;
+  envSky.material.uniforms['rayleigh'].value = 1.18;
+  envSky.material.uniforms['mieCoefficient'].value = 0.0024;
+  envSky.material.uniforms['mieDirectionalG'].value = 0.78;
+  envSky.material.uniforms['sunPosition'].value.copy(sunDirection);
+  envProbeScene.add(envSky);
+
+  const groundBounce = new THREE.Mesh(
+    new THREE.SphereGeometry(480, 16, 8, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5),
+    new THREE.MeshBasicMaterial({ color: 0x9aa3ad, side: THREE.BackSide }),
   );
+  envProbeScene.add(groundBounce);
+
+  scene.environment = pmrem.fromScene(envProbeScene, 0.02).texture;
+  scene.environmentIntensity = 1.12;
+  pmrem.dispose();
 
   return sunDirection;
 }

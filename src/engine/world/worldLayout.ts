@@ -32,10 +32,10 @@ export const WORLD_BOUNDS: WorldBounds = {
 };
 
 /**
- * Natural warm humid South-Florida golden-hour atmospheric perspective haze.
+ * Crisp clear South-Florida daytime coastal sky horizon perspective haze.
  */
-export const RECOMMENDED_FOG_HEX = 0x9e8b84;
-export const RECOMMENDED_FOG_DENSITY = 0.000075;
+export const RECOMMENDED_FOG_HEX = 0xc8e0f4;
+export const RECOMMENDED_FOG_DENSITY = 0.000052;
 
 /**
  * North-South avenues aligned to the 80m world-space city grid (skipping the x = -1080 Bayshore Canal & I-95 corridor).
