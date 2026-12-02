@@ -2198,7 +2198,7 @@ export class ApexOpenWorldEngine {
       this.auraFlickerTimer = 0.035 + Math.random() * 0.06;
       const surge = this.castAnimTimer > 0 || this.heldVehicle !== null ? 1.85 : 1.0;
       this.hero.auraLight.intensity =
-        (1.6 + Math.random() * 1.9) * surge * (Math.random() > 0.14 ? 1 : 0.35);
+        (0.8 + Math.random() * 0.95) * surge * (Math.random() > 0.14 ? 1 : 0.35);
     }
 
     for (let aIdx = 0; aIdx < this.hero.fistArcs.length; aIdx++) {

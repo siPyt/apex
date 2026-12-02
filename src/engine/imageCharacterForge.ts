@@ -253,50 +253,70 @@ export function animateHumanLocomotion(
     poseCalibratedBone(bones.rightUpLeg, legSwing);
     poseCalibratedBone(bones.rightLeg, Math.max(0, -c) * 0.95 * intensity);
   } else {
-    // Athletic natural human walk / sprint with contra-lateral spine twist & across-chest arm drive!
+    // Natural human gait that blends from a walk into a true run: forward-biased thigh drive, high heel
+    // recovery in swing (knee folds after toe-off and extends just before strike), a cushioned stance
+    // knee, and ~90° elbows pumping forward/back opposite the legs.
+    const run = THREE.MathUtils.smoothstep(intensity, 0.45, 0.74);
+    const sprint = THREE.MathUtils.clamp((intensity - 0.76) / 0.24, 0, 1);
+    const stride = THREE.MathUtils.clamp(intensity / 0.45, 0.45, 1);
+
     const spineBounce = Math.abs(s) * 0.04 * intensity;
     poseCalibratedBone(
       bones.spine,
-      0.13 * intensity + spineBounce,
+      0.13 * intensity + spineBounce + 0.05 * run,
       s * 0.035 * intensity,
       -s * 0.17 * intensity,
     );
     poseCalibratedBone(
       bones.head,
-      headPitch - 0.08 * intensity,
+      headPitch - 0.08 * intensity - 0.04 * run,
       -s * 0.02 * intensity,
       headYaw + s * 0.11 * intensity,
     );
 
-    const armSwing = s * 0.72 * intensity;
+    const armCenter = THREE.MathUtils.lerp(0.08 * intensity, 0.14, run);
+    const armAmp = THREE.MathUtils.lerp(0.72 * intensity, 0.6 + 0.1 * sprint, run);
+    const elbowBase = THREE.MathUtils.lerp(0.42 + 0.52 * intensity, 1.42, run);
+    const elbowPump = THREE.MathUtils.lerp(0.24 * intensity, 0.2, run);
     poseCalibratedBone(
       bones.leftArm,
-      armSwing - 0.08 * intensity,
+      -(armCenter - armAmp * s),
       -0.26 + Math.max(0, -s) * 0.12 * intensity,
       0.12 * intensity,
     );
     poseCalibratedBone(
       bones.rightArm,
-      -armSwing - 0.08 * intensity,
+      -(armCenter + armAmp * s),
       0.26 - Math.max(0, s) * 0.12 * intensity,
       -0.12 * intensity,
     );
-    poseCalibratedBone(
-      bones.leftForeArm,
-      -0.42 - (0.52 + Math.max(0, -s) * 0.24) * intensity,
-      -0.1 * intensity,
-    );
-    poseCalibratedBone(
-      bones.rightForeArm,
-      -0.42 - (0.52 + Math.max(0, s) * 0.24) * intensity,
-      0.1 * intensity,
-    );
+    poseCalibratedBone(bones.leftForeArm, -(elbowBase + elbowPump * Math.max(0, -s)), -0.1 * intensity);
+    poseCalibratedBone(bones.rightForeArm, -(elbowBase + elbowPump * Math.max(0, s)), 0.1 * intensity);
 
-    const legSwing = s * 0.76 * intensity;
-    poseCalibratedBone(bones.leftUpLeg, -legSwing - 0.06 * intensity);
-    poseCalibratedBone(bones.leftLeg, (0.12 + Math.max(0, c) * 0.92) * intensity);
-    poseCalibratedBone(bones.rightUpLeg, legSwing - 0.06 * intensity);
-    poseCalibratedBone(bones.rightLeg, (0.12 + Math.max(0, -c) * 0.92) * intensity);
+    const thighCenter = THREE.MathUtils.lerp(0.04, 0.22 + 0.06 * sprint, run);
+    const thighAmp = THREE.MathUtils.lerp(0.36 * stride, 0.58 + 0.08 * sprint, run);
+    const kneeSwing = THREE.MathUtils.lerp(0.95 * stride, 1.85 + 0.2 * sprint, run);
+    const kneeStance = THREE.MathUtils.lerp(0.14, 0.42, run);
+    const toeOff = -Math.PI / 2;
+    const strike = THREE.MathUtils.lerp(Math.PI / 2 + 0.1, 2.4, run);
+    const swingLen = strike - toeOff;
+    const stanceLen = Math.PI * 2 - swingLen;
+    for (let side = 0; side < 2; side++) {
+      const left = side === 0;
+      const legPhase = left ? phase : phase + Math.PI;
+      const u = Math.atan2(Math.sin(legPhase), Math.cos(legPhase));
+      const thigh = thighCenter + thighAmp * Math.sin(legPhase);
+      let knee = 0.08 + 0.06 * run;
+      const t = (u - toeOff) / swingLen;
+      if (t >= 0 && t <= 1) {
+        knee += kneeSwing * Math.pow(Math.sin(Math.PI * t), 1.2);
+      } else {
+        const sinceStrike = u > strike ? u - strike : u - strike + Math.PI * 2;
+        knee += kneeStance * Math.sin(Math.PI * Math.min(1, sinceStrike / stanceLen));
+      }
+      poseCalibratedBone(left ? bones.leftUpLeg : bones.rightUpLeg, -thigh);
+      poseCalibratedBone(left ? bones.leftLeg : bones.rightLeg, knee);
+    }
   }
 }
 
@@ -872,11 +892,15 @@ function subdivideSkinnedGeometry(geo: THREE.BufferGeometry): THREE.BufferGeomet
   const N: number[] = [];
   const SI: number[] = [];
   const SW: number[] = [];
+  // Optional per-vertex panel/layer id carried through (edges never span two layers)
+  const layerAttr = geo.getAttribute('aLayer');
+  const LA: number[] = [];
   for (let i = 0; i < vCount; i++) {
     P.push(pos.getX(i), pos.getY(i), pos.getZ(i));
     N.push(nrm.getX(i), nrm.getY(i), nrm.getZ(i));
     SI.push(si.getX(i), si.getY(i), si.getZ(i), si.getW(i));
     SW.push(sw.getX(i), sw.getY(i), sw.getZ(i), sw.getW(i));
+    if (layerAttr) LA.push(layerAttr.getX(i));
   }
   const midCache = new Map<number, number>();
   const influences = new Map<number, number>();
@@ -904,6 +928,7 @@ function subdivideSkinnedGeometry(geo: THREE.BufferGeometry): THREE.BufferGeomet
       SI.push(top[k] ? top[k][0] : 0);
       SW.push(top[k] ? top[k][1] / total : 0);
     }
+    if (layerAttr) LA.push(LA[a]);
     midCache.set(key, id);
     return id;
   };
@@ -922,6 +947,7 @@ function subdivideSkinnedGeometry(geo: THREE.BufferGeometry): THREE.BufferGeomet
   g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3));
   g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(SI, 4));
   g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(SW, 4));
+  if (layerAttr) g.setAttribute('aLayer', new THREE.Float32BufferAttribute(LA, 1));
   g.setIndex(out);
   return g;
 }
@@ -1432,6 +1458,651 @@ function sculptRuggedApexHeadGeometry(srcGeo: THREE.BufferGeometry): THREE.Buffe
   return geo;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Form-fitting black bodysuit. The ReadyPlayerMe tuxedo meshes are re-fitted onto an analytic
+// athletic body — torso cross-sections ∪ arm & leg capsules — in bind-pose mesh metres (+Y up,
+// +Z front, +X = character left; the right side is mirrored). Tux accessories are discarded and
+// every remaining layer collapses onto the same skin-tight surface, so it reads as one garment.
+// ---------------------------------------------------------------------------------------------
+
+const SUIT_SHOULDER = new THREE.Vector3(0.166, 1.503, -0.038);
+const SUIT_ELBOW = new THREE.Vector3(0.31, 1.258, -0.06);
+const SUIT_WRIST = new THREE.Vector3(0.45, 1.069, 0.031);
+const SUIT_HIP = new THREE.Vector3(0.095, 1.024, 0.007);
+const SUIT_KNEE = new THREE.Vector3(0.125, 0.567, 0.001);
+const SUIT_ANKLE = new THREE.Vector3(0.152, 0.126, -0.042);
+/** Jacket tails are trimmed to a clean hem here (hidden under the belt). */
+const SUIT_HEM_Y = 1.05;
+/** Pelvic floor / crotch height. */
+const SUIT_TORSO_BOTTOM = 0.915;
+/** The neck axis sits behind the torso centre. */
+const SUIT_NECK_ZC = -0.02;
+const SUIT_BLEND = 0.02;
+
+// y, half-width, front depth, back depth, centre z, superellipse exponent
+const SUIT_TORSO: number[][] = [
+  [0.9, 0.148, 0.078, 0.1, 0.01, 2.2],
+  [0.96, 0.154, 0.085, 0.108, 0.01, 2.2],
+  [1.02, 0.152, 0.088, 0.1, 0.012, 2.3],
+  [1.08, 0.142, 0.086, 0.092, 0.014, 2.4],
+  [1.14, 0.136, 0.085, 0.09, 0.016, 2.4],
+  [1.2, 0.14, 0.088, 0.093, 0.016, 2.5],
+  [1.27, 0.151, 0.094, 0.098, 0.012, 2.6],
+  [1.34, 0.162, 0.099, 0.103, 0.006, 2.6],
+  [1.41, 0.168, 0.097, 0.107, -0.003, 2.5],
+  [1.46, 0.166, 0.09, 0.107, -0.01, 2.4],
+  [1.5, 0.155, 0.08, 0.1, -0.015, 2.3],
+  [1.53, 0.12, 0.068, 0.088, -0.019, 2.2],
+  [1.56, 0.08, 0.06, 0.072, -0.021, 2.0],
+];
+
+interface SuitLimb {
+  pts: THREE.Vector3[];
+  cum: number[];
+  /** [arc length from the first point, radius] keys */
+  radius: Array<[number, number]>;
+}
+
+function makeSuitLimb(pts: THREE.Vector3[], radius: Array<[number, number]>): SuitLimb {
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + pts[i].distanceTo(pts[i - 1]));
+  return { pts, cum, radius };
+}
+
+function extendSuitAxis(from: THREE.Vector3, to: THREE.Vector3, dist: number): THREE.Vector3 {
+  return to.clone().add(to.clone().sub(from).normalize().multiplyScalar(dist));
+}
+
+// Capsules start a little below the shoulder / hip joints so the deltoid & glute caps sit at anatomical
+// height, and run past the wrist / ankle so sleeve & leg ends stay cylindrical into the glove / boot.
+const SUIT_ARM = makeSuitLimb(
+  [
+    SUIT_SHOULDER.clone().lerp(SUIT_ELBOW, 0.03 / SUIT_SHOULDER.distanceTo(SUIT_ELBOW)),
+    SUIT_ELBOW,
+    SUIT_WRIST,
+    extendSuitAxis(SUIT_ELBOW, SUIT_WRIST, 0.08),
+  ],
+  [
+    [0, 0.047], [0.06, 0.046], [0.14, 0.043], [0.22, 0.038], [0.255, 0.036], [0.3, 0.039],
+    [0.36, 0.037], [0.45, 0.031], [0.508, 0.029], [0.6, 0.029],
+  ],
+);
+const SUIT_LEG = makeSuitLimb(
+  [
+    SUIT_HIP.clone().lerp(SUIT_KNEE, 0.06 / SUIT_HIP.distanceTo(SUIT_KNEE)),
+    SUIT_KNEE,
+    SUIT_ANKLE,
+    extendSuitAxis(SUIT_KNEE, SUIT_ANKLE, 0.08),
+  ],
+  [
+    [0, 0.08], [0.08, 0.077], [0.2, 0.068], [0.33, 0.055], [0.398, 0.048], [0.46, 0.05], [0.53, 0.051],
+    [0.64, 0.043], [0.78, 0.035], [0.84, 0.034], [0.93, 0.034],
+  ],
+);
+
+function suitCatmullRom(p0: number, p1: number, p2: number, p3: number, t: number): number {
+  return 0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (3 * p1 - p0 - 3 * p2 + p3) * t * t * t);
+}
+
+function sampleSuitCurve(keys: Array<[number, number]>, s: number): number {
+  const n = keys.length;
+  if (s <= keys[0][0]) return keys[0][1];
+  if (s >= keys[n - 1][0]) return keys[n - 1][1];
+  let i = 0;
+  while (i < n - 2 && s > keys[i + 1][0]) i++;
+  const t = (s - keys[i][0]) / (keys[i + 1][0] - keys[i][0]);
+  return suitCatmullRom(keys[Math.max(0, i - 1)][1], keys[i][1], keys[i + 1][1], keys[Math.min(n - 1, i + 2)][1], t);
+}
+
+const _suitRow = new Float64Array(5);
+/** Smoothly interpolated torso cross-section at height y: [half-width, front, back, centre z, exponent]. */
+function sampleSuitTorso(y: number): Float64Array {
+  const k = SUIT_TORSO;
+  const n = k.length;
+  const yc = THREE.MathUtils.clamp(y, k[0][0], k[n - 1][0]);
+  let i = 0;
+  while (i < n - 2 && yc > k[i + 1][0]) i++;
+  const t = (yc - k[i][0]) / (k[i + 1][0] - k[i][0]);
+  const r0 = k[Math.max(0, i - 1)];
+  const r3 = k[Math.min(n - 1, i + 2)];
+  for (let c = 1; c <= 5; c++) _suitRow[c - 1] = suitCatmullRom(r0[c], k[i][c], k[i + 1][c], r3[c], t);
+  return _suitRow;
+}
+
+/** Projects p onto the torso (superellipse cross-sections with a flat pelvic floor); returns signed distance. */
+function projectSuitTorso(p: THREE.Vector3, outP: THREE.Vector3, outN: THREE.Vector3): number {
+  const row = sampleSuitTorso(p.y);
+  const a = row[0];
+  const zc = row[3];
+  const e = row[4];
+  const dz = p.z - zc;
+  const rho = Math.hypot(p.x, dz);
+  const ux = rho > 1e-6 ? p.x / rho : 0;
+  const uz = rho > 1e-6 ? dz / rho : 1;
+  const d = uz >= 0 ? row[1] : row[2];
+  const R = Math.pow(Math.pow(Math.abs(ux) / a, e) + Math.pow(Math.abs(uz) / d, e), -1 / e);
+  const radial = rho - R;
+  const below = SUIT_TORSO_BOTTOM - p.y;
+  if (below > radial) {
+    const k = rho > R ? R / rho : 1;
+    outP.set(p.x * k, SUIT_TORSO_BOTTOM, zc + dz * k);
+    outN.set(0, -1, 0);
+    return below;
+  }
+  const sx = ux * R;
+  const sz = uz * R;
+  outP.set(sx, p.y, zc + sz);
+  outN.set(
+    (Math.sign(sx) * Math.pow(Math.abs(sx) / a, e - 1)) / a,
+    0,
+    (Math.sign(sz) * Math.pow(Math.abs(sz) / d, e - 1)) / d,
+  );
+  if (outN.lengthSq() < 1e-12) outN.set(ux, 0, uz);
+  outN.normalize();
+  return radial;
+}
+
+const _suitSegA = new THREE.Vector3();
+const _suitSegB = new THREE.Vector3();
+const _suitBest = new THREE.Vector3();
+/** Projects p onto a limb capsule chain (radius varies along the arc); returns signed distance. */
+function projectSuitLimb(limb: SuitLimb, p: THREE.Vector3, outP: THREE.Vector3, outN: THREE.Vector3): number {
+  let bestD2 = Infinity;
+  let bestS = 0;
+  for (let i = 0; i < limb.pts.length - 1; i++) {
+    const a = limb.pts[i];
+    _suitSegA.subVectors(limb.pts[i + 1], a);
+    const len2 = _suitSegA.lengthSq();
+    const t = THREE.MathUtils.clamp(_suitSegB.subVectors(p, a).dot(_suitSegA) / len2, 0, 1);
+    _suitSegB.copy(a).addScaledVector(_suitSegA, t);
+    const d2 = _suitSegB.distanceToSquared(p);
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      bestS = limb.cum[i] + t * Math.sqrt(len2);
+      _suitBest.copy(_suitSegB);
+    }
+  }
+  const r = sampleSuitCurve(limb.radius, bestS);
+  const dist = Math.sqrt(bestD2);
+  if (dist > 1e-6) outN.subVectors(p, _suitBest).divideScalar(dist);
+  else outN.set(1, 0, 0);
+  outP.copy(_suitBest).addScaledVector(outN, r);
+  return dist - r;
+}
+
+const _suitQ = new THREE.Vector3();
+const _suitP = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+const _suitN = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+const _suitD = [0, 0, 0];
+/** Fits a bind-pose point onto the smooth union of torso, arm & leg; returns its arm membership (0..1). */
+function fitSuitPoint(x: number, y: number, z: number, outP: THREE.Vector3, outN: THREE.Vector3): number {
+  const side = x < 0 ? -1 : 1;
+  _suitQ.set(x * side, y, z);
+  _suitD[0] = projectSuitTorso(_suitQ, _suitP[0], _suitN[0]);
+  _suitD[1] = projectSuitLimb(SUIT_ARM, _suitQ, _suitP[1], _suitN[1]);
+  _suitD[2] = projectSuitLimb(SUIT_LEG, _suitQ, _suitP[2], _suitN[2]);
+  let i1 = 0;
+  for (let k = 1; k < 3; k++) if (_suitD[k] < _suitD[i1]) i1 = k;
+  let i2 = i1 === 0 ? 1 : 0;
+  for (let k = 0; k < 3; k++) if (k !== i1 && _suitD[k] < _suitD[i2]) i2 = k;
+  const h = THREE.MathUtils.clamp(0.5 + (0.5 * (_suitD[i2] - _suitD[i1])) / SUIT_BLEND, 0, 1);
+  outP.copy(_suitP[i2]).lerp(_suitP[i1], h);
+  outN.copy(_suitN[i2]).lerp(_suitN[i1], h);
+  if (outN.lengthSq() < 1e-8) outN.copy(_suitN[i1]);
+  outN.normalize();
+  outP.x *= side;
+  outN.x *= side;
+  return (i1 === 1 ? h : 0) + (i2 === 1 ? 1 - h : 0);
+}
+
+const SUIT_NECK_BINS = 36;
+const SUIT_NECK_Y0 = 1.5;
+const SUIT_NECK_Y1 = 1.64;
+const SUIT_NECK_ROWS = 36;
+
+interface SuitNeck {
+  /** Lowest edge of the head mesh (= the cowl's bottom lip) per angle bin, and its radius. */
+  ringY: Float32Array;
+  ringR: Float32Array;
+  /** Neck-skin radius per (height row, angle bin); NaN where the head mesh doesn't reach. */
+  skinR: Float32Array;
+}
+
+function suitBinOf(theta: number, bins: number): number {
+  return Math.floor(((theta + Math.PI) / (Math.PI * 2)) * bins) % bins;
+}
+
+/** Linearly samples a circular table of angle bins. */
+function sampleCircularBins(table: Float32Array, theta: number): number {
+  const n = table.length;
+  const u = ((theta + Math.PI) / (Math.PI * 2)) * n - 0.5;
+  const i0 = Math.floor(u);
+  const t = u - i0;
+  const a = table[((i0 % n) + n) % n];
+  const b = table[(((i0 + 1) % n) + n) % n];
+  return a + (b - a) * t;
+}
+
+/** Fills empty angle bins by interpolating between the nearest populated neighbours. */
+function fillCircularGaps(tables: Float32Array[], isEmpty: (i: number) => boolean): boolean {
+  const n = tables[0].length;
+  const full: number[] = [];
+  for (let i = 0; i < n; i++) if (!isEmpty(i)) full.push(i);
+  if (full.length === 0) return false;
+  for (let i = 0; i < n; i++) {
+    if (!isEmpty(i)) continue;
+    let prev = full[full.length - 1] - n;
+    let next = full[0] + n;
+    for (const f of full) {
+      if (f < i) prev = f;
+      else {
+        next = f;
+        break;
+      }
+    }
+    const t = (i - prev) / (next - prev);
+    for (const table of tables) {
+      const a = table[((prev % n) + n) % n];
+      const b = table[next % n];
+      table[i] = a + (b - a) * t;
+    }
+  }
+  return true;
+}
+
+function buildSuitNeck(headGeo: THREE.BufferGeometry): SuitNeck | null {
+  const index = headGeo.index;
+  if (!index) return null;
+  const pos = headGeo.attributes.position;
+  const ids = new Map<string, number>();
+  const canon = new Int32Array(pos.count);
+  for (let i = 0; i < pos.count; i++) {
+    const key = weldKeyAt(pos, i);
+    let id = ids.get(key);
+    if (id === undefined) {
+      id = ids.size;
+      ids.set(key, id);
+    }
+    canon[i] = id;
+  }
+  const n = ids.size;
+  const edgeUse = new Map<number, number>();
+  for (let f = 0; f < index.count; f += 3) {
+    for (let e = 0; e < 3; e++) {
+      const a = canon[index.getX(f + e)];
+      const b = canon[index.getX(f + ((e + 1) % 3))];
+      if (a === b) continue;
+      const key = a < b ? a * n + b : b * n + a;
+      edgeUse.set(key, (edgeUse.get(key) ?? 0) + 1);
+    }
+  }
+  const onBorder = new Uint8Array(n);
+  for (const [key, uses] of edgeUse) {
+    if (uses === 1) {
+      onBorder[Math.floor(key / n)] = 1;
+      onBorder[key % n] = 1;
+    }
+  }
+  const ringY = new Float32Array(SUIT_NECK_BINS).fill(Infinity);
+  const ringR = new Float32Array(SUIT_NECK_BINS);
+  for (let i = 0; i < pos.count; i++) {
+    if (!onBorder[canon[i]]) continue;
+    const y = pos.getY(i);
+    const dz = pos.getZ(i) - SUIT_NECK_ZC;
+    const r = Math.hypot(pos.getX(i), dz);
+    if (y > 1.6 || r > 0.13) continue;
+    const bin = suitBinOf(Math.atan2(pos.getX(i), dz), SUIT_NECK_BINS);
+    if (y < ringY[bin]) {
+      ringY[bin] = y;
+      ringR[bin] = r;
+    }
+  }
+  if (!fillCircularGaps([ringY, ringR], (i) => !Number.isFinite(ringY[i]))) return null;
+
+  // Tabulate the neck-skin radius once, raycasting only the neck band's triangles.
+  const band: number[] = [];
+  for (let f = 0; f < index.count; f += 3) {
+    const a = index.getX(f);
+    const b = index.getX(f + 1);
+    const c = index.getX(f + 2);
+    const lo = Math.min(pos.getY(a), pos.getY(b), pos.getY(c));
+    const hi = Math.max(pos.getY(a), pos.getY(b), pos.getY(c));
+    if (hi >= SUIT_NECK_Y0 - 0.01 && lo <= SUIT_NECK_Y1 + 0.01) band.push(a, b, c);
+  }
+  const probeGeo = new THREE.BufferGeometry();
+  probeGeo.setAttribute('position', pos);
+  probeGeo.setIndex(band);
+  const probe = new THREE.Mesh(probeGeo, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+  probe.updateMatrixWorld(true);
+  const ray = new THREE.Raycaster();
+  ray.far = 0.3;
+  const origin = new THREE.Vector3();
+  const dir = new THREE.Vector3();
+  const skinR = new Float32Array(SUIT_NECK_ROWS * SUIT_NECK_BINS);
+  for (let row = 0; row < SUIT_NECK_ROWS; row++) {
+    const y = SUIT_NECK_Y0 + (row / (SUIT_NECK_ROWS - 1)) * (SUIT_NECK_Y1 - SUIT_NECK_Y0);
+    for (let bin = 0; bin < SUIT_NECK_BINS; bin++) {
+      const theta = -Math.PI + ((bin + 0.5) / SUIT_NECK_BINS) * Math.PI * 2;
+      ray.set(origin.set(0, y, SUIT_NECK_ZC), dir.set(Math.sin(theta), 0, Math.cos(theta)));
+      const hits = ray.intersectObject(probe, false);
+      skinR[row * SUIT_NECK_BINS + bin] = hits.length ? hits[hits.length - 1].distance : NaN;
+    }
+  }
+  return { ringY, ringR, skinR };
+}
+
+function sampleSuitNeckRow(table: Float32Array, row: number, theta: number): number {
+  const n = SUIT_NECK_BINS;
+  const u = ((theta + Math.PI) / (Math.PI * 2)) * n - 0.5;
+  const i0 = Math.floor(u);
+  const a = table[row * n + (((i0 % n) + n) % n)];
+  const b = table[row * n + ((((i0 + 1) % n) + n) % n)];
+  if (Number.isNaN(a)) return b;
+  if (Number.isNaN(b)) return a;
+  return a + (b - a) * (u - i0);
+}
+
+/** Neck-skin radius at height y along angle theta (bilinear over the table), or null outside it. */
+function probeSuitNeck(neck: SuitNeck, y: number, theta: number): number | null {
+  const fr = ((y - SUIT_NECK_Y0) / (SUIT_NECK_Y1 - SUIT_NECK_Y0)) * (SUIT_NECK_ROWS - 1);
+  if (fr < 0 || fr > SUIT_NECK_ROWS - 1) return null;
+  const r0 = Math.floor(fr);
+  const r1 = Math.min(SUIT_NECK_ROWS - 1, r0 + 1);
+  const a = sampleSuitNeckRow(neck.skinR, r0, theta);
+  const b = sampleSuitNeckRow(neck.skinR, r1, theta);
+  if (Number.isNaN(a)) return Number.isNaN(b) ? null : b;
+  if (Number.isNaN(b)) return a;
+  return a + (b - a) * (fr - r0);
+}
+
+/** Tucks the collar under the cowl: hugs the neck skin above the cowl lip and blends into it below. */
+function fitSuitNeck(neck: SuitNeck, p: THREE.Vector3): void {
+  const dz = p.z - SUIT_NECK_ZC;
+  const rho = Math.hypot(p.x, dz);
+  if (rho < 1e-6 || rho > 0.14) return;
+  const theta = Math.atan2(p.x, dz);
+  const ringY = sampleCircularBins(neck.ringY, theta);
+  const ringR = sampleCircularBins(neck.ringR, theta);
+  let r: number;
+  if (p.y >= ringY) {
+    r = Math.min(rho, (probeSuitNeck(neck, p.y, theta) ?? ringR) - 0.0025);
+  } else {
+    const ss = THREE.MathUtils.smoothstep;
+    const w = ss(p.y, ringY - 0.045, ringY) * (1 - ss(rho, ringR + 0.02, ringR + 0.05));
+    r = THREE.MathUtils.lerp(rho, ringR - 0.002, w);
+  }
+  p.x *= r / rho;
+  p.z = SUIT_NECK_ZC + dz * (r / rho);
+}
+
+function copySuitAttribute(
+  attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+  integer: boolean,
+): THREE.BufferAttribute {
+  const size = attr.itemSize;
+  const out = integer ? new Uint16Array(attr.count * size) : new Float32Array(attr.count * size);
+  const getters = [attr.getX, attr.getY, attr.getZ, attr.getW];
+  for (let i = 0; i < attr.count; i++) {
+    for (let c = 0; c < size; c++) out[i * size + c] = getters[c].call(attr, i);
+  }
+  return new THREE.BufferAttribute(out, size);
+}
+
+/**
+ * Re-fits a tuxedo piece into a skin-tight bodysuit panel: keeps only the full-length garment shells
+ * (drops bow tie, buttons, pocket square, cuffs, belt & loops), trims the coat tails, collapses every
+ * layer onto the analytic body (inner layers a hair beneath), drops inward-facing linings and tucks
+ * the collar under the cowl. Returns per-vertex arm membership for the muscle sculpt.
+ */
+function fitBodysuitGeometry(
+  src: THREE.BufferGeometry,
+  part: 'top' | 'bottom',
+  neck: SuitNeck | null,
+): { geometry: THREE.BufferGeometry; armWeight: Float32Array } {
+  const ss = THREE.MathUtils.smoothstep;
+  const srcPos = src.attributes.position;
+  const index = src.index!;
+  const srcCount = srcPos.count;
+
+  // Connected shells over welded positions (union-find)
+  const ids = new Map<string, number>();
+  const canon = new Int32Array(srcCount);
+  for (let i = 0; i < srcCount; i++) {
+    const key = weldKeyAt(srcPos, i);
+    let id = ids.get(key);
+    if (id === undefined) {
+      id = ids.size;
+      ids.set(key, id);
+    }
+    canon[i] = id;
+  }
+  const parent = Int32Array.from({ length: ids.size }, (_, i) => i);
+  const find = (v: number): number => {
+    let r = v;
+    while (parent[r] !== r) {
+      parent[r] = parent[parent[r]];
+      r = parent[r];
+    }
+    return r;
+  };
+  for (let f = 0; f < index.count; f += 3) {
+    const a = find(canon[index.getX(f)]);
+    parent[find(canon[index.getX(f + 1)])] = a;
+    parent[find(canon[index.getX(f + 2)])] = a;
+  }
+  const stats = new Map<number, { tris: number; minY: number; maxY: number }>();
+  for (let f = 0; f < index.count; f += 3) {
+    const root = find(canon[index.getX(f)]);
+    let s = stats.get(root);
+    if (!s) {
+      s = { tris: 0, minY: Infinity, maxY: -Infinity };
+      stats.set(root, s);
+    }
+    s.tris++;
+    for (let k = 0; k < 3; k++) {
+      const y = srcPos.getY(index.getX(f + k));
+      s.minY = Math.min(s.minY, y);
+      s.maxY = Math.max(s.maxY, y);
+    }
+  }
+  const layerOf = new Map<number, number>();
+  [...stats.entries()]
+    .filter(([, s]) => s.maxY - s.minY > 0.15)
+    .sort((p, q) => q[1].tris - p[1].tris)
+    .forEach(([root], rank) => layerOf.set(root, rank));
+
+  // Keep only the full-length garment panels and trim the coat tails, then subdivide so the sculpted
+  // muscle forms stay smooth (new vertices are re-fitted onto the curved body below).
+  const srcLayer = new Float32Array(srcCount).fill(-1);
+  for (let i = 0; i < srcCount; i++) srcLayer[i] = layerOf.get(find(canon[i])) ?? -1;
+  const keptSrc: number[] = [];
+  for (let f = 0; f < index.count; f += 3) {
+    const a = index.getX(f);
+    const b = index.getX(f + 1);
+    const c = index.getX(f + 2);
+    if (srcLayer[a] < 0 || srcLayer[b] < 0 || srcLayer[c] < 0) continue;
+    if (
+      part === 'top' &&
+      Math.max(srcPos.getY(a), srcPos.getY(b), srcPos.getY(c)) < SUIT_HEM_Y - 0.004 &&
+      Math.abs(srcPos.getX(a)) < 0.26
+    ) {
+      continue; // coat tails
+    }
+    keptSrc.push(a, b, c);
+  }
+  let base = new THREE.BufferGeometry();
+  base.setAttribute('position', copySuitAttribute(srcPos, false));
+  base.setAttribute('normal', copySuitAttribute(src.getAttribute('normal'), false));
+  base.setAttribute('skinIndex', copySuitAttribute(src.getAttribute('skinIndex'), true));
+  base.setAttribute('skinWeight', copySuitAttribute(src.getAttribute('skinWeight'), false));
+  base.setAttribute('aLayer', new THREE.BufferAttribute(srcLayer, 1));
+  base.setIndex(keptSrc);
+  for (let level = 0; level < (part === 'top' ? 2 : 1); level++) base = subdivideSkinnedGeometry(base);
+
+  const pos = base.attributes.position;
+  const layerAttr = base.attributes.aLayer;
+  const count = pos.count;
+  const fitPos = new Float32Array(count * 3);
+  const fitNrm = new Float32Array(count * 3);
+  const armWeight = new Float32Array(count);
+  const p = new THREE.Vector3();
+  const nrm = new THREE.Vector3();
+  for (let i = 0; i < count; i++) {
+    const x = pos.getX(i);
+    const z = pos.getZ(i);
+    let y = pos.getY(i);
+    if (part === 'top') {
+      if (y < SUIT_HEM_Y && Math.abs(x) < 0.26) y = SUIT_HEM_Y;
+      if (neck && y > 1.47) {
+        const dz = z - SUIT_NECK_ZC;
+        if (Math.hypot(x, dz) < 0.14) y = Math.min(y, sampleCircularBins(neck.ringY, Math.atan2(x, dz)) + 0.012);
+      }
+    } else if (y < SUIT_TORSO_BOTTOM) {
+      // Lift the baggy trouser crotch seam up to the pelvic floor
+      y += (SUIT_TORSO_BOTTOM - y) * (1 - ss(Math.abs(x), 0.012, 0.05)) * ss(y, 0.78, 0.84);
+    }
+    armWeight[i] = fitSuitPoint(x, y, z, p, nrm);
+    if (part === 'top' && neck && p.y > 1.46) fitSuitNeck(neck, p);
+    p.toArray(fitPos, i * 3);
+    nrm.toArray(fitNrm, i * 3);
+  }
+
+  const baseIndex = base.index!;
+  const kept: number[] = [];
+  const va = new THREE.Vector3();
+  const vb = new THREE.Vector3();
+  const vc = new THREE.Vector3();
+  for (let f = 0; f < baseIndex.count; f += 3) {
+    const a = baseIndex.getX(f);
+    const b = baseIndex.getX(f + 1);
+    const c = baseIndex.getX(f + 2);
+    va.fromArray(fitPos, a * 3);
+    vb.fromArray(fitPos, b * 3).sub(va);
+    vc.fromArray(fitPos, c * 3).sub(va);
+    vb.cross(vc);
+    if (vb.lengthSq() < 1e-16) continue;
+    const ox = fitNrm[a * 3] + fitNrm[b * 3] + fitNrm[c * 3];
+    const oy = fitNrm[a * 3 + 1] + fitNrm[b * 3 + 1] + fitNrm[c * 3 + 1];
+    const oz = fitNrm[a * 3 + 2] + fitNrm[b * 3 + 2] + fitNrm[c * 3 + 2];
+    if (vb.x * ox + vb.y * oy + vb.z * oz <= 0) continue; // inward-facing lining / folded-under layer
+    kept.push(a, b, c);
+  }
+
+  // Inner layers sit a hair beneath the outer panel; trousers tuck under the jacket hem.
+  const outPos = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    const L = layerAttr.getX(i);
+    let off = L > 0 ? -0.0012 * L : 0;
+    if (part === 'bottom') off -= 0.0016 * ss(fitPos[i * 3 + 1], 0.995, 1.025);
+    for (let c = 0; c < 3; c++) outPos[i * 3 + c] = fitPos[i * 3 + c] + fitNrm[i * 3 + c] * off;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(outPos, 3));
+  geo.setAttribute('skinIndex', base.attributes.skinIndex);
+  geo.setAttribute('skinWeight', base.attributes.skinWeight);
+  geo.setIndex(kept);
+  taubinSmoothWelded(geo, 1);
+  // The body's own surface normal (identical for every layer) drives the muscle push, so stacked
+  // panels stay parallel; the sculpt recomputes shading normals afterwards.
+  geo.setAttribute('normal', new THREE.BufferAttribute(fitNrm, 3));
+  return { geometry: geo, armWeight };
+}
+
+/** Drops the bare-ankle skin strip that sat between the trouser hem and the shoe (now inside suit & boot). */
+function dropSuitAnkleSkin(src: THREE.BufferGeometry): THREE.BufferGeometry {
+  const geo = src.clone();
+  const pos = geo.attributes.position;
+  const index = geo.index;
+  if (!index) return geo;
+  const kept: number[] = [];
+  for (let f = 0; f < index.count; f += 3) {
+    const a = index.getX(f);
+    const b = index.getX(f + 1);
+    const c = index.getX(f + 2);
+    if (Math.max(pos.getY(a), pos.getY(b), pos.getY(c)) < 0.4) continue;
+    kept.push(a, b, c);
+  }
+  geo.setIndex(kept);
+  return geo;
+}
+
+/** Skin-tight black compression suit: near-black, low-reflectance fabric; muscle relief comes from the shader. */
+function createBlackBodysuitMaterial(): THREE.MeshPhysicalMaterial {
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: 0x0a0b0d,
+    roughness: 0.56,
+    metalness: 0.0,
+    specularIntensity: 0.55,
+  });
+  attachMuscleDefinitionShader(mat);
+  return mat;
+}
+
+/** Black tactical leather gloves (keeps the hand normal map for knuckle & finger detail). */
+function createBlackGloveMaterial(orig: THREE.MeshStandardMaterial | null): THREE.MeshPhysicalMaterial {
+  return new THREE.MeshPhysicalMaterial({
+    color: 0x0c0d0f,
+    normalMap: orig?.normalMap ?? null,
+    normalScale: new THREE.Vector2(0.6, 0.6),
+    roughness: 0.5,
+    metalness: 0.0,
+    specularIntensity: 0.6,
+    clearcoat: 0.2,
+    clearcoatRoughness: 0.45,
+  });
+}
+
+/** Tactical belt band sized to the fitted suit's waist (+7 mm), expressed in the hips bone's space. */
+function buildSuitBelt(
+  suitGeos: THREE.BufferGeometry[],
+  cloned: THREE.Object3D,
+  hipsBone: THREE.Object3D,
+  mat: THREE.Material,
+): THREE.Mesh {
+  const BINS = 72;
+  const beltY = 1.06;
+  const zc = sampleSuitTorso(beltY)[3];
+  const radii = new Float32Array(BINS);
+  for (const g of suitGeos) {
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) {
+      const y = p.getY(i);
+      const x = p.getX(i);
+      if (y < 1.035 || y > 1.085 || Math.abs(x) > 0.26) continue;
+      const dz = p.getZ(i) - zc;
+      const bin = suitBinOf(Math.atan2(x, dz), BINS);
+      radii[bin] = Math.max(radii[bin], Math.hypot(x, dz));
+    }
+  }
+  fillCircularGaps([radii], (i) => radii[i] === 0);
+  const smooth = radii.map((_, i) => (radii[(i + BINS - 1) % BINS] + 2 * radii[i] + radii[(i + 1) % BINS]) / 4);
+
+  const geo = new THREE.CylinderGeometry(1, 1, 0.052, BINS, 1, false);
+  const gp = geo.attributes.position;
+  cloned.updateMatrixWorld(true);
+  const v = new THREE.Vector3();
+  for (let i = 0; i < gp.count; i++) {
+    const x = gp.getX(i);
+    const z = gp.getZ(i);
+    let wx = 0;
+    let wz = zc;
+    if (Math.hypot(x, z) > 1e-6) {
+      const theta = Math.atan2(x, z);
+      const r = sampleCircularBins(smooth, theta) + 0.007;
+      wx = Math.sin(theta) * r;
+      wz = zc + Math.cos(theta) * r;
+    }
+    v.set(wx * cloned.scale.x, (beltY + gp.getY(i)) * cloned.scale.y, wz * cloned.scale.z);
+    hipsBone.worldToLocal(v);
+    gp.setXYZ(i, v.x, v.y, v.z);
+  }
+  geo.computeVertexNormals();
+  const belt = new THREE.Mesh(geo, mat);
+  belt.castShadow = true;
+  return belt;
+}
+
 /**
  * Sculpts dense, striated superhero musculature & anatomical muscle separation directly onto
  * APEX's 35,000-triangle SkinnedMesh (`Wolf3D_Outfit_Top`, `Wolf3D_Outfit_Bottom`, `Wolf3D_Body`),
@@ -1441,6 +2112,7 @@ function sculptRuggedApexHeadGeometry(srcGeo: THREE.BufferGeometry): THREE.Buffe
 function sculptMuscularApexPhysique(
   srcGeo: THREE.BufferGeometry,
   part: 'top' | 'bottom' | 'body',
+  armWeight?: Float32Array,
 ): THREE.BufferGeometry {
   const geo = srcGeo.clone();
   const pos = geo.attributes.position;
@@ -1469,6 +2141,13 @@ function sculptMuscularApexPhysique(
     let crest = 0;
 
     if (part === 'top' || part === 'body') {
+      // Torso muscles only shape torso vertices and arm muscles only arm vertices (bodysuit membership)
+      const torsoW = armWeight ? 1 - armWeight[i] : 1;
+      const tx0 = x;
+      const ty0 = y;
+      const tz0 = z;
+      const tPush0 = normalPush;
+      const tCrest0 = crest;
       // 1. Thick Masculine Neck & Sloping Upper Trapezius (y = 1.44..1.60)
       if (y > 1.44 && y < 1.57 && ax > 0.048 && ax < 0.178) {
         const trap = bell(y, 1.44, 1.57) * bell(ax, 0.048, 0.178);
@@ -1562,6 +2241,16 @@ function sculptMuscularApexPhysique(
         }
       }
 
+      x = tx0 + (x - tx0) * torsoW;
+      y = ty0 + (y - ty0) * torsoW;
+      z = tz0 + (z - tz0) * torsoW;
+      normalPush = tPush0 + (normalPush - tPush0) * torsoW;
+      crest = tCrest0 + (crest - tCrest0) * torsoW;
+
+      const limbW = armWeight ? armWeight[i] : 1;
+      const aPush0 = normalPush;
+      const aY0 = y;
+      const aCrest0 = crest;
       // 5. 3D Capped Deltoids, Peaked Biceps, Horseshoe Triceps & Thick Forearms (along A-pose arms!)
       if (ax > 0.152) {
         const armS = Math.hypot(ax - 0.152, Math.max(0, 1.468 - y));
@@ -1588,6 +2277,9 @@ function sculptMuscularApexPhysique(
           crest += 0.6 * fore;
         }
       }
+      normalPush = aPush0 + (normalPush - aPush0) * limbW;
+      y = aY0 + (y - aY0) * limbW;
+      crest = aCrest0 + (crest - aCrest0) * limbW;
     }
 
     if (part === 'bottom' || (part === 'body' && y < 1.05)) {
@@ -1639,6 +2331,7 @@ function sculptMuscularApexPhysique(
 
   geo.setAttribute('aMuscleCrest', new THREE.BufferAttribute(crests, 1));
   geo.computeVertexNormals();
+  averageNormalsAcrossSeams(geo);
   return geo;
 }
 
@@ -1678,9 +2371,7 @@ function attachMuscleDefinitionShader(mat: THREE.MeshPhysicalMaterial): void {
            float semilunaris = -exp(-pow((ax - 0.074) * 115.0, 2.0)) * inAbsY;
            // Diagonal serratus anterior & external oblique ribs
            float serratus = 0.35 * sin(p.y * 84.0 + ax * 48.0) * smoothstep(0.08, 0.095, ax) * (1.0 - smoothstep(0.145, 0.165, ax)) * inAbsY;
-           // Subtle pectoral & deltoid muscle-fiber striations
-           float fibers = 0.12 * sin(p.y * 280.0 + ax * 160.0);
-           return vMuscleCrest + (sternal + pecUnder + lineaAlba + abTendons * 0.85 + semilunaris * 0.8 + serratus) * 0.85 + fibers;
+           return vMuscleCrest + (sternal + pecUnder + lineaAlba + abTendons * 0.85 + semilunaris * 0.8 + serratus) * 0.85;
          }
         `,
       )
@@ -1689,25 +2380,28 @@ function attachMuscleDefinitionShader(mat: THREE.MeshPhysicalMaterial): void {
         `#include <color_fragment>
          float mRelief = evalMuscleRelief(vSuitBindPos);
          float groove = clamp(-mRelief, 0.0, 1.0);
-         float crown = clamp(mRelief, 0.0, 1.0);
-         // Deep cavity AO in sternal split, lower-pec crease, 6-pack abs, serratus & bicep/quad grooves!
-         diffuseColor.rgb *= mix(1.0, 0.28, groove);
-         // Taut stretched gunmetal-kevlar highlight across muscle bellies so muscles pop even in dark obsidian!
-         diffuseColor.rgb += vec3(0.052, 0.060, 0.076) * pow(crown, 1.15);
+         // Cavity shadow in the sternal split, pec crease, six-pack, serratus & arm/leg separations
+         diffuseColor.rgb *= mix(1.0, 0.3, groove);
         `,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
+         // Taut muscle bellies catch a soft satin highlight, grooves stay matte (form reads, colour stays black)
          float mR = evalMuscleRelief(vSuitBindPos);
-         roughnessFactor = clamp(roughnessFactor + (-mR) * 0.24 - max(0.0, mR) * 0.22, 0.30, 0.92);
+         roughnessFactor = clamp(roughnessFactor + max(0.0, -mR) * 0.25 - max(0.0, mR) * 0.14, 0.38, 0.9);
         `,
       )
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
          float mH = evalMuscleRelief(vSuitBindPos);
-         vec2 dM = vec2(dFdx(mH), dFdy(mH));
+         float suitTexel = length(fwidth(vSuitBindPos));
+         // Fine compression-knit texture, faded out before it can alias at a distance
+         float knitFade = 1.0 - smoothstep(0.0006, 0.0025, suitTexel);
+         mH += 0.04 * knitFade * sin((vSuitBindPos.y + vSuitBindPos.x * 0.35) * 2600.0) * sin((vSuitBindPos.y - vSuitBindPos.x * 0.35 + vSuitBindPos.z) * 2600.0);
+         // Screen-space relief fades with distance (the sculpted geometry carries the forms there)
+         vec2 dM = vec2(dFdx(mH), dFdy(mH)) * (1.0 - smoothstep(0.004, 0.012, suitTexel));
          normal = normalize(normal + vec3(-dM.x * 1.65, -dM.y * 1.65, 0.0));
         `,
       );
@@ -1741,34 +2435,25 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
 
   const grittyArmor = createGrittyBattleArmorMaps();
 
-  // Gritty battle-scarred matte charcoal kevlar & gunmetal armor (zero plastic gloss, NO chest bolt!)
-  const suitMaterial = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff,
-    map: grittyArmor.albedo,
-    roughnessMap: grittyArmor.roughness,
-    normalMap: carbonNorm,
-    normalScale: new THREE.Vector2(1.45, 1.45),
-    roughness: 0.68,
-    metalness: 0.36,
-    clearcoat: 0.05,
-    clearcoatRoughness: 0.65,
-  });
+  // Skin-tight black compression bodysuit (shared by the fitted top & bottom panels)
+  const suitMaterial = createBlackBodysuitMaterial();
 
+  // Black gunmetal for the belt, bracers & cape clasps (reads black, not silver)
   const darkTitaniumMat = new THREE.MeshStandardMaterial({
-    color: 0x262b36,
+    color: 0x16181c,
     roughnessMap: grittyArmor.roughness,
     normalMap: carbonNorm,
     normalScale: new THREE.Vector2(0.7, 0.7),
-    roughness: 0.48,
-    metalness: 0.84,
+    roughness: 0.42,
+    metalness: 0.62,
   });
 
   const bootArmorMat = new THREE.MeshStandardMaterial({
-    color: 0x111318,
+    color: 0x0d0e10,
     roughnessMap: grittyArmor.roughness,
     normalMap: carbonNorm,
-    roughness: 0.62,
-    metalness: 0.58,
+    roughness: 0.6,
+    metalness: 0.45,
   });
 
   const neonBlueGlowMat = new THREE.MeshStandardMaterial({
@@ -1797,6 +2482,7 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
   let sharedEyeGlowMat: THREE.MeshPhysicalMaterial | null = null;
   let sculptedHeadGeo = null as THREE.BufferGeometry | null;
   let headSkinMesh = null as THREE.SkinnedMesh | null;
+  const suitPieces: THREE.Mesh[] = [];
 
   cloned.traverse((obj) => {
     if (obj.name === 'Hips') hipsBone = obj;
@@ -1836,15 +2522,8 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
         // Hide tiny 143-vert default goatee so our full sculpted warrior beard & chevron mustache fit cleanly!
         obj.visible = false;
       } else if (obj.name === 'Wolf3D_Outfit_Top' || obj.name === 'Wolf3D_Outfit_Bottom') {
-        const isTop = obj.name === 'Wolf3D_Outfit_Top';
-        obj.geometry = sculptMuscularApexPhysique(obj.geometry, isTop ? 'top' : 'bottom');
-        const pieceSuit = suitMaterial.clone();
-        if (origMat && origMat.normalMap) {
-          pieceSuit.normalMap = origMat.normalMap;
-          pieceSuit.normalScale = new THREE.Vector2(1.75, 1.75);
-        }
-        attachMuscleDefinitionShader(pieceSuit);
-        obj.material = pieceSuit;
+        // Re-fitted into the bodysuit once the head is sculpted (the collar tucks under the cowl)
+        suitPieces.push(obj);
       } else if (obj.name === 'Wolf3D_Outfit_Footwear') {
         if (origMat && origMat.normalMap) {
           const pieceBoot = bootArmorMat.clone();
@@ -1862,14 +2541,9 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
           obj.material = createGrittyApexFaceMaterial(origMat);
         }
       } else if (obj.name === 'Wolf3D_Body') {
-        obj.geometry = sculptMuscularApexPhysique(obj.geometry, 'body');
-        if (origMat) {
-          const skinClone = origMat.clone();
-          skinClone.color.setHex(0xc4a898);
-          skinClone.roughness = 0.68;
-          if (origMat.normalMap) skinClone.normalScale = new THREE.Vector2(1.35, 1.35);
-          obj.material = skinClone;
-        }
+        // Only hands (+ a bare-ankle strip) are exposed on this rig: black tactical gloves
+        obj.geometry = dropSuitAnkleSkin(obj.geometry);
+        obj.material = createBlackGloveMaterial(origMat);
       }
     }
   });
@@ -1888,6 +2562,17 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
   }
   void headBoneObj;
 
+  // Skin-tight black bodysuit: tux pieces re-fitted onto the athletic body, then muscle-sculpted
+  const suitNeck = sculptedHeadGeo ? buildSuitNeck(sculptedHeadGeo) : null;
+  const suitGeos: THREE.BufferGeometry[] = [];
+  for (const piece of suitPieces) {
+    const part = piece.name === 'Wolf3D_Outfit_Top' ? 'top' : 'bottom';
+    const fitted = fitBodysuitGeometry(piece.geometry, part, suitNeck);
+    piece.geometry = sculptMuscularApexPhysique(fitted.geometry, part, fitted.armWeight);
+    piece.material = suitMaterial;
+    suitGeos.push(piece.geometry);
+  }
+
   // Brushed Gunmetal Shoulder Cloak Clasps (lets the sculpted 35k-triangle pectoral & 6-pack muscles show cleanly without boxy plates!)
   if (spine2Bone) {
     for (const side of [-1, 1]) {
@@ -1901,15 +2586,9 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
   }
   void spine1Bone;
 
-  // Sleek Scarred Gunmetal Tactical Belt fitted around athletic muscular waist
+  // Gunmetal tactical belt cinched around the suit's waist (hides the top/bottom panel seam)
   if (hipsBone) {
-    const belt = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.182, 0.186, 0.056, 24),
-      darkTitaniumMat,
-    );
-    belt.scale.set(1.08, 1, 0.82);
-    belt.position.set(0, 0.04, 0.012);
-    hipsBone.add(belt);
+    hipsBone.add(buildSuitBelt(suitGeos, cloned, hipsBone, darkTitaniumMat));
   }
   void leftArmBone;
   void rightArmBone;
@@ -1974,13 +2653,14 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
 
   const capeMesh = new THREE.Mesh(
     capeGeo,
-    new THREE.MeshStandardMaterial({
-      color: 0x0c0d12,
-      roughnessMap: grittyArmor.roughness,
+    // Heavy matte black woven cloth: low reflectance so neither face picks up a tan sunset sheen
+    new THREE.MeshPhysicalMaterial({
+      color: 0x08090b,
       normalMap: carbonNorm,
-      normalScale: new THREE.Vector2(0.55, 0.55),
-      roughness: 0.92, // Heavy matte woven combat cloth — zero plastic sheen!
-      metalness: 0.04,
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      roughness: 0.86,
+      metalness: 0.0,
+      specularIntensity: 0.4,
       side: THREE.DoubleSide,
     }),
   );
@@ -1989,9 +2669,9 @@ export function buildApexHero(readyPlayerGltf: GLTF): ApexHeroRig {
   capeMesh.castShadow = true;
   modelPivot.add(capeMesh);
 
-  // Electric PointLight Aura (deep cobalt, flickers menacingly in the engine)
-  const auraLight = new THREE.PointLight(0x2f6bff, 2.4, 16, 1.6);
-  auraLight.position.set(0, 1.3, 0.36);
+  // Electric PointLight Aura (deep cobalt, flickers in the engine) — held off the chest so the suit stays black
+  const auraLight = new THREE.PointLight(0x2f6bff, 1.2, 16, 1.6);
+  auraLight.position.set(0, 1.15, 0.75);
   root.add(auraLight);
 
   const leftWristRest = leftHandBone ? leftHandBone.quaternion.clone() : new THREE.Quaternion();
