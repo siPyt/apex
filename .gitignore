@@ -66,3 +66,6 @@ unity-project/*.csproj
 unity-project/*.sln
 unity-project/*.slnx
 public/unity-build/
+
+# Raw Tripo3D exports (GitHub rejects files over 100 MB); optimized copies live in public/assets/models
+/assets/*.glb
