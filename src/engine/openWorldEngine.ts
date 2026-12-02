@@ -167,7 +167,7 @@ export class ApexOpenWorldEngine {
   private lastFrameAt = 0;
   private sunLight!: THREE.DirectionalLight;
   private heroKeyLight!: THREE.PointLight;
-  private maxDeviceDpr = 1.75;
+  private maxDeviceDpr = 1.35;
 
   private physicsWorld!: CANNON.World;
   private worldEnv!: ViceCityEnvironment;
@@ -322,7 +322,7 @@ export class ApexOpenWorldEngine {
     // DESKTOP ONLY: 64-bit HalfFloat multi-pass HDR EffectComposer.
     // PHONES & TABLETS: Direct 32-bit RGBA8 hardware backbuffer rendering (eliminates 5-pass tile-GPU memory thrashing!).
     if (!isTouchDevice) {
-      const targetSamples = Math.min(4, this.renderer.capabilities.maxSamples || 0);
+      const targetSamples = Math.min(2, this.renderer.capabilities.maxSamples || 0);
       const hdrRenderTarget = new THREE.WebGLRenderTarget(width, height, {
         type: THREE.HalfFloatType,
         format: THREE.RGBAFormat,
@@ -576,7 +576,12 @@ export class ApexOpenWorldEngine {
   private bindInputs(): void {
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.handleWindowBlur);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    document.addEventListener('pointerlockchange', this.handlePointerLockChange);
+    document.addEventListener('pointerlockerror', this.handlePointerLockError);
     window.addEventListener('resize', this.handleResize);
+    window.addEventListener('mouseup', this.handleMouseUp);
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => this.handleResize());
       this.resizeObserver.observe(this.container);
@@ -585,12 +590,54 @@ export class ApexOpenWorldEngine {
     const dom = this.renderer.domElement;
     dom.addEventListener('mousedown', this.handleMouseDown);
     window.addEventListener('mousemove', this.handleMouseMove);
-    dom.addEventListener('mouseup', this.handleMouseUp);
     dom.addEventListener('contextmenu', this.preventContext);
     dom.addEventListener('wheel', this.handleWheel, { passive: true });
   }
 
   private preventContext = (e: MouseEvent) => e.preventDefault();
+
+  private clearTransientInputs(): void {
+    this.keys.clear();
+    this.mouseDown = false;
+    this.isDraggingLook = false;
+    this.mobileMove.x = 0;
+    this.mobileMove.y = 0;
+    this.mobileAscend = 0;
+    this.mobileFiring = false;
+    this.isBoosting = false;
+    this.spaceHoldTime = 0;
+  }
+
+  private releasePointerLock(): void {
+    if (document.pointerLockElement !== this.renderer.domElement) return;
+    document.exitPointerLock();
+  }
+
+  private handleWindowBlur = (): void => {
+    this.clearTransientInputs();
+    this.releasePointerLock();
+  };
+
+  private handleVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.clearTransientInputs();
+      this.releasePointerLock();
+      return;
+    }
+    this.clock.getDelta();
+  };
+
+  private handlePointerLockChange = (): void => {
+    if (document.pointerLockElement !== this.renderer.domElement) {
+      this.clearTransientInputs();
+      this.lastFrameAt = 0;
+    }
+  };
+
+  private handlePointerLockError = (): void => {
+    this.clearTransientInputs();
+    console.warn('Pointer lock was rejected; click the game to try again.');
+  };
 
   private handleResize = (): void => {
     if (this.disposed) return;
@@ -614,9 +661,25 @@ export class ApexOpenWorldEngine {
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
+    if (e.code === 'Escape') {
+      e.preventDefault();
+      this.clearTransientInputs();
+      this.releasePointerLock();
+      return;
+    }
     if (e.repeat) return;
     const code = e.code;
     this.keys.add(code);
+
+    if (
+      code === 'Space' ||
+      code === 'ArrowUp' ||
+      code === 'ArrowDown' ||
+      code === 'ArrowLeft' ||
+      code === 'ArrowRight'
+    ) {
+      e.preventDefault();
+    }
 
     if (code === 'KeyF') {
       this.toggleFlight();
@@ -644,7 +707,16 @@ export class ApexOpenWorldEngine {
       window.matchMedia('(pointer: fine)').matches &&
       dom.requestPointerLock
     ) {
-      dom.requestPointerLock();
+      try {
+        const request = dom.requestPointerLock() as Promise<void> | void;
+        request?.catch((error: unknown) => {
+          this.clearTransientInputs();
+          console.warn('Pointer lock request failed:', error);
+        });
+      } catch (error) {
+        this.clearTransientInputs();
+        console.warn('Pointer lock request failed:', error);
+      }
     }
 
     if (e.button === 0) {
@@ -2024,6 +2096,10 @@ export class ApexOpenWorldEngine {
   private animate = (): void => {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.animate);
+    if (document.hidden) {
+      this.clock.getDelta();
+      return;
+    }
     if (this.frameCapMs > 0) {
       // 60 fps cap on high-refresh phones: skip this vsync, keep the loop alive.
       const now = performance.now();
@@ -2033,7 +2109,7 @@ export class ApexOpenWorldEngine {
     this.animTick++;
 
     // Frame-sliced progressive spawn queue (zero startup freeze!)
-    for (let s = 0; s < 3 && this.pendingSpawnQueue.length > 0; s++) {
+    for (let s = 0; s < 1 && this.pendingSpawnQueue.length > 0; s++) {
       const task = this.pendingSpawnQueue.shift();
       if (task) task();
     }
@@ -3860,18 +3936,30 @@ export class ApexOpenWorldEngine {
   }
 
   public dispose(): void {
+    if (this.disposed) return;
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
+    this.clearTransientInputs();
+    this.releasePointerLock();
     this.resizeObserver?.disconnect();
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.handleWindowBlur);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
+    document.removeEventListener('pointerlockerror', this.handlePointerLockError);
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('mousemove', this.handleMouseMove);
     window.removeEventListener('mouseup', this.handleMouseUp);
+    const dom = this.renderer.domElement;
+    dom.removeEventListener('mousedown', this.handleMouseDown);
+    dom.removeEventListener('contextmenu', this.preventContext);
+    dom.removeEventListener('wheel', this.handleWheel);
     this.lightning?.dispose();
     this.composer?.dispose();
     this.flameTexture?.dispose();
     this.sparkTexture?.dispose();
     this.renderer.dispose();
+    dom.remove();
   }
 }
