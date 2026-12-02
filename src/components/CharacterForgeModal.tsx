@@ -16,7 +16,7 @@ interface CharacterForgeModalProps {
   isOpen: boolean;
   onClose: () => void;
   engine: ApexOpenWorldEngine | null;
-  onHeroPortraitChange: (url: string) => void;
+  onHeroPortraitChange?: (url: string) => void;
 }
 
 export const CharacterForgeModal: React.FC<CharacterForgeModalProps> = ({
@@ -57,7 +57,7 @@ export const CharacterForgeModal: React.FC<CharacterForgeModalProps> = ({
     const objectUrl = URL.createObjectURL(file);
     engine.applyCustomTexture(role, objectUrl).then(() => {
       if (role === 'hero') {
-        onHeroPortraitChange(objectUrl);
+        onHeroPortraitChange?.(objectUrl);
       }
       setStatusNote(
         `Synthesized Sobel Normal + Emissive PBR maps from "${file.name}" and applied live to ${

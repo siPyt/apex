@@ -500,7 +500,7 @@ export class ApexOpenWorldEngine {
 
         this.callbacks.onAnnouncement(
           'APEX // GREATER LEONIDA OUTBREAK',
-          `6'2" Street Scale • [E] One-Hand Car Lift • [Click] Forked Lightning • [F / Space] Fly Across 35 km²`,
+          `6'2" Street Scale • [Click] Forked Lightning • [F / Space] Fly Across 35 km²`,
         );
       })
       .catch((err) => {

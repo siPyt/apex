@@ -86,158 +86,25 @@ ion-content {
   transform: translate(-50%, -50%);
 }
 
-/* Top HUD Overlay */
-.hud-top-bar {
+/* Lower-Left Pop-Up Stack (event banners + Forge / Controls / SFX buttons) */
+.hud-lower-left {
   position: fixed;
-  top: max(12px, env(safe-area-inset-top));
   left: max(14px, env(safe-area-inset-left));
-  right: max(14px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  max-width: min(420px, calc(100vw - 28px));
   display: flex;
-  justify-content: space-between;
+  flex-direction: column;
   align-items: flex-start;
-  gap: 12px;
+  gap: 8px;
   z-index: 10;
   pointer-events: none;
 }
 
-.hero-vitals-card {
-  pointer-events: auto;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
-  background: var(--panel-bg);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid var(--panel-border);
-  border-left: 4px solid var(--kahndaq-gold);
-  border-radius: 12px;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-  max-width: 410px;
-}
-
-.hero-avatar-frame {
-  position: relative;
-  width: 58px;
-  height: 58px;
-  border-radius: 10px;
-  overflow: hidden;
-  border: 2px solid var(--kahndaq-gold);
-  box-shadow: 0 0 16px rgba(255, 200, 61, 0.45);
-  flex-shrink: 0;
-  cursor: pointer;
-}
-
-.hero-avatar-frame img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: top center;
-}
-
-.vitals-bars {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 215px;
-}
-
-.hero-title-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  font-family: var(--font-hud);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  color: #fff;
-}
-
-.bar-track {
-  width: 100%;
-  height: 8px;
-  background: rgba(255, 255, 255, 0.12);
-  border-radius: 99px;
-  overflow: hidden;
-}
-
-.bar-fill-hp {
-  height: 100%;
-  background: linear-gradient(90deg, #ff1e56, #ff5e7e);
-  transition: width 0.12s ease-out;
-}
-
-.bar-fill-shield {
-  height: 100%;
-  background: linear-gradient(90deg, #00bbff, #00f5d4);
-  transition: width 0.12s ease-out;
-}
-
-.bar-fill-wrath {
-  height: 100%;
-  background: linear-gradient(90deg, #0284c7, #00e5ff, #bff8ff);
-  box-shadow: 0 0 12px #00e5ff;
-  transition: width 0.12s ease-out;
-}
-
-/* Right Top Threat, Score & Toolbar */
-.hud-right-cluster {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 8px;
-  pointer-events: auto;
-}
-
-.threat-score-box {
-  padding: 8px 14px;
-  background: var(--panel-bg);
-  backdrop-filter: blur(14px);
-  border: 1px solid rgba(255, 42, 133, 0.38);
-  border-right: 4px solid var(--vice-pink);
-  border-radius: 12px;
-  text-align: right;
-}
-
-.skull-row {
-  display: flex;
-  justify-content: flex-end;
-  gap: 4px;
-  font-size: 16px;
-  margin-bottom: 2px;
-}
-
-.skull-active {
-  color: var(--vice-pink);
-  filter: drop-shadow(0 0 6px #ff2a85);
-}
-
-.skull-dim {
-  color: rgba(255, 255, 255, 0.2);
-}
-
-.score-readout {
-  font-family: var(--font-display);
-  font-size: 28px;
-  line-height: 0.95;
-  color: var(--kahndaq-gold);
-  letter-spacing: 0.04em;
-}
-
-.sub-stats-row {
-  font-family: var(--font-hud);
-  font-size: 11px;
-  color: rgba(255, 255, 255, 0.78);
-  display: flex;
-  gap: 10px;
-  justify-content: flex-end;
-}
-
 .toolbar-btns {
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 6px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
 }
 
 .hud-pill-btn {
@@ -251,6 +118,7 @@ ion-content {
   font-weight: 600;
   letter-spacing: 0.05em;
   cursor: pointer;
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -263,32 +131,22 @@ ion-content {
   transform: translateY(-1px);
 }
 
-/* Center Announcement Banner */
+/* Lower-Left Announcement Pop-Up */
 .announcement-banner {
-  position: fixed;
-  top: 108px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 9;
   pointer-events: none;
-  text-align: center;
-  padding: 8px 22px;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(14, 10, 28, 0.86) 20%,
-    rgba(14, 10, 28, 0.86) 80%,
-    transparent
-  );
-  border-top: 1px solid rgba(255, 200, 61, 0.55);
-  border-bottom: 1px solid rgba(255, 42, 133, 0.55);
+  text-align: left;
+  padding: 7px 18px 7px 12px;
+  background: linear-gradient(90deg, rgba(14, 10, 28, 0.86) 70%, transparent);
+  border-left: 3px solid var(--kahndaq-gold);
+  border-radius: 4px;
   animation: bannerPop 0.28s ease-out;
 }
 
 .announcement-banner h2 {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 30px;
+  font-size: 24px;
+  line-height: 1.05;
   letter-spacing: 0.08em;
   color: var(--kahndaq-gold);
   text-shadow: 0 0 16px rgba(255, 180, 0, 0.65);
@@ -304,31 +162,12 @@ ion-content {
 @keyframes bannerPop {
   from {
     opacity: 0;
-    transform: translate(-50%, -10px) scale(0.95);
+    transform: translateX(-10px) scale(0.97);
   }
   to {
     opacity: 1;
-    transform: translate(-50%, 0) scale(1);
+    transform: translateX(0) scale(1);
   }
-}
-
-/* Context Vehicle Grab Prompt */
-.vehicle-context-chip {
-  position: fixed;
-  top: 57%;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 8;
-  pointer-events: none;
-  background: rgba(12, 11, 24, 0.88);
-  border: 1px solid var(--kahndaq-gold);
-  color: var(--kahndaq-gold);
-  padding: 6px 14px;
-  border-radius: 99px;
-  font-family: var(--font-hud);
-  font-size: 12px;
-  font-weight: 700;
-  box-shadow: 0 0 18px rgba(255, 200, 61, 0.35);
 }
 
 /* Bottom Power Action Dock & Mobile Controls */
@@ -441,7 +280,6 @@ ion-content {
 }
 
 @media (pointer: coarse), (max-width: 960px) {
-  .desktop-aim-hint,
   .power-key,
   .flight-only-mobile {
     display: none;
@@ -475,8 +313,9 @@ ion-content {
     height: 52px;
   }
 
-  .vitals-bars {
-    min-width: 155px;
+  /* Keep pop-ups stacked just above the lower-left joystick (118px) */
+  .hud-lower-left {
+    bottom: calc(max(20px, env(safe-area-inset-bottom)) + 132px);
   }
 }
 
@@ -494,6 +333,10 @@ ion-content {
     height: 56px;
   }
 
+  .hud-lower-left {
+    bottom: calc(max(26px, env(safe-area-inset-bottom)) + 156px);
+  }
+
   .power-bar-dock {
     max-width: 306px;
     gap: 10px;
@@ -508,36 +351,13 @@ ion-content {
 
 /* Landscape Phone Ergonomics */
 @media (max-height: 520px) {
-  .hud-top-bar {
-    top: max(6px, env(safe-area-inset-top));
-  }
-
-  .hero-vitals-card {
-    padding: 6px 10px;
-    gap: 8px;
-  }
-
-  .hero-avatar-frame {
-    width: 42px;
-    height: 42px;
-  }
-
-  .threat-score-box {
-    padding: 5px 10px;
-  }
-
-  .score-readout {
-    font-size: 21px;
-  }
-
-  .sub-stats-row {
-    font-size: 9.5px;
-    gap: 6px;
-  }
-
   .hud-pill-btn {
     padding: 4px 8px;
     font-size: 10px;
+  }
+
+  .announcement-banner h2 {
+    font-size: 20px;
   }
 
   .mobile-joystick-zone {
@@ -559,29 +379,18 @@ ion-content {
   }
 }
 
+/* Landscape phones show the smaller 108px joystick, so tuck pop-ups just above it */
+@media (max-height: 520px) and (pointer: coarse), (max-height: 520px) and (max-width: 960px) {
+  .hud-lower-left {
+    bottom: calc(max(14px, env(safe-area-inset-bottom)) + 120px);
+  }
+}
+
 /* Portrait Phone Ergonomics */
 @media (max-width: 540px) and (min-height: 521px) {
-  .hud-top-bar {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 6px;
-  }
-
-  .hero-vitals-card {
-    max-width: 100%;
-    padding: 7px 10px;
-  }
-
-  .hero-avatar-frame {
-    width: 44px;
-    height: 44px;
-  }
-
-  .hud-right-cluster {
-    flex-direction: row;
-    justify-content: space-between;
-    align-items: center;
-    width: 100%;
+  /* Clear both the 112px joystick and the wrapped right-side power dock */
+  .hud-lower-left {
+    bottom: calc(max(18px, env(safe-area-inset-bottom)) + 134px);
   }
 
   .mobile-joystick-zone {

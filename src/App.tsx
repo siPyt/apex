@@ -25,7 +25,6 @@ export const App: React.FC = () => {
   const [forgeOpen, setForgeOpen] = useState(false);
   const [platformOpen, setPlatformOpen] = useState(false);
   const [muted, setMuted] = useState(false);
-  const [heroPortrait, setHeroPortrait] = useState('/assets/characters/apex_hero.jpg');
 
   useEffect(() => {
     if (!viewportRef.current) return;
@@ -54,8 +53,6 @@ export const App: React.FC = () => {
     setMuted(next);
   };
 
-  const { vitals } = telemetry;
-
   return (
     <IonApp>
       <IonPage>
@@ -66,147 +63,54 @@ export const App: React.FC = () => {
           {/* Crosshair Aim Reticle */}
           <div className="aim-reticle" />
 
-          {/* Top HUD: Sovereign Invulnerable God Card + SHAZAM Wrath */}
-          <div className="hud-top-bar">
-            <div className="hero-vitals-card">
-              <div
-                className="hero-avatar-frame"
-                title="Open Image-to-3D Character Forge"
+          {/* Lower-Left Pop-Up Stack: event banners above the Forge / Controls / SFX buttons (sits above the touch joystick) */}
+          <div className="hud-lower-left">
+            {/* Initial 3D GLTF Unpacking Banner */}
+            {telemetry.isLoadingAssets && (
+              <div className="announcement-banner">
+                <h2>LOADING 3D RIGGED MODELS &amp; FERRARIS...</h2>
+                <p>Unpacking Draco supercars, Mixamo skeletons, and Vice HDRI reflections</p>
+              </div>
+            )}
+
+            {/* Dynamic Event Banner */}
+            {!telemetry.isLoadingAssets && banner && (
+              <div className="announcement-banner">
+                <h2>{banner.title}</h2>
+                {banner.sub && <p>{banner.sub}</p>}
+              </div>
+            )}
+
+            <div className="toolbar-btns">
+              <button
+                type="button"
+                className="hud-pill-btn"
                 onClick={() => {
                   if (document.pointerLockElement) document.exitPointerLock();
                   setForgeOpen(true);
                 }}
               >
-                <img src={heroPortrait} alt="Sovereign Portrait" />
-              </div>
-
-              <div className="vitals-bars">
-                <div className="hero-title-row">
-                  <span>APEX // LEONIDA</span>
-                  <span style={{ color: '#60a5fa', fontSize: 11 }}>
-                    ★ INVULNERABLE
-                  </span>
-                </div>
-                <div className="bar-track">
-                  <div
-                    className="bar-fill-shield"
-                    style={{ width: '100%' }}
-                  />
-                </div>
-
-                <div
-                  style={{
-                    fontFamily: 'var(--font-hud)',
-                    fontSize: 10.5,
-                    color: '#cbd5e1',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                  }}
-                >
-                  <span style={{ color: '#93c5fd', fontWeight: 600 }}>
-                    {telemetry.districtName}
-                  </span>
-                  <span className="desktop-aim-hint">
-                    {telemetry.pointerLocked
-                      ? '[ESC] UNLOCK'
-                      : 'CLICK TO AIM'}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Right Cluster: Savior Score (from Saving Civilians), Kills, Altitude & Modals */}
-            <div className="hud-right-cluster">
-              <div className="threat-score-box">
-                <div className="skull-row" title="Outbreak Horde Intensity">
-                  <span
-                    style={{
-                      fontFamily: 'var(--font-hud)',
-                      fontSize: 10,
-                      color: '#00f5d4',
-                      marginRight: 8,
-                      alignSelf: 'center',
-                    }}
-                  >
-                    SAVED: {vitals.civiliansSaved} CIVILIANS
-                  </span>
-                  {[1, 2, 3, 4, 5].map((lvl) => (
-                    <span
-                      key={lvl}
-                      className={lvl <= vitals.threatLevel ? 'skull-active' : 'skull-dim'}
-                    >
-                      ☠
-                    </span>
-                  ))}
-                </div>
-                <div className="score-readout">
-                  {vitals.score.toLocaleString()} PTS
-                </div>
-                <div className="sub-stats-row">
-                  <span style={{ color: '#00f5d4' }}>64-BIT HDR</span>
-                  <span>KILLS: {vitals.kills}</span>
-                  <span>CARS: {vitals.carsDestroyed}</span>
-                  <span>ALT: {telemetry.altitude}M</span>
-                  <span>{telemetry.fps} FPS</span>
-                </div>
-              </div>
-
-              <div className="toolbar-btns">
-                <button
-                  type="button"
-                  className="hud-pill-btn"
-                  onClick={() => {
-                    if (document.pointerLockElement) document.exitPointerLock();
-                    setForgeOpen(true);
-                  }}
-                >
-                  🧬 CHARACTER FORGE
-                </button>
-                <button
-                  type="button"
-                  className="hud-pill-btn"
-                  onClick={() => {
-                    if (document.pointerLockElement) document.exitPointerLock();
-                    setPlatformOpen(true);
-                  }}
-                >
-                  🎮 CONTROLS &amp; PLATFORMS
-                </button>
-                <button
-                  type="button"
-                  className="hud-pill-btn"
-                  onClick={toggleAudio}
-                >
-                  {muted ? '🔇 MUTED' : '🔊 SFX ON'}
-                </button>
-              </div>
+                🧬 CHARACTER FORGE
+              </button>
+              <button
+                type="button"
+                className="hud-pill-btn"
+                onClick={() => {
+                  if (document.pointerLockElement) document.exitPointerLock();
+                  setPlatformOpen(true);
+                }}
+              >
+                🎮 CONTROLS &amp; PLATFORMS
+              </button>
+              <button
+                type="button"
+                className="hud-pill-btn"
+                onClick={toggleAudio}
+              >
+                {muted ? '🔇 MUTED' : '🔊 SFX ON'}
+              </button>
             </div>
           </div>
-
-          {/* Initial 3D GLTF Unpacking Banner */}
-          {telemetry.isLoadingAssets && (
-            <div className="announcement-banner">
-              <h2>LOADING 3D RIGGED MODELS &amp; FERRARIS...</h2>
-              <p>Unpacking Draco supercars, Mixamo skeletons, and Vice HDRI reflections</p>
-            </div>
-          )}
-
-          {/* Dynamic Event Banner */}
-          {!telemetry.isLoadingAssets && banner && (
-            <div className="announcement-banner">
-              <h2>{banner.title}</h2>
-              {banner.sub && <p>{banner.sub}</p>}
-            </div>
-          )}
-
-          {/* Context Prompt when near or holding a Car */}
-          {(telemetry.heldVehicleName || telemetry.nearbyVehiclePrompt) && (
-            <div className="vehicle-context-chip">
-              {telemetry.heldVehicleName
-                ? `⚡ ONE-HAND BALANCING ${telemetry.heldVehicleName.toUpperCase()} — AIM & PRESS [E] OR CLICK TO HURL!`
-                : '🏎️ PRESS [E] OR RIGHT-CLICK TO ONE-HAND LIFT VEHICLE'}
-            </div>
-          )}
 
           {/* Mobile & Tablet Dual-Stick + Unified Flight & Superhero Power Bar (No lower-left radar!) */}
           <MobileTouchDeck engine={engine} telemetry={telemetry} />
@@ -216,7 +120,6 @@ export const App: React.FC = () => {
             isOpen={forgeOpen}
             onClose={() => setForgeOpen(false)}
             engine={engine}
-            onHeroPortraitChange={(url) => setHeroPortrait(url)}
           />
 
           {/* Controls, Vercel/Android/iOS & Unity 6 Modal */}
