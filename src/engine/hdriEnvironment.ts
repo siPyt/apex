@@ -26,7 +26,7 @@ export function applyPhotorealisticHDRI(
   scene: THREE.Scene,
 ): THREE.Vector3 {
   const sky = new Sky();
-  sky.scale.setScalar(34000);
+  sky.scale.setScalar(52000);
   sky.frustumCulled = false;
   scene.add(sky);
 

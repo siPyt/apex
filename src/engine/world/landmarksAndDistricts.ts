@@ -9,6 +9,7 @@ import {
   CANAL_CROSS_BRIDGES_Z,
   MARINA_FINGER_PIERS_Z,
   getGroundHeightAt,
+  isCityParkBlock,
   isReservedCorridorBlock,
 } from './worldLayout';
 import {
@@ -609,6 +610,15 @@ export function buildLandmarksAndDistricts(
       rotY: Math.PI,
       spanW: 28,
     },
+    // Northern Foothills & Mount Leonida Scenic Highway Guide Sign!
+    {
+      mat: createHighwaySignMaterial('US-27', 'MOUNT LEONIDA / FOOTHILLS', 'SCENIC OVERLOOK  1.5 MI'),
+      x: 0,
+      y: 11.2,
+      z: -1820,
+      rotY: 0,
+      spanW: 28,
+    },
   ];
   const signBoardGeo = new THREE.PlaneGeometry(14.8, 4.3);
   const gantrySteelMat = new THREE.MeshStandardMaterial({
@@ -754,7 +764,7 @@ export function buildLandmarksAndDistricts(
   // --- A) East Peninsula Urban Grid (bx = -1000 .. +280, bz = -2440 .. +1960) ---
   for (let bx = -1000; bx <= 280; bx += 80) {
     for (let bz = -2440; bz <= 1960; bz += 80) {
-      if (isReservedCorridorBlock(bx, bz)) continue;
+      if (isReservedCorridorBlock(bx, bz) || isCityParkBlock(bx, bz)) continue;
       // Leave Vice Port container yards & gantry crane quays open in south-east / south port!
       if (bz >= 840 && bx >= -920) continue;
 
@@ -868,6 +878,7 @@ export function buildLandmarksAndDistricts(
   const marshLagoonPads: Array<[number, number, number, number]> = [];
   for (let bx = -2520; bx <= -1160; bx += 80) {
     for (let bz = -2200; bz <= 1720; bz += 80) {
+      if (isCityParkBlock(bx, bz)) continue;
       const customWest = getCustomNeighborhoodBlockInfo(bx, bz);
       if (customWest.occupied) {
         if (customWest.needsLawnPad || customWest.needsDirtYard) {
@@ -941,7 +952,7 @@ export function buildLandmarksAndDistricts(
   // --- C) Star Island Mansions & Waterfront Condo Towers (bx = 840 .. 1480, bz = -840 .. +840) ---
   for (let sx = 840; sx <= 1480; sx += 80) {
     for (let sz = -840; sz <= 840; sz += 80) {
-      if (isReservedCorridorBlock(sx, sz)) continue;
+      if (isReservedCorridorBlock(sx, sz) || isCityParkBlock(sx, sz)) continue;
       if (Math.abs(sz) < 35 || Math.abs(sz - -640) < 35) continue; // Keep causeway avenues open!
 
       const customStar = getCustomNeighborhoodBlockInfo(sx, sz);

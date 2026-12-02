@@ -283,7 +283,7 @@ export class ApexOpenWorldEngine {
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(RECOMMENDED_FOG_HEX, RECOMMENDED_FOG_DENSITY);
 
-    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.45, 22000);
+    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.45, 38000);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !isTouchDevice,
@@ -1423,26 +1423,26 @@ export class ApexOpenWorldEngine {
           Math.round(
             THREE.MathUtils.clamp(
               this.playerPos.x,
-              WORLD_BOUNDS.minX + 240,
-              WORLD_BOUNDS.maxX - 240,
+              -2480,
+              2360,
             ) / 80,
           ) * 80;
         const offsetAve = (((this.nextEntityId + attempt) % 3) - 1) * 80;
         const sidewalkSide = (this.nextEntityId + attempt) % 2 === 0 ? 15.5 : -15.5;
         const candX = THREE.MathUtils.clamp(
           baseAveX + offsetAve + sidewalkSide,
-          WORLD_BOUNDS.minX + 160,
-          WORLD_BOUNDS.maxX - 160,
+          -2560,
+          2440,
         );
         const candZ =
           THREE.MathUtils.clamp(
             this.playerPos.z,
-            WORLD_BOUNDS.minZ + 240,
-            WORLD_BOUNDS.maxZ - 240,
+            -2380,
+            3160,
           ) +
           (Math.random() - 0.5) * 200;
         const gh = this.worldEnv.getGroundHeightAt(candX, candZ, 0);
-        if (gh >= -0.05 && gh <= 1.2 && !this.worldEnv.queryBuildingAt(candX, candZ, 1.0)) {
+        if (gh >= -0.05 && gh <= 4.5 && !this.worldEnv.queryBuildingAt(candX, candZ, 1.0)) {
           cx = candX;
           cz = candZ;
           foundLand = true;
@@ -1509,7 +1509,7 @@ export class ApexOpenWorldEngine {
         sx = anchorX + Math.cos(ang) * dist;
         sz = anchorZ + Math.sin(ang) * dist;
         const gh = this.worldEnv.getGroundHeightAt(sx, sz, 0);
-        if (gh >= -0.05 && gh <= 1.2 && !this.worldEnv.queryBuildingAt(sx, sz, 1.8)) {
+        if (gh >= -0.05 && gh <= 260 && !this.worldEnv.queryBuildingAt(sx, sz, 1.8)) {
           valid = true;
           break;
         }
@@ -1868,8 +1868,12 @@ export class ApexOpenWorldEngine {
         const aim3D = this.getAimDirection();
         const right3D = new THREE.Vector3(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw));
 
-        const flySpeed = boostRequested ? 175 : 54;
-        const vertSpeed = boostRequested ? 155 : 52;
+        const cruiseBonus =
+          boostRequested && (this.playerPos.y > 140 || Math.hypot(this.playerPos.x, this.playerPos.z) > 1800)
+            ? 110
+            : 0;
+        const flySpeed = boostRequested ? 175 + cruiseBonus : 54;
+        const vertSpeed = boostRequested ? 165 : 52;
 
         let vertInput = this.mobileAscend;
         if (this.keys.has('Space')) vertInput += 1;
@@ -2796,9 +2800,10 @@ export class ApexOpenWorldEngine {
           }
         }
 
+        const groundImpactY = this.worldEnv.getGroundHeightAt(v.body.position.x, v.body.position.z);
         if (
           !v.exploded &&
-          (v.body.position.y <= halfH + 0.22 ||
+          (v.body.position.y <= groundImpactY + halfH + 0.22 ||
             speed < 20 ||
             this.worldEnv.queryBuildingAt(v.body.position.x, v.body.position.z, 1.8) !== null)
         ) {
@@ -2870,8 +2875,8 @@ export class ApexOpenWorldEngine {
       v.laneCoord = nearAveZ + laneOff;
       const cx = THREE.MathUtils.clamp(
         nearAveX + distAhead,
-        WORLD_BOUNDS.minX + 200,
-        WORLD_BOUNDS.maxX - 200,
+        -2580,
+        2420,
       );
       const gy = Math.max(0, this.worldEnv.getGroundHeightAt(cx, v.laneCoord, 0));
       v.body.position.set(cx, gy + 0.72, v.laneCoord);

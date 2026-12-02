@@ -1,4 +1,5 @@
 import { PlayerVitalState, createInitialPlayerState } from './combatMath';
+import { CITY_PARK_ZONES } from './world/worldLayout';
 
 export interface CharacterCustomSkin {
   id: string;
@@ -60,8 +61,26 @@ export const DEFAULT_CHARACTER_SKINS: CharacterCustomSkin[] = [
 ];
 
 export function resolveDistrictName(x: number, z: number, altitude = 0): string {
+  if (altitude > 2200) return 'UPPER STRATOSPHERE // LEONIDA';
+
+  // Outer Mountain Ranges, Foothills & Offshore Volcanic Island
+  if (x >= 2960 && x <= 6280 && z >= -3840 && z <= -560) return 'MOUNT VICE VOLCANIC ISLAND';
+  if (z < -4100) return 'MOUNT LEONIDA ALPINE PEAKS';
+  if (z < -2480) return 'LEONIDA FOOTHILLS & PINE FORESTS';
+  if (x < -3800) return 'BLUEHORN MOUNTAIN RANGE';
+  if (x < -2640) return 'WESTERN FOOTHILLS & WOODLANDS';
+
   if (altitude > 950) return 'UPPER STRATOSPHERE // LEONIDA';
   if (altitude > 340) return 'CLOUD DECK // VICE SKYLINE';
+
+  if (altitude <= 120) {
+    for (let i = 0; i < CITY_PARK_ZONES.length; i++) {
+      const pz = CITY_PARK_ZONES[i];
+      if (x >= pz.minX && x <= pz.maxX && z >= pz.minZ && z <= pz.maxZ) {
+        return pz.name;
+      }
+    }
+  }
 
   // Expanded Greater Leonida Outer Districts (GTA 6 regions)
   if (z > 1980) return 'LEONIDA KEYS // OVERSEAS HWY';

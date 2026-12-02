@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import type { BuildingCollider, DestructibleProp, DestructiblePropKind } from '../viceCityWorld';
-import { isReservedCorridorBlock } from './worldLayout';
+import { isCityParkBlock, isReservedCorridorBlock } from './worldLayout';
 import {
   createArtDecoStuccoMaterial,
   createGroundContactShadowMaterial,
@@ -69,7 +69,7 @@ export function getCustomNeighborhoodBlockInfo(
   bz: number,
 ): { occupied: boolean; needsLawnPad: boolean; needsDirtYard: boolean; kind: CustomBlockKind } {
   const none = { occupied: false, needsLawnPad: false, needsDirtYard: false, kind: 'none' as const };
-  if (isReservedCorridorBlock(bx, bz)) return none;
+  if (isReservedCorridorBlock(bx, bz) || isCityParkBlock(bx, bz)) return none;
   if (SIGNATURE_LANDMARK_COORDS.has(`${bx}:${bz}`)) {
     return {
       occupied: true,

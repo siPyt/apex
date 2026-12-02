@@ -15,6 +15,7 @@ import {
   getGroundHeightAt,
 } from './world/worldLayout';
 import { buildLandmarksAndDistricts } from './world/landmarksAndDistricts';
+import { buildParksHillsAndMountains } from './world/parksHillsAndMountains';
 import { buildStreetPropsAndAtmosphere } from './world/streetPropsAndVehicles';
 import type { AerialDroneActor, SkywayTrainActor } from './world/uniqueLandmarksAndInteriors';
 
@@ -282,8 +283,8 @@ export function buildViceCityWorld(
       depthWrite: false,
     }),
   );
-  sunCorona.position.copy(sunDir).multiplyScalar(8200);
-  sunCorona.scale.set(1050, 1050, 1);
+  sunCorona.position.copy(sunDir).multiplyScalar(15500);
+  sunCorona.scale.set(1950, 1950, 1);
   scene.add(sunCorona);
 
   // 2. Infinite Ground Physics Plane
@@ -295,7 +296,7 @@ export function buildViceCityWorld(
   const waterNormals = texLoader.load('/assets/textures/waternormals.jpg', (tex) => {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(320, 320);
+    tex.repeat.set(512, 512);
     tex.anisotropy = 16;
   });
 
@@ -337,12 +338,15 @@ export function buildViceCityWorld(
       );
   };
 
-  const waterMesh = new THREE.Mesh(new THREE.PlaneGeometry(30000, 30000), oceanMat);
+  const waterMesh = new THREE.Mesh(new THREE.PlaneGeometry(48000, 48000), oceanMat);
   waterMesh.rotation.x = -Math.PI / 2;
   waterMesh.position.y = -0.55;
   scene.add(waterMesh);
 
-  // 4. Build All Landmasses, Bridges, Highways, Supertalls, Art-Deco Hotels, Suburbs, Port & Marina
+  // 4. Build Lush Walkable City Parks, 4,000+ Multi-Species 3D Trees, Rolling Foothills & 1,340m Mountains!
+  buildParksHillsAndMountains(scene, texLoader, waterNormals, registerCollider);
+
+  // 5. Build All Landmasses, Bridges, Highways, Supertalls, Art-Deco Hotels, Suburbs, Port & Marina
   const districtOut = buildLandmarksAndDistricts(
     scene,
     physicsWorld,

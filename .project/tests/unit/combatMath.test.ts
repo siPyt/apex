@@ -14,6 +14,10 @@ import {
   resolveDistrictName,
   DEFAULT_CHARACTER_SKINS,
 } from '../../../src/engine/gameState';
+import {
+  getGroundHeightAt,
+  isCityParkBlock,
+} from '../../../src/engine/world/worldLayout';
 
 describe('Apex Sovereign Open-World Combat, Invulnerability & Rescue Math (AAA)', () => {
   it('initializes Sovereign as 100% invulnerable with starting wrath and zero rescues', () => {
@@ -110,5 +114,27 @@ describe('Apex Sovereign Open-World Combat, Invulnerability & Rescue Math (AAA)'
 
     expect(createInitialTelemetry().isLoadingAssets).toBe(true);
     expect(DEFAULT_CHARACTER_SKINS.length).toBe(3);
+  });
+
+  it('provides sculpted city parks, rolling foothills, and 1,100m+ flyable mountain summits', () => {
+    expect(isCityParkBlock(-40, 120)).toBe(true);
+    expect(isCityParkBlock(-1400, -920)).toBe(true);
+    expect(isCityParkBlock(40, 40)).toBe(false);
+
+    // Park grassy hills rise cleanly above street level while Downtown avenues stay at 0
+    expect(getGroundHeightAt(0, 0)).toBe(0);
+    expect(getGroundHeightAt(-45, 115)).toBeGreaterThan(0.5);
+    expect(getGroundHeightAt(-1370, -890)).toBeGreaterThan(8.0);
+
+    // Northern Foothill Overlook, Mount Leonida Summit, Bluehorn Range & Mount Vice Island
+    expect(getGroundHeightAt(-220, -3160)).toBeGreaterThan(200);
+    expect(getGroundHeightAt(-360, -5560)).toBeGreaterThan(1100);
+    expect(getGroundHeightAt(-5160, 240)).toBeGreaterThan(950);
+    expect(getGroundHeightAt(4500, -2160)).toBeGreaterThan(550);
+
+    expect(resolveDistrictName(-45, 115, 4)).toBe('EMERALD COMMONS PARK');
+    expect(resolveDistrictName(-220, -3160, 240)).toBe('LEONIDA FOOTHILLS & PINE FORESTS');
+    expect(resolveDistrictName(-360, -5560, 1220)).toBe('MOUNT LEONIDA ALPINE PEAKS');
+    expect(resolveDistrictName(4640, -2200, 640)).toBe('MOUNT VICE VOLCANIC ISLAND');
   });
 });
