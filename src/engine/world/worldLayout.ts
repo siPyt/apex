@@ -32,10 +32,10 @@ export const WORLD_BOUNDS: WorldBounds = {
 };
 
 /**
- * Moody grounded steel-blue daytime coastal atmospheric perspective haze.
+ * Natural coastal daytime horizon haze (balanced — never white-washed and never dark).
  */
-export const RECOMMENDED_FOG_HEX = 0x5d7084;
-export const RECOMMENDED_FOG_DENSITY = 0.000062;
+export const RECOMMENDED_FOG_HEX = 0x8ea6be;
+export const RECOMMENDED_FOG_DENSITY = 0.000055;
 
 /**
  * North-South avenues aligned to the 80m world-space city grid (skipping the x = -1080 Bayshore Canal & I-95 corridor).

@@ -7,7 +7,6 @@ import type {
 } from '../viceCityWorld';
 import { isReservedCorridorBlock } from './worldLayout';
 import {
-  createArchitecturalPodiumMaterial,
   createArtDecoStuccoMaterial,
   createGroundContactShadowMaterial,
   createUltraHDGlassTowerMaterial,
@@ -1442,30 +1441,22 @@ export function createLandmarkAndInteriorBuilder(
     //   E) 14 Detailed 3D Quad-Rotor City Camera & Delivery Drones + Overhead Cables
     // ==========================================================================
 
-    // A) 3D Raised Concrete Sidewalk Plinths (`52.4m x 52.4m x 0.14m`) framing curbed street canyons!
-    const sidewalkCol = new THREE.Color(0x5e6269);
-    const curbBorderCol = new THREE.Color(0x41454c);
-    for (let sbx = -920; sbx <= 280; sbx += 80) {
-      for (let sbz = -1000; sbz <= 680; sbz += 80) {
+    // A) Corner Stainless Steel Pedestrian Curb Bollards sitting directly on the gritty 2048x2048 Expansion-Joint Sidewalks
+    // (Preserves 100% of `createWorldSpaceRoadMaterial`'s 2K stone pores, paver joints, gutter grime & building AO shadows!)
+    for (let sbx = -280; sbx <= 280; sbx += 80) {
+      for (let sbz = -360; sbz <= 360; sbz += 80) {
         if (isReservedCorridorBlock(sbx, sbz)) continue;
-        twistedPlates.push(
-          { x: sbx, y: 0.04, z: sbz, w: 53.4, h: 0.08, d: 53.4, color: curbBorderCol },
-          { x: sbx, y: 0.085, z: sbz, w: 51.8, h: 0.09, d: 51.8, color: sidewalkCol },
-        );
-        // Corner stainless steel pedestrian curb bollards at core intersections
-        if (Math.abs(sbx) <= 280 && Math.abs(sbz) <= 360) {
-          for (const cxS of [-25.2, 25.2]) {
-            for (const czS of [-25.2, 25.2]) {
-              cylColumns.push({
-                x: sbx + cxS,
-                y: 0.52,
-                z: sbz + czS,
-                rTop: 0.11,
-                rBot: 0.12,
-                h: 0.9,
-                color: new THREE.Color(0x334155),
-              });
-            }
+        for (const cxS of [-25.2, 25.2]) {
+          for (const czS of [-25.2, 25.2]) {
+            cylColumns.push({
+              x: sbx + cxS,
+              y: 0.46,
+              z: sbz + czS,
+              rTop: 0.11,
+              rBot: 0.12,
+              h: 0.9,
+              color: new THREE.Color(0x2d333b),
+            });
           }
         }
       }
@@ -1710,7 +1701,7 @@ export function createLandmarkAndInteriorBuilder(
     };
 
     buildBoxInst(shellStuccoBoxes, createArtDecoStuccoMaterial(texLoader), true);
-    buildBoxInst(shellStoneBoxes, createArchitecturalPodiumMaterial(texLoader), true);
+    buildBoxInst(shellStoneBoxes, createWeatheredConcreteMaterial(texLoader, 0xffffff), true);
     buildBoxInst(shellGlassBoxes, createUltraHDGlassTowerMaterial(texLoader), true);
     buildBoxInst(twistedPlates, createWeatheredConcreteMaterial(texLoader, 0xffffff), true);
     buildBoxInst(

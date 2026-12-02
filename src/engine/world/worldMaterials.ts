@@ -122,8 +122,8 @@ export function createUltraHDCityGridPBR(): {
   ctx.fillStyle = '#1b1c1f';
   ctx.fillRect(0, 0, size, size);
 
-  // 2. Natural warm weathered Florida poured-concrete / coquina limestone sidewalk (#8a8780)
-  ctx.fillStyle = '#8a8780';
+  // 2. Gritty weathered Florida poured-concrete sidewalk (#6c6963) with crisp expansion joints & grime
+  ctx.fillStyle = '#6c6963';
   ctx.fillRect(halfRoadPx, halfRoadPx, size - halfRoadPx * 2, size - halfRoadPx * 2);
 
   // Individual poured-concrete slab tonal variation (~1.09m x 1.09m = 28px slabs)
@@ -133,10 +133,10 @@ export function createUltraHDCityGridPBR(): {
       const inPlaza =
         sx >= padStart && sx < size - padStart && sy >= padStart && sy < size - padStart;
       if (inPlaza) continue;
-      const delta = Math.round((rand() - 0.5) * 14);
-      const r = Math.min(255, Math.max(0, 138 + delta));
-      const g = Math.min(255, Math.max(0, 135 + delta));
-      const b = Math.min(255, Math.max(0, 128 + delta - 1));
+      const delta = Math.round((rand() - 0.5) * 18);
+      const r = Math.min(255, Math.max(0, 108 + delta));
+      const g = Math.min(255, Math.max(0, 105 + delta));
+      const b = Math.min(255, Math.max(0, 99 + delta - 1));
       ctx.fillStyle = `rgb(${r},${g},${b})`;
       ctx.fillRect(sx, sy, slabPx, slabPx);
     }
@@ -401,13 +401,13 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
   const mat = new THREE.MeshPhysicalMaterial({
     map: asphaltDiff,
     normalMap: asphaltNor,
-    normalScale: new THREE.Vector2(1.15, 1.15),
+    normalScale: new THREE.Vector2(1.38, 1.38),
     roughnessMap: asphaltRough,
-    roughness: 0.85,
+    roughness: 0.88,
     metalness: 0.0,
-    clearcoat: 0.06,
-    clearcoatRoughness: 0.42,
-    envMapIntensity: 0.58,
+    clearcoat: 0.05,
+    clearcoatRoughness: 0.45,
+    envMapIntensity: 0.55,
   });
 
   mat.onBeforeCompile = (shader) => {
@@ -847,11 +847,11 @@ export function createArtDecoStuccoMaterial(texLoader?: THREE.TextureLoader): TH
          vec3 stuccoMicro = texture2D(uWallDiff, vec2(hXD, vWorldPosDeco.y) / 1.05).rgb;
          float plasterGrain = clamp(0.76 + dot(mix(stuccoMacro, stuccoMicro, 0.55), vec3(0.333)) * 1.72, 0.65, 1.24);
 
-         // Subtle vertical tropical rain-wash / humidity streaks along stucco facade
-         float streakWave = 0.93 + 0.07 * sin(hXD * 2.9 + sin(hXD * 0.7) * 2.0);
-         float dampPlinth = mix(0.76, 1.0, smoothstep(0.0, 0.75, vWorldPosDeco.y));
-         vec3 stuccoCol = diffuseColor.rgb * plasterGrain * streakWave * dampPlinth;
-         vec3 bleachedLimestone = vec3(0.84, 0.81, 0.76) * plasterGrain;
+         // Vertical tropical rain-wash & gritty urban soot streaks along stucco facade
+         float streakWave = 0.88 + 0.12 * sin(hXD * 2.9 + sin(hXD * 0.7) * 2.0);
+         float dampPlinth = mix(0.62, 1.0, smoothstep(0.0, 1.15, vWorldPosDeco.y));
+         vec3 stuccoCol = diffuseColor.rgb * 0.78 * plasterGrain * streakWave * dampPlinth;
+         vec3 bleachedLimestone = vec3(0.58, 0.55, 0.51) * plasterGrain;
 
          if (abs(vWorldNormDeco.y) > 0.7) {
            // Sun-bleached gravel/terrazzo roof deck with parapet edge darkening

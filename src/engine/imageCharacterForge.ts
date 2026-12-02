@@ -2790,14 +2790,14 @@ export function buildApexHero(
   // Skin-tight black compression bodysuit (shared by the fitted top & bottom panels)
   const suitMaterial = createBlackBodysuitMaterial();
 
-  // Black gunmetal for the belt, bracers & cape clasps (reads black, not silver)
+  // Brushed dark gunmetal for tactical armor trim & gauntlets (clear metallic contrast against black undersuit!)
   const darkTitaniumMat = new THREE.MeshStandardMaterial({
-    color: 0x16181c,
+    color: 0x282d36,
     roughnessMap: grittyArmor.roughness,
     normalMap: carbonNorm,
-    normalScale: new THREE.Vector2(0.7, 0.7),
-    roughness: 0.42,
-    metalness: 0.62,
+    normalScale: new THREE.Vector2(0.8, 0.8),
+    roughness: 0.36,
+    metalness: 0.66,
   });
 
   const bootArmorMat = new THREE.MeshStandardMaterial({
@@ -2956,11 +2956,11 @@ export function buildApexHero(
     cloned.updateMatrixWorld(true);
 
     const gunmetalPlateMat = new THREE.MeshStandardMaterial({
-      color: 0x22252b,
+      color: 0x3a404c,
       roughnessMap: grittyArmor.roughness,
       normalMap: carbonNorm,
-      normalScale: new THREE.Vector2(0.85, 0.85),
-      roughness: 0.38,
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      roughness: 0.34,
       metalness: 0.72,
     });
     const darkRubberHoseMat = new THREE.MeshStandardMaterial({

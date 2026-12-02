@@ -154,6 +154,7 @@ export class ApexOpenWorldEngine {
   private frameCapMs = 0;
   private lastFrameAt = 0;
   private sunLight!: THREE.DirectionalLight;
+  private heroKeyLight!: THREE.PointLight;
   private maxDeviceDpr = 1.75;
 
   private physicsWorld!: CANNON.World;
@@ -294,7 +295,7 @@ export class ApexOpenWorldEngine {
     this.renderer.setSize(width, height);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.72;
+    this.renderer.toneMappingExposure = 0.90;
     // Phones/tablets rely on baked Ground-Contact AO decals instead of costly shadow-map depth passes!
     this.renderer.shadowMap.enabled = !isTouchDevice;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -335,12 +336,12 @@ export class ApexOpenWorldEngine {
     }
     void FXAAShader;
 
-    const hemiLight = new THREE.HemisphereLight(0x7c96b4, 0x1c2026, 0.38);
+    const hemiLight = new THREE.HemisphereLight(0xcbe2fa, 0x48505c, 0.78);
     this.scene.add(hemiLight);
 
     const shadowRes = 2048;
-    this.sunLight = new THREE.DirectionalLight(0xfff0dc, 1.32);
-    this.sunLight.position.set(88, 108, -72);
+    this.sunLight = new THREE.DirectionalLight(0xfff5e6, 1.88);
+    this.sunLight.position.set(88, 128, -72);
     this.sunLight.castShadow = !isTouchDevice;
     this.sunLight.shadow.mapSize.width = shadowRes;
     this.sunLight.shadow.mapSize.height = shadowRes;
@@ -356,6 +357,10 @@ export class ApexOpenWorldEngine {
     this.sunLight.shadow.normalBias = ((2 * d) / shadowRes) * 0.6;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
+
+    // Close-range character key/rim fill light so dark-armored APEX, zombies & civilians are ALWAYS easy to see, even in alleys or indoors!
+    this.heroKeyLight = new THREE.PointLight(0xf0f6ff, 1.45, 14, 1.4);
+    this.scene.add(this.heroKeyLight);
 
     this.physicsWorld = new CANNON.World({
       gravity: new CANNON.Vec3(0, -24, 0),
@@ -2005,6 +2010,12 @@ export class ApexOpenWorldEngine {
       this.playerPos.z - 60,
     );
     this.sunLight.target.position.copy(this.playerPos);
+    // Position character fill light between camera and APEX so hero & nearby enemies stay 100% clear from every angle!
+    this.heroKeyLight.position.set(
+      this.playerPos.x + Math.sin(this.camYaw) * 2.4,
+      this.playerPos.y + 2.45,
+      this.playerPos.z + Math.cos(this.camYaw) * 2.4,
+    );
 
     if (this.heldVehicle || this.liftPhase !== 'none') {
       this.updateOneHandCarLift(dt);

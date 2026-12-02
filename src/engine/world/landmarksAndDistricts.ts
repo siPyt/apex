@@ -1318,9 +1318,9 @@ export function buildLandmarksAndDistricts(
   // Daytime 3D Exoskeleton Structural Columns, Floor-Slab Spandrel Ledges, Rooftop Chillers & Halo Crown Rings (`80001.png` 3D detail!)
   const exoBoxes: Array<{ x: number; y: number; z: number; w: number; h: number; d: number; rotY?: number; color: THREE.Color }> = [];
   const crownHalos: Array<{ x: number; y: number; z: number; r: number }> = [];
-  const exoStoneCol = new THREE.Color(0x5c626c);
-  const exoSteelCol = new THREE.Color(0x3b424d);
-  const exoDarkMullion = new THREE.Color(0x1f242c);
+  const exoStoneCol = new THREE.Color(0x6e6a63);
+  const exoSteelCol = new THREE.Color(0x474f5b);
+  const exoDarkMullion = new THREE.Color(0x282d36);
 
   for (const t of glassTowers) {
     const midH = Math.max(8, t.shaftH - t.podiumH);
@@ -1387,7 +1387,7 @@ export function buildLandmarksAndDistricts(
   if (exoBoxes.length > 0) {
     const exoInst = new THREE.InstancedMesh(
       unitBox,
-      createArchitecturalPodiumMaterial(texLoader),
+      createWeatheredConcreteMaterial(texLoader, 0xffffff),
       exoBoxes.length,
     );
     exoInst.frustumCulled = false;
