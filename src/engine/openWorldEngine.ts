@@ -29,6 +29,7 @@ import {
   buildRealisticCivilian,
   animateHumanLocomotion,
   animateZombieBiomechanics,
+  aimCalibratedLimb,
   poseCalibratedBone,
   synthesizePBRFromImage,
 } from './imageCharacterForge';
@@ -141,10 +142,11 @@ export class ApexOpenWorldEngine {
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private renderer!: THREE.WebGLRenderer;
-  private composer!: EffectComposer;
-  private colorGradePass!: ShaderPass;
+  private composer: EffectComposer | null = null;
+  private colorGradePass: ShaderPass | null = null;
   private sharpenPass: ShaderPass | null = null;
   private fxaaPass: ShaderPass | null = null;
+  private isMobileDevice = false;
   private frameCapMs = 0;
   private lastFrameAt = 0;
   private sunLight!: THREE.DirectionalLight;
@@ -267,90 +269,75 @@ export class ApexOpenWorldEngine {
           navigator.maxTouchPoints > 0 &&
           !window.matchMedia('(any-pointer: fine)').matches));
     const isPhoneScreen = Math.min(width, height) < 580;
-    this.maxDeviceDpr = isPhoneScreen ? 1.35 : isTouchDevice ? 1.5 : 1.75;
+    this.isMobileDevice = isTouchDevice;
+    // Phones & tablets use true 32-bit RGBA8 direct rendering at native 1.0–1.2x CSS resolution for locked 60 FPS!
+    this.maxDeviceDpr = isPhoneScreen ? 1.0 : isTouchDevice ? 1.2 : 1.75;
     const dpr = Math.min(window.devicePixelRatio || 1, this.maxDeviceDpr);
-    // Phones with 90/120 Hz screens would otherwise render twice as many frames (heat + throttling).
     this.frameCapMs = isTouchDevice ? 1000 / 60 : 0;
 
     this.scene = new THREE.Scene();
-    // GTA 6 Leonida humid golden-hour coastal haze (warm sunset mauve-amber, long draw distance)
     this.scene.fog = new THREE.FogExp2(RECOMMENDED_FOG_HEX, RECOMMENDED_FOG_DENSITY);
 
-    // Near plane is raised dynamically at altitude (see updateCamera) to keep depth precision.
     this.camera = new THREE.PerspectiveCamera(60, width / height, 0.45, 22000);
 
     this.renderer = new THREE.WebGLRenderer({
-      // Everything renders through the composer's target, so canvas MSAA only costs memory on phones.
       antialias: !isTouchDevice,
-      precision: 'highp',
+      precision: isTouchDevice ? 'mediump' : 'highp',
       logarithmicDepthBuffer: false,
       powerPreference: 'high-performance',
     });
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(width, height);
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.96;
-    this.renderer.shadowMap.enabled = true;
-    // Soft PCF is 4-9x the shadow taps; plain PCF keeps phones cool.
-    this.renderer.shadowMap.type = isTouchDevice ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    // Phones/tablets rely on baked Ground-Contact AO decals instead of costly shadow-map depth passes!
+    this.renderer.shadowMap.enabled = !isTouchDevice;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.container.innerHTML = '';
     this.container.appendChild(this.renderer.domElement);
 
-    // Infinite-resolution atmospheric scattering Sky + 32-bit Radiance .hdr IBL reflections!
     applyPhotorealisticHDRI(this.renderer, this.scene);
 
-    // 64-bit HDR (RGBA16F) target everywhere it can be rendered to. Only phones/tablets whose GPU
-    // cannot render to half-float fall back to 32-bit RGBA8 (otherwise they show wrong colours/black).
-    const ext = this.renderer.extensions;
-    const halfFloatRenderable = ext.has('EXT_color_buffer_float') || ext.has('EXT_color_buffer_half_float');
-    const targetType = halfFloatRenderable || !isTouchDevice ? THREE.HalfFloatType : THREE.UnsignedByteType;
-    // MSAA on float targets is slow (and buggy on some Mali/Adreno drivers): desktop only, FXAA on phones.
-    const targetSamples = isTouchDevice ? 0 : 4;
-    const maxSamples = Math.min(targetSamples, this.renderer.capabilities.maxSamples || 0);
-    const hdrRenderTarget = new THREE.WebGLRenderTarget(width, height, {
-      type: targetType,
-      format: THREE.RGBAFormat,
-      colorSpace: THREE.LinearSRGBColorSpace,
-      samples: maxSamples,
-    });
-
-    this.composer = new EffectComposer(this.renderer, hdrRenderTarget);
-    this.composer.setPixelRatio(dpr);
-    this.composer.setSize(width, height);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-
-    // High HDR threshold (1.18) so ONLY true emissives (lightning, neon) bloom — zero road sun-glare!
-    const bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(Math.floor(width * dpr), Math.floor(height * dpr)),
-      0.26,
-      0.24,
-      1.18,
-    );
-    this.composer.addPass(bloomPass);
-
-    // ACESFilmic OutputPass -> colour grade -> (desktop) CAS sharpen / (mobile) FXAA before the grade.
-    // The last pass dithers its 8-bit output so sky/fog gradients don't band into stripes.
-    this.composer.addPass(new OutputPass());
-    if (isTouchDevice) {
-      this.fxaaPass = new ShaderPass(FXAAShader);
-      this.fxaaPass.uniforms['resolution'].value.set(1 / Math.max(1, width * dpr), 1 / Math.max(1, height * dpr));
-      this.composer.addPass(this.fxaaPass);
-    }
-    this.colorGradePass = createLeonidaColorGradePass(width, height, dpr, isTouchDevice);
-    this.composer.addPass(this.colorGradePass);
+    // DESKTOP ONLY: 64-bit HalfFloat multi-pass HDR EffectComposer.
+    // PHONES & TABLETS: Direct 32-bit RGBA8 hardware backbuffer rendering (eliminates 5-pass tile-GPU memory thrashing!).
     if (!isTouchDevice) {
+      const targetSamples = Math.min(4, this.renderer.capabilities.maxSamples || 0);
+      const hdrRenderTarget = new THREE.WebGLRenderTarget(width, height, {
+        type: THREE.HalfFloatType,
+        format: THREE.RGBAFormat,
+        colorSpace: THREE.LinearSRGBColorSpace,
+        samples: targetSamples,
+      });
+
+      this.composer = new EffectComposer(this.renderer, hdrRenderTarget);
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(width, height);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+
+      const bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(Math.floor(width * dpr), Math.floor(height * dpr)),
+        0.26,
+        0.24,
+        1.18,
+      );
+      this.composer.addPass(bloomPass);
+      this.composer.addPass(new OutputPass());
+      this.colorGradePass = createLeonidaColorGradePass(width, height, dpr, false);
+      this.composer.addPass(this.colorGradePass);
       this.sharpenPass = createUltraHDSharpenPass(width, height, dpr);
       this.composer.addPass(this.sharpenPass);
     }
+    void FXAAShader;
 
     const hemiLight = new THREE.HemisphereLight(0xffe2c8, 0x384654, 0.95);
     this.scene.add(hemiLight);
 
-    const shadowRes = isPhoneScreen ? 1024 : 2048;
+    const shadowRes = 2048;
     this.sunLight = new THREE.DirectionalLight(0xffc994, 2.35);
     this.sunLight.position.set(85, 138, -70);
-    this.sunLight.castShadow = true;
+    this.sunLight.castShadow = !isTouchDevice;
     this.sunLight.shadow.mapSize.width = shadowRes;
     this.sunLight.shadow.mapSize.height = shadowRes;
     this.sunLight.shadow.camera.near = 4;
@@ -457,7 +444,8 @@ export class ApexOpenWorldEngine {
 
         const coreAvenuesX = [-320, -240, -160, -80, 0, 80, 160, 240, 320];
         const coreAvenuesZ = [-320, -240, -160, -80, 0, 80, 160, 240, 320];
-        for (let i = 0; i < 42; i++) {
+        const vehicleTotal = this.isMobileDevice ? 10 : 28;
+        for (let i = 0; i < vehicleTotal; i++) {
           let axis: 'x' | 'z';
           let avenue: number;
           let along: number;
@@ -494,31 +482,46 @@ export class ApexOpenWorldEngine {
             dir,
             this.scene,
             this.physicsWorld,
+            this.isMobileDevice,
           );
           this.vehicles.push(car);
         }
 
-        // 3. Spawn Upright Pedestrians + Roving Hordes across Greater Leonida + Lone Prowlers!
-        for (let c = 0; c < 6; c++) {
+        // 3. Spawn Upright Pedestrians + Roving Hordes (tight mobile budget for locked 60 FPS on phones/tablets!)
+        const initCivs = this.isMobileDevice ? 3 : 6;
+        for (let c = 0; c < initCivs; c++) {
           this.spawnSidewalkCivilian();
         }
         const hordeTotal = this.rovingHordes.length;
-        for (let h = 1; h <= Math.min(6, hordeTotal); h++) {
+        const initHordes = this.isMobileDevice ? 3 : Math.min(6, hordeTotal);
+        for (let h = 1; h <= initHordes; h++) {
           this.spawnZombie('roving_horde', h);
-          this.spawnZombie('roving_horde', h);
+          if (!this.isMobileDevice) {
+            this.spawnZombie('roving_horde', h);
+          }
         }
 
-        for (let c = 0; c < 10; c++) {
-          this.pendingSpawnQueue.push(() => this.spawnSidewalkCivilian());
-        }
-        for (let h = 1; h <= hordeTotal; h++) {
-          for (let m = 0; m < 4; m++) {
+        if (!this.isMobileDevice) {
+          for (let c = 0; c < 8; c++) {
+            this.pendingSpawnQueue.push(() => this.spawnSidewalkCivilian());
+          }
+          for (let h = 1; h <= hordeTotal; h++) {
+            for (let m = 0; m < 3; m++) {
+              const hordeId = h;
+              this.pendingSpawnQueue.push(() => this.spawnZombie('roving_horde', hordeId));
+            }
+          }
+          for (let s = 0; s < 10; s++) {
+            this.pendingSpawnQueue.push(() => this.spawnZombie('lone_prowler', 0));
+          }
+        } else {
+          for (let h = 1; h <= Math.min(6, hordeTotal); h++) {
             const hordeId = h;
             this.pendingSpawnQueue.push(() => this.spawnZombie('roving_horde', hordeId));
           }
-        }
-        for (let s = 0; s < 14; s++) {
-          this.pendingSpawnQueue.push(() => this.spawnZombie('lone_prowler', 0));
+          for (let s = 0; s < 4; s++) {
+            this.pendingSpawnQueue.push(() => this.spawnZombie('lone_prowler', 0));
+          }
         }
 
         this.flamingos = spawnSouthBeachFlamingos(glbs.flamingo, this.scene);
@@ -562,13 +565,15 @@ export class ApexOpenWorldEngine {
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
-    this.composer.setPixelRatio(dpr);
-    this.composer.setSize(w, h);
-    const tx = 1 / Math.max(1, w * dpr);
-    const ty = 1 / Math.max(1, h * dpr);
-    this.colorGradePass.uniforms['uTexel'].value.set(tx, ty);
-    this.sharpenPass?.uniforms['uTexel'].value.set(tx, ty);
-    this.fxaaPass?.uniforms['resolution'].value.set(tx, ty);
+    if (this.composer) {
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(w, h);
+      const tx = 1 / Math.max(1, w * dpr);
+      const ty = 1 / Math.max(1, h * dpr);
+      this.colorGradePass?.uniforms['uTexel'].value.set(tx, ty);
+      this.sharpenPass?.uniforms['uTexel'].value.set(tx, ty);
+      this.fxaaPass?.uniforms['resolution'].value.set(tx, ty);
+    }
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
@@ -594,6 +599,8 @@ export class ApexOpenWorldEngine {
   };
 
   private handleMouseDown = (e: MouseEvent): void => {
+    // Ignore synthetic touch->mouse compatibility events on phones & tablets (MobileTouchDeck handles touch!)
+    if (this.isMobileDevice) return;
     const dom = this.renderer.domElement;
     if (
       document.pointerLockElement !== dom &&
@@ -622,6 +629,7 @@ export class ApexOpenWorldEngine {
   };
 
   private handleMouseMove = (e: MouseEvent): void => {
+    if (this.isMobileDevice) return;
     if (document.pointerLockElement === this.renderer.domElement) {
       this.camYaw -= e.movementX * 0.0028;
       this.camPitch = THREE.MathUtils.clamp(
@@ -1153,7 +1161,8 @@ export class ApexOpenWorldEngine {
     exactZ?: number,
     panicked = false,
   ): void {
-    if (!this.glbs || this.civilians.length >= 16) return;
+    const maxCivs = this.isMobileDevice ? 4 : 14;
+    if (!this.glbs || this.civilians.length >= maxCivs) return;
 
     let cx = exactX ?? 0;
     let cz = exactZ ?? 0;
@@ -1213,7 +1222,8 @@ export class ApexOpenWorldEngine {
   }
 
   private spawnZombie(role: ZombieBehaviorRole, hordeId: number): void {
-    if (!this.glbs || this.zombies.length >= 62) return;
+    const maxZombies = this.isMobileDevice ? 16 : 48;
+    if (!this.glbs || this.zombies.length >= maxZombies) return;
 
     const archetype = pickZombieArchetype(this.vitals.threatLevel, Math.random());
     const stats = getScaledZombieStats(archetype, this.vitals.threatLevel);
@@ -1518,7 +1528,11 @@ export class ApexOpenWorldEngine {
     }
     this.worldEnv.cloudGroup.position.x = Math.sin(this.elapsedTotal * 0.015) * 140;
 
-    this.composer.render();
+    if (this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
     this.emitTelemetryIfDue(rawDt);
   };
 
@@ -2045,28 +2059,20 @@ export class ApexOpenWorldEngine {
       );
 
       // Organic air-current arm float in hover -> BOTH clenched fists punching straight forward in Mach!
-      poseCalibratedBone(
-        b.leftArm,
-        THREE.MathUtils.lerp(-0.12 + drift * 0.04 + cruiseRatio * 0.22, -Math.PI, m),
-        THREE.MathUtils.lerp(-0.24 - breath * 0.03, -0.52, m),
-        0.08 * (1 - m),
-      );
-      poseCalibratedBone(
-        b.rightArm,
-        THREE.MathUtils.lerp(-0.16 - drift * 0.04 + cruiseRatio * 0.22, -Math.PI, m),
-        THREE.MathUtils.lerp(0.24 + breath * 0.03, 0.52, m),
-        -0.08 * (1 - m),
-      );
-      poseCalibratedBone(
-        b.leftForeArm,
-        THREE.MathUtils.lerp(-0.42 - breath * 0.04, 0, m),
-        THREE.MathUtils.lerp(-0.06, -0.36, m),
-      );
-      poseCalibratedBone(
-        b.rightForeArm,
-        THREE.MathUtils.lerp(-0.38 - breath * 0.04, 0, m),
-        THREE.MathUtils.lerp(0.06, 0.36, m),
-      );
+      for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+        const isL = sideIdx === 0;
+        const sgn = isL ? 1 : -1;
+        const armBone = isL ? b.leftArm : b.rightArm;
+        const foreBone = isL ? b.leftForeArm : b.rightForeArm;
+        const uX = sgn * THREE.MathUtils.lerp(0.16, 0.05, m);
+        const uY = THREE.MathUtils.lerp(-0.94, 0.98, m);
+        const uZ = THREE.MathUtils.lerp(-0.08 - cruiseRatio * 0.22 + sgn * drift * 0.03, 0.06, m);
+        const fX = -sgn * THREE.MathUtils.lerp(0.08, 0.05, m);
+        const fY = THREE.MathUtils.lerp(-0.82 - breath * 0.03, 0.99, m);
+        const fZ = THREE.MathUtils.lerp(0.46, 0.04, m);
+        aimCalibratedLimb(armBone, b.modelRoot, uX, uY, uZ, 0, 0.3, 1, 0, 0, 1);
+        aimCalibratedLimb(foreBone, b.modelRoot, fX, fY, fZ, -sgn * 0.2, 1, 0.2, -sgn, 0, 0);
+      }
     } else {
       // Grounded gritty combat stance, natural walk, weighty sprint & physical landing compression!
       this.machPoseBlend = 0;
@@ -2411,12 +2417,13 @@ export class ApexOpenWorldEngine {
         v.body.position.z - this.playerPos.z,
       );
 
+      const maxCarRadius = this.isMobileDevice ? 145 : 260;
       if (v.exploded) {
         v.respawnTimer -= dt;
         if (v.respawnTimer <= 0) {
           this.recycleCarNearPlayer(v);
         }
-      } else if (!v.isHeld && !v.isThrown && distFromPlayer > 280 && this.playerPos.y < 300) {
+      } else if (!v.isHeld && !v.isThrown && distFromPlayer > maxCarRadius && this.playerPos.y < 300) {
         this.recycleCarNearPlayer(v);
       } else if (!v.isHeld && !v.isThrown) {
         if (v.body.position.y < 1.5 && v.hasDriver) {
@@ -3188,7 +3195,7 @@ export class ApexOpenWorldEngine {
     window.removeEventListener('mousemove', this.handleMouseMove);
     window.removeEventListener('mouseup', this.handleMouseUp);
     this.lightning?.dispose();
-    this.composer.dispose();
+    this.composer?.dispose();
     this.renderer.dispose();
   }
 }

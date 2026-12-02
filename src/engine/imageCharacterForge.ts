@@ -21,6 +21,7 @@ export interface CalibratedBone {
 }
 
 export interface CalibratedHumanSkeleton {
+  modelRoot: THREE.Object3D;
   spine?: CalibratedBone;
   head?: CalibratedBone;
   leftArm?: CalibratedBone;
@@ -83,6 +84,15 @@ const pbrCache = new Map<string, Promise<DerivedPBRMaps>>();
 const _tmpQuatA = new THREE.Quaternion();
 const _tmpQuatB = new THREE.Quaternion();
 const _tmpQuatC = new THREE.Quaternion();
+const _aimRootWQ = new THREE.Quaternion();
+const _aimParentWQ = new THREE.Quaternion();
+const _aimCurWQ = new THREE.Quaternion();
+const _aimSwingQ = new THREE.Quaternion();
+const _aimTwistQ = new THREE.Quaternion();
+const _aimCurY = new THREE.Vector3();
+const _aimDesY = new THREE.Vector3();
+const _aimCurUp = new THREE.Vector3();
+const _aimDesUp = new THREE.Vector3();
 
 let sharedContactShadowMat: THREE.MeshBasicMaterial | null = null;
 function getContactShadowMaterial(): THREE.MeshBasicMaterial {
@@ -157,6 +167,7 @@ function calibrateHumanSkeleton(modelRoot: THREE.Object3D): CalibratedHumanSkele
   });
 
   return {
+    modelRoot,
     spine: calibrate(found['Spine1']),
     head: calibrate(found['Head']),
     leftArm: calibrate(found['LeftArm']),
@@ -168,6 +179,56 @@ function calibrateHumanSkeleton(modelRoot: THREE.Object3D): CalibratedHumanSkele
     rightUpLeg: calibrate(found['RightUpLeg']),
     rightLeg: calibrate(found['RightLeg']),
   };
+}
+
+/**
+ * Points a limb segment's longitudinal (+Y) axis directly along `(dirX, dirY, dirZ)` in character
+ * model space and aligns `localUp` with `(upX, upY, upZ)` (zero heap allocations).
+ * Eliminates Mixamo/RPM A-pose hinge roll so elbows stay tucked beside the ribs and fists
+ * pump cleanly in front of the chest -> hip pocket with natural thumb-up runner alignment!
+ */
+export function aimCalibratedLimb(
+  cb: CalibratedBone | undefined,
+  modelRoot: THREE.Object3D,
+  dirX: number,
+  dirY: number,
+  dirZ: number,
+  upX: number,
+  upY: number,
+  upZ: number,
+  localUpX: number,
+  localUpY: number,
+  localUpZ: number,
+): void {
+  if (!cb || !cb.bone.parent) return;
+  modelRoot.updateWorldMatrix(true, false);
+  cb.bone.parent.updateWorldMatrix(true, false);
+  modelRoot.getWorldQuaternion(_aimRootWQ);
+  cb.bone.parent.getWorldQuaternion(_aimParentWQ);
+
+  // Start from bind restQuat for minimal-twist skin deformation
+  cb.bone.quaternion.copy(cb.restQuat);
+  cb.bone.updateWorldMatrix(false, false);
+  cb.bone.getWorldQuaternion(_aimCurWQ);
+
+  _aimCurY.set(0, 1, 0).applyQuaternion(_aimCurWQ).normalize();
+  _aimDesY.set(dirX, dirY, dirZ).normalize().applyQuaternion(_aimRootWQ);
+  _aimSwingQ.setFromUnitVectors(_aimCurY, _aimDesY);
+  _aimCurWQ.premultiply(_aimSwingQ);
+
+  _aimCurUp.set(localUpX, localUpY, localUpZ).applyQuaternion(_aimCurWQ);
+  _aimCurUp.addScaledVector(_aimDesY, -_aimCurUp.dot(_aimDesY));
+  _aimDesUp.set(upX, upY, upZ).applyQuaternion(_aimRootWQ);
+  _aimDesUp.addScaledVector(_aimDesY, -_aimDesUp.dot(_aimDesY));
+
+  if (_aimCurUp.lengthSq() > 1e-4 && _aimDesUp.lengthSq() > 1e-4) {
+    _aimCurUp.normalize();
+    _aimDesUp.normalize();
+    _aimTwistQ.setFromUnitVectors(_aimCurUp, _aimDesUp);
+    _aimCurWQ.premultiply(_aimTwistQ);
+  }
+
+  cb.bone.quaternion.copy(_aimParentWQ.invert().multiply(_aimCurWQ));
 }
 
 /**
@@ -209,23 +270,24 @@ export function animateHumanLocomotion(
   headPitch = 0,
 ): void {
   if (intensity < 0.02 && !feralZombie) {
-    // Natural grounded combat idle: subtle chest breathing, asymmetric guard & live head tracking!
+    // Natural grounded athletic idle: subtle chest breathing, relaxed tucked elbows & neutral fists at sides!
     const breath = Math.sin(idleTime * 2.2);
     const sway = Math.sin(idleTime * 1.1);
-    poseCalibratedBone(bones.spine, 0.04 + breath * 0.022, sway * 0.015, sway * 0.03);
+    poseCalibratedBone(bones.spine, 0.03 + breath * 0.018, sway * 0.012, sway * 0.025);
     poseCalibratedBone(
       bones.head,
-      headPitch - breath * 0.018,
+      headPitch - breath * 0.016,
       -sway * 0.01,
-      headYaw - sway * 0.025,
+      headYaw - sway * 0.02,
     );
-    poseCalibratedBone(bones.leftArm, -0.14 + breath * 0.025, -0.22, 0.08);
-    poseCalibratedBone(bones.rightArm, 0.08 - breath * 0.025, 0.22, -0.1);
-    poseCalibratedBone(bones.leftForeArm, -0.42 - breath * 0.03, -0.08);
-    poseCalibratedBone(bones.rightForeArm, -0.36 - breath * 0.03, 0.08);
-    poseCalibratedBone(bones.leftUpLeg, -0.07, 0.03);
-    poseCalibratedBone(bones.leftLeg, 0.12);
-    poseCalibratedBone(bones.rightUpLeg, 0.06, -0.03);
+    // Left & right arms hang naturally beside ribs with slight athletic elbow bend & thumbs forward-up
+    aimCalibratedLimb(bones.leftArm, bones.modelRoot, 0.13, -0.98, -0.05 + breath * 0.015, 0, 0.3, 1, 0, 0, 1);
+    aimCalibratedLimb(bones.leftForeArm, bones.modelRoot, -0.08, -0.88, 0.44 + breath * 0.02, -0.25, 0.6, 0.75, -1, 0, 0);
+    aimCalibratedLimb(bones.rightArm, bones.modelRoot, -0.13, -0.98, 0.03 - breath * 0.015, 0, 0.3, 1, 0, 0, 1);
+    aimCalibratedLimb(bones.rightForeArm, bones.modelRoot, 0.08, -0.89, 0.40 + breath * 0.02, 0.25, 0.6, 0.75, 1, 0, 0);
+    poseCalibratedBone(bones.leftUpLeg, -0.06, 0.025);
+    poseCalibratedBone(bones.leftLeg, 0.10);
+    poseCalibratedBone(bones.rightUpLeg, 0.05, -0.025);
     poseCalibratedBone(bones.rightLeg, 0.08);
     return;
   }
@@ -256,42 +318,65 @@ export function animateHumanLocomotion(
     // Natural human gait that blends from a walk into a true run: forward-biased thigh drive, high heel
     // recovery in swing (knee folds after toe-off and extends just before strike), a cushioned stance
     // knee, and ~90° elbows pumping forward/back opposite the legs.
-    const run = THREE.MathUtils.smoothstep(intensity, 0.45, 0.74);
-    const sprint = THREE.MathUtils.clamp((intensity - 0.76) / 0.24, 0, 1);
+    const run = THREE.MathUtils.smoothstep(intensity, 0.38, 0.70);
+    const sprint = THREE.MathUtils.clamp((intensity - 0.72) / 0.28, 0, 1);
     const stride = THREE.MathUtils.clamp(intensity / 0.45, 0.45, 1);
 
     const spineBounce = Math.abs(s) * 0.04 * intensity;
     poseCalibratedBone(
       bones.spine,
-      0.13 * intensity + spineBounce + 0.05 * run,
-      s * 0.035 * intensity,
+      0.11 * intensity + spineBounce + 0.05 * run,
+      s * 0.032 * intensity,
       -s * 0.17 * intensity,
     );
     poseCalibratedBone(
       bones.head,
-      headPitch - 0.08 * intensity - 0.04 * run,
+      headPitch - 0.07 * intensity - 0.04 * run,
       -s * 0.02 * intensity,
       headYaw + s * 0.11 * intensity,
     );
 
-    const armCenter = THREE.MathUtils.lerp(0.08 * intensity, 0.14, run);
-    const armAmp = THREE.MathUtils.lerp(0.72 * intensity, 0.6 + 0.1 * sprint, run);
-    const elbowBase = THREE.MathUtils.lerp(0.42 + 0.52 * intensity, 1.42, run);
-    const elbowPump = THREE.MathUtils.lerp(0.24 * intensity, 0.2, run);
-    poseCalibratedBone(
-      bones.leftArm,
-      -(armCenter - armAmp * s),
-      -0.26 + Math.max(0, -s) * 0.12 * intensity,
-      0.12 * intensity,
-    );
-    poseCalibratedBone(
-      bones.rightArm,
-      -(armCenter + armAmp * s),
-      0.26 - Math.max(0, s) * 0.12 * intensity,
-      -0.12 * intensity,
-    );
-    poseCalibratedBone(bones.leftForeArm, -(elbowBase + elbowPump * Math.max(0, -s)), -0.1 * intensity);
-    poseCalibratedBone(bones.rightForeArm, -(elbowBase + elbowPump * Math.max(0, s)), 0.1 * intensity);
+    // Exact Character-Space "Cheek/Pec-to-Hip-Pocket" Runner Arm Mechanics:
+    // Elbows stay tucked beside the lats (x ≈ ±0.20m) and forearms angle slightly INWARD so fists
+    // pump cleanly in front of the chest (x ≈ ±0.14m) -> hip pocket (x ≈ ±0.17m) with thumbs up!
+    for (let armIdx = 0; armIdx < 2; armIdx++) {
+      const isLeft = armIdx === 0;
+      const sgn = isLeft ? 1 : -1;
+      const armSwing = isLeft ? -s : s; // Opposite the ipsilateral leg!
+      const fwdDrive = Math.max(0, armSwing);
+      const backDrive = Math.max(0, -armSwing);
+
+      const uX = sgn * THREE.MathUtils.lerp(0.14, 0.12, run);
+      const uY = -THREE.MathUtils.lerp(0.95, 0.85, run);
+      const uZ =
+        armSwing * THREE.MathUtils.lerp(0.34 * stride, 0.62 + 0.10 * sprint, run) -
+        0.07 * run;
+
+      const fX = -sgn * THREE.MathUtils.lerp(0.08, 0.11 + 0.18 * fwdDrive, run);
+      const fY = THREE.MathUtils.lerp(
+        -0.82 + 0.24 * fwdDrive - 0.12 * backDrive,
+        0.12 + (0.44 + 0.08 * sprint) * fwdDrive - 0.48 * backDrive,
+        run,
+      );
+      const fZ = THREE.MathUtils.lerp(0.54, 0.90 - 0.22 * backDrive, run);
+
+      const upperBone = isLeft ? bones.leftArm : bones.rightArm;
+      const foreBone = isLeft ? bones.leftForeArm : bones.rightForeArm;
+      aimCalibratedLimb(upperBone, bones.modelRoot, uX, uY, uZ, 0, 0.4, 1, 0, 0, 1);
+      aimCalibratedLimb(
+        foreBone,
+        bones.modelRoot,
+        fX,
+        fY,
+        fZ,
+        -sgn * 0.22,
+        1.0,
+        0.22,
+        -sgn,
+        0,
+        0,
+      );
+    }
 
     const thighCenter = THREE.MathUtils.lerp(0.04, 0.22 + 0.06 * sprint, run);
     const thighAmp = THREE.MathUtils.lerp(0.36 * stride, 0.58 + 0.08 * sprint, run);

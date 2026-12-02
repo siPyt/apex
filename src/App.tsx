@@ -12,128 +12,40 @@ import { ApexOpenWorldEngine } from './engine/openWorldEngine';
 import { createInitialTelemetry, TelemetrySnapshot } from './engine/gameState';
 import type { GameControls } from './engine/gameControls';
 import { MobileTouchDeck } from './components/MobileTouchDeck';
-import { detectUnityBuild, UnityBuildManifest, UnityHost } from './unity/unityBridge';
 
 setupIonicReact({ mode: 'md' });
 
-type EngineMode = 'detecting' | 'unity' | 'three';
-
-/** `?engine=three` forces the Three.js renderer even when a Unity build exists. */
-function forcedEngine(): EngineMode | null {
-  if (typeof window === 'undefined') return null;
-  const value = new URLSearchParams(window.location.search).get('engine');
-  return value === 'three' ? 'three' : null;
-}
-
 export const App: React.FC = () => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
-  const [mode, setMode] = useState<EngineMode>(() => forcedEngine() ?? 'detecting');
-  const [manifest, setManifest] = useState<UnityBuildManifest | null>(null);
   const [controls, setControls] = useState<GameControls | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(createInitialTelemetry);
-  const [banner, setBanner] = useState<{ title: string; sub?: string } | null>(null);
-  const [unityProgress, setUnityProgress] = useState(0);
-  const [unityReady, setUnityReady] = useState(false);
-
-  // Prefer the Unity build (public/unity-build) when it has been built; otherwise Three.js.
-  useEffect(() => {
-    if (mode !== 'detecting') return;
-    let cancelled = false;
-    detectUnityBuild().then((found) => {
-      if (cancelled) return;
-      setManifest(found);
-      setMode(found ? 'unity' : 'three');
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [mode]);
 
   useEffect(() => {
     const viewport = viewportRef.current;
-    if (!viewport || mode === 'detecting') return;
+    if (!viewport) return;
 
-    if (mode === 'unity' && manifest) {
-      setUnityReady(false);
-      setUnityProgress(0);
-      const host = new UnityHost(viewport, manifest, createInitialTelemetry(), {
-        onTelemetry: (snap) => setTelemetry(snap),
-        onProgress: (p) => setUnityProgress(p),
-        onReady: () => setUnityReady(true),
-        onError: (error) => {
-          console.warn('[APEX] Unity build failed to start, using the Three.js renderer.', error);
-          setMode('three');
-        },
-      });
-      setControls(host);
-      void host.start();
-      return () => {
-        host.dispose();
-        setControls(null);
-      };
-    }
-
-    let bannerTimeout: number | undefined;
     const instance = new ApexOpenWorldEngine(viewport, {
       onTelemetry: (snap) => setTelemetry(snap),
-      onAnnouncement: (title, sub) => {
-        setBanner({ title, sub });
-        window.clearTimeout(bannerTimeout);
-        bannerTimeout = window.setTimeout(() => setBanner(null), 4200);
+      onAnnouncement: () => {
+        // Keep viewport 100% unobstructed: no center/corner banner popups
       },
     });
     setControls(instance);
 
     return () => {
-      window.clearTimeout(bannerTimeout);
       instance.dispose();
       setControls(null);
     };
-  }, [mode, manifest]);
-
-  // The asset-loading banner belongs to the Three.js renderer.
-  const threeMode = mode === 'three';
+  }, []);
 
   return (
     <IonApp>
       <IonPage>
         <IonContent fullscreen scrollY={false}>
-          {/* Full-screen 3D viewport (Unity WebGL when built, Three.js otherwise) */}
+          {/* Pure Three.js Full-Screen 3D Open-World Viewport (32-bit direct on Mobile/Tablet, 64-bit HDR on PC) */}
           <div ref={viewportRef} className="world-viewport" />
 
-          {/* Crosshair Aim Reticle */}
-          <div className="aim-reticle" />
-
-          {/* Lower-Left Pop-Up Stack: event banners (sits above the touch joystick) */}
-          <div className="hud-lower-left">
-            {/* Initial 3D GLTF Unpacking Banner */}
-            {threeMode && telemetry.isLoadingAssets && (
-              <div className="announcement-banner">
-                <h2>LOADING 3D RIGGED MODELS &amp; FERRARIS...</h2>
-                <p>Unpacking Draco supercars, Mixamo skeletons, and Vice HDRI reflections</p>
-              </div>
-            )}
-
-            {/* Dynamic Event Banner */}
-            {!telemetry.isLoadingAssets && banner && (
-              <div className="announcement-banner">
-                <h2>{banner.title}</h2>
-                {banner.sub && <p>{banner.sub}</p>}
-              </div>
-            )}
-          </div>
-
-          {mode === 'unity' && !unityReady && (
-            <div className="engine-loading" aria-live="polite">
-              <div className="engine-loading-title">APEX</div>
-              <div className="engine-loading-bar">
-                <div className="engine-loading-fill" style={{ width: `${Math.round(unityProgress * 100)}%` }} />
-              </div>
-              <div className="engine-loading-text">LOADING LEONIDA {Math.round(unityProgress * 100)}%</div>
-            </div>
-          )}
-
-          {/* Mobile & Tablet Dual-Stick + Unified Flight & Superhero Power Bar (drives either renderer) */}
+          {/* Streamlined Touch & Action Controls */}
           <MobileTouchDeck engine={controls} telemetry={telemetry} />
         </IonContent>
       </IonPage>

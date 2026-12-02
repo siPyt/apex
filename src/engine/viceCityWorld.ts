@@ -344,6 +344,7 @@ export function spawnFerrariVehicle(
   driveDir: number,
   scene: THREE.Scene,
   physicsWorld: CANNON.World,
+  skipDriver = false,
 ): WorldVehicle {
   if (!sharedFerrariAOMat) {
     const aoTex = new THREE.TextureLoader().load('/assets/textures/ferrari_ao.png');
@@ -378,9 +379,11 @@ export function spawnFerrariVehicle(
   carClone.position.y -= postBox.min.y;
   mesh.add(carClone);
 
-  const driverMesh = buildSeatedCarDriver(readyPlayerGltf, id);
+  const driverMesh = skipDriver ? new THREE.Group() : buildSeatedCarDriver(readyPlayerGltf, id);
   driverMesh.position.set(0.38, 0.12, -0.12);
-  mesh.add(driverMesh);
+  if (!skipDriver) {
+    mesh.add(driverMesh);
+  }
 
   const paintMat = new THREE.MeshPhysicalMaterial({
     color: preset.color,
