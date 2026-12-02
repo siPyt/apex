@@ -279,6 +279,57 @@ ion-content {
   display: none;
 }
 
+/* Mouse users (narrow desktop windows): let clicks reach the 3D canvas for pointer lock. */
+@media (pointer: fine) and (hover: hover) {
+  .mobile-look-pad {
+    pointer-events: none;
+  }
+}
+
+/* Unity WebGL loading overlay (disappears once the city is streamed in). */
+.engine-loading {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  background: radial-gradient(circle at 50% 40%, #0d1424 0%, #04060c 70%);
+  color: #d8e6f3;
+  font-family: var(--font-hud);
+  pointer-events: none;
+}
+
+.engine-loading-title {
+  font-family: var(--font-display);
+  font-size: clamp(48px, 12vmin, 110px);
+  letter-spacing: 0.18em;
+  color: #8fdcff;
+  text-shadow: 0 0 24px rgba(0, 200, 255, 0.45);
+}
+
+.engine-loading-bar {
+  width: min(60vw, 420px);
+  height: 3px;
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.engine-loading-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #00b4ff, #8fe9ff);
+  transition: width 0.2s ease-out;
+}
+
+.engine-loading-text {
+  font-size: 12px;
+  letter-spacing: 0.3em;
+  opacity: 0.8;
+}
+
 @media (pointer: coarse), (max-width: 960px) {
   .power-key,
   .flight-only-mobile {

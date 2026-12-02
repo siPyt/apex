@@ -99,6 +99,13 @@ export function createUltraHDSharpenPass(
       uniform float uSharpness;
       varying vec2 vUv;
 
+      // Final 8-bit output: +-1 LSB triangular dither so sky and fog gradients don't band.
+      vec3 ditherNoise(vec2 p) {
+        float a = fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+        float b = fract(sin(dot(p + 0.37, vec2(39.3468, 11.135))) * 24634.6345);
+        return vec3((a + b - 1.0) / 255.0);
+      }
+
       void main() {
         vec4 center = texture2D(tDiffuse, vUv);
         vec3 n = texture2D(tDiffuse, vUv + vec2(0.0, uTexel.y)).rgb;
@@ -108,7 +115,7 @@ export function createUltraHDSharpenPass(
 
         vec3 avg = (n + s + e + w) * 0.25;
         vec3 diff = center.rgb - avg;
-        vec3 sharpened = clamp(center.rgb + diff * uSharpness, 0.0, 1.0);
+        vec3 sharpened = clamp(center.rgb + diff * uSharpness + ditherNoise(gl_FragCoord.xy), 0.0, 1.0);
 
         gl_FragColor = vec4(sharpened, center.a);
       }

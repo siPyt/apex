@@ -14,6 +14,7 @@ export function createLeonidaColorGradePass(
   width = 1920,
   height = 1080,
   dpr = 1,
+  dither = false,
 ): ShaderPass {
   return new ShaderPass({
     uniforms: {
@@ -24,6 +25,7 @@ export function createLeonidaColorGradePass(
           1 / Math.max(1, height * dpr),
         ),
       },
+      uDither: { value: dither ? 1.0 : 0.0 },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
@@ -35,10 +37,18 @@ export function createLeonidaColorGradePass(
     fragmentShader: /* glsl */ `
       uniform sampler2D tDiffuse;
       uniform vec2 uTexel;
+      uniform float uDither;
       varying vec2 vUv;
 
       float getLuma(vec3 c) {
         return dot(c, vec3(0.2126, 0.7152, 0.0722));
+      }
+
+      // Triangular-PDF noise (+-1 LSB of 8-bit) breaks up gradient banding on the final 8-bit output.
+      vec3 ditherNoise(vec2 p) {
+        float a = fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+        float b = fract(sin(dot(p + 0.37, vec2(39.3468, 11.135))) * 24634.6345);
+        return vec3((a + b - 1.0) / 255.0);
       }
 
       void main() {
@@ -81,6 +91,7 @@ export function createLeonidaColorGradePass(
         float vig = 1.0 - dot(d, d) * 0.22;
         col *= clamp(vig, 0.84, 1.0);
 
+        col += ditherNoise(gl_FragCoord.xy) * uDither;
         gl_FragColor = vec4(clamp(col, 0.0, 1.0), tex.a);
       }
     `,

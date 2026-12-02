@@ -1,38 +1,121 @@
-# APEX SOVEREIGN — Leonida Outbreak
+# APEX SOVEREIGN — Leonida
 
-An open-world superhero vs. fast zombie horde 3D game built with **Ionic 8 (React + TypeScript)**, **Capacitor 6 (Android & Apple iOS)**, **Three.js WebGL2 PBR + Unreal Bloom + Cannon-es Physics**, **Image-to-3D PBR Character Synthesis**, and a **Unity 6 (6000.6.11f1) C# Bridge**, ready for **Vercel**, **Android**, and **Apple iOS**.
+An open-world superhero game set in a GTA 6-style **Leonida / Vice City**. The main renderer is a
+**Unity 6 (6000.6.11f1) URP** project (`unity-project/`) that runs as **WebGL inside the Ionic 8 (React +
+TypeScript) app**, which ships to **Vercel**, **Android** and **iOS** through **Capacitor 6**. Until the Unity
+player has been built, the app automatically falls back to the original **Three.js** renderer.
 
-## Key Features
-- **Greater Leonida / Vice Metropolis (~35.6 km² GTA 6-Inspired Open World)**: Glare-free damp-asphalt boulevards, Downtown Leonida supertalls, pastel Art-Deco Ocean Drive hotels with rooftop pools and lifeguard stands, I-95 & I-395 elevated expressways with green FDOT gantry signs, Vice Marina yachts, Stockyard cargo cranes, Star Island villas, Port Gellhorn suburbs, Grassrivers wetlands, Leonida Keys lighthouse, towering cumulonimbus supercells, and 380+ human-scale street vehicles.
-- **Playable Champion ("APEX" — True 6'2" / 1.88 m Human Scale)**:
-  - **Flight & Supersonic Mach Boost** (`F` or hold `Space` to fly, `Space`/`C` altitude, `Shift` supersonic boost, athletic rooftop & street landings)
-  - **Gritty Forked High-Voltage Lightning** (`Left Click` — fractal multi-branch arcs with re-strikes, embers, smoke, and asphalt scorch marks chaining across up to 6 zombies)
-  - **Realistic One-Handed Car Lift & Overhand Hurl** (`E` / `Right Click` — crouched sill grab, leg-drive clean-and-press, single-palm overhead balance with inertial sway, and coiled overhand throw)
-  - **Meteor Ground Slam** (`G` — aerial crater dive)
-- **Fast Zombie Horde AI**: Sprinting *Crimson Sprinters*, pouncing *Apex Leapers*, and vehicle-battering *Colossus Brutes* that actively damage Sovereign's Kahndaq Barrier and Health.
-- **Image-to-3D Character Forge**: Generates 3x3 Sobel Normal Maps, Emissive Glow Masks, and Roughness Maps directly from reference character art onto articulated 3D rigs, plus supports live custom image uploads in-game.
+## Unity version (unity-project/)
 
-## Quick Start & Deployment
+Everything is generated in code from an empty scene, so the whole world is deterministic and identical on
+every device:
+
+- **Expansive streamed world** — a 10 × 10 km Leonida map (with terrain out to ±12.8 km) streamed through a
+  quadtree LOD from 200 m full-detail tiles to 3.2 km skyline tiles: Downtown Vice City supertalls, Midtown,
+  pastel art-deco **Ocean Drive** on the barrier island, beach resorts, Star & Fisher Island estates, the port and
+  cranes, Stockyard industry, Vice City International airport, suburbs, the **Grassrivers** wetlands, **Mount
+  Kalaga** in the north and the **Leonida Keys** linked by the Overseas Highway. I-95 and the Dolphin Expressway
+  run on elevated decks; three causeways cross the bay.
+- **GTA 6-style look** — custom URP HLSL shaders: PBR facades with procedural windows, lit interiors and neon at
+  night, wet asphalt with puddles and reflections when it rains, a procedural sky with drifting clouds, sunsets
+  and stars, an ocean with bathymetry, wave-crest and shoreline foam and sun glints, wind-animated palms and
+  foliage, street-lamp pools of light, working traffic signals, ACES tonemapping, bloom, split-toning and film
+  grain (desktop).
+- **Living city** — a full day/night cycle (40 real minutes per day) and dynamic weather (clear → overcast →
+  tropical storm with rain and lightning strikes → clearing). Traffic drives on the right, stops at red lights,
+  follows the car ahead, turns at intersections and fills the highways; pedestrians walk the sidewalks, wait at
+  crosswalks and cross on the signal, and scatter (no enemies or wanted levels — it's a free-roam sandbox).
+- **APEX** — the Ready Player Me hero in an obsidian armour suit with glowing seams, a simulated cape and
+  crackling fists: super-sprint, jumps, flight with a supersonic mach boost, chain lightning, one-hand car
+  lift-and-hurl (cars explode and burn), the meteor ground slam, and shoulder-charging through traffic.
+
+### Controls
+
+| Action | Keyboard / mouse | Touch |
+| :--- | :--- | :--- |
+| Move | `W A S D` | Left thumbstick |
+| Look | Mouse (click the game to capture the mouse, `Esc` to release) | Drag on the right side |
+| Zoom | Mouse wheel | Pinch |
+| Lightning bolt | Left click (hold to keep firing) | `BOLT` |
+| Lift / hurl a car | `E` or right click | `LIFT CAR` / `HURL` |
+| Meteor slam | `G` | `SLAM` |
+| Fly / land | `F` (or double-jump) | `FLY` / `LAND` |
+| Climb / descend | `Space` / `C` or `Ctrl` | `UP` / `DOWN` |
+| Super-sprint / mach boost | `Shift` | `MACH` |
+| Jump | `Space` | — |
+| Time-lapse (hold) / next weather | `T` / `R` | — |
+
+### Phones & tablets
+
+- Device tiers (`ApexQuality`): lighter LOD, shorter shadow distance, fewer cars/pedestrians, FXAA and a
+  capped backbuffer (`devicePixelRatio` ≤ 1.5) on touch devices.
+- Frame pacing (`FramePacing`): the host page measures the screen's refresh rate and phones are capped at 60 fps
+  with vsync intervals (every 2nd frame on 120 Hz screens, 45 fps on 90 Hz), so frames stay evenly spaced and
+  high-refresh phones don't run hot. Desktop renders every vsync.
+- `PerformanceGovernor` adapts the URP render scale, then shadow distance and streaming detail; if a phone still
+  can't hold its cap it locks to a steady, vsync-paced 30 fps instead of stuttering and overheating.
+- **64-bit HDR (RGBA16F) is used on every device that supports it.** URP's 32-bit HDR format (R11G11B10) causes
+  blue/yellow banding, so it is not selected; URP only falls back on GPUs that cannot render half-float at all.
+  Dithering is on to remove gradient banding.
+
+### Building the Unity player
+
+1. Install **Unity 6000.6.11f1** with **WebGL Build Support** in Unity Hub.
+2. **Sign in to Unity Hub and activate a license** (Preferences → Licenses → Add → Personal). Batch builds fail
+   with "No valid Unity Editor license found" until this is done.
+3. Build: `npm run build:unity` (or **APEX → Build WebGL Into Ionic Public** inside the Editor). The player is
+   written to `public/unity-build/` together with `apex-build.json`, which the React app looks for.
+4. `npm run dev` now runs the Unity version. `npm run cap:sync` packages it for Android/iOS.
+5. `public/unity-build/` is git-ignored (build output, tens of MB). To deploy it on Vercel either deploy from your
+   machine after building (`vercel deploy`), or commit it with `git add -f public/unity-build`.
+
+Add `?engine=three` to the URL to force the Three.js renderer even when a Unity build exists.
+
+## Three.js fallback renderer (src/engine/)
+
+The original game: Ocean Drive / downtown blocks, the zombie horde, physics cars (cannon-es) and the image-to-3D
+character forge. Mobile fixes: 60 fps cap on 90/120 Hz screens, no MSAA on the HDR target (FXAA instead) and no
+sharpening on phones, plain PCF shadows with a texel-sized normal bias (no striped shadow acne), a dynamic near
+plane at altitude (no z-fighting flicker), dithered output (no banding), one action per tap on the touch
+buttons, and aiming while moving or firing (the look pad ignores the joystick and button fingers instead of
+treating them as a pinch). It keeps the 64-bit HDR target and only uses 32-bit RGBA8 on phones whose GPU cannot
+render half-float.
+
+## Quick start & deployment
+
 ```bash
-# Local Development Server
-npm run dev
-
-# Production Build (Vercel)
-npm run build
-
-# Sync Native Mobile Apps (Android Studio & Apple Xcode)
-npm run cap:sync
-npm run cap:android
-npm run cap:ios
-
-# Unity 6 (6000.6.11f1) WebGL Build Bridge (after signing in to Unity Hub)
-npm run build:unity
+npm install
+npm run dev          # local dev server (Unity build if present, else Three.js)
+npm test             # unit tests (vitest)
+npm run build        # production build (Vercel)
+npm run cap:sync     # copy the web build into the Android / iOS projects
+npm run cap:android  # open Android Studio
+npm run cap:ios      # open Xcode
+npm run build:unity  # Unity WebGL player -> public/unity-build (needs an activated Unity license)
 ```
 
-## ⚠️ Unity Version Upgrade Note (other PC)
+## Project layout
+
+| Path | What |
+| :--- | :--- |
+| `unity-project/Assets/Apex/Scripts/Core` | Math, noise, mesh builder, GLB loader |
+| `unity-project/Assets/Apex/Scripts/World` | Leonida map, city generator, tile mesher, streaming, collision |
+| `unity-project/Assets/Apex/Scripts/Rendering` | Materials, sky/weather/post-processing, ocean |
+| `unity-project/Assets/Apex/Scripts/Gameplay` | Hero avatar, poser, controller, camera, powers & FX |
+| `unity-project/Assets/Apex/Scripts/Life` | Traffic, pedestrians, procedural people |
+| `unity-project/Assets/Apex/Scripts/App` | Bootstrap, input, quality tiers, frame pacing, performance governor, web bridge |
+| `unity-project/Assets/Resources/ApexShaders` | URP HLSL shaders |
+| `unity-project/Assets/Plugins/WebGL/ApexBridge.jslib` | Input/telemetry bridge to the React host |
+| `unity-project/Assets/Apex/Editor/WebGLBuildPipeline.cs` | WebGL build + `apex-build.json` manifest |
+| `src/unity/unityBridge.ts` | Loads the Unity player and feeds it the touch controls |
+| `src/engine/` | Three.js fallback renderer |
+
+## ⚠️ Unity version upgrade note (other PC)
+
 The Unity project was moved from **Unity 2022.3.26f1** to **Unity 6 — 6000.6.11f1**.
 When opening this repo on the other PC (which has 2022.3.26f1):
+
 1. In Unity Hub, install **6000.6.11f1** with **WebGL Build Support** (plus Android/iOS modules if needed).
 2. Open `unity-project` with 6000.6.11f1 and accept the project upgrade prompt.
-3. `npm run build:unity` now targets 6000.6.11f1 by default. To build with another installed version: `powershell -File scripts/build-unity-webgl.ps1 -UnityVersion <version>`.
-
+3. `npm run build:unity` targets 6000.6.11f1 by default. To build with another installed version:
+   `powershell -File scripts/build-unity-webgl.ps1 -UnityVersion <version>`.

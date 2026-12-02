@@ -5,6 +5,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
 
 import {
   ZombieArchetype,
@@ -142,7 +143,10 @@ export class ApexOpenWorldEngine {
   private renderer!: THREE.WebGLRenderer;
   private composer!: EffectComposer;
   private colorGradePass!: ShaderPass;
-  private sharpenPass!: ShaderPass;
+  private sharpenPass: ShaderPass | null = null;
+  private fxaaPass: ShaderPass | null = null;
+  private frameCapMs = 0;
+  private lastFrameAt = 0;
   private sunLight!: THREE.DirectionalLight;
   private maxDeviceDpr = 1.75;
 
@@ -255,23 +259,29 @@ export class ApexOpenWorldEngine {
   private initScene(): void {
     const width = Math.max(320, this.container.clientWidth || window.innerWidth);
     const height = Math.max(240, this.container.clientHeight || window.innerHeight);
+    // Touch-first devices only: touchscreen laptops with a mouse/trackpad keep the desktop pipeline.
     const isTouchDevice =
-      (typeof window !== 'undefined' &&
-        window.matchMedia('(pointer: coarse)').matches) ||
-      (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0);
+      typeof window !== 'undefined' &&
+      (window.matchMedia('(pointer: coarse)').matches ||
+        (typeof navigator !== 'undefined' &&
+          navigator.maxTouchPoints > 0 &&
+          !window.matchMedia('(any-pointer: fine)').matches));
     const isPhoneScreen = Math.min(width, height) < 580;
     this.maxDeviceDpr = isPhoneScreen ? 1.35 : isTouchDevice ? 1.5 : 1.75;
     const dpr = Math.min(window.devicePixelRatio || 1, this.maxDeviceDpr);
+    // Phones with 90/120 Hz screens would otherwise render twice as many frames (heat + throttling).
+    this.frameCapMs = isTouchDevice ? 1000 / 60 : 0;
 
     this.scene = new THREE.Scene();
     // GTA 6 Leonida humid golden-hour coastal haze (warm sunset mauve-amber, long draw distance)
     this.scene.fog = new THREE.FogExp2(RECOMMENDED_FOG_HEX, RECOMMENDED_FOG_DENSITY);
 
-    // Hardware 24/32-bit Early-Z depth buffer (near=0.6, far=22000) — zero custom-shader Z-fighting!
+    // Near plane is raised dynamically at altitude (see updateCamera) to keep depth precision.
     this.camera = new THREE.PerspectiveCamera(60, width / height, 0.45, 22000);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      // Everything renders through the composer's target, so canvas MSAA only costs memory on phones.
+      antialias: !isTouchDevice,
       precision: 'highp',
       logarithmicDepthBuffer: false,
       powerPreference: 'high-performance',
@@ -281,7 +291,8 @@ export class ApexOpenWorldEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.96;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Soft PCF is 4-9x the shadow taps; plain PCF keeps phones cool.
+    this.renderer.shadowMap.type = isTouchDevice ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 
     this.container.innerHTML = '';
     this.container.appendChild(this.renderer.domElement);
@@ -289,11 +300,16 @@ export class ApexOpenWorldEngine {
     // Infinite-resolution atmospheric scattering Sky + 32-bit Radiance .hdr IBL reflections!
     applyPhotorealisticHDRI(this.renderer, this.scene);
 
-    // 64-Bit HDR RGBA16F MSAA RenderTarget (2x on mobile tile GPUs for 60 FPS, 4x on desktop!)
-    const targetSamples = isTouchDevice ? 2 : 4;
+    // 64-bit HDR (RGBA16F) target everywhere it can be rendered to. Only phones/tablets whose GPU
+    // cannot render to half-float fall back to 32-bit RGBA8 (otherwise they show wrong colours/black).
+    const ext = this.renderer.extensions;
+    const halfFloatRenderable = ext.has('EXT_color_buffer_float') || ext.has('EXT_color_buffer_half_float');
+    const targetType = halfFloatRenderable || !isTouchDevice ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    // MSAA on float targets is slow (and buggy on some Mali/Adreno drivers): desktop only, FXAA on phones.
+    const targetSamples = isTouchDevice ? 0 : 4;
     const maxSamples = Math.min(targetSamples, this.renderer.capabilities.maxSamples || 0);
     const hdrRenderTarget = new THREE.WebGLRenderTarget(width, height, {
-      type: THREE.HalfFloatType,
+      type: targetType,
       format: THREE.RGBAFormat,
       colorSpace: THREE.LinearSRGBColorSpace,
       samples: maxSamples,
@@ -313,12 +329,20 @@ export class ApexOpenWorldEngine {
     );
     this.composer.addPass(bloomPass);
 
-    // ACESFilmic OutputPass -> GTA 6 Photorealistic Cavity AO & Color Grade -> CAS sharpen!
+    // ACESFilmic OutputPass -> colour grade -> (desktop) CAS sharpen / (mobile) FXAA before the grade.
+    // The last pass dithers its 8-bit output so sky/fog gradients don't band into stripes.
     this.composer.addPass(new OutputPass());
-    this.colorGradePass = createLeonidaColorGradePass(width, height, dpr);
+    if (isTouchDevice) {
+      this.fxaaPass = new ShaderPass(FXAAShader);
+      this.fxaaPass.uniforms['resolution'].value.set(1 / Math.max(1, width * dpr), 1 / Math.max(1, height * dpr));
+      this.composer.addPass(this.fxaaPass);
+    }
+    this.colorGradePass = createLeonidaColorGradePass(width, height, dpr, isTouchDevice);
     this.composer.addPass(this.colorGradePass);
-    this.sharpenPass = createUltraHDSharpenPass(width, height, dpr);
-    this.composer.addPass(this.sharpenPass);
+    if (!isTouchDevice) {
+      this.sharpenPass = createUltraHDSharpenPass(width, height, dpr);
+      this.composer.addPass(this.sharpenPass);
+    }
 
     const hemiLight = new THREE.HemisphereLight(0xffe2c8, 0x384654, 0.95);
     this.scene.add(hemiLight);
@@ -337,7 +361,8 @@ export class ApexOpenWorldEngine {
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.bias = -0.0004;
-    this.sunLight.shadow.normalBias = 0.025;
+    // Normal offset of roughly one shadow texel (116 m / map size): removes striped shadow acne.
+    this.sunLight.shadow.normalBias = ((2 * d) / shadowRes) * 0.6;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -542,7 +567,8 @@ export class ApexOpenWorldEngine {
     const tx = 1 / Math.max(1, w * dpr);
     const ty = 1 / Math.max(1, h * dpr);
     this.colorGradePass.uniforms['uTexel'].value.set(tx, ty);
-    this.sharpenPass.uniforms['uTexel'].value.set(tx, ty);
+    this.sharpenPass?.uniforms['uTexel'].value.set(tx, ty);
+    this.fxaaPass?.uniforms['resolution'].value.set(tx, ty);
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
@@ -1455,6 +1481,12 @@ export class ApexOpenWorldEngine {
   private animate = (): void => {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.animate);
+    if (this.frameCapMs > 0) {
+      // 60 fps cap on high-refresh phones: skip this vsync, keep the loop alive.
+      const now = performance.now();
+      if (now - this.lastFrameAt < this.frameCapMs - 1.5) return;
+      this.lastFrameAt = now;
+    }
     this.animTick++;
 
     // Frame-sliced progressive spawn queue (zero startup freeze!)
@@ -3054,6 +3086,16 @@ export class ApexOpenWorldEngine {
 
     // Lock camera directly to the spring-arm position (zero decoupled lerp lag vs lookTarget -> zero character jitter!)
     this.camera.position.copy(desiredCamPos);
+
+    // Raise the near plane with altitude: far more depth precision, so distant roads, markings and
+    // rooftops stop z-fighting (the shimmering stripes phones with 24-bit depth buffers showed).
+    const armLength = followDist * this.camOcclusionFrac;
+    const altitude = Math.max(0, this.playerPos.y - this.getGroundSupportHeight(this.playerPos.x, this.playerPos.z));
+    const near = THREE.MathUtils.clamp(Math.min(armLength * 0.3, 0.45 + altitude * 0.004), 0.2, 3);
+    if (Math.abs(near - this.camera.near) > 0.04) {
+      this.camera.near = near;
+      this.camera.updateProjectionMatrix();
+    }
     const lookTarget = new THREE.Vector3(
       this.playerPos.x - Math.sin(this.camYaw) * Math.cos(this.camPitch) * 12,
       this.playerPos.y + lookAnchorY - Math.sin(this.camPitch) * 12,

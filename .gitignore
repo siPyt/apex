@@ -58,4 +58,11 @@ unity-project/[Bb]uild/
 unity-project/[Bb]uilds/
 unity-project/[Ll]ogs/
 unity-project/UserSettings/
+unity-project/MemoryCaptures/
+unity-project/Recordings/
+unity-project/.vs/
+unity-project/.idea/
+unity-project/*.csproj
+unity-project/*.sln
+unity-project/*.slnx
 public/unity-build/
