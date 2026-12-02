@@ -6,6 +6,15 @@
 
 export type ZombieArchetype = 'sprinter' | 'leaper' | 'brute';
 
+export const POLICE_SHOT_DAMAGE_FRACTION = 1 / 3;
+
+export function applyPoliceShots(maxHealth: number, shots: number): number {
+  const safeHealth = Math.max(0, maxHealth);
+  const safeShots = Math.max(0, Math.floor(shots));
+  const remaining = safeHealth - safeHealth * POLICE_SHOT_DAMAGE_FRACTION * safeShots;
+  return Math.abs(remaining) < safeHealth * 0.000001 ? 0 : Math.max(0, remaining);
+}
+
 export interface ZombieStats {
   archetype: ZombieArchetype;
   maxHp: number;

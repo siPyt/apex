@@ -79,7 +79,7 @@ export interface DestructibleProp {
 export interface LiftableWorldAsset {
   id: number;
   name: string;
-  category: 'car' | 'truck' | 'bus' | 'boat';
+  category: 'car' | 'truck' | 'bus' | 'boat' | 'aircraft';
   x: number;
   y: number;
   z: number;

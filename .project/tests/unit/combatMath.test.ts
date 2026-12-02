@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  applyPoliceShots,
   createInitialPlayerState,
   getScaledZombieStats,
   applyDamageToPlayer,
@@ -20,6 +21,14 @@ import {
 } from '../../../src/engine/world/worldLayout';
 
 describe('Apex Sovereign Open-World Combat, Invulnerability & Rescue Math (AAA)', () => {
+  it('requires three police shots to eliminate a zombie at any health value', () => {
+    expect(applyPoliceShots(65, 0)).toBe(65);
+    expect(applyPoliceShots(65, 1)).toBeCloseTo(65 * (2 / 3));
+    expect(applyPoliceShots(65, 2)).toBeCloseTo(65 / 3);
+    expect(applyPoliceShots(65, 3)).toBe(0);
+    expect(applyPoliceShots(190, 3)).toBe(0);
+  });
+
   it('initializes Sovereign as 100% invulnerable with starting wrath and zero rescues', () => {
     const state = createInitialPlayerState();
     expect(state.hp).toBe(100);

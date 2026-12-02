@@ -179,6 +179,28 @@ export function getTransitNetworkScale(): { highwayKm: number; subwayKm: number 
   };
 }
 
+export function distanceToHighwayNetwork(x: number, z: number): number {
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const route of HIGHWAY_ROUTES) {
+    for (let index = 1; index < route.points.length; index++) {
+      const [ax, az] = route.points[index - 1];
+      const [bx, bz] = route.points[index];
+      const dx = bx - ax;
+      const dz = bz - az;
+      const lengthSq = dx * dx + dz * dz;
+      const t =
+        lengthSq > 0
+          ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / lengthSq))
+          : 0;
+      bestDistance = Math.min(
+        bestDistance,
+        Math.hypot(x - (ax + dx * t), z - (az + dz * t)),
+      );
+    }
+  }
+  return bestDistance;
+}
+
 function sampleRoutes(
   routes: readonly TransitRoute[],
   elevation: (x: number, z: number) => number,

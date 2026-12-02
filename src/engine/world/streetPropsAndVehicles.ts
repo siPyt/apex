@@ -1704,6 +1704,163 @@ export function buildStreetPropsAndAtmosphere(
     });
   });
 
+  const makePoliceHelicopter = (): THREE.Group => {
+    const group = new THREE.Group();
+    const navy = new THREE.MeshPhysicalMaterial({
+      color: 0x111d2c,
+      metalness: 0.42,
+      roughness: 0.34,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.18,
+    });
+    const blue = new THREE.MeshStandardMaterial({
+      color: 0x0865b8,
+      metalness: 0.5,
+      roughness: 0.28,
+    });
+    const glass = new THREE.MeshPhysicalMaterial({
+      color: 0x07141e,
+      transparent: true,
+      opacity: 0.76,
+      metalness: 0.38,
+      roughness: 0.08,
+      clearcoat: 1,
+    });
+    const rotorMat = new THREE.MeshStandardMaterial({
+      color: 0x171c22,
+      metalness: 0.82,
+      roughness: 0.3,
+    });
+
+    const cabin = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), navy);
+    cabin.scale.set(2.35, 1.55, 3.65);
+    cabin.position.y = 2.2;
+    group.add(cabin);
+
+    const windscreen = new THREE.Mesh(new THREE.SphereGeometry(1.015, 18, 10), glass);
+    windscreen.scale.set(1.92, 1.25, 2.42);
+    windscreen.position.set(0, 2.35, 1.55);
+    group.add(windscreen);
+
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.85, 6.6), blue);
+    tail.position.set(0, 2.3, -5.55);
+    group.add(tail);
+
+    const tailFin = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.7, 2.6), navy);
+    tailFin.position.set(0, 3.28, -8.65);
+    group.add(tailFin);
+
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.2, 1.8, 10), rotorMat);
+    mast.position.y = 4.42;
+    group.add(mast);
+
+    const mainRotor = new THREE.Group();
+    for (let i = 0; i < 2; i++) {
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(10.8, 0.08, 0.42), rotorMat);
+      blade.rotation.y = (i * Math.PI) / 2;
+      mainRotor.add(blade);
+    }
+    mainRotor.position.y = 5.38;
+    group.add(mainRotor);
+
+    const tailRotor = new THREE.Group();
+    for (let i = 0; i < 2; i++) {
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.6, 0.18), rotorMat);
+      blade.rotation.z = (i * Math.PI) / 2;
+      tailRotor.add(blade);
+    }
+    tailRotor.position.set(-0.55, 3.12, -8.7);
+    group.add(tailRotor);
+
+    for (const side of [-1, 1]) {
+      const skid = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.11, 6.9, 10),
+        rotorMat,
+      );
+      skid.rotation.x = Math.PI / 2;
+      skid.position.set(side * 1.65, 0.45, -0.6);
+      group.add(skid);
+      for (const z of [-1.8, 1.75]) {
+        const strut = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.09, 0.09, 1.65, 8),
+          rotorMat,
+        );
+        strut.position.set(side * 1.25, 1.15, z);
+        strut.rotation.z = side * -0.32;
+        group.add(strut);
+      }
+    }
+
+    const stripe = new THREE.Mesh(
+      new THREE.BoxGeometry(4.8, 0.32, 0.08),
+      new THREE.MeshBasicMaterial({ color: 0x55c7ff }),
+    );
+    stripe.position.set(0, 2.3, 3.62);
+    group.add(stripe);
+
+    group.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        object.castShadow = true;
+        object.receiveShadow = true;
+      }
+    });
+    return group;
+  };
+
+  const helicopterSites = [
+    { x: -176, z: 86, yaw: 0.18 },
+    { x: 248, z: -238, yaw: -0.62 },
+    { x: 1018, z: -382, yaw: 0.74 },
+    { x: -1452, z: 720, yaw: Math.PI * 0.72 },
+    { x: 224, z: 1472, yaw: -0.3 },
+  ] as const;
+  helicopterSites.forEach((site, index) => {
+    const helicopter = makePoliceHelicopter();
+    const ground = Math.max(0, getGroundHeightAt(site.x, site.z, 0));
+    helicopter.position.set(site.x, ground + 0.35, site.z);
+    helicopter.rotation.y = site.yaw;
+    scene.add(helicopter);
+
+    const collider: BuildingCollider = {
+      minX: site.x - 5.5,
+      maxX: site.x + 5.5,
+      minZ: site.z - 8.5,
+      maxZ: site.z + 8.5,
+      roofY: ground + 5.8,
+      skipCameraCollide: true,
+    };
+    registerCollider(collider);
+    liftableAssets.push({
+      id: 40000 + index,
+      name: index % 2 === 0 ? 'Leonida Police Air One' : 'Police Pursuit Helicopter',
+      category: 'aircraft',
+      x: site.x,
+      y: ground + 2.2,
+      z: site.z,
+      rotY: site.yaw,
+      halfW: 5.5,
+      halfH: 2.6,
+      halfL: 8.8,
+      sillOffsetY: 0.35,
+      colorHex: 0x111d2c,
+      claimed: false,
+      collider,
+      materializeMesh: () => {
+        collider.disabled = true;
+        helicopter.visible = false;
+        const group = makePoliceHelicopter();
+        group.position.set(site.x, ground + 0.35, site.z);
+        group.rotation.y = site.yaw;
+        scene.add(group);
+        return {
+          group,
+          paintMat: (group.children[0] as THREE.Mesh).material as THREE.MeshPhysicalMaterial,
+          wheels: [],
+        };
+      },
+    });
+  });
+
   // Sidewalk Café Patio Umbrellas & Resort Beach Umbrellas (Natural Sunbrella Canvas Colors)
   const umbrellaSpots: Array<[number, number, number, THREE.Color]> = [];
   const umbColors = [

@@ -4,7 +4,10 @@ import {
   resolveImportedDistrictName,
 } from '../../../src/engine/world/importedDistricts';
 import { WORLD_BOUNDS } from '../../../src/engine/world/worldLayout';
-import { getTransitNetworkScale } from '../../../src/engine/world/transitNetwork';
+import {
+  distanceToHighwayNetwork,
+  getTransitNetworkScale,
+} from '../../../src/engine/world/transitNetwork';
 
 describe('imported city district layout', () => {
   it('integrates every shipped city model across the expanded map', () => {
@@ -39,5 +42,11 @@ describe('imported city district layout', () => {
     const scale = getTransitNetworkScale();
     expect(scale.highwayKm).toBeGreaterThan(100);
     expect(scale.subwayKm).toBeGreaterThan(50);
+  });
+
+  it('connects every imported city center to the highway network', () => {
+    for (const district of IMPORTED_DISTRICTS) {
+      expect(distanceToHighwayNetwork(district.x, district.z), district.id).toBeLessThanOrEqual(1);
+    }
   });
 });

@@ -5,6 +5,8 @@
  * - Thunderclap sonic shockwaves & orbital storm sky-bolts
  */
 
+const POLICE_SHOT_VOLUME = 0.17;
+
 class ProceduralSoundEngine {
   private ctx: AudioContext | null = null;
   private gritCurve: Float32Array<ArrayBuffer> | null = null;
@@ -172,6 +174,71 @@ class ProceduralSoundEngine {
     src.connect(cg);
     cg.connect(ctx.destination);
     src.start(now);
+
+    // A delayed, broad-band rolling tail makes the crack feel like it traveled through the skyline.
+    const rollLen = Math.floor(ctx.sampleRate * 1.25);
+    const rollBuffer = ctx.createBuffer(1, rollLen, ctx.sampleRate);
+    const rollData = rollBuffer.getChannelData(0);
+    let rumble = 0;
+    for (let i = 0; i < rollLen; i++) {
+      rumble = rumble * 0.985 + (Math.random() * 2 - 1) * 0.12;
+      rollData[i] = rumble * Math.pow(1 - i / rollLen, 1.1);
+    }
+    const rollSource = ctx.createBufferSource();
+    rollSource.buffer = rollBuffer;
+    const rollFilter = ctx.createBiquadFilter();
+    rollFilter.type = 'lowpass';
+    rollFilter.frequency.setValueAtTime(180, now);
+    rollFilter.frequency.exponentialRampToValueAtTime(38, now + 1.2);
+    const rollGain = ctx.createGain();
+    rollGain.gain.setValueAtTime(0.12, now + 0.18);
+    rollGain.gain.exponentialRampToValueAtTime(0.002, now + 1.25);
+    rollSource.connect(rollFilter);
+    rollFilter.connect(rollGain);
+    rollGain.connect(ctx.destination);
+    rollSource.start(now + 0.18);
+  }
+
+  public playPoliceGunshot(distanceMeters: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx || distanceMeters > 120) return;
+    const now = ctx.currentTime;
+    const volume = POLICE_SHOT_VOLUME / (1 + distanceMeters / 18);
+    const duration = 0.16;
+    const length = Math.floor(ctx.sampleRate * duration);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      const t = i / length;
+      data[i] =
+        (Math.random() * 2 - 1) *
+        Math.exp(-t * 16) *
+        (0.65 + Math.sin(t * Math.PI * 18) * 0.35);
+    }
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = 320;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.002, now + duration);
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    source.start(now);
+
+    const crack = ctx.createOscillator();
+    crack.type = 'square';
+    crack.frequency.setValueAtTime(145, now);
+    crack.frequency.exponentialRampToValueAtTime(52, now + 0.09);
+    const crackGain = ctx.createGain();
+    crackGain.gain.setValueAtTime(volume * 0.7, now);
+    crackGain.gain.exponentialRampToValueAtTime(0.002, now + 0.09);
+    crack.connect(crackGain);
+    crackGain.connect(ctx.destination);
+    crack.start(now);
+    crack.stop(now + 0.09);
   }
 
   public playCarExplosion(mega = false): void {
@@ -383,6 +450,51 @@ class ProceduralSoundEngine {
     g.connect(ctx.destination);
     osc.start(now);
     osc.stop(now + dur);
+  }
+
+  public playZombieDeath(distanceMeters: number, isBrute = false): void {
+    const ctx = this.ensureContext();
+    if (!ctx || distanceMeters > 55) return;
+    const attenuation = 1 / (1 + (distanceMeters / 14) ** 2);
+    const now = ctx.currentTime;
+    const duration = isBrute ? 0.95 : 0.7;
+    const master = ctx.createGain();
+    master.gain.setValueAtTime(0.25 * attenuation, now);
+    master.gain.exponentialRampToValueAtTime(0.003, now + duration);
+    master.connect(ctx.destination);
+
+    const vocal = ctx.createOscillator();
+    vocal.type = 'sawtooth';
+    const startFrequency = (isBrute ? 74 : 118) + Math.random() * 20;
+    vocal.frequency.setValueAtTime(startFrequency, now);
+    vocal.frequency.exponentialRampToValueAtTime(34, now + duration);
+
+    const formant = ctx.createBiquadFilter();
+    formant.type = 'bandpass';
+    formant.frequency.setValueAtTime(isBrute ? 180 : 310, now);
+    formant.frequency.exponentialRampToValueAtTime(95, now + duration);
+    formant.Q.value = 4.5;
+    vocal.connect(formant);
+    formant.connect(master);
+    vocal.start(now);
+    vocal.stop(now + duration);
+
+    const breath = ctx.createBufferSource();
+    const length = Math.floor(ctx.sampleRate * duration);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      const pulse = 0.4 + Math.max(0, Math.sin((i / ctx.sampleRate) * 23)) * 0.6;
+      data[i] = (Math.random() * 2 - 1) * pulse * Math.pow(1 - i / length, 0.7);
+    }
+    breath.buffer = buffer;
+    const breathFilter = ctx.createBiquadFilter();
+    breathFilter.type = 'bandpass';
+    breathFilter.frequency.value = isBrute ? 430 : 720;
+    breathFilter.Q.value = 1.8;
+    breath.connect(breathFilter);
+    breathFilter.connect(master);
+    breath.start(now);
   }
 
   /** Visceral claw slash + gritty kevlar/titanium armor scrape & dull body thud. */
