@@ -66,6 +66,12 @@ const LIFT_REACH_TIME = 0.34; // Crouch, plant feet, hand slides under the sill 
 const LIFT_PRESS_TIME = 0.62; // Leg drive -> shoulder rack -> one-arm overhead press lockout
 const LIFT_WINDUP_TIME = 0.24; // Elbow cocks back behind head, torso arches
 const LIFT_FOLLOW_TIME = 0.34; // Release + follow-through
+const MOUNT_LEONIDA_SPAWN = {
+  x: -355,
+  z: -5555,
+  playerYaw: 0,
+  cameraYaw: Math.PI,
+} as const;
 
 type ZombieBehaviorRole = 'roving_horde' | 'lone_prowler';
 
@@ -134,6 +140,10 @@ interface TransientVFX {
   velocity?: THREE.Vector3;
   gravity?: number;
   spin?: THREE.Vector3;
+  trackZombie?: ActiveZombie;
+  trackOffset?: THREE.Vector3;
+  baseScale?: THREE.Vector3;
+  flickerSeed?: number;
 }
 
 export interface EngineCallbacks {
@@ -189,11 +199,11 @@ export class ApexOpenWorldEngine {
   private adaptiveDprScale = 1.0;
   private lowFpsStreak = 0;
   private camOcclusionFrac = 1.0;
-  // Spawn grounded on the street at true 6'2" (1.88 m) eye level (press F or hold Space to fly!)
-  private playerPos = new THREE.Vector3(0, 0, 16);
+  // Start on Mount Leonida's summit observatory deck, beside the cross-shaped aviation beacon.
+  private playerPos = new THREE.Vector3(MOUNT_LEONIDA_SPAWN.x, 0, MOUNT_LEONIDA_SPAWN.z);
   private playerVel = new THREE.Vector3();
-  private playerYaw = Math.PI;
-  private camYaw = 0;
+  private playerYaw: number = MOUNT_LEONIDA_SPAWN.playerYaw;
+  private camYaw: number = MOUNT_LEONIDA_SPAWN.cameraYaw;
   private camPitch = 0.12;
   private camZoom = 1.0;
   private cameraShake = 0;
@@ -376,6 +386,19 @@ export class ApexOpenWorldEngine {
   private initWorldAndEntities(): void {
     this.worldEnv = buildViceCityWorld(this.scene, this.physicsWorld);
     this.lightning = new GrittyLightningSystem(this.scene);
+    const summitGround = this.worldEnv.getGroundHeightAt(
+      MOUNT_LEONIDA_SPAWN.x,
+      MOUNT_LEONIDA_SPAWN.z,
+    );
+    const summitDeck = this.worldEnv.queryBuildingAt(
+      MOUNT_LEONIDA_SPAWN.x,
+      MOUNT_LEONIDA_SPAWN.z,
+      0.42,
+      summitGround + 3,
+    );
+    this.playerPos.y = summitDeck?.roofY ?? summitGround;
+    this.prevPlayerYaw = MOUNT_LEONIDA_SPAWN.playerYaw;
+    this.wasGrounded = true;
 
     this.rovingHordes = HORDE_SPAWN_CONFIGS.map((c) => ({
       id: c.id,
@@ -1888,7 +1911,54 @@ export class ApexOpenWorldEngine {
 
   private spawnZombieFire(z: ActiveZombie): void {
     const map = this.getFlameTexture();
-    const count = 4;
+    const blastCenter = new THREE.Vector3(z.x, z.y + 1.05, z.z);
+    const fireball = new THREE.Mesh(
+      new THREE.SphereGeometry(0.62, 14, 10),
+      new THREE.MeshBasicMaterial({
+        color: 0xff7a12,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      }),
+    );
+    fireball.position.copy(blastCenter);
+    this.scene.add(fireball);
+    this.vfxList.push({
+      mesh: fireball,
+      age: 0,
+      lifetime: 0.22,
+      expandRate: 8.5,
+      fadeOpacity: true,
+    });
+
+    const heatRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.34, 0.48, 28),
+      new THREE.MeshBasicMaterial({
+        color: 0xffc54a,
+        transparent: true,
+        opacity: 0.92,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      }),
+    );
+    heatRing.position.copy(blastCenter);
+    heatRing.rotation.x = -Math.PI / 2;
+    this.scene.add(heatRing);
+    this.vfxList.push({
+      mesh: heatRing,
+      age: 0,
+      lifetime: 0.42,
+      expandRate: 5.5,
+      fadeOpacity: true,
+      spin: new THREE.Vector3(0, 0, 1.4),
+    });
+    this.spawnSparkBurst(blastCenter, 0xffa21a, 22);
+
+    const count = 6;
     for (let i = 0; i < count; i++) {
       const material = new THREE.SpriteMaterial({
         map,
@@ -1899,24 +1969,24 @@ export class ApexOpenWorldEngine {
         toneMapped: false,
       });
       const flame = new THREE.Sprite(material);
-      flame.position.set(
-        z.x + (Math.random() - 0.5) * 0.58,
-        z.y + 0.28 + Math.random() * 1.3,
-        z.z + (Math.random() - 0.5) * 0.58,
+      const offset = new THREE.Vector3(
+        (Math.random() - 0.5) * 0.58,
+        0.18 + Math.random() * 1.25,
+        (Math.random() - 0.5) * 0.58,
       );
+      flame.position.set(z.x, z.y, z.z).add(offset);
       const w = 0.46 + Math.random() * 0.58;
       flame.scale.set(w, w * (1.7 + Math.random() * 0.55), 1);
       this.scene.add(flame);
       this.vfxList.push({
         mesh: flame,
         age: 0,
-        lifetime: 0.8 + Math.random() * 0.4,
+        lifetime: 1.0 + Math.random() * 0.5,
         fadeOpacity: true,
-        velocity: new THREE.Vector3(
-          (Math.random() - 0.5) * 0.5,
-          0.7 + Math.random() * 0.9,
-          (Math.random() - 0.5) * 0.5,
-        ),
+        trackZombie: z,
+        trackOffset: offset,
+        baseScale: flame.scale.clone(),
+        flickerSeed: Math.random() * Math.PI * 2,
       });
     }
   }
@@ -3565,7 +3635,7 @@ export class ApexOpenWorldEngine {
         this.scene.remove(fx.mesh);
         // Free GPU buffers (previously leaked one geometry + material per effect)
         const disposable = fx.mesh as THREE.Mesh;
-        disposable.geometry?.dispose();
+        if (!(fx.mesh instanceof THREE.Sprite)) disposable.geometry?.dispose();
         const mat = disposable.material as THREE.Material | THREE.Material[] | undefined;
         if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
         else mat?.dispose();
@@ -3574,8 +3644,26 @@ export class ApexOpenWorldEngine {
       }
 
       const progress = fx.age / fx.lifetime;
+      if (fx.trackZombie && fx.trackOffset) {
+        fx.mesh.position.set(
+          fx.trackZombie.x + fx.trackOffset.x,
+          fx.trackZombie.y + fx.trackOffset.y,
+          fx.trackZombie.z + fx.trackOffset.z,
+        );
+      }
       if (fx.expandRate) {
         fx.mesh.scale.setScalar(1 + fx.expandRate * fx.age);
+      }
+      if (fx.baseScale && fx.flickerSeed !== undefined) {
+        const flicker =
+          0.72 +
+          Math.sin(fx.age * 43 + fx.flickerSeed) * 0.2 +
+          Math.sin(fx.age * 71 + fx.flickerSeed * 2.4) * 0.1;
+        fx.mesh.scale.set(
+          fx.baseScale.x * flicker,
+          fx.baseScale.y * (0.8 + flicker * 0.4),
+          1,
+        );
       }
       if (fx.velocity) {
         if (fx.gravity) {
@@ -3597,7 +3685,10 @@ export class ApexOpenWorldEngine {
       if (fx.fadeOpacity && 'material' in fx.mesh) {
         const mat = (fx.mesh as THREE.Mesh).material as THREE.Material & { opacity?: number };
         if (mat && typeof mat.opacity === 'number') {
-          mat.opacity = Math.max(0, 1 - progress);
+          const flicker = fx.flickerSeed === undefined
+            ? 1
+            : 0.8 + Math.sin(fx.age * 53 + fx.flickerSeed) * 0.18;
+          mat.opacity = Math.max(0, (1 - progress) * flicker);
         }
       }
     }
