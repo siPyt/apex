@@ -17,7 +17,13 @@ import {
 import { buildLandmarksAndDistricts } from './world/landmarksAndDistricts';
 import { buildParksHillsAndMountains } from './world/parksHillsAndMountains';
 import { buildStreetPropsAndAtmosphere } from './world/streetPropsAndVehicles';
+import type { TrafficSignalNetwork } from './world/streetPropsAndVehicles';
 import type { AerialDroneActor, SkywayTrainActor } from './world/uniqueLandmarksAndInteriors';
+import type { DeviceTier } from './world/importedDistricts';
+import {
+  buildTransitNetwork,
+  TransitNetwork,
+} from './world/transitNetwork';
 
 export {
   WORLD_BOUNDS,
@@ -132,6 +138,8 @@ export interface ViceCityEnvironment {
   yachts: THREE.Group[];
   skywayTrains: SkywayTrainActor[];
   cityDrones: AerialDroneActor[];
+  trafficSignals: TrafficSignalNetwork;
+  transitNetwork: TransitNetwork;
   destructibles: DestructibleProp[];
   liftableAssets: LiftableWorldAsset[];
   roadAvenuesX: number[];
@@ -161,6 +169,7 @@ export interface ViceCityEnvironment {
 export function buildViceCityWorld(
   scene: THREE.Scene,
   physicsWorld: CANNON.World,
+  deviceTier: DeviceTier = 'desktop',
 ): ViceCityEnvironment {
   const cellSize = 80;
   const spatialCells = new Map<string, BuildingCollider[]>();
@@ -358,7 +367,7 @@ export function buildViceCityWorld(
   );
 
   // 5. Build Human-Scale Street Vehicles, Trucks, Bus Stops, Lifeguard Towers, Palms, Lights & Cumulonimbus Clouds
-  const cloudGroup = buildStreetPropsAndAtmosphere(
+  const streetAtmosphere = buildStreetPropsAndAtmosphere(
     scene,
     texLoader,
     districtOut,
@@ -366,6 +375,17 @@ export function buildViceCityWorld(
     liftableAssets,
     rand,
   );
+  const transitNetwork = buildTransitNetwork(
+    scene,
+    (x, z) => getGroundHeightAt(x, z, 0),
+    deviceTier,
+    registerCollider,
+  );
+  const integratedGroundHeight = (x: number, z: number, currentY?: number): number => {
+    const terrainY = getGroundHeightAt(x, z, currentY);
+    const highwayY = transitNetwork.getHighwayHeightAt(x, z, currentY);
+    return highwayY === null ? terrainY : Math.max(terrainY, highwayY);
+  };
 
   // CRITICAL ANTI-GLITCH FIX: Three.js InstancedMesh defaults its frustum-culling sphere to unit geometry
   // at (0,0,0), causing whole city batches to blink out when looking away from origin unless disabled/computed!
@@ -377,17 +397,19 @@ export function buildViceCityWorld(
 
   return {
     waterNormals,
-    cloudGroup,
+    cloudGroup: streetAtmosphere.cloudGroup,
     yachts: districtOut.yachts,
     skywayTrains: districtOut.skywayTrains,
     cityDrones: districtOut.cityDrones,
+    trafficSignals: streetAtmosphere.trafficSignals,
+    transitNetwork,
     destructibles,
     liftableAssets,
     roadAvenuesX: TRAFFIC_AVENUES_X,
     roadAvenuesZ: TRAFFIC_AVENUES_Z,
     queryBuildingAt,
     queryCameraSafeFraction,
-    getGroundHeightAt,
+    getGroundHeightAt: integratedGroundHeight,
     worldBounds: WORLD_BOUNDS,
   };
 }
@@ -537,6 +559,9 @@ export function spawnFerrariVehicle(
     position: new CANNON.Vec3(x, 0.65, z),
     linearDamping: 0.18,
     angularDamping: 0.35,
+    collisionFilterGroup: 2,
+    // Traffic cars collide with the world but not each other; the AI spacing controller owns queues.
+    collisionFilterMask: 1,
   });
   const initYaw =
     driveAxis === 'z' ? (driveDir > 0 ? 0 : Math.PI) : driveDir > 0 ? Math.PI / 2 : -Math.PI / 2;

@@ -828,6 +828,42 @@ interface ParkedVehiclePlacement {
   color: THREE.Color;
 }
 
+export type TrafficAxis = 'x' | 'z';
+export type TrafficLightState = 'green' | 'yellow' | 'red';
+
+export interface TrafficSignalNetwork {
+  update(dt: number): void;
+  shouldStop(
+    axis: TrafficAxis,
+    direction: number,
+    x: number,
+    z: number,
+  ): boolean;
+}
+
+export interface StreetAtmosphereBuildOutput {
+  cloudGroup: THREE.Group;
+  trafficSignals: TrafficSignalNetwork;
+}
+
+export function getTrafficLightState(
+  axis: TrafficAxis,
+  intersectionX: number,
+  intersectionZ: number,
+  elapsed: number,
+): TrafficLightState {
+  const gridX = Math.round(intersectionX / 80);
+  const gridZ = Math.round(intersectionZ / 80);
+  const stagger = ((gridX * 7 + gridZ * 11) % 30 + 30) % 30;
+  const phase = (elapsed + stagger) % 30;
+  if (phase < 12) return axis === 'x' ? 'green' : 'red';
+  if (phase < 14) return axis === 'x' ? 'yellow' : 'red';
+  if (phase < 16) return 'red';
+  if (phase < 28) return axis === 'z' ? 'green' : 'red';
+  if (phase < 29.5) return axis === 'z' ? 'yellow' : 'red';
+  return 'red';
+}
+
 export function buildStreetPropsAndAtmosphere(
   scene: THREE.Scene,
   texLoader: THREE.TextureLoader,
@@ -835,7 +871,7 @@ export function buildStreetPropsAndAtmosphere(
   registerCollider: (b: BuildingCollider) => void,
   liftableAssets: LiftableWorldAsset[],
   rand: () => number,
-): THREE.Group {
+): StreetAtmosphereBuildOutput {
   const dummy = new THREE.Object3D();
   const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
@@ -1806,6 +1842,9 @@ export function buildStreetPropsAndAtmosphere(
     z: number;
     dir: number;
     hasTrafficSignal: boolean;
+    signalAxis?: TrafficAxis;
+    intersectionX?: number;
+    intersectionZ?: number;
     poolColor: THREE.Color;
   }
   const lamps: LampPlacement[] = [];
@@ -1818,12 +1857,16 @@ export function buildStreetPropsAndAtmosphere(
       if (Math.abs(az) > 1280) continue;
       if (Math.abs(ax) > 480 && (Math.abs(ax % 160) > 1 || Math.abs(az % 160) > 1)) continue;
       const isOcean = ax >= 240;
+      const hasTrafficSignal = Math.abs(ax) <= 320 && Math.abs(az) <= 640;
       lamps.push({
         x: ax + 14.2,
         y: 0,
         z: az + 14.2,
         dir: -1,
-        hasTrafficSignal: Math.abs(ax) <= 320 && Math.abs(az) <= 640,
+        hasTrafficSignal,
+        signalAxis: 'z',
+        intersectionX: ax,
+        intersectionZ: az,
         poolColor: isOcean ? warmAmber : warmSodium,
       });
       lamps.push({
@@ -1831,7 +1874,10 @@ export function buildStreetPropsAndAtmosphere(
         y: 0,
         z: az - 14.2,
         dir: 1,
-        hasTrafficSignal: false,
+        hasTrafficSignal,
+        signalAxis: 'x',
+        intersectionX: ax,
+        intersectionZ: az,
         poolColor: warmSodium,
       });
     }
@@ -1888,6 +1934,15 @@ export function buildStreetPropsAndAtmosphere(
     new THREE.MeshBasicMaterial({ color: 0xffffff }),
     lamps.length + sigCount * 3,
   );
+  const signalHousingInst = new THREE.InstancedMesh(
+    unitBox,
+    new THREE.MeshStandardMaterial({
+      color: 0x10151a,
+      roughness: 0.7,
+      metalness: 0.35,
+    }),
+    sigCount,
+  );
 
   const poolGeo = new THREE.PlaneGeometry(11, 11);
   poolGeo.rotateX(-Math.PI / 2);
@@ -1898,10 +1953,22 @@ export function buildStreetPropsAndAtmosphere(
   );
 
   let bulbIdx = 0;
+  let signalHousingIdx = 0;
   const bulbWarm = new THREE.Color(0xfff0d4);
   const sigRed = new THREE.Color(0xe52535);
   const sigAmb = new THREE.Color(0xf5a623);
   const sigGrn = new THREE.Color(0x16b868);
+  const darkRed = new THREE.Color(0x28070b);
+  const darkAmber = new THREE.Color(0x2b1b05);
+  const darkGreen = new THREE.Color(0x052313);
+  const signalBulbs: Array<{
+    axis: TrafficAxis;
+    intersectionX: number;
+    intersectionZ: number;
+    redIndex: number;
+    amberIndex: number;
+    greenIndex: number;
+  }> = [];
 
   lamps.forEach((lp, i) => {
     dummy.position.set(lp.x, lp.y + 3.8, lp.z);
@@ -1923,24 +1990,47 @@ export function buildStreetPropsAndAtmosphere(
     bulbIdx++;
 
     if (lp.hasTrafficSignal) {
+      dummy.position.set(lp.x + lp.dir * 2.7, lp.y + 6.82, lp.z);
+      dummy.scale.set(0.42, 1.1, 0.3);
+      dummy.updateMatrix();
+      signalHousingInst.setMatrixAt(signalHousingIdx, dummy.matrix);
+      signalHousingIdx++;
+
       dummy.position.set(lp.x + lp.dir * 2.7, lp.y + 7.12, lp.z);
       dummy.scale.set(0.22, 0.22, 0.22);
       dummy.updateMatrix();
       emissiveBulbInst.setMatrixAt(bulbIdx, dummy.matrix);
-      emissiveBulbInst.setColorAt(bulbIdx, i % 3 === 0 ? sigRed : sigGrn);
+      emissiveBulbInst.setColorAt(bulbIdx, darkRed);
+      const redIndex = bulbIdx;
       bulbIdx++;
 
       dummy.position.set(lp.x + lp.dir * 2.7, lp.y + 6.82, lp.z);
       dummy.updateMatrix();
       emissiveBulbInst.setMatrixAt(bulbIdx, dummy.matrix);
-      emissiveBulbInst.setColorAt(bulbIdx, sigAmb);
+      emissiveBulbInst.setColorAt(bulbIdx, darkAmber);
+      const amberIndex = bulbIdx;
       bulbIdx++;
 
       dummy.position.set(lp.x + lp.dir * 2.7, lp.y + 6.52, lp.z);
       dummy.updateMatrix();
       emissiveBulbInst.setMatrixAt(bulbIdx, dummy.matrix);
-      emissiveBulbInst.setColorAt(bulbIdx, i % 3 === 0 ? sigGrn : sigRed);
+      emissiveBulbInst.setColorAt(bulbIdx, darkGreen);
+      const greenIndex = bulbIdx;
       bulbIdx++;
+      if (
+        lp.signalAxis &&
+        lp.intersectionX !== undefined &&
+        lp.intersectionZ !== undefined
+      ) {
+        signalBulbs.push({
+          axis: lp.signalAxis,
+          intersectionX: lp.intersectionX,
+          intersectionZ: lp.intersectionZ,
+          redIndex,
+          amberIndex,
+          greenIndex,
+        });
+      }
     }
 
     dummy.position.set(lp.x + lp.dir * 3.2, lp.y + 0.082, lp.z);
@@ -1952,7 +2042,76 @@ export function buildStreetPropsAndAtmosphere(
   });
   if (emissiveBulbInst.instanceColor) emissiveBulbInst.instanceColor.needsUpdate = true;
   if (lightPoolInst.instanceColor) lightPoolInst.instanceColor.needsUpdate = true;
-  scene.add(poleInst, armInst, emissiveBulbInst, lightPoolInst);
+  scene.add(poleInst, armInst, signalHousingInst, emissiveBulbInst, lightPoolInst);
+
+  let signalElapsed = 0;
+  let lastSignalWindow = -1;
+  const paintTrafficSignals = (): void => {
+    for (const signal of signalBulbs) {
+      const state = getTrafficLightState(
+        signal.axis,
+        signal.intersectionX,
+        signal.intersectionZ,
+        signalElapsed,
+      );
+      emissiveBulbInst.setColorAt(
+        signal.redIndex,
+        state === 'red' ? sigRed : darkRed,
+      );
+      emissiveBulbInst.setColorAt(
+        signal.amberIndex,
+        state === 'yellow' ? sigAmb : darkAmber,
+      );
+      emissiveBulbInst.setColorAt(
+        signal.greenIndex,
+        state === 'green' ? sigGrn : darkGreen,
+      );
+    }
+    if (emissiveBulbInst.instanceColor) {
+      emissiveBulbInst.instanceColor.needsUpdate = true;
+    }
+  };
+  paintTrafficSignals();
+
+  const trafficSignals: TrafficSignalNetwork = {
+    update: (dt) => {
+      signalElapsed += dt;
+      const window = Math.floor(signalElapsed * 5);
+      if (window === lastSignalWindow) return;
+      lastSignalWindow = window;
+      paintTrafficSignals();
+    },
+    shouldStop: (axis, direction, x, z) => {
+      const alongRoads = axis === 'z' ? TRAFFIC_AVENUES_Z : TRAFFIC_AVENUES_X;
+      const position = axis === 'z' ? z : x;
+      let intersection = Number.POSITIVE_INFINITY;
+      if (direction > 0) {
+        for (const road of alongRoads) {
+          const distance = road - position - 7;
+          if (distance >= 0 && distance < intersection) intersection = distance;
+        }
+      } else {
+        for (const road of alongRoads) {
+          const distance = position - road - 7;
+          if (distance >= 0 && distance < intersection) intersection = distance;
+        }
+      }
+      if (intersection > 24 || !Number.isFinite(intersection)) return false;
+
+      const nearestX = axis === 'z'
+        ? TRAFFIC_AVENUES_X.reduce((best, value) =>
+          Math.abs(value - x) < Math.abs(best - x) ? value : best,
+        TRAFFIC_AVENUES_X[0])
+        : position + (direction > 0 ? intersection + 7 : -intersection - 7);
+      const nearestZ = axis === 'z'
+        ? position + (direction > 0 ? intersection + 7 : -intersection - 7)
+        : TRAFFIC_AVENUES_Z.reduce((best, value) =>
+          Math.abs(value - z) < Math.abs(best - z) ? value : best,
+        TRAFFIC_AVENUES_Z[0]);
+      if (Math.abs(nearestX) > 320 || Math.abs(nearestZ) > 640) return false;
+      return getTrafficLightState(axis, nearestX, nearestZ, signalElapsed) !== 'green';
+    },
+  };
 
   // ============================================================================
   // 5. ARCHITECTURAL DARK-BRONZE BACKLIT CHANNEL-LETTER STOREFRONT SIGNS & BILLBOARDS
@@ -2109,5 +2268,5 @@ export function buildStreetPropsAndAtmosphere(
   cloudGroup.add(cloudInst);
   scene.add(cloudGroup);
 
-  return cloudGroup;
+  return { cloudGroup, trafficSignals };
 }

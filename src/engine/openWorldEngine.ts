@@ -59,6 +59,11 @@ import { createLeonidaColorGradePass } from './leonidaColorGradePass';
 import { loadCoreGLBAssets, LoadedGameGLBs } from './glbAssetLoader';
 import { soundFX } from './audioSynth';
 import { GrittyLightningSystem } from './lightningFX';
+import {
+  DeviceTier,
+  IMPORTED_DISTRICTS,
+  ImportedDistrictAsset,
+} from './world/importedDistricts';
 
 /** One-handed car lift state machine (realistic body mechanics). */
 type CarLiftPhase = 'none' | 'reach' | 'press' | 'hold' | 'windup' | 'follow';
@@ -163,6 +168,8 @@ export class ApexOpenWorldEngine {
   private sharpenPass: ShaderPass | null = null;
   private fxaaPass: ShaderPass | null = null;
   private isMobileDevice = false;
+  private isPhoneDevice = false;
+  private deviceTier: DeviceTier = 'desktop';
   private frameCapMs = 0;
   private lastFrameAt = 0;
   private sunLight!: THREE.DirectionalLight;
@@ -186,6 +193,12 @@ export class ApexOpenWorldEngine {
   };
   private civilianRigPool: CivilianExactRig[] = [];
   private pendingSpawnQueue: Array<() => void> = [];
+  private importedDistrictRoots: Array<{
+    root: THREE.Group;
+    x: number;
+    z: number;
+  }> = [];
+  private districtVisibilityTimer = 0;
   private resizeObserver: ResizeObserver | null = null;
   private animTick = 0;
 
@@ -289,8 +302,10 @@ export class ApexOpenWorldEngine {
           !window.matchMedia('(any-pointer: fine)').matches));
     const isPhoneScreen = Math.min(width, height) < 580;
     this.isMobileDevice = isTouchDevice;
+    this.isPhoneDevice = isTouchDevice && isPhoneScreen;
+    this.deviceTier = !isTouchDevice ? 'desktop' : isPhoneScreen ? 'phone' : 'tablet';
     // Phones & tablets use true 32-bit RGBA8 direct rendering at native 1.0–1.2x CSS resolution for locked 60 FPS!
-    this.maxDeviceDpr = isPhoneScreen ? 1.0 : isTouchDevice ? 1.2 : 1.75;
+    this.maxDeviceDpr = isPhoneScreen ? 1.0 : isTouchDevice ? 1.2 : 1.5;
     const dpr = Math.min(window.devicePixelRatio || 1, this.maxDeviceDpr);
     this.frameCapMs = isTouchDevice ? 1000 / 60 : 0;
 
@@ -384,7 +399,7 @@ export class ApexOpenWorldEngine {
   }
 
   private initWorldAndEntities(): void {
-    this.worldEnv = buildViceCityWorld(this.scene, this.physicsWorld);
+    this.worldEnv = buildViceCityWorld(this.scene, this.physicsWorld, this.deviceTier);
     this.lightning = new GrittyLightningSystem(this.scene);
     const summitGround = this.worldEnv.getGroundHeightAt(
       MOUNT_LEONIDA_SPAWN.x,
@@ -481,7 +496,7 @@ export class ApexOpenWorldEngine {
 
         const coreAvenuesX = [-320, -240, -160, -80, 0, 80, 160, 240, 320];
         const coreAvenuesZ = [-320, -240, -160, -80, 0, 80, 160, 240, 320];
-        const vehicleTotal = this.isMobileDevice ? 10 : 28;
+        const vehicleTotal = this.isPhoneDevice ? 10 : this.isMobileDevice ? 18 : 28;
         for (let i = 0; i < vehicleTotal; i++) {
           let axis: 'x' | 'z';
           let avenue: number;
@@ -525,12 +540,16 @@ export class ApexOpenWorldEngine {
         }
 
         // 3. Spawn Upright Pedestrians + Roving Hordes (tight mobile budget for locked 60 FPS on phones/tablets!)
-        const initCivs = this.isMobileDevice ? 3 : 6;
+        const initCivs = this.isPhoneDevice ? 3 : this.isMobileDevice ? 5 : 6;
         for (let c = 0; c < initCivs; c++) {
           this.spawnSidewalkCivilian();
         }
         const hordeTotal = this.rovingHordes.length;
-        const initHordes = this.isMobileDevice ? 3 : Math.min(6, hordeTotal);
+        const initHordes = this.isPhoneDevice
+          ? 3
+          : this.isMobileDevice
+            ? 5
+            : Math.min(6, hordeTotal);
         for (let h = 1; h <= initHordes; h++) {
           this.spawnZombie('roving_horde', h);
           if (!this.isMobileDevice) {
@@ -552,11 +571,13 @@ export class ApexOpenWorldEngine {
             this.pendingSpawnQueue.push(() => this.spawnZombie('lone_prowler', 0));
           }
         } else {
-          for (let h = 1; h <= Math.min(6, hordeTotal); h++) {
+          const queuedHordes = this.isPhoneDevice ? Math.min(6, hordeTotal) : hordeTotal;
+          for (let h = 1; h <= queuedHordes; h++) {
             const hordeId = h;
             this.pendingSpawnQueue.push(() => this.spawnZombie('roving_horde', hordeId));
           }
-          for (let s = 0; s < 4; s++) {
+          const queuedProwlers = this.isPhoneDevice ? 4 : 8;
+          for (let s = 0; s < queuedProwlers; s++) {
             this.pendingSpawnQueue.push(() => this.spawnZombie('lone_prowler', 0));
           }
         }
@@ -1304,6 +1325,7 @@ export class ApexOpenWorldEngine {
     car.isHeld = false;
     car.isThrown = true;
     car.body.collisionResponse = true;
+    car.body.collisionFilterMask = -1;
     this.holdTetherLine.visible = false;
     this.throwAimLine.visible = false;
     if (this.hero) this.hero.setHandOpen('right', 0);
@@ -1488,18 +1510,19 @@ export class ApexOpenWorldEngine {
   }
 
   private spawnImportedDistricts(glbs: LoadedGameGLBs): void {
-    const specs = [
-      { name: 'Bayfront Coast District', model: glbs.districtCoast, x: -6400, z: -5000, footprint: 980, yaw: 0.1 },
-      { name: 'Southside Urban District', model: glbs.districtUrban, x: 4800, z: -6500, footprint: 950, yaw: -0.18 },
-      { name: 'North Manhattan District', model: glbs.districtNewYork, x: -3600, z: -8000, footprint: 900, yaw: 0.06 },
-      { name: 'Melbourne Waterfront District', model: glbs.districtMelbourne, x: 5000, z: 1700, footprint: 1050, yaw: 0.23 },
-      { name: 'Leonida Skyline District', model: glbs.districtSkyline, x: -700, z: -8500, footprint: 1150, yaw: -0.05 },
-      { name: 'Leonida Energy Quarter', model: glbs.districtEnergyPlant, x: -8200, z: 100, footprint: 760, yaw: 0.32 },
-    ] as const;
+    const models: Record<ImportedDistrictAsset, LoadedGameGLBs['districtCoast']> = {
+      coast: glbs.districtCoast,
+      urban: glbs.districtUrban,
+      newYork: glbs.districtNewYork,
+      melbourne: glbs.districtMelbourne,
+      skyline: glbs.districtSkyline,
+      energyPlant: glbs.districtEnergyPlant,
+    };
 
-    for (const spec of specs) {
-      if (!spec.model) continue;
-      const model = spec.model.scene.clone(true);
+    for (const spec of IMPORTED_DISTRICTS) {
+      const gltf = models[spec.asset];
+      if (!gltf) continue;
+      const model = gltf.scene.clone(true);
       model.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(model);
       const width = box.max.x - box.min.x;
@@ -1526,6 +1549,24 @@ export class ApexOpenWorldEngine {
       root.rotation.y = spec.yaw;
       root.position.set(spec.x, ground + 0.05, spec.z);
       this.scene.add(root);
+      this.importedDistrictRoots.push({ root, x: spec.x, z: spec.z });
+    }
+
+    this.districtVisibilityTimer = 0.5;
+  }
+
+  private updateImportedDistrictVisibility(dt: number): void {
+    this.districtVisibilityTimer += dt;
+    if (this.districtVisibilityTimer < 0.4) return;
+    this.districtVisibilityTimer = 0;
+
+    const baseRange = this.isPhoneDevice ? 3600 : this.isMobileDevice ? 7200 : 15000;
+    const altitudeRange = Math.min(4500, Math.max(0, this.playerPos.y) * 1.5);
+    const visibleRangeSq = (baseRange + altitudeRange) ** 2;
+    for (const district of this.importedDistrictRoots) {
+      const dx = district.x - this.playerPos.x;
+      const dz = district.z - this.playerPos.z;
+      district.root.visible = dx * dx + dz * dz <= visibleRangeSq;
     }
   }
 
@@ -1574,7 +1615,7 @@ export class ApexOpenWorldEngine {
     exactZ?: number,
     panicked = false,
   ): void {
-    const maxCivs = this.isMobileDevice ? 4 : 14;
+    const maxCivs = this.isPhoneDevice ? 4 : this.isMobileDevice ? 9 : 14;
     if (!this.glbs || this.civilians.length >= maxCivs) return;
 
     let cx = exactX ?? 0;
@@ -1635,7 +1676,7 @@ export class ApexOpenWorldEngine {
   }
 
   private spawnZombie(role: ZombieBehaviorRole, hordeId: number): void {
-    const maxZombies = this.isMobileDevice ? 16 : 48;
+    const maxZombies = this.isPhoneDevice ? 16 : this.isMobileDevice ? 30 : 48;
     if (!this.glbs || this.zombies.length >= maxZombies) return;
 
     const archetype = pickZombieArchetype(this.vitals.threatLevel, Math.random());
@@ -2121,12 +2162,15 @@ export class ApexOpenWorldEngine {
     this.updatePlayerAndFlight(dt);
     this.physicsWorld.step(1 / 60, dt, 3);
     this.updateVehicles(dt);
+    this.worldEnv.trafficSignals.update(dt);
+    this.worldEnv.transitNetwork.update(dt);
     this.updateCivilians(dt);
     this.updateRovingHordesAndZombies(dt);
     this.updateFlamingos(dt);
     this.updateVFX(dt);
     this.lightning.update(dt);
     this.updateCamera(dt);
+    this.updateImportedDistrictVisibility(dt);
 
     this.worldEnv.waterNormals.offset.x += dt * 0.022;
     this.worldEnv.waterNormals.offset.y += dt * 0.015;
@@ -3084,7 +3128,7 @@ export class ApexOpenWorldEngine {
         v.body.position.z - this.playerPos.z,
       );
 
-      const maxCarRadius = this.isMobileDevice ? 145 : 260;
+      const maxCarRadius = this.isPhoneDevice ? 145 : this.isMobileDevice ? 210 : 260;
       if (v.exploded) {
         v.respawnTimer -= dt;
         if (v.respawnTimer <= 0) {
@@ -3106,19 +3150,53 @@ export class ApexOpenWorldEngine {
         this.recycleCarNearPlayer(v);
       } else if (!v.isHeld && !v.isThrown) {
         if (v.body.position.y < 1.5 && v.hasDriver) {
+          let targetSpeed = v.baseSpeed;
+          let nearestGap = Number.POSITIVE_INFINITY;
+          for (const other of this.vehicles) {
+            if (
+              other === v ||
+              other.exploded ||
+              other.isHeld ||
+              other.isThrown ||
+              other.driveAxis !== v.driveAxis ||
+              other.driveDir !== v.driveDir ||
+              Math.abs(other.laneCoord - v.laneCoord) > 2
+            ) {
+              continue;
+            }
+            const gap =
+              v.driveAxis === 'z'
+                ? (other.body.position.z - v.body.position.z) * v.driveDir
+                : (other.body.position.x - v.body.position.x) * v.driveDir;
+            if (gap > 0 && gap < nearestGap) nearestGap = gap;
+          }
+          if (nearestGap < 30) {
+            targetSpeed *= THREE.MathUtils.clamp((nearestGap - 7) / 20, 0, 1);
+          }
+          if (
+            this.worldEnv.trafficSignals.shouldStop(
+              v.driveAxis,
+              v.driveDir,
+              v.body.position.x,
+              v.body.position.z,
+            )
+          ) {
+            targetSpeed = 0;
+          }
+
           if (v.driveAxis === 'z') {
             v.body.velocity.z = THREE.MathUtils.lerp(
               v.body.velocity.z,
-              v.driveDir * v.baseSpeed,
-              dt * 3,
+              v.driveDir * targetSpeed,
+              Math.min(1, dt * (targetSpeed < Math.abs(v.body.velocity.z) ? 9 : 2.4)),
             );
             v.body.velocity.x = (v.laneCoord - v.body.position.x) * 2.5;
             v.body.quaternion.setFromEuler(0, v.driveDir > 0 ? 0 : Math.PI, 0);
           } else {
             v.body.velocity.x = THREE.MathUtils.lerp(
               v.body.velocity.x,
-              v.driveDir * v.baseSpeed,
-              dt * 3,
+              v.driveDir * targetSpeed,
+              Math.min(1, dt * (targetSpeed < Math.abs(v.body.velocity.x) ? 9 : 2.4)),
             );
             v.body.velocity.z = (v.laneCoord - v.body.position.z) * 2.5;
             v.body.quaternion.setFromEuler(
@@ -3201,6 +3279,9 @@ export class ApexOpenWorldEngine {
     v.paintMat.roughness = 0.1;
     v.paintMat.metalness = 0.88;
     v.paintMat.clearcoat = 1.0;
+    v.body.collisionResponse = true;
+    v.body.collisionFilterGroup = 2;
+    v.body.collisionFilterMask = 1;
 
     // Snap recycled traffic to nearest active Greater Leonida avenue around the player
     let nearAveX = TRAFFIC_AVENUES_X[0];
@@ -3223,18 +3304,45 @@ export class ApexOpenWorldEngine {
     }
 
     const laneOff = v.driveDir > 0 ? 5.2 : -5.2;
-    const distAhead = (v.id % 2 === 0 ? 1 : -1) * (55 + (v.id % 5) * 28);
+    const candidates = [48, 92, 146, 212, 292, -48, -92, -146, -212, -292];
+    let bestAlong = candidates[Math.abs(v.id) % candidates.length];
+    let bestClearance = -1;
+    for (const candidate of candidates) {
+      const testX = v.driveAxis === 'z'
+        ? nearAveX + laneOff
+        : nearAveX + candidate;
+      const testZ = v.driveAxis === 'z'
+        ? nearAveZ + candidate
+        : nearAveZ + laneOff;
+      let clearance = Number.POSITIVE_INFINITY;
+      for (const other of this.vehicles) {
+        if (
+          other === v ||
+          other.exploded ||
+          other.isHeld ||
+          other.isThrown
+        ) continue;
+        clearance = Math.min(
+          clearance,
+          Math.hypot(other.body.position.x - testX, other.body.position.z - testZ),
+        );
+      }
+      if (clearance > bestClearance) {
+        bestClearance = clearance;
+        bestAlong = candidate;
+      }
+    }
 
     if (v.driveAxis === 'z') {
       v.laneCoord = nearAveX + laneOff;
-      const cz = nearAveZ + distAhead;
+      const cz = nearAveZ + bestAlong;
       const gy = Math.max(0, this.worldEnv.getGroundHeightAt(v.laneCoord, cz, 0));
       v.body.position.set(v.laneCoord, gy + 0.72, cz);
       v.body.quaternion.setFromEuler(0, v.driveDir > 0 ? 0 : Math.PI, 0);
     } else {
       v.laneCoord = nearAveZ + laneOff;
       const cx = THREE.MathUtils.clamp(
-        nearAveX + distAhead,
+        nearAveX + bestAlong,
         -2580,
         2420,
       );

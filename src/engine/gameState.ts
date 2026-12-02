@@ -1,5 +1,6 @@
 import { PlayerVitalState, createInitialPlayerState } from './combatMath';
 import { CITY_PARK_ZONES } from './world/worldLayout';
+import { resolveImportedDistrictName } from './world/importedDistricts';
 
 export interface CharacterCustomSkin {
   id: string;
@@ -62,6 +63,9 @@ export const DEFAULT_CHARACTER_SKINS: CharacterCustomSkin[] = [
 
 export function resolveDistrictName(x: number, z: number, altitude = 0): string {
   if (altitude > 2200) return 'UPPER STRATOSPHERE // LEONIDA';
+
+  const importedDistrict = altitude <= 340 ? resolveImportedDistrictName(x, z) : null;
+  if (importedDistrict) return importedDistrict;
 
   // Outer Mountain Ranges, Foothills & Offshore Volcanic Island
   if (x >= 2960 && x <= 6280 && z >= -3840 && z <= -560) return 'MOUNT VICE VOLCANIC ISLAND';

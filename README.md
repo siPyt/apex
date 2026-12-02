@@ -87,11 +87,17 @@ The **zombies** use several Tripo3D bodies: the 80003 sprinter model, the runnin
 Mixamo-rigged zombie. Static exports are auto-skinned onto the existing humanoid rig; lightning strikes now ignite
 billboard flames, char the hit materials and leave the corpse burning briefly before it disappears.
 
+The procedural world now spans an 18-site imported-city network, more than 100 km of elevated and cross-state
+highways, and more than 50 km of metro routes with moving trains and station interchanges. Downtown AI traffic
+uses lane-aware following distance, staggered red/yellow/green lights, safe recycling positions and collision
+filtering so vehicles queue instead of colliding and piling into each other. Device tiers keep the same city and
+transit layout while reducing phone/tablet traffic counts, draw distance and render resolution.
+
 The **civilian crowd** draws from the 20 independent people in `npc_lineup_tripo.glb`; one in eleven is the police
 officer from `police_officer_tripo.glb`. Static people are auto-skinned onto the same calibrated skeleton, so they
 keep the normal walk, panic and civilian-rescue behavior instead of moving as rigid props.
 
-Six optimized city dioramas form remote, visitable outer-map districts: Bayfront Coast, Southside Urban, North
+Six optimized GLB city dioramas populate eighteen visitable outer-map districts: Bayfront Coast, Southside Urban, North
 Manhattan, Melbourne Waterfront, Leonida Skyline and the Leonida Energy Quarter. Their raw 60–155 MB exports stay
 under git-ignored `/assets`; the shipped Draco/WebP copies are each under 1 MB.
 

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import type { GameControls } from '../engine/gameControls';
 import { TelemetrySnapshot } from '../engine/gameState';
@@ -12,9 +12,9 @@ interface MobileTouchDeckProps {
 export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, telemetry }) => {
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
   const stickOrigin = useRef<{ x: number; y: number } | null>(null);
-  const stickTouchId = useRef<number | null>(null);
-  const lookTouchId = useRef<number | null>(null);
-  const lookLast = useRef<{ x: number; y: number } | null>(null);
+  const stickPointerId = useRef<number | null>(null);
+  const stickRadius = useRef(46);
+  const lookPointers = useRef(new Map<number, { x: number; y: number }>());
   const pinchLastDist = useRef<number | null>(null);
 
   const pulseHaptic = (heavy = false) => {
@@ -29,6 +29,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
   const press = (action: () => void, heavy = false) => ({
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
       if (!isPrimary(e)) return;
+      e.preventDefault();
       pulseHaptic(heavy);
       action();
     },
@@ -37,17 +38,19 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
   const hold = (set: (active: boolean) => void, haptic = false) => ({
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
       if (!isPrimary(e)) return;
+      e.preventDefault();
+      e.currentTarget.setPointerCapture(e.pointerId);
       if (haptic) pulseHaptic(false);
       set(true);
     },
     onPointerUp: () => set(false),
     onPointerCancel: () => set(false),
-    onPointerLeave: () => set(false),
+    onLostPointerCapture: () => set(false),
   });
 
   const updateStick = (clientX: number, clientY: number) => {
     if (!stickOrigin.current) return;
-    const maxR = 46;
+    const maxR = stickRadius.current;
     let dx = clientX - stickOrigin.current.x;
     let dy = clientY - stickOrigin.current.y;
     const len = Math.hypot(dx, dy);
@@ -62,111 +65,116 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
     engine?.setMobileMove(normX, normY);
   };
 
-  const handleStickStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (stickTouchId.current !== null) return;
-    const touch = e.changedTouches[0];
-    if (!touch) return;
-    stickTouchId.current = touch.identifier;
+  const handleStickStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (stickPointerId.current !== null || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    stickPointerId.current = e.pointerId;
+    const knob = e.currentTarget.querySelector<HTMLElement>('.mobile-joystick-knob');
+    stickRadius.current = Math.max(
+      34,
+      (e.currentTarget.clientWidth - (knob?.clientWidth ?? 46)) * 0.5 - 4,
+    );
     // True floating origin right under the player's thumb for zero initial jump on phones/tablets
     stickOrigin.current = {
-      x: touch.clientX,
-      y: touch.clientY,
+      x: e.clientX,
+      y: e.clientY,
     };
-    updateStick(touch.clientX, touch.clientY);
+    updateStick(e.clientX, e.clientY);
   };
 
-  const handleStickMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (stickTouchId.current === null) return;
-    for (let i = 0; i < e.changedTouches.length; i++) {
-      const t = e.changedTouches[i];
-      if (t.identifier === stickTouchId.current) {
-        updateStick(t.clientX, t.clientY);
-        break;
-      }
+  const handleStickMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== stickPointerId.current) return;
+    e.preventDefault();
+    updateStick(e.clientX, e.clientY);
+  };
+
+  const handleStickEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerId !== stickPointerId.current) return;
+    stickPointerId.current = null;
+    stickOrigin.current = null;
+    setKnobOffset({ x: 0, y: 0 });
+    engine?.setMobileMove(0, 0);
+  };
+
+  const pinchDistance = (): number => {
+    const [a, b] = [...lookPointers.current.values()];
+    return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+  };
+
+  const handleLookStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    lookPointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (lookPointers.current.size >= 2) {
+      pinchLastDist.current = pinchDistance();
     }
   };
 
-  const handleStickEnd = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (stickTouchId.current === null) return;
-    for (let i = 0; i < e.changedTouches.length; i++) {
-      if (e.changedTouches[i].identifier === stickTouchId.current) {
-        stickTouchId.current = null;
-        stickOrigin.current = null;
-        setKnobOffset({ x: 0, y: 0 });
-        engine?.setMobileMove(0, 0);
-        break;
-      }
-    }
-  };
+  const handleLookMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const previous = lookPointers.current.get(e.pointerId);
+    if (!previous) return;
+    e.preventDefault();
+    lookPointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
-  // Only fingers that started on the look pad count (targetTouches): the joystick thumb and held deck
-  // buttons are separate elements, so aiming while moving or firing never turns into a pinch-zoom.
-  const pinchDistance = (list: React.TouchList): number =>
-    Math.hypot(list[0].clientX - list[1].clientX, list[0].clientY - list[1].clientY);
-
-  const handleLookStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.targetTouches.length >= 2) {
-      pinchLastDist.current = pinchDistance(e.targetTouches);
-      return;
-    }
-    if (lookTouchId.current !== null) return;
-    const t = e.changedTouches[0];
-    if (!t) return;
-    lookTouchId.current = t.identifier;
-    lookLast.current = { x: t.clientX, y: t.clientY };
-  };
-
-  const handleLookMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.targetTouches.length >= 2) {
-      const dist = pinchDistance(e.targetTouches);
+    if (lookPointers.current.size >= 2) {
+      const dist = pinchDistance();
       if (pinchLastDist.current !== null) {
         engine?.zoomCameraByDelta((pinchLastDist.current - dist) * 0.0038);
       }
       pinchLastDist.current = dist;
       return;
     }
+
     pinchLastDist.current = null;
-    if (lookTouchId.current === null) return;
-    for (let i = 0; i < e.changedTouches.length; i++) {
-      const t = e.changedTouches[i];
-      if (t.identifier === lookTouchId.current) {
-        if (lookLast.current) {
-          engine?.rotateCameraByTouch(
-            t.clientX - lookLast.current.x,
-            t.clientY - lookLast.current.y,
-          );
-        }
-        lookLast.current = { x: t.clientX, y: t.clientY };
-        break;
-      }
+    engine?.rotateCameraByTouch(e.clientX - previous.x, e.clientY - previous.y);
+  };
+
+  const handleLookEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    lookPointers.current.delete(e.pointerId);
+    if (lookPointers.current.size < 2) {
+      pinchLastDist.current = null;
     }
   };
 
-  const handleLookEnd = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.targetTouches.length < 2) {
+  useEffect(() => {
+    const reset = () => {
+      stickPointerId.current = null;
+      stickOrigin.current = null;
+      lookPointers.current.clear();
       pinchLastDist.current = null;
-    }
-    if (lookTouchId.current === null) return;
-    for (let i = 0; i < e.changedTouches.length; i++) {
-      if (e.changedTouches[i].identifier === lookTouchId.current) {
-        // Hand looking over to a finger still on the pad (e.g. the one left after a pinch).
-        const rest = e.targetTouches[0];
-        lookTouchId.current = rest ? rest.identifier : null;
-        lookLast.current = rest ? { x: rest.clientX, y: rest.clientY } : null;
-        break;
-      }
-    }
-  };
+      setKnobOffset({ x: 0, y: 0 });
+      engine?.setMobileMove(0, 0);
+      engine?.setMobileFiring(false);
+      engine?.setMobileAscend(0);
+      engine?.setBoost(false);
+    };
+    const handleVisibility = () => {
+      if (document.hidden) reset();
+    };
+    window.addEventListener('blur', reset);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('blur', reset);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      engine?.setMobileMove(0, 0);
+      engine?.setMobileFiring(false);
+      engine?.setMobileAscend(0);
+      engine?.setBoost(false);
+    };
+  }, [engine]);
 
   return (
     <>
       {/* Left Virtual Movement Thumbstick (Phone & Tablet Independent Multi-Touch) */}
       <div
         className="mobile-joystick-zone"
-        onTouchStart={handleStickStart}
-        onTouchMove={handleStickMove}
-        onTouchEnd={handleStickEnd}
-        onTouchCancel={handleStickEnd}
+        onPointerDown={handleStickStart}
+        onPointerMove={handleStickMove}
+        onPointerUp={handleStickEnd}
+        onPointerCancel={handleStickEnd}
+        onLostPointerCapture={handleStickEnd}
       >
         <div
           className="mobile-joystick-knob"
@@ -179,10 +187,11 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
       {/* Right Screen Touch-Look Region (Phone & Tablet Independent Multi-Touch) */}
       <div
         className="mobile-look-pad"
-        onTouchStart={handleLookStart}
-        onTouchMove={handleLookMove}
-        onTouchEnd={handleLookEnd}
-        onTouchCancel={handleLookEnd}
+        onPointerDown={handleLookStart}
+        onPointerMove={handleLookMove}
+        onPointerUp={handleLookEnd}
+        onPointerCancel={handleLookEnd}
+        onLostPointerCapture={handleLookEnd}
       />
 
       {/* Streamlined Action Bar (Lightning, One-Hand Car Lift, Slam & Flight) */}

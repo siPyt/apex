@@ -299,7 +299,7 @@ ion-content {
   opacity: 0.8;
 }
 
-@media (pointer: coarse), (max-width: 960px) {
+@media (pointer: coarse) {
   .power-key,
   .flight-only-mobile {
     display: none;
@@ -394,14 +394,14 @@ ion-content {
 }
 
 /* Landscape phones show the smaller 108px joystick, so tuck pop-ups just above it */
-@media (max-height: 520px) and (pointer: coarse), (max-height: 520px) and (max-width: 960px) {
+@media (max-height: 520px) and (pointer: coarse) {
   .hud-lower-left {
     bottom: calc(max(14px, env(safe-area-inset-bottom)) + 120px);
   }
 }
 
 /* Portrait Phone Ergonomics */
-@media (max-width: 540px) and (min-height: 521px) {
+@media (max-width: 540px) and (min-height: 521px) and (pointer: coarse) {
   /* Clear both the 112px joystick and the wrapped right-side power dock */
   .hud-lower-left {
     bottom: calc(max(18px, env(safe-area-inset-bottom)) + 134px);

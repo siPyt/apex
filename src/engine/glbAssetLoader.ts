@@ -26,8 +26,7 @@ export interface LoadedGameGLBs {
 let cachedPromise: Promise<LoadedGameGLBs> | null = null;
 
 /**
- * Loads core HD 3D GLB models plus an optional Tripo3D exported `.glb` at `/assets/models/apex_tripo.glb`
- * (verifying binary content-type first so Vite's SPA HTML fallback never triggers a parse error when absent).
+ * Loads core HD 3D GLB models plus optional Tripo3D exports.
  */
 export function loadCoreGLBAssets(): Promise<LoadedGameGLBs> {
   if (cachedPromise) return cachedPromise;
@@ -46,10 +45,6 @@ export function loadCoreGLBAssets(): Promise<LoadedGameGLBs> {
 
   const loadOptionalTripoGlb = async (url: string): Promise<GLTF | null> => {
     try {
-      const head = await fetch(url, { method: 'HEAD' });
-      if (!head.ok) return null;
-      const ctype = (head.headers.get('content-type') || '').toLowerCase();
-      if (ctype.includes('text/html')) return null;
       return await loadOne(url);
     } catch {
       return null;
