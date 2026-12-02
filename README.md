@@ -73,8 +73,8 @@ Add `?engine=three` to the URL to force the Three.js renderer even when a Unity 
 
 ## Three.js fallback renderer (src/engine/)
 
-The original game: Ocean Drive / downtown blocks, the zombie horde, physics cars (cannon-es) and the image-to-3D
-character forge. This is the renderer Vercel deploys (Vercel never builds the Unity player). APEX wears an
+The original game: Ocean Drive / downtown blocks, the zombie horde and physics cars (cannon-es). This is the
+renderer Vercel deploys (Vercel never builds the Unity player). APEX wears an
 ear-less black cowl, a skin-tight black muscle-sculpted bodysuit (re-fitted from the Ready Player Me outfit),
 black gloves, belt and boots, and a black cape, and runs with a natural walk-to-sprint gait. Mobile fixes: 60 fps cap on 90/120 Hz screens, no MSAA on the HDR target (FXAA instead) and no
 sharpening on phones, plain PCF shadows with a texel-sized normal bias (no striped shadow acne), a dynamic near

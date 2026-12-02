@@ -86,7 +86,7 @@ ion-content {
   transform: translate(-50%, -50%);
 }
 
-/* Lower-Left Pop-Up Stack (event banners + Forge / Controls / SFX buttons) */
+/* Lower-Left Pop-Up Stack (event banners) */
 .hud-lower-left {
   position: fixed;
   left: max(14px, env(safe-area-inset-left));
@@ -98,37 +98,6 @@ ion-content {
   gap: 8px;
   z-index: 10;
   pointer-events: none;
-}
-
-.toolbar-btns {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-}
-
-.hud-pill-btn {
-  background: rgba(16, 15, 32, 0.85);
-  color: #f8f9fa;
-  border: 1px solid rgba(0, 245, 212, 0.38);
-  border-radius: 8px;
-  padding: 6px 11px;
-  font-family: var(--font-hud);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  cursor: pointer;
-  pointer-events: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  transition: all 0.15s ease;
-}
-
-.hud-pill-btn:hover {
-  background: rgba(0, 245, 212, 0.18);
-  border-color: var(--vice-cyan);
-  transform: translateY(-1px);
 }
 
 /* Lower-Left Announcement Pop-Up */
@@ -341,8 +310,7 @@ ion-content {
     display: block;
   }
 
-  .power-slot-btn,
-  .hud-pill-btn {
+  .power-slot-btn {
     touch-action: manipulation;
     -webkit-touch-callout: none;
   }
@@ -402,11 +370,6 @@ ion-content {
 
 /* Landscape Phone Ergonomics */
 @media (max-height: 520px) {
-  .hud-pill-btn {
-    padding: 4px 8px;
-    font-size: 10px;
-  }
-
   .announcement-banner h2 {
     font-size: 20px;
   }
@@ -487,43 +450,4 @@ ion-content {
   font-weight: 800;
   cursor: pointer;
   box-shadow: 0 0 28px rgba(255, 183, 3, 0.65);
-}
-
-/* Forge & Platform Modals */
-.forge-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 16px;
-  padding: 12px 0;
-}
-
-.forge-card {
-  background: #141326;
-  border: 1px solid rgba(255, 200, 61, 0.25);
-  border-radius: 14px;
-  padding: 14px;
-  color: #f1f5f9;
-}
-
-.forge-card img.sheet-img {
-  width: 100%;
-  height: 220px;
-  object-fit: cover;
-  object-position: top center;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-}
-
-.map-strip {
-  display: flex;
-  gap: 8px;
-  margin-top: 10px;
-}
-
-.map-strip img {
-  width: 64px;
-  height: 64px;
-  border-radius: 8px;
-  object-fit: cover;
-  border: 1px solid rgba(0, 245, 212, 0.35);
 }

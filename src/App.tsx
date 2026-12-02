@@ -11,10 +11,7 @@ import './theme/game.css';
 import { ApexOpenWorldEngine } from './engine/openWorldEngine';
 import { createInitialTelemetry, TelemetrySnapshot } from './engine/gameState';
 import type { GameControls } from './engine/gameControls';
-import { soundFX } from './engine/audioSynth';
 import { MobileTouchDeck } from './components/MobileTouchDeck';
-import { CharacterForgeModal } from './components/CharacterForgeModal';
-import { PlatformUnityModal } from './components/PlatformUnityModal';
 import { detectUnityBuild, UnityBuildManifest, UnityHost } from './unity/unityBridge';
 
 setupIonicReact({ mode: 'md' });
@@ -33,12 +30,8 @@ export const App: React.FC = () => {
   const [mode, setMode] = useState<EngineMode>(() => forcedEngine() ?? 'detecting');
   const [manifest, setManifest] = useState<UnityBuildManifest | null>(null);
   const [controls, setControls] = useState<GameControls | null>(null);
-  const [engine, setEngine] = useState<ApexOpenWorldEngine | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(createInitialTelemetry);
   const [banner, setBanner] = useState<{ title: string; sub?: string } | null>(null);
-  const [forgeOpen, setForgeOpen] = useState(false);
-  const [platformOpen, setPlatformOpen] = useState(false);
-  const [muted, setMuted] = useState(false);
   const [unityProgress, setUnityProgress] = useState(0);
   const [unityReady, setUnityReady] = useState(false);
 
@@ -89,24 +82,16 @@ export const App: React.FC = () => {
         bannerTimeout = window.setTimeout(() => setBanner(null), 4200);
       },
     });
-    setEngine(instance);
     setControls(instance);
 
     return () => {
       window.clearTimeout(bannerTimeout);
       instance.dispose();
-      setEngine(null);
       setControls(null);
     };
   }, [mode, manifest]);
 
-  const toggleAudio = () => {
-    const next = !muted;
-    soundFX.muted = next;
-    setMuted(next);
-  };
-
-  // The Character Forge and the synth SFX belong to the Three.js renderer.
+  // The asset-loading banner belongs to the Three.js renderer.
   const threeMode = mode === 'three';
 
   return (
@@ -119,7 +104,7 @@ export const App: React.FC = () => {
           {/* Crosshair Aim Reticle */}
           <div className="aim-reticle" />
 
-          {/* Lower-Left Pop-Up Stack: event banners above the Forge / Controls / SFX buttons (sits above the touch joystick) */}
+          {/* Lower-Left Pop-Up Stack: event banners (sits above the touch joystick) */}
           <div className="hud-lower-left">
             {/* Initial 3D GLTF Unpacking Banner */}
             {threeMode && telemetry.isLoadingAssets && (
@@ -136,40 +121,6 @@ export const App: React.FC = () => {
                 {banner.sub && <p>{banner.sub}</p>}
               </div>
             )}
-
-            <div className="toolbar-btns">
-              {threeMode && (
-                <button
-                  type="button"
-                  className="hud-pill-btn"
-                  onClick={() => {
-                    if (document.pointerLockElement) document.exitPointerLock();
-                    setForgeOpen(true);
-                  }}
-                >
-                  🧬 CHARACTER FORGE
-                </button>
-              )}
-              <button
-                type="button"
-                className="hud-pill-btn"
-                onClick={() => {
-                  if (document.pointerLockElement) document.exitPointerLock();
-                  setPlatformOpen(true);
-                }}
-              >
-                🎮 CONTROLS &amp; PLATFORMS
-              </button>
-              {threeMode && (
-                <button
-                  type="button"
-                  className="hud-pill-btn"
-                  onClick={toggleAudio}
-                >
-                  {muted ? '🔇 MUTED' : '🔊 SFX ON'}
-                </button>
-              )}
-            </div>
           </div>
 
           {mode === 'unity' && !unityReady && (
@@ -184,19 +135,6 @@ export const App: React.FC = () => {
 
           {/* Mobile & Tablet Dual-Stick + Unified Flight & Superhero Power Bar (drives either renderer) */}
           <MobileTouchDeck engine={controls} telemetry={telemetry} />
-
-          {/* Image-to-3D Character Forge Modal */}
-          <CharacterForgeModal
-            isOpen={forgeOpen}
-            onClose={() => setForgeOpen(false)}
-            engine={engine}
-          />
-
-          {/* Controls, Vercel/Android/iOS & Unity 6 Modal */}
-          <PlatformUnityModal
-            isOpen={platformOpen}
-            onClose={() => setPlatformOpen(false)}
-          />
         </IonContent>
       </IonPage>
     </IonApp>
