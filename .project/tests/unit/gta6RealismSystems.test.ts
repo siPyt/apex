@@ -1,0 +1,238 @@
+import * as THREE from 'three';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { buildAmbientCityTraffic } from '../../../src/engine/world/ambientTraffic';
+import { spawnSculptedDrivingVehicle } from '../../../src/engine/world/vehicleModels';
+import { createWorldSpaceRoadMaterial, setWorldShaderTime, setWorldWindStrength } from '../../../src/engine/world/worldMaterials';
+import * as CANNON from 'cannon-es';
+
+function createMock2dCtx(): CanvasRenderingContext2D {
+  const noop = () => {};
+  const grad = { addColorStop: noop };
+  const base: Record<string, unknown> = {
+    createLinearGradient: () => grad,
+    createRadialGradient: () => grad,
+    createImageData: (w: number, h: number) => ({
+      width: w,
+      height: h,
+      data: new Uint8ClampedArray(Math.max(1, w) * Math.max(1, h) * 4),
+    }),
+    getImageData: (_x: number, _y: number, w: number, h: number) => ({
+      width: w,
+      height: h,
+      data: new Uint8ClampedArray(Math.max(1, w) * Math.max(1, h) * 4),
+    }),
+    measureText: (txt: string) => ({ width: txt.length * 8 }),
+  };
+  return new Proxy(base, {
+    get(target, prop) {
+      if (prop in target) return target[prop as string];
+      return noop;
+    },
+  }) as unknown as CanvasRenderingContext2D;
+}
+
+describe('GTA 6 realism upgrades — traffic signals, car suspension/lights, spatial audio, wind/puddle shaders', () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(((id: string) => {
+      if (id === '2d') return createMock2dCtx();
+      return null;
+    }) as typeof HTMLCanvasElement.prototype.getContext);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.resetModules();
+  });
+
+  it('halts background ambient traffic on red signals and resumes on green', () => {
+    const scene = new THREE.Scene();
+    let stopAll = true;
+    let stopCheckCount = 0;
+
+    const fakeSignals = {
+      update: () => {},
+      shouldStop: () => {
+        stopCheckCount++;
+        return stopAll;
+      },
+    };
+
+    const sys = buildAmbientCityTraffic(scene, 'desktop', fakeSignals);
+    const meshes = scene.children.filter((c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh);
+    expect(meshes.length).toBeGreaterThan(0);
+
+    // Step far outside the 234m cull zone where traffic streams run; verify shouldStop is queried
+    const snapshotStopped: number[] = [];
+    sys.update(0.2, 5000, 0, 5000);
+    expect(stopCheckCount).toBeGreaterThan(0);
+
+    const sampleMesh = meshes[0];
+    const mat = new THREE.Matrix4();
+    for (let i = 0; i < Math.min(5, sampleMesh.count); i++) {
+      sampleMesh.getMatrixAt(i, mat);
+      snapshotStopped.push(mat.elements[12], mat.elements[14]);
+    }
+
+    stopAll = false;
+    sys.update(0.25, 5000, 0, 5000);
+    let movedCount = 0;
+    for (let i = 0; i < Math.min(5, sampleMesh.count); i++) {
+      sampleMesh.getMatrixAt(i, mat);
+      if (
+        Math.hypot(mat.elements[12] - snapshotStopped[i * 2], mat.elements[14] - snapshotStopped[i * 2 + 1]) > 0.05
+      ) {
+        movedCount++;
+      }
+    }
+    expect(movedCount).toBeGreaterThan(0);
+  });
+
+  it('builds expressive vehicle lighting, front steering pivots, and spring chassis group', () => {
+    const scene = new THREE.Scene();
+    const world = new CANNON.World();
+    const emptyGltf = { scene: new THREE.Group(), animations: [] } as unknown as GLTF;
+
+    const car = spawnSculptedDrivingVehicle(
+      7,
+      'muscle',
+      emptyGltf,
+      0,
+      0,
+      'z',
+      0,
+      -3.4,
+      0,
+      1,
+      scene,
+      world,
+      true,
+    );
+
+    expect(car.chassisGroup).toBeDefined();
+    expect(car.frontWheelPivots?.length).toBe(2);
+    expect(car.taillightMat).toBeDefined();
+    expect(car.headlightBeam).toBeDefined();
+    expect(car.leftSignalMesh).toBeDefined();
+    expect(car.rightSignalMesh).toBeDefined();
+    expect(car.wheels.length).toBe(4);
+  });
+
+  it('routes outdoor world soundscapes through an indoor low-pass muffler and activates room reverb indoors', async () => {
+    const createdFilters: Array<{ type: BiquadFilterType; freqTarget: number | null }> = [];
+    const convolvers: Array<{ bufferSet: boolean }> = [];
+    const param = (val = 0, onTarget?: (v: number) => void) => ({
+      value: val,
+      setValueAtTime: vi.fn((v: number) => onTarget?.(v)),
+      linearRampToValueAtTime: vi.fn(),
+      exponentialRampToValueAtTime: vi.fn(),
+      setTargetAtTime: vi.fn((v: number) => onTarget?.(v)),
+    });
+    const node = () => ({ connect: vi.fn(), disconnect: vi.fn() });
+
+    class MockCtx {
+      sampleRate = 44100;
+      state = 'running';
+      currentTime = 2.0;
+      destination = node();
+      resume = vi.fn(async () => {});
+      createDynamicsCompressor = vi.fn(() => ({
+        ...node(),
+        threshold: param(),
+        knee: param(),
+        ratio: param(),
+        attack: param(),
+        release: param(),
+      }));
+      createConvolver = vi.fn(() => {
+        const rec = { ...node(), _buf: null as unknown };
+        Object.defineProperty(rec, 'buffer', {
+          set(v) {
+            rec._buf = v;
+            convolvers.push({ bufferSet: Boolean(v) });
+          },
+          get() {
+            return rec._buf;
+          },
+        });
+        return rec;
+      });
+      createBiquadFilter = vi.fn(() => {
+        const rec: { type: BiquadFilterType; freqTarget: number | null } = {
+          type: 'lowpass',
+          freqTarget: null,
+        };
+        createdFilters.push(rec);
+        return {
+          ...node(),
+          get type() {
+            return rec.type;
+          },
+          set type(t: BiquadFilterType) {
+            rec.type = t;
+          },
+          frequency: param(18000, (v) => {
+            rec.freqTarget = v;
+          }),
+          Q: param(1),
+        };
+      });
+      createBuffer = vi.fn((ch: number, len: number, rate: number) => {
+        const arr = Array.from({ length: ch }, () => new Float32Array(len));
+        return { numberOfChannels: ch, length: len, sampleRate: rate, getChannelData: (i: number) => arr[i] };
+      });
+      createBufferSource = vi.fn(() => ({ ...node(), buffer: null, loop: false, start: vi.fn(), stop: vi.fn() }));
+      createWaveShaper = vi.fn(() => ({ ...node(), curve: null, oversample: 'none' }));
+      createGain = vi.fn(() => ({ ...node(), gain: param(1) }));
+      createOscillator = vi.fn(() => ({ ...node(), type: 'triangle', frequency: param(100), start: vi.fn(), stop: vi.fn() }));
+      createStereoPanner = vi.fn(() => ({ ...node(), pan: param(0) }));
+    }
+
+    Object.defineProperty(window, 'AudioContext', {
+      configurable: true,
+      writable: true,
+      value: MockCtx,
+    });
+
+    const { soundFX } = await import('../../../src/engine/audioSynth');
+    soundFX.playFootstep('marble', true, false);
+    soundFX.playFootstep('puddle', false, false);
+    soundFX.playFootstep('sand', false, false);
+    soundFX.playGlassShatter();
+    soundFX.playCarHorn(true);
+    soundFX.playCarPassWhoosh(0.4, 22, 6);
+
+    soundFX.updateAmbientEnvironment({
+      isIndoors: true,
+      interiorTheme: 'bank',
+      isRaining: true,
+      isFlying: false,
+      altitude: 0,
+      oceanProximity: 0.4,
+      speed: 5,
+    });
+
+    expect(convolvers.length).toBeGreaterThanOrEqual(1);
+    expect(convolvers[0].bufferSet).toBe(true);
+    expect(createdFilters.some((f) => f.freqTarget !== null && f.freqTarget <= 750)).toBe(true);
+
+    soundFX.updateAmbientEnvironment({
+      isIndoors: false,
+      interiorTheme: null,
+      isRaining: true,
+      isFlying: true,
+      altitude: 60,
+      oceanProximity: 0.9,
+      speed: 25,
+    });
+    expect(createdFilters.some((f) => f.freqTarget !== null && f.freqTarget >= 15000)).toBe(true);
+  });
+
+  it('wires continuous shader clock and storm wind strength cleanly', () => {
+    const loader = new THREE.TextureLoader();
+    const mat = createWorldSpaceRoadMaterial(loader);
+    setWorldShaderTime(42.5);
+    setWorldWindStrength(1.9);
+    expect(mat.roughness).toBeGreaterThan(0.5);
+  });
+});

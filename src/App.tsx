@@ -57,14 +57,34 @@ export const App: React.FC = () => {
           )}
           <div className="aim-reticle" aria-hidden="true" />
           <div className="hud-corner-strip">
-            <span className="hud-district">{telemetry.districtName}</span>
+            <div className="hud-top-row">
+              <span className="hud-district">
+                {telemetry.districtName}
+                {telemetry.interiorTheme ? ` · ${telemetry.interiorTheme.toUpperCase()}` : ''}
+              </span>
+              {(telemetry.wantedLevel ?? 0) > 0 && (
+                <span
+                  className={`hud-wanted ${telemetry.wantedEvading ? 'evading' : ''}`}
+                  aria-label={`Wanted level ${telemetry.wantedLevel}`}
+                >
+                  {'★'.repeat(telemetry.wantedLevel ?? 0)}
+                </span>
+              )}
+            </div>
             <span className="hud-meta">
-              {Math.round(telemetry.vitals.hp)} HP · {Math.round(telemetry.vitals.energy)}⚡ ·{' '}
-              {telemetry.speedKmh} km/h · {(telemetry.atmosphereMode ?? 'sunset').toUpperCase()}
+              {telemetry.drivingVehicleName
+                ? `${telemetry.drivingVehicleName} · ${telemetry.speedKmh} km/h`
+                : `${Math.round(telemetry.vitals.hp)} HP · ${Math.round(telemetry.vitals.energy)}⚡ · ${telemetry.speedKmh} km/h`}
+              {' · '}
+              {(telemetry.atmosphereMode ?? 'sunset').toUpperCase()}
               {telemetry.isRaining ? ' · RAIN' : ''} · {telemetry.fps} FPS
             </span>
             <span className="hud-hints">
-              [T] Time · [R] Rain · [F] Fly · Walk into glowing doors to enter
+              {telemetry.drivingVehicleName
+                ? '[W/A/S/D] Steer · [Space] Drift · [H] Horn · [V] Exit Car'
+                : telemetry.nearbyDriveVehicleName
+                  ? `[V] Drive ${telemetry.nearbyDriveVehicleName} · [E] Lift · [T] Time · [R] Rain`
+                  : '[T] Time · [R] Rain · [F] Fly · Walk to doors or press [V] at cars'}
             </span>
           </div>
 

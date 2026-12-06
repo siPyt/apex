@@ -619,6 +619,9 @@ let cachedBusStripeMat: THREE.MeshStandardMaterial | null = null;
 let cachedHeadlightMat: THREE.MeshBasicMaterial | null = null;
 let cachedTaillightMat: THREE.MeshBasicMaterial | null = null;
 let cachedBusAmberMat: THREE.MeshBasicMaterial | null = null;
+let cachedHeadlightBeamGeo: THREE.PlaneGeometry | null = null;
+let cachedHeadlightBeamMat: THREE.MeshBasicMaterial | null = null;
+let cachedTurnAmberMat: THREE.MeshBasicMaterial | null = null;
 let cachedUnitBox: THREE.BoxGeometry | null = null;
 
 export function getSharedVehicleGeometries(kind: ParkedVehicleKind): {
@@ -668,6 +671,39 @@ function ensureSharedDrivingMaterials(): void {
   if (!cachedHeadlightMat) cachedHeadlightMat = new THREE.MeshBasicMaterial({ color: 0xfff6d6 });
   if (!cachedTaillightMat) cachedTaillightMat = new THREE.MeshBasicMaterial({ color: 0xff1a38 });
   if (!cachedBusAmberMat) cachedBusAmberMat = new THREE.MeshBasicMaterial({ color: 0xf5a623 });
+  if (!cachedTurnAmberMat) cachedTurnAmberMat = new THREE.MeshBasicMaterial({ color: 0xffaa00 });
+  if (!cachedHeadlightBeamGeo) {
+    cachedHeadlightBeamGeo = new THREE.PlaneGeometry(3.2, 8.8);
+    cachedHeadlightBeamGeo.rotateX(-Math.PI / 2);
+  }
+  if (!cachedHeadlightBeamMat) {
+    let beamTex: THREE.CanvasTexture | null = null;
+    if (typeof document !== 'undefined') {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 128;
+      const ctx = c.getContext?.('2d');
+      if (ctx) {
+        const g = ctx.createRadialGradient(32, 118, 2, 32, 38, 66);
+        g.addColorStop(0, 'rgba(255, 246, 214, 0.55)');
+        g.addColorStop(0.45, 'rgba(255, 240, 200, 0.20)');
+        g.addColorStop(1, 'rgba(255, 240, 200, 0.0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, 64, 128);
+        beamTex = new THREE.CanvasTexture(c);
+      }
+    }
+    cachedHeadlightBeamMat = new THREE.MeshBasicMaterial({
+      map: beamTex,
+      color: 0xfff2cc,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+  }
 }
 
 export function pickTrafficVehicleKind(id: number): ParkedVehicleKind {
@@ -745,11 +781,14 @@ export function spawnSculptedDrivingVehicle(
   });
 
   const mesh = new THREE.Group();
+  const chassisGroup = new THREE.Group();
+  mesh.add(chassisGroup);
+
   const bodyMesh = new THREE.Mesh(bodyGeo, paintMat);
   bodyMesh.castShadow = true;
   bodyMesh.receiveShadow = true;
   const glassMesh = new THREE.Mesh(glassGeo, cachedGlassMat!);
-  mesh.add(bodyMesh, glassMesh);
+  chassisGroup.add(bodyMesh, glassMesh);
 
   // Underbody chassis liner & grille
   const liner = new THREE.Mesh(cachedUnitBox!, cachedTrimMat!);
@@ -762,32 +801,32 @@ export function spawnSculptedDrivingVehicle(
     kind === 'suv' || kind === 'pickup' || kind === 'boxtruck' ? 0.38 : 0.22,
     0.06,
   );
-  mesh.add(liner, grille);
+  chassisGroup.add(liner, grille);
 
   if (kind === 'pickup') {
     const bed = new THREE.Mesh(cachedUnitBox!, cachedTrimMat!);
     bed.position.set(0, spec.beltY - 0.12, -spec.length * 0.29);
     bed.scale.set(spec.width * 0.84, 0.08, spec.length * 0.36);
-    mesh.add(bed);
+    chassisGroup.add(bed);
   } else if (kind === 'boxtruck') {
     const cargo = new THREE.Mesh(cachedUnitBox!, cachedPoliceWhiteMat!);
     cargo.position.set(0, 2.12, -spec.length * 0.18);
     cargo.scale.set(spec.width * 1.02, 2.38, spec.length * 0.62);
     cargo.castShadow = true;
-    mesh.add(cargo);
+    chassisGroup.add(cargo);
   } else if (kind === 'police') {
     const door = new THREE.Mesh(cachedUnitBox!, cachedPoliceWhiteMat!);
     door.position.set(0, spec.beltY * 0.68, -0.08);
     door.scale.set(spec.width * 0.985, 0.44, 1.85);
-    mesh.add(door);
+    chassisGroup.add(door);
   } else if (kind === 'bus') {
     const stripe = new THREE.Mesh(cachedUnitBox!, cachedBusStripeMat!);
     stripe.position.set(0, 1.18, 0);
     stripe.scale.set(spec.width * 0.995, 0.42, spec.length * 0.94);
-    mesh.add(stripe);
+    chassisGroup.add(stripe);
   }
 
-  // Headlights & Taillights
+  // Expressive Headlights, Dynamic Brake Taillights, Amber Turn Blinkers & Headlight Road Pool
   const headY =
     kind === 'suv' || kind === 'van' || kind === 'pickup' || kind === 'boxtruck'
       ? 0.90
@@ -800,15 +839,30 @@ export function spawnSculptedDrivingVehicle(
       : kind === 'bus'
         ? 1.05
         : 0.82;
+  const taillightMat = new THREE.MeshBasicMaterial({ color: 0x7a0d1b });
   for (const lxOff of [-spec.width * 0.34, spec.width * 0.34]) {
     const hl = new THREE.Mesh(cachedUnitBox!, cachedHeadlightMat!);
     hl.position.set(lxOff, headY, spec.length * 0.488);
     hl.scale.set(0.34, 0.11, 0.08);
-    const tl = new THREE.Mesh(cachedUnitBox!, cachedTaillightMat!);
+    const tl = new THREE.Mesh(cachedUnitBox!, taillightMat);
     tl.position.set(lxOff, tailY, -spec.length * 0.49);
     tl.scale.set(0.38, 0.11, 0.08);
-    mesh.add(hl, tl);
+    chassisGroup.add(hl, tl);
   }
+  const leftSignalMesh = new THREE.Mesh(cachedUnitBox!, cachedTurnAmberMat!);
+  leftSignalMesh.position.set(spec.width * 0.44, tailY, -spec.length * 0.492);
+  leftSignalMesh.scale.set(0.14, 0.10, 0.08);
+  leftSignalMesh.visible = false;
+  const rightSignalMesh = new THREE.Mesh(cachedUnitBox!, cachedTurnAmberMat!);
+  rightSignalMesh.position.set(-spec.width * 0.44, tailY, -spec.length * 0.492);
+  rightSignalMesh.scale.set(0.14, 0.10, 0.08);
+  rightSignalMesh.visible = false;
+  chassisGroup.add(leftSignalMesh, rightSignalMesh);
+
+  const headlightBeam = new THREE.Mesh(cachedHeadlightBeamGeo!, cachedHeadlightBeamMat!);
+  headlightBeam.position.set(0, 0.055, spec.length * 0.5 + 4.35);
+  headlightBeam.visible = false;
+  mesh.add(headlightBeam);
 
   let policeStrobe: { left: THREE.Mesh; right: THREE.Mesh } | undefined;
   if (kind === 'police') {
@@ -823,25 +877,34 @@ export function spawnSculptedDrivingVehicle(
       new THREE.MeshBasicMaterial({ color: 0x00b0ff }),
     );
     right.position.set(0.30, spec.height + 0.07, barZ);
-    mesh.add(left, right);
+    chassisGroup.add(left, right);
     policeStrobe = { left, right };
   } else if (kind === 'bus') {
     const route = new THREE.Mesh(cachedUnitBox!, cachedBusAmberMat!);
     route.position.set(0, spec.height - 0.28, spec.length * 0.49);
     route.scale.set(1.45, 0.22, 0.06);
-    mesh.add(route);
+    chassisGroup.add(route);
   }
 
   const wheels: THREE.Object3D[] = [];
+  const frontWheelPivots: THREE.Group[] = [];
   const wheelBaseZ = spec.length * spec.wheelBaseFrac;
   const trackX = spec.width * 0.445;
   for (const sx of [-trackX, trackX]) {
     for (const sz of [-wheelBaseZ, wheelBaseZ]) {
       const wm = new THREE.Mesh(wheelGeo, cachedWheelMat!);
-      wm.position.set(sx, spec.wheelR, sz);
       wm.scale.set(spec.wheelW, spec.wheelR, spec.wheelR);
       wm.castShadow = true;
-      mesh.add(wm);
+      if (sz > 0) {
+        const pivot = new THREE.Group();
+        pivot.position.set(sx, spec.wheelR, sz);
+        pivot.add(wm);
+        mesh.add(pivot);
+        frontWheelPivots.push(pivot);
+      } else {
+        wm.position.set(sx, spec.wheelR, sz);
+        mesh.add(wm);
+      }
       wheels.push(wm);
     }
   }
@@ -849,7 +912,7 @@ export function spawnSculptedDrivingVehicle(
   const driverMesh = skipDriver ? new THREE.Group() : buildSeatedCarDriver(readyPlayerGltf, id);
   if (!skipDriver) {
     driverMesh.position.set(0.36, spec.groundClear + 0.08, spec.cowlZ * spec.length * 0.4);
-    mesh.add(driverMesh);
+    chassisGroup.add(driverMesh);
   }
 
   scene.add(mesh);
@@ -901,6 +964,18 @@ export function spawnSculptedDrivingVehicle(
     driveDir,
     baseSpeed,
     policeStrobe,
+    chassisGroup,
+    frontWheelPivots,
+    taillightMat,
+    headlightBeam,
+    leftSignalMesh,
+    rightSignalMesh,
+    suspPitch: 0,
+    suspRoll: 0,
+    steerAngle: 0,
+    lastSpeed: baseSpeed,
+    hp: 100,
+    smokeCooldown: 0,
     sillOffsetY: spec.groundClear * 0.72,
     halfHeight: halfH,
     vehicleKind: kind,

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { DeviceTier } from './importedDistricts';
+import type { TrafficSignalNetwork } from './streetPropsAndVehicles';
 import { getCityDensityBudget } from '../cityDensity';
 import {
   buildSurfaceArterialRoutes,
@@ -126,6 +127,7 @@ function pickAmbientKind(index: number): ParkedVehicleKind {
 export function buildAmbientCityTraffic(
   scene: THREE.Scene,
   deviceTier: DeviceTier,
+  trafficSignals?: TrafficSignalNetwork,
 ): AmbientTrafficSystem {
   const budget = getCityDensityBudget(deviceTier);
   const totalCount = budget.ambientVehicles;
@@ -353,6 +355,15 @@ export function buildAmbientCityTraffic(
           }
         }
         if (blocked) safeSpeed = 0;
+
+        // Sync distant background traffic streams with intersection traffic lights at street level
+        if (safeSpeed > 0.1 && trafficSignals && py0 < 2.2) {
+          const majorAxis = Math.abs(fx) > Math.abs(fz) ? 'x' : 'z';
+          const signDir = (majorAxis === 'x' ? fx : fz) >= 0 ? 1 : -1;
+          if (trafficSignals.shouldStop(majorAxis, signDir, px0, pz0)) {
+            safeSpeed = 0;
+          }
+        }
       }
 
       car.distance =

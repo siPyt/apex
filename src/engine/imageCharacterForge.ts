@@ -4497,6 +4497,36 @@ export function buildRealisticCivilian(
   beaconMesh.visible = false;
   root.add(beaconMesh);
 
+  // Subtle everyday handheld props on non-police civilians (phones, coffee cups, tote bags)
+  if (!isPolice && bones.rightHand && seed % 3 !== 2) {
+    const propVariant = seed % 3;
+    const handProp = new THREE.Group();
+    if (propVariant === 0) {
+      // Glowing smartphone
+      const phone = new THREE.Mesh(
+        new THREE.BoxGeometry(0.075, 0.14, 0.014),
+        new THREE.MeshBasicMaterial({ color: 0x1e293b }),
+      );
+      const screen = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.064, 0.12),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
+      );
+      screen.position.z = 0.008;
+      handProp.add(phone, screen);
+      handProp.position.set(0.02, 0.07, 0.04);
+      handProp.rotation.set(-0.4, 0, 0.2);
+    } else {
+      // Iced coffee cup or bodega bag
+      const cup = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.038, 0.028, 0.125, 8),
+        new THREE.MeshStandardMaterial({ color: propVariant === 1 ? 0xf8fafc : 0xc2854c, roughness: 0.6 }),
+      );
+      handProp.add(cup);
+      handProp.position.set(0.015, 0.06, 0.035);
+    }
+    bones.rightHand.bone.add(handProp);
+  }
+
   return {
     root,
     bones,

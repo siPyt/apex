@@ -97,6 +97,7 @@ export function buildLandmarksAndDistricts(
   destructibles: DestructibleProp[],
   liftableAssets: LiftableWorldAsset[],
   rand: () => number,
+  registerInterior?: (zone: import('../viceCityWorld').InteriorZone) => void,
 ): DistrictBuildOutput {
   const dummy = new THREE.Object3D();
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
@@ -2293,6 +2294,7 @@ export function buildLandmarksAndDistricts(
     destructibles,
     rand,
     coreEnterableShells,
+    registerInterior,
   );
   suburbanDriveways.push(...diverseWorld.extraDriveways);
 

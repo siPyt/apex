@@ -20,6 +20,11 @@ export interface TelemetrySnapshot {
   speedKmh: number;
   heldVehicleName: string | null;
   nearbyVehiclePrompt: boolean;
+  drivingVehicleName?: string | null;
+  nearbyDriveVehicleName?: string | null;
+  interiorTheme?: string | null;
+  wantedLevel?: number;
+  wantedEvading?: boolean;
   activeZombieCount: number;
   endangeredCivilians: number;
   districtName: string;
@@ -130,6 +135,11 @@ export function createInitialTelemetry(): TelemetrySnapshot {
     speedKmh: 0,
     heldVehicleName: null,
     nearbyVehiclePrompt: false,
+    drivingVehicleName: null,
+    nearbyDriveVehicleName: null,
+    interiorTheme: null,
+    wantedLevel: 0,
+    wantedEvading: false,
     activeZombieCount: 0,
     endangeredCivilians: 0,
     districtName: 'DOWNTOWN LEONIDA SUPERTALLS',

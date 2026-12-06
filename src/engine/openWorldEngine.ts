@@ -42,6 +42,7 @@ import {
   LiftableWorldAsset,
   WorldVehicle,
   AnimatedFlamingo,
+  InteriorZone,
   ViceCityEnvironment,
   WORLD_BOUNDS,
   TRAFFIC_AVENUES_X,
@@ -61,7 +62,7 @@ import {
 } from './hdriEnvironment';
 import { createLeonidaColorGradePass } from './leonidaColorGradePass';
 import { loadCoreGLBAssets, LoadedGameGLBs } from './glbAssetLoader';
-import { soundFX } from './audioSynth';
+import { type FootstepSurface, soundFX } from './audioSynth';
 import { GrittyLightningSystem } from './lightningFX';
 import {
   DeviceTier,
@@ -89,6 +90,7 @@ import {
   pickTrafficVehicleKind,
   spawnSculptedDrivingVehicle,
 } from './world/vehicleModels';
+import { setWorldShaderTime, setWorldWindStrength } from './world/worldMaterials';
 
 /** One-handed car lift state machine (realistic body mechanics). */
 type CarLiftPhase = 'none' | 'reach' | 'press' | 'hold' | 'windup' | 'follow';
@@ -260,6 +262,16 @@ export class ApexOpenWorldEngine {
 
   private hero: ApexHeroRig | null = null;
   private heroAnimPhase = 0;
+  private prevStrideSin = 0;
+  private currentInterior: InteriorZone | null = null;
+  private drivingVehicle: WorldVehicle | null = null;
+  private drivingSpeed = 0;
+  private drivingSteer = 0;
+  private hornFlashTimer = 0;
+  private wantedHeat = 0;
+  private wantedLevel = 0;
+  private evadeTimer = 0;
+  private wantedEvading = false;
   private machPoseBlend = 0;
   private prevPlayerYaw = Math.PI;
   private bankRoll = 0;
@@ -774,6 +786,7 @@ export class ApexOpenWorldEngine {
   private handleWindowBlur = (): void => {
     this.clearTransientInputs();
     this.releasePointerLock();
+    soundFX.updateVehicleEngine(false, 0);
   };
 
   private handleVisibilityChange = (): void => {
@@ -849,6 +862,13 @@ export class ApexOpenWorldEngine {
       }
     } else if (code === 'KeyE') {
       this.triggerCarGrabOrThrow();
+    } else if (code === 'KeyV') {
+      this.toggleEnterExitVehicle();
+    } else if (code === 'KeyH') {
+      if (this.drivingVehicle && !this.drivingVehicle.exploded) {
+        soundFX.playCarHorn();
+        this.hornFlashTimer = 0.45;
+      }
     } else if (code === 'KeyG') {
       this.triggerMeteorSlam();
     } else if (code === 'KeyT') {
@@ -1109,6 +1129,9 @@ export class ApexOpenWorldEngine {
     push.normalize();
 
     soundFX.playThunderclap();
+    if (prop.kind === 'glass_door') {
+      soundFX.playGlassShatter();
+    }
     this.cameraShake = Math.max(this.cameraShake, 0.34);
     this.spawnSparkBurst(center, ApexOpenWorldEngine.NEON_BLUE_CORE, 20);
     this.spawnShockwaveRing(center, ApexOpenWorldEngine.NEON_BLUE_BOLT, 4.5, 0.28);
@@ -1174,6 +1197,240 @@ export class ApexOpenWorldEngine {
         this.shatterDestructibleProp(d, new THREE.Vector3(dx, 0, dz));
       }
     }
+  }
+
+  private addWantedHeat(amount: number): void {
+    this.wantedHeat = THREE.MathUtils.clamp(this.wantedHeat + amount, 0, 500);
+    this.evadeTimer = 0;
+    this.wantedEvading = false;
+    this.wantedLevel =
+      this.wantedHeat >= 380
+        ? 5
+        : this.wantedHeat >= 270
+          ? 4
+          : this.wantedHeat >= 170
+            ? 3
+            : this.wantedHeat >= 85
+              ? 2
+              : this.wantedHeat >= 30
+                ? 1
+                : 0;
+  }
+
+  private findClosestDriveableVehicle(maxDist = 4.6): {
+    veh: WorldVehicle | null;
+    asset: LiftableWorldAsset | null;
+  } {
+    let bestVeh: WorldVehicle | null = null;
+    let bestAsset: LiftableWorldAsset | null = null;
+    let bestDist = maxDist;
+
+    for (const v of this.vehicles) {
+      if (v.exploded || v.isHeld || v.isThrown || v === this.drivingVehicle) continue;
+      const d = Math.hypot(
+        v.body.position.x - this.playerPos.x,
+        v.body.position.y - (this.playerPos.y + 1.0),
+        v.body.position.z - this.playerPos.z,
+      );
+      if (d < bestDist) {
+        bestDist = d;
+        bestVeh = v;
+        bestAsset = null;
+      }
+    }
+
+    for (const a of this.worldEnv.liftableAssets) {
+      if (a.claimed || a.category === 'boat' || a.category === 'aircraft') continue;
+      const d = Math.max(
+        0,
+        Math.hypot(a.x - this.playerPos.x, a.z - this.playerPos.z) - Math.max(a.halfW, a.halfL) * 0.72,
+      );
+      if (d < bestDist) {
+        bestDist = d;
+        bestAsset = a;
+        bestVeh = null;
+      }
+    }
+    return { veh: bestVeh, asset: bestAsset };
+  }
+
+  private exitDrivenVehicle(): void {
+    const v = this.drivingVehicle;
+    if (!v) return;
+    this.drivingVehicle = null;
+    v.playerDriven = false;
+    v.hasDriver = false;
+    v.driverMesh.visible = false;
+    this.drivingSpeed = 0;
+    this.drivingSteer = 0;
+    soundFX.updateVehicleEngine(false, 0);
+
+    const q = v.mesh.quaternion;
+    const leftVec = new THREE.Vector3(-2.35, 0, 0).applyQuaternion(q);
+    let ex = v.body.position.x + leftVec.x;
+    let ez = v.body.position.z + leftVec.z;
+    if (this.worldEnv.queryBuildingAt(ex, ez, 0.5, this.playerPos.y)) {
+      const rightVec = new THREE.Vector3(2.35, 0, 0).applyQuaternion(q);
+      ex = v.body.position.x + rightVec.x;
+      ez = v.body.position.z + rightVec.z;
+    }
+    const groundY = Math.max(0, this.worldEnv.getGroundHeightAt(ex, ez, this.playerPos.y));
+    this.playerPos.set(ex, groundY + 0.05, ez);
+    this.playerVel.set(0, 0, 0);
+    if (this.hero) this.hero.root.visible = true;
+  }
+
+  public toggleEnterExitVehicle(): void {
+    if (this.drivingVehicle) {
+      this.exitDrivenVehicle();
+      return;
+    }
+    if (this.heldVehicle) return;
+    const { veh, asset } = this.findClosestDriveableVehicle(4.8);
+    const chosen = asset ? this.promoteLiftableAsset(asset) : veh;
+    if (!chosen) return;
+
+    if (chosen.hasDriver) {
+      chosen.hasDriver = false;
+      chosen.driverMesh.visible = false;
+      this.spawnSidewalkCivilian(chosen.body.position.x + 2.3, chosen.body.position.z, true);
+    }
+    chosen.isHeld = false;
+    chosen.isThrown = false;
+    chosen.turnState = null;
+    chosen.playerDriven = true;
+    this.drivingVehicle = chosen;
+    this.drivingSpeed = Math.hypot(chosen.body.velocity.x, chosen.body.velocity.z) * 0.65;
+    this.drivingSteer = 0;
+    this.isFlying = false;
+    this.isSlamming = false;
+    this.playerVel.set(0, 0, 0);
+    if (this.hero) this.hero.root.visible = false;
+    soundFX.playCarHorn(true);
+  }
+
+  private updateDrivenVehicleControls(
+    dt: number,
+    moveForward: number,
+    moveRight: number,
+    boostRequested: boolean,
+  ): void {
+    const v = this.drivingVehicle;
+    if (!v) return;
+    if (v.exploded) {
+      this.exitDrivenVehicle();
+      return;
+    }
+
+    this.hornFlashTimer = Math.max(0, this.hornFlashTimer - dt);
+    const handbrake = this.keys.has('Space');
+    const maxFwd = boostRequested ? 40 : 28;
+    const maxRev = -12;
+
+    if (moveForward > 0.05) {
+      const accel = (boostRequested ? 24 : 15) * moveForward;
+      this.drivingSpeed = Math.min(maxFwd, this.drivingSpeed + accel * dt);
+    } else if (moveForward < -0.05) {
+      const decel = this.drivingSpeed > 1 ? 30 : 12;
+      this.drivingSpeed = Math.max(maxRev, this.drivingSpeed + decel * moveForward * dt);
+    } else {
+      this.drivingSpeed = THREE.MathUtils.lerp(this.drivingSpeed, 0, Math.min(1, dt * (handbrake ? 5.2 : 1.6)));
+    }
+    if (handbrake) {
+      this.drivingSpeed = THREE.MathUtils.lerp(this.drivingSpeed, 0, Math.min(1, dt * 3.8));
+    }
+
+    const steerTarget = -moveRight * (handbrake ? 1.15 : 0.78);
+    this.drivingSteer = THREE.MathUtils.lerp(this.drivingSteer, steerTarget, Math.min(1, dt * 8.5));
+    const speedFactor = THREE.MathUtils.clamp(Math.abs(this.drivingSpeed) / 7, 0, 1);
+    const revSign = this.drivingSpeed >= -0.4 ? 1 : -1;
+
+    const e = new THREE.Euler().setFromQuaternion(
+      new THREE.Quaternion(v.body.quaternion.x, v.body.quaternion.y, v.body.quaternion.z, v.body.quaternion.w),
+      'YXZ',
+    );
+    const newYaw = e.y + this.drivingSteer * 2.1 * speedFactor * revSign * dt;
+    const fwdX = Math.sin(newYaw);
+    const fwdZ = Math.cos(newYaw);
+
+    const shape = v.body.shapes[0];
+    const halfH = shape instanceof CANNON.Box ? shape.halfExtents.y : (v.halfHeight ?? 0.58);
+    const nextX = THREE.MathUtils.clamp(
+      v.body.position.x + fwdX * this.drivingSpeed * dt,
+      -WORLD_BOUNDS.clampExtent,
+      WORLD_BOUNDS.clampExtent,
+    );
+    const nextZ = THREE.MathUtils.clamp(
+      v.body.position.z + fwdZ * this.drivingSpeed * dt,
+      -WORLD_BOUNDS.clampExtent,
+      WORLD_BOUNDS.clampExtent,
+    );
+    const groundY = Math.max(-0.1, this.worldEnv.getGroundHeightAt(nextX, nextZ, v.body.position.y));
+    const hitB = this.worldEnv.queryBuildingAt(nextX, nextZ, 1.35, groundY);
+
+    if (!hitB || groundY >= hitB.roofY - 1.1) {
+      v.body.position.x = nextX;
+      v.body.position.z = nextZ;
+    } else {
+      this.drivingSpeed *= -0.25;
+      this.cameraShake = Math.max(this.cameraShake, 0.25);
+    }
+    v.body.position.y = THREE.MathUtils.lerp(v.body.position.y, groundY + halfH + 0.04, Math.min(1, dt * 20));
+    v.body.velocity.set(fwdX * this.drivingSpeed, 0, fwdZ * this.drivingSpeed);
+
+    const aheadY = Math.max(-0.1, this.worldEnv.getGroundHeightAt(nextX + fwdX * 2.8, nextZ + fwdZ * 2.8, groundY));
+    const slopePitch = -Math.atan2(aheadY - groundY, 2.8);
+    v.body.quaternion.setFromEuler(slopePitch, newYaw, 0);
+
+    // Visual lighting, steering wheels, suspension lean & drift smoke
+    if (v.taillightMat) {
+      v.taillightMat.color.setHex(moveForward < -0.05 || handbrake ? 0xff1e3c : 0x700c1a);
+    }
+    if (v.headlightBeam) {
+      const lowLight = this.atmoMode !== 'noon' || this.isRaining || this.hornFlashTimer > 0;
+      v.headlightBeam.visible = lowLight;
+    }
+    const prevSpd = v.lastSpeed ?? this.drivingSpeed;
+    const accelVal = (this.drivingSpeed - prevSpd) / Math.max(0.01, dt);
+    v.lastSpeed = this.drivingSpeed;
+    v.suspPitch = THREE.MathUtils.lerp(
+      v.suspPitch ?? 0,
+      THREE.MathUtils.clamp(-accelVal * 0.0022, -0.05, 0.055),
+      Math.min(1, dt * 10),
+    );
+    v.suspRoll = THREE.MathUtils.lerp(
+      v.suspRoll ?? 0,
+      -this.drivingSteer * 0.08 * speedFactor,
+      Math.min(1, dt * 10),
+    );
+    if (v.chassisGroup) {
+      v.chassisGroup.rotation.x = v.suspPitch;
+      v.chassisGroup.rotation.z = v.suspRoll;
+    }
+    if (v.frontWheelPivots) {
+      for (const fp of v.frontWheelPivots) fp.rotation.y = this.drivingSteer * 0.45;
+    }
+    for (const w of v.wheels) w.rotation.x += this.drivingSpeed * dt * 2.2;
+
+    if (handbrake && Math.abs(this.drivingSpeed) > 10 && Math.random() < 0.45) {
+      this.spawnSparkBurst(
+        new THREE.Vector3(v.body.position.x - fwdX * 1.4, groundY + 0.16, v.body.position.z - fwdZ * 1.4),
+        0x94a3b8,
+        1,
+      );
+    }
+
+    if (Math.abs(this.drivingSpeed) > 5) {
+      this.shatterDestructiblesInRadius(
+        new THREE.Vector3(v.body.position.x, v.body.position.y, v.body.position.z),
+        2.4,
+      );
+    }
+
+    soundFX.updateVehicleEngine(true, Math.abs(this.drivingSpeed) / 36);
+    this.playerPos.set(v.body.position.x, groundY, v.body.position.z);
+    this.playerVel.set(fwdX * this.drivingSpeed, 0, fwdZ * this.drivingSpeed);
+    this.playerYaw = newYaw;
   }
 
   public fireChainLightning(): void {
@@ -1371,6 +1628,7 @@ export class ApexOpenWorldEngine {
   }
 
   public triggerCarGrabOrThrow(): void {
+    if (this.drivingVehicle) return;
     if (this.heldVehicle) {
       this.requestCarThrow();
       return;
@@ -1551,6 +1809,7 @@ export class ApexOpenWorldEngine {
 
     const center = this.playerPos.clone();
     this.shatterDestructiblesInRadius(center, blastRadius * 0.85);
+    this.addWantedHeat(38);
     this.spawnShockwaveRing(
       center,
       ApexOpenWorldEngine.NEON_BLUE_BOLT,
@@ -1612,6 +1871,16 @@ export class ApexOpenWorldEngine {
     v.paintMat.roughness = 0.92;
     v.paintMat.metalness = 0.12;
     v.paintMat.clearcoat = 0.0;
+
+    if (this.drivingVehicle === v) {
+      this.exitDrivenVehicle();
+    }
+    if (v.headlightBeam) v.headlightBeam.visible = false;
+    if (v.leftSignalMesh) v.leftSignalMesh.visible = false;
+    if (v.rightSignalMesh) v.rightSignalMesh.visible = false;
+    if (v.taillightMat) v.taillightMat.color.setHex(0x220408);
+    v.hp = 0;
+    this.addWantedHeat(65);
 
     const pos = new THREE.Vector3(v.body.position.x, v.body.position.y, v.body.position.z);
     this.shatterDestructiblesInRadius(pos, 14);
@@ -2531,6 +2800,8 @@ export class ApexOpenWorldEngine {
     const rawDt = this.clock.getDelta();
     const dt = Math.min(0.05, Math.max(0.001, rawDt));
     this.elapsedTotal += dt;
+    setWorldShaderTime(this.elapsedTotal);
+    setWorldWindStrength(this.isRaining ? 1.85 : 0.72);
 
     this.updatePlayerAndFlight(dt);
     this.physicsWorld.step(1 / 60, dt, 3);
@@ -2616,6 +2887,23 @@ export class ApexOpenWorldEngine {
       this.fireChainLightning();
     }
 
+    const groundH = Math.max(0, this.worldEnv.getGroundHeightAt(this.playerPos.x, this.playerPos.z, this.playerPos.y));
+    this.currentInterior = this.worldEnv.queryInteriorAt(
+      this.playerPos.x,
+      this.playerPos.y,
+      this.playerPos.z,
+    );
+    const oceanProximity = THREE.MathUtils.clamp((this.playerPos.x - 140) / 340, 0, 1);
+    soundFX.updateAmbientEnvironment({
+      isIndoors: Boolean(this.currentInterior),
+      interiorTheme: this.currentInterior?.theme ?? null,
+      isRaining: this.isRaining,
+      isFlying: this.isFlying,
+      altitude: Math.max(0, this.playerPos.y - groundH),
+      oceanProximity,
+      speed: Math.hypot(this.playerVel.x, this.playerVel.z),
+    });
+
     const groundedNow = this.isPlayerGrounded();
     this.airTimeSec = groundedNow ? 0 : this.airTimeSec + dt;
     if (this.keys.has('Space') || this.mobileAscend > 0) {
@@ -2653,6 +2941,23 @@ export class ApexOpenWorldEngine {
     const boostRequested =
       this.isBoosting || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     const isMoving = Math.abs(moveForward) > 0.04 || Math.abs(moveRight) > 0.04;
+
+    if (this.drivingVehicle) {
+      this.updateDrivenVehicleControls(dt, moveForward, moveRight, boostRequested);
+      const v = this.drivingVehicle;
+      const sunDir = this.atmoController.sunDirection;
+      this.sunLight.target.position.set(this.playerPos.x, this.playerPos.y, this.playerPos.z);
+      this.sunLight.position.set(
+        this.playerPos.x + sunDir.x * 185,
+        this.playerPos.y + sunDir.y * 185,
+        this.playerPos.z + sunDir.z * 185,
+      );
+      if (this.wantedLevel > 0) {
+        this.updateWantedHeatState(dt);
+      }
+      this.lastFrameSpeedKmh = Math.round(Math.hypot(v.body.velocity.x, v.body.velocity.z) * 3.6);
+      return;
+    }
 
     if (!this.isSlamming) {
       if (this.isFlying) {
@@ -2776,15 +3081,30 @@ export class ApexOpenWorldEngine {
         // Athletic knee-flexion shock absorption when landing on pavement or a rooftop
         this.landingTimer = 0.24;
         this.landingImpact = THREE.MathUtils.clamp(impactSpeed / 26, 0.25, 1.0);
+        if (impactSpeed > 4.8) {
+          soundFX.playFootstep(this.getGroundSurfaceAt(this.playerPos.x, this.playerPos.z), true, true);
+        }
         if (this.isFlying && (this.keys.has('KeyC') || this.keys.has('ControlLeft') || this.mobileAscend < 0)) {
           this.isFlying = false;
         }
       }
       this.playerVel.y = Math.max(0, this.playerVel.y);
+    } else if (
+      this.wasGrounded &&
+      !this.isFlying &&
+      nextY > supportFloor &&
+      nextY - supportFloor <= 0.34 &&
+      this.playerVel.y <= 0.2
+    ) {
+      // Smooth sidewalk curb & building threshold foot-step planting (no sudden snap!)
+      nextY = THREE.MathUtils.lerp(nextY, supportFloor, Math.min(1, dt * 18));
     }
     this.playerPos.y = nextY;
     this.wasGrounded = this.isPlayerGrounded();
     this.landingTimer = Math.max(0, this.landingTimer - dt);
+    if (this.wantedLevel > 0) {
+      this.updateWantedHeatState(dt);
+    }
 
     const liftLocked = this.liftPhase === 'reach' || this.liftPhase === 'press';
     if (liftLocked) {
@@ -3203,6 +3523,20 @@ export class ApexOpenWorldEngine {
 
       if (isMoving || horizSpeed > 0.8) {
         this.heroAnimPhase += dt * (4.3 + horizSpeed * 0.42);
+        const sNow = Math.sin(this.heroAnimPhase);
+        if (
+          this.isPlayerGrounded() &&
+          ((this.prevStrideSin <= 0 && sNow > 0) || (this.prevStrideSin >= 0 && sNow < 0))
+        ) {
+          soundFX.playFootstep(
+            this.getGroundSurfaceAt(this.playerPos.x, this.playerPos.z),
+            boosting,
+            false,
+          );
+        }
+        this.prevStrideSin = sNow;
+      } else {
+        this.prevStrideSin = 0;
       }
       const strideBob =
         horizSpeed > 0.8
@@ -3559,7 +3893,10 @@ export class ApexOpenWorldEngine {
         const roadFloorY = Math.max(-0.15, this.worldEnv.getGroundHeightAt(vx, vz, v.body.position.y));
         const isGroundedOnRoad = v.body.position.y <= roadFloorY + halfH + 2.0;
 
-        if (isGroundedOnRoad && v.hasDriver) {
+        if (isGroundedOnRoad && v.playerDriven) {
+          // Player controls `this.drivingVehicle` directly in `updateDrivenVehicleControls`!
+          v.body.collisionFilterMask = 1;
+        } else if (isGroundedOnRoad && v.hasDriver) {
           // Suspend ground/slab contact drag while driven on validated road corridors
           v.body.collisionFilterMask = 0;
           v.body.angularVelocity.set(0, 0, 0);
@@ -3802,8 +4139,68 @@ export class ApexOpenWorldEngine {
           for (const w of v.wheels) {
             w.rotation.x += wheelSpin;
           }
+
+          // Expressive vehicle taillights (brake flare), amber turn signals, headlight ground cones & spring suspension!
+          const curSpd = Math.hypot(v.body.velocity.x, v.body.velocity.z);
+          const prevSpd = v.lastSpeed ?? curSpd;
+          const accel = (curSpd - prevSpd) / Math.max(0.01, dt);
+          v.lastSpeed = curSpd;
+          const isBraking = targetSpeed < 1.2 || targetSpeed < curSpd - 0.85 || accel < -2.4;
+
+          if (v.taillightMat) {
+            v.taillightMat.color.setHex(isBraking ? 0xff1e3c : 0x680b18);
+          }
+          if (v.headlightBeam) {
+            const lowLight = this.atmoMode !== 'noon' || this.isRaining;
+            v.headlightBeam.visible = lowLight && distFromPlayer < 105 && v.hasDriver;
+          }
+          const blinkOn = Math.floor(this.elapsedTotal * 3.6) % 2 === 0;
+          const turning = Boolean(v.turnState?.active);
+          let steerTarget = 0;
+          let rollTarget = 0;
+          if (turning && v.turnState) {
+            const crossZ =
+              (v.turnState.ctrlX - v.turnState.startX) * (v.turnState.endZ - v.turnState.ctrlZ) -
+              (v.turnState.ctrlZ - v.turnState.startZ) * (v.turnState.endX - v.turnState.ctrlX);
+            const isLeftTurn = crossZ < 0;
+            if (v.leftSignalMesh) v.leftSignalMesh.visible = isLeftTurn && blinkOn;
+            if (v.rightSignalMesh) v.rightSignalMesh.visible = !isLeftTurn && blinkOn;
+            steerTarget = isLeftTurn ? 0.34 : -0.34;
+            rollTarget = (isLeftTurn ? -0.055 : 0.055) * THREE.MathUtils.clamp(curSpd / 14, 0, 1);
+          } else {
+            if (v.leftSignalMesh) v.leftSignalMesh.visible = false;
+            if (v.rightSignalMesh) v.rightSignalMesh.visible = false;
+          }
+          const pitchTarget = isBraking && curSpd > 1.5 ? 0.036 : accel > 3.2 ? -0.024 : 0;
+          v.suspPitch = THREE.MathUtils.lerp(v.suspPitch ?? 0, pitchTarget, Math.min(1, dt * 10));
+          v.suspRoll = THREE.MathUtils.lerp(v.suspRoll ?? 0, rollTarget, Math.min(1, dt * 9));
+          v.steerAngle = THREE.MathUtils.lerp(v.steerAngle ?? 0, steerTarget, Math.min(1, dt * 10));
+          if (v.chassisGroup) {
+            v.chassisGroup.rotation.x = v.suspPitch;
+            v.chassisGroup.rotation.z = v.suspRoll;
+          }
+          if (v.frontWheelPivots) {
+            for (const fp of v.frontWheelPivots) fp.rotation.y = v.steerAngle;
+          }
+
+          if (curSpd > 8.5) {
+            const dxCam = vx - this.camera.position.x;
+            const dzCam = vz - this.camera.position.z;
+            const distCam = Math.hypot(dxCam, dzCam);
+            if (distCam < 14 && distCam > 0.5) {
+              const camRightX = Math.cos(this.camYaw);
+              const camRightZ = -Math.sin(this.camYaw);
+              const pan = (dxCam * camRightX + dzCam * camRightZ) / distCam;
+              soundFX.playCarPassWhoosh(pan, curSpd, distCam);
+            }
+          }
         } else {
           v.body.collisionFilterMask = 1;
+          if (v.headlightBeam) v.headlightBeam.visible = false;
+          if (v.leftSignalMesh) v.leftSignalMesh.visible = false;
+          if (v.rightSignalMesh) v.rightSignalMesh.visible = false;
+          if (v.taillightMat) v.taillightMat.color.setHex(0x28050a);
+          if (v.chassisGroup) v.chassisGroup.rotation.set(0, 0, 0);
         }
       } else if (v.isThrown) {
         const speed = v.body.velocity.length();
@@ -3904,7 +4301,15 @@ export class ApexOpenWorldEngine {
     v.body.collisionFilterMask = 1;
 
     v.turnState = null;
+    v.playerDriven = false;
     v.brakeHoldTimer = 0;
+    v.hp = 100;
+    v.suspPitch = 0;
+    v.suspRoll = 0;
+    v.steerAngle = 0;
+    v.lastSpeed = v.baseSpeed;
+    if (v.taillightMat) v.taillightMat.color.setHex(0x680b18);
+    if (v.chassisGroup) v.chassisGroup.rotation.set(0, 0, 0);
     const maxSpawnRadius = this.isPhoneDevice ? 165 : this.isMobileDevice ? 182 : 198;
     const candidates = pickNearestRoadSpawns(
       this.playerPos.x,
@@ -4234,7 +4639,9 @@ export class ApexOpenWorldEngine {
                   ? Math.max(1.45, civ.speed)
                   : civ.endangered
                     ? 5.8
-                    : civ.speed;
+                    : this.isRaining
+                      ? civ.speed * 1.32
+                      : civ.speed;
 
         for (const other of this.civilians) {
           if (other === civ || other.deadTimer > 0) continue;
@@ -4918,6 +5325,21 @@ export class ApexOpenWorldEngine {
     }
   }
 
+  private getGroundSurfaceAt(x: number, z: number): FootstepSurface {
+    if (this.currentInterior) {
+      const th = this.currentInterior.theme;
+      if (th === 'lobby' || th === 'bank' || th === 'hospital' || th === 'club') return 'marble';
+      if (th === 'chop_shop' || th === 'precinct') return 'asphalt';
+      return 'wood';
+    }
+    if (x > 334 && x < 354 && Math.abs(z) < 1850) return 'wood';
+    if (x >= 354 && x < 515 && Math.abs(z) < 1900) return 'sand';
+    if (this.isRaining && ((Math.floor(x * 0.45) + Math.floor(z * 0.45)) % 3 === 0)) {
+      return 'puddle';
+    }
+    return 'asphalt';
+  }
+
   private updateVFX(dt: number): void {
     if (this.isRaining && this.rainLines) {
       const posAttr = this.rainLines.geometry.attributes.position as THREE.BufferAttribute;
@@ -4927,15 +5349,37 @@ export class ApexOpenWorldEngine {
       const cz = this.camera.position.z;
       const fallY = 26 * dt;
       const windX = -3.8 * dt;
+      const interior = this.currentInterior;
       for (let i = 0; i < arr.length; i += 6) {
         arr[i] += windX;
         arr[i + 1] -= fallY;
         arr[i + 3] += windX;
         arr[i + 4] -= fallY;
-        if (arr[i + 1] < cy - 8 || Math.abs(arr[i] - cx) > 16 || Math.abs(arr[i + 2] - cz) > 16) {
-          const rx = cx + (Math.random() - 0.5) * 30;
-          const ry = cy + 6 + Math.random() * 14;
-          const rz = cz + (Math.random() - 0.5) * 30;
+        const inRoofedRoom =
+          interior !== null &&
+          arr[i] > interior.minX &&
+          arr[i] < interior.maxX &&
+          arr[i + 2] > interior.minZ &&
+          arr[i + 2] < interior.maxZ &&
+          arr[i + 1] < interior.ceilY + 0.5;
+        if (
+          inRoofedRoom ||
+          arr[i + 1] < cy - 8 ||
+          Math.abs(arr[i] - cx) > 16 ||
+          Math.abs(arr[i + 2] - cz) > 16
+        ) {
+          let rx = cx + (Math.random() - 0.5) * 30;
+          let ry = cy + 6 + Math.random() * 14;
+          let rz = cz + (Math.random() - 0.5) * 30;
+          if (
+            interior !== null &&
+            rx > interior.minX &&
+            rx < interior.maxX &&
+            rz > interior.minZ &&
+            rz < interior.maxZ
+          ) {
+            ry = Math.max(ry, interior.ceilY + 2.5);
+          }
           arr[i] = rx;
           arr[i + 1] = ry;
           arr[i + 2] = rz;
@@ -5016,14 +5460,21 @@ export class ApexOpenWorldEngine {
   private updateCamera(dt: number): void {
     const boosting =
       this.isBoosting || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    const targetFov = boosting && this.isFlying ? 82 : boosting && !this.isFlying ? 67 : 60;
+    const driveRatio = this.drivingVehicle ? THREE.MathUtils.clamp(Math.abs(this.drivingSpeed) / 36, 0, 1) : 0;
+    const targetFov = this.drivingVehicle
+      ? 62 + driveRatio * 14
+      : boosting && this.isFlying
+        ? 82
+        : boosting && !this.isFlying
+          ? 67
+          : 60;
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, dt * 6);
       this.camera.updateProjectionMatrix();
     }
 
     // Subtle over-the-right-shoulder framing on foot so HERO doesn't block center crosshair!
-    const targetShoulder = !this.isFlying && !this.heldVehicle ? 0.46 : 0.0;
+    const targetShoulder = !this.isFlying && !this.heldVehicle && !this.drivingVehicle ? 0.46 : 0.0;
     this.shoulderOffset = THREE.MathUtils.lerp(this.shoulderOffset, targetShoulder, Math.min(1, dt * 8));
     const rightX = Math.cos(this.camYaw) * this.shoulderOffset;
     const rightZ = -Math.sin(this.camYaw) * this.shoulderOffset;
@@ -5034,7 +5485,15 @@ export class ApexOpenWorldEngine {
         ? this.heldVehicle.body.shapes[0].halfExtents.z
         : 2.25;
     const heldExtraDist = this.heldVehicle ? Math.min(7.5, Math.max(0, heldHalfL - 2.4) * 0.88) : 0;
-    const baseFollow = this.heldVehicle ? 7.4 + heldExtraDist : this.isFlying ? 6.6 : 4.5;
+    const baseFollow = this.heldVehicle
+      ? 7.4 + heldExtraDist
+      : this.drivingVehicle
+        ? 6.3
+        : this.isFlying
+          ? 6.6
+          : this.currentInterior
+            ? 3.35
+            : 4.5;
     const followDist = baseFollow * this.camZoom;
     const closeBlend = 1 - THREE.MathUtils.smoothstep(this.camZoom, 0.42, 0.85);
     const heightOffset = this.heldVehicle
@@ -5099,6 +5558,55 @@ export class ApexOpenWorldEngine {
       anchorZ - Math.cos(this.camYaw) * Math.cos(this.camPitch) * 12,
     );
     this.camera.lookAt(lookTarget);
+  }
+
+  private lastFrameSpeedKmh = 0;
+
+  private updateWantedHeatState(dt: number): void {
+    let policeHasLineOfSight = false;
+    if (!this.currentInterior) {
+      for (const civ of this.civilians) {
+        if (!civ.isPolice || civ.deadTimer > 0) continue;
+        const dx = this.playerPos.x - civ.x;
+        const dz = this.playerPos.z - civ.z;
+        const dist = Math.hypot(dx, dz);
+        if (dist < 44) {
+          const midBlocked = this.worldEnv.queryBuildingAt(
+            (this.playerPos.x + civ.x) * 0.5,
+            (this.playerPos.z + civ.z) * 0.5,
+            0.35,
+            this.playerPos.y + 0.8,
+          );
+          if (!midBlocked) {
+            policeHasLineOfSight = true;
+            break;
+          }
+        }
+      }
+    }
+
+    if (policeHasLineOfSight) {
+      this.evadeTimer = 0;
+      this.wantedEvading = false;
+    } else {
+      this.evadeTimer += dt;
+      this.wantedEvading = this.evadeTimer > 1.5;
+      if (this.evadeTimer > 9.0) {
+        this.wantedHeat = Math.max(0, this.wantedHeat - dt * 55);
+        this.wantedLevel =
+          this.wantedHeat >= 380
+            ? 5
+            : this.wantedHeat >= 270
+              ? 4
+              : this.wantedHeat >= 170
+                ? 3
+                : this.wantedHeat >= 85
+                  ? 2
+                  : this.wantedHeat >= 30
+                    ? 1
+                    : 0;
+      }
+    }
   }
 
   private emitTelemetryIfDue(rawDt: number): void {
@@ -5176,6 +5684,12 @@ export class ApexOpenWorldEngine {
       }
     }
 
+    const driveCand =
+      !this.drivingVehicle && !this.heldVehicle
+        ? this.findClosestDriveableVehicle(4.6)
+        : { veh: null, asset: null };
+    const nearbyDriveVehicleName = driveCand.veh?.name ?? driveCand.asset?.name ?? null;
+
     const alt = Math.round(this.playerPos.y);
     this.callbacks.onTelemetry({
       vitals: { ...this.vitals },
@@ -5184,9 +5698,14 @@ export class ApexOpenWorldEngine {
       isBoosting:
         this.isBoosting || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
       altitude: alt,
-      speedKmh: Math.round(this.playerVel.length() * 3.6),
+      speedKmh: this.drivingVehicle ? this.lastFrameSpeedKmh : Math.round(this.playerVel.length() * 3.6),
       heldVehicleName: this.heldVehicle ? this.heldVehicle.name : null,
       nearbyVehiclePrompt,
+      drivingVehicleName: this.drivingVehicle ? this.drivingVehicle.name : null,
+      nearbyDriveVehicleName,
+      interiorTheme: this.currentInterior ? this.currentInterior.theme : null,
+      wantedLevel: this.wantedLevel,
+      wantedEvading: this.wantedEvading,
       activeZombieCount: this.zombies.length,
       endangeredCivilians: endangeredCount,
       districtName: resolveDistrictName(this.playerPos.x, this.playerPos.z, alt),
@@ -5207,6 +5726,7 @@ export class ApexOpenWorldEngine {
     cancelAnimationFrame(this.rafId);
     this.clearTransientInputs();
     this.releasePointerLock();
+    soundFX.updateVehicleEngine(false, 0);
     this.resizeObserver?.disconnect();
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);

@@ -390,10 +390,22 @@ export function createUltraHDCityGridPBR(): {
 }
 
 const sharedRoadWetnessUniform = { value: 0.28 };
+export const sharedWorldTimeUniform = { value: 0.0 };
+export const sharedWindStrengthUniform = { value: 0.72 };
 
 /** Adjusts global street wetness (0 = dry afternoon, 0.28 = coastal dusk, 0.96 = rain-slick storm mirror). */
 export function setWorldRoadWetness(wetness: number): void {
   sharedRoadWetnessUniform.value = THREE.MathUtils.clamp(wetness, 0, 1);
+}
+
+/** Updates continuous world shader clock for rain ripples, ocean surf, and foliage breeze. */
+export function setWorldShaderTime(seconds: number): void {
+  sharedWorldTimeUniform.value = seconds;
+}
+
+/** Scales coastal breeze & storm wind amplitude across palm fronds and park canopies. */
+export function setWorldWindStrength(strength: number): void {
+  sharedWindStrengthUniform.value = THREE.MathUtils.clamp(strength, 0.2, 2.5);
 }
 
 /**
@@ -421,6 +433,7 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
     shader.uniforms.uGridOverlay = { value: roadOverlay };
     shader.uniforms.uPuddleRoughness = { value: puddleRoughness };
     shader.uniforms.uRoadWetness = sharedRoadWetnessUniform;
+    shader.uniforms.uWorldTime = sharedWorldTimeUniform;
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vWorldRoadXZ;')
@@ -443,7 +456,18 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
          uniform sampler2D uGridOverlay;
          uniform sampler2D uPuddleRoughness;
          uniform float uRoadWetness;
+         uniform float uWorldTime;
          varying vec2 vWorldRoadXZ;
+         float roadHash21(vec2 p) {
+           p = fract(p * vec2(127.1, 311.7));
+           p += dot(p, p + 34.23);
+           return fract(p.x * p.y);
+         }
+         float computeRainPoolMask(vec2 wp, float gutterProx) {
+           float w = sin(wp.x * 0.13 + cos(wp.y * 0.11) * 1.6) * cos(wp.y * 0.15 - sin(wp.x * 0.09) * 1.4);
+           float w2 = sin(wp.x * 0.37 - wp.y * 0.31) * 0.35;
+           return smoothstep(0.28, 0.68, w * 0.5 + 0.5 + w2 + gutterProx * 0.28);
+         }
         `,
       )
       .replace(
@@ -477,6 +501,14 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
          } else {
            // Rich dark sun-baked asphalt roadbed + weathered thermoplastic road markings with stone bleed-through
            vec3 asphaltCol = photoStone * mix(0.68, 0.96, microRoughSample);
+           // Worn tire-rut tracks down active lanes + irregular tar-crack repair seams
+           float laneCoord = min(min(blockM.x, 80.0 - blockM.x), min(blockM.y, 80.0 - blockM.y));
+           float wheelRut = smoothstep(0.45, 0.05, abs(abs(mod(laneCoord, 3.25) - 1.625) - 0.68));
+           asphaltCol *= mix(1.0, 0.85, wheelRut);
+           float crackWave = abs(sin(vWorldRoadXZ.x * 0.39 + cos(vWorldRoadXZ.y * 0.44) * 2.4) + cos(vWorldRoadXZ.y * 0.53) * 0.45);
+           float tarCrack = 1.0 - smoothstep(0.0, 0.032, crackWave);
+           asphaltCol = mix(asphaltCol, vec3(0.03, 0.032, 0.036), tarCrack * 0.72);
+
            float paintMask = smoothstep(0.07, 0.22, dot(gridSample.rgb, vec3(0.299, 0.587, 0.114)));
            vec3 weatheredPaint = gridSample.rgb * mix(0.76, 1.10, microRoughSample) * clamp(0.80 + stoneLuma * 1.3, 0.72, 1.16);
            // Dark stormwater gutter AO right beside concrete curbs
@@ -487,9 +519,12 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
            float dGutter = 10.0;
            if (alongXCurb) dGutter = min(dGutter, dxCurb);
            if (alongYCurb) dGutter = min(dGutter, dyCurb);
+           float gutterProx = 1.0 - smoothstep(0.0, 1.65, dGutter);
            float gutterAO = mix(0.46, 1.0, smoothstep(0.0, 1.35, dGutter));
-           float wetDarken = 1.0 - 0.34 * clamp(uRoadWetness, 0.0, 1.0);
-           diffuseColor.rgb = mix(asphaltCol * gutterAO * wetDarken, weatheredPaint, paintMask);
+           float wetAmt = clamp(uRoadWetness, 0.0, 1.0);
+           float puddlePool = computeRainPoolMask(vWorldRoadXZ, gutterProx) * wetAmt;
+           float wetDarken = (1.0 - 0.30 * wetAmt) * mix(1.0, 0.62, puddlePool);
+           diffuseColor.rgb = mix(asphaltCol * gutterAO * wetDarken, weatheredPaint, paintMask * (1.0 - puddlePool * 0.35));
          }
         `,
       )
@@ -506,8 +541,13 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
          } else {
            float puddleR = texture2D(uPuddleRoughness, vWorldRoadXZ / 80.0).g;
            float dryAsphaltR = clamp(mix(puddleR, max(0.74, microR), 0.42), 0.24, 0.94);
-           float rainPuddleR = clamp(mix(0.04, 0.22, puddleR * microR), 0.04, 0.26);
-           roughnessFactor = mix(dryAsphaltR, rainPuddleR, wetAmt);
+           float rainDampR = clamp(mix(0.14, 0.34, puddleR * microR), 0.12, 0.36);
+           float rGx = min(abs(rBlockM.x - 12.97), abs(rBlockM.x - 67.03));
+           float rGy = min(abs(rBlockM.y - 12.97), abs(rBlockM.y - 67.03));
+           float rGut = (rBlockM.y > 12.97 && rBlockM.y < 67.03) ? rGx : 10.0;
+           if (rBlockM.x > 12.97 && rBlockM.x < 67.03) rGut = min(rGut, rGy);
+           float poolMaskR = computeRainPoolMask(vWorldRoadXZ, 1.0 - smoothstep(0.0, 1.65, rGut)) * wetAmt;
+           roughnessFactor = mix(mix(dryAsphaltR, rainDampR, wetAmt), 0.025, poolMaskR);
          }
         `,
       )
@@ -534,6 +574,28 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
          float curbSouth = exp(-pow((nBlockM.y - 67.03) * 6.0, 2.0));
          if (nBlockM.y > 12.8 && nBlockM.y < 67.2) bumpXZ.x += (curbEast - curbWest) * 0.85;
          if (nBlockM.x > 12.8 && nBlockM.x < 67.2) bumpXZ.y += (curbSouth - curbNorth) * 0.85;
+
+         // Smooth flat water planes in rain puddles + expanding concentric raindrop ripples
+         if (!nInSidewalk) {
+           float nWet = clamp(uRoadWetness, 0.0, 1.0);
+           float nGx = min(abs(nBlockM.x - 12.97), abs(nBlockM.x - 67.03));
+           float nGy = min(abs(nBlockM.y - 12.97), abs(nBlockM.y - 67.03));
+           float nGut = (nBlockM.y > 12.97 && nBlockM.y < 67.03) ? nGx : 10.0;
+           if (nBlockM.x > 12.97 && nBlockM.x < 67.03) nGut = min(nGut, nGy);
+           float nPool = computeRainPoolMask(vWorldRoadXZ, 1.0 - smoothstep(0.0, 1.65, nGut)) * nWet;
+           bumpXZ *= (1.0 - nPool * 0.96);
+           if (nWet > 0.35 && nPool > 0.2) {
+             vec2 dropGrid = vWorldRoadXZ * 2.4;
+             vec2 dropId = floor(dropGrid);
+             vec2 dropF = fract(dropGrid) - 0.5;
+             float phase = fract(uWorldTime * 1.45 + roadHash21(dropId));
+             vec2 jitter = vec2(roadHash21(dropId + 1.3), roadHash21(dropId + 5.7)) - 0.5;
+             vec2 dv = dropF - jitter * 0.42;
+             float dRad = length(dv);
+             float ring = sin((dRad - phase * 0.48) * 54.0) * exp(-abs(dRad - phase * 0.48) * 18.0) * (1.0 - phase);
+             bumpXZ += normalize(dv + 1e-4) * ring * 0.22 * nPool;
+           }
+         }
 
          vec3 worldRoadNormal = normalize(vec3(bumpXZ.x, 1.0, bumpXZ.y));
          normal = normalize(mat3(viewMatrix) * worldRoadNormal);
@@ -661,30 +723,59 @@ export function createUltraHDGlassTowerMaterial(texLoader?: THREE.TextureLoader)
            gStoneSpandrelMask = clamp(slabLedge, 0.0, 1.0);
 
            vec3 viewRay = normalize(vWorldPosGlass - cameraPosition);
-           vec2 parallaxUv = clamp(fUv + viewRay.xy * 0.12, 0.0, 1.0);
+           vec3 wTangGlass = normalize(cross(vec3(0.0, 1.0, 0.0), vWorldNormGlass));
+           // True 3D Tangent-Space Interior Mapping (virtual office/penthouse cube behind curtain wall!)
+           vec3 rLocal = vec3(
+             dot(viewRay, wTangGlass),
+             viewRay.y,
+             -max(0.18, abs(dot(viewRay, vWorldNormGlass)))
+           );
+           vec3 invR = 1.0 / (abs(rLocal) + 1e-4);
+           vec2 cellO = vec2(fUv.x, 1.0 - fUv.y);
+           vec2 tSide = vec2(
+             rLocal.x > 0.0 ? (1.0 - cellO.x) * invR.x : cellO.x * invR.x,
+             rLocal.y > 0.0 ? (1.0 - cellO.y) * invR.y : cellO.y * invR.y
+           );
+           float tRoom = min(min(tSide.x, tSide.y), 1.05 * invR.z);
+           vec3 roomHit = vec3(cellO, 0.0) + rLocal * tRoom;
+           vec2 parallaxUv = clamp(vec2(roomHit.x, 1.0 - roomHit.y), 0.0, 1.0);
            float roomSeed = hash21G(cellId + floor(vWorldPosGlass.xz * 0.015));
            float blindSeed = hash21G(cellId * 1.73 + 9.1);
 
-           // Realistic daylight architectural solar-control low-E glass + interior blinds & subtle warm depth
-           vec3 solarGlass = baseTint * vec3(0.038, 0.068, 0.092);
-           // Ceiling soffit perspective lines inside office/condo
-           float ceilingGrid = 0.85 + 0.15 * sin(parallaxUv.x * 18.85);
+           // Realistic daylight architectural solar-control low-E glass + 3D depth shading
+           vec3 solarGlass = baseTint * vec3(0.036, 0.064, 0.088);
+           float depthShade = mix(0.48, 1.0, clamp(1.0 + roomHit.z * 0.55, 0.0, 1.0));
+           float isCeilingFace = step(0.97, roomHit.y);
+           float ceilingGrid = (0.84 + 0.16 * sin(roomHit.x * 18.85)) * depthShade;
            vec3 roomCol = solarGlass * ceilingGrid;
+
+           // Subtle recessed office ceiling LED panel & mid-depth partition silhouette
+           if (roomSeed > 0.68 && isCeilingFace > 0.5) {
+             float stripX = smoothstep(0.22, 0.30, roomHit.x) * (1.0 - smoothstep(0.70, 0.78, roomHit.x));
+             roomCol += vec3(0.45, 0.42, 0.36) * stripX;
+           }
+           float midDeskZ = -0.45 / max(0.15, -rLocal.z);
+           if (midDeskZ < tRoom && midDeskZ > 0.0) {
+             vec2 deskPos = cellO + rLocal.xy * midDeskZ;
+             if (deskPos.y < 0.36 && abs(deskPos.x - 0.5) < 0.36) {
+               roomCol *= 0.62;
+             }
+           }
 
            // Partial roller-shades / motorized architectural blinds in ~45% of daylight windows
            if (blindSeed > 0.55) {
              float blindBottom = 0.38 + 0.44 * fract(blindSeed * 7.3);
              float inBlind = smoothstep(blindBottom - 0.02, blindBottom + 0.02, fUv.y);
              vec3 blindCol = baseTint * vec3(0.18, 0.175, 0.165) * (0.92 + 0.08 * sin(fUv.y * 90.0));
-             roomCol = mix(roomCol, blindCol, inBlind * 0.72);
+             roomCol = mix(roomCol, blindCol, inBlind * 0.74);
            }
 
-           // Subtle natural warm interior lighting in ~20% of suites (no cartoon magenta/cyan!)
-           if (roomSeed > 0.79) {
-             vec3 warmArchLight = mix(vec3(0.88, 0.73, 0.50), vec3(0.24, 0.17, 0.11), 1.0 - parallaxUv.y);
-             vec3 daylightOffice = mix(vec3(0.62, 0.72, 0.78), vec3(0.14, 0.18, 0.22), 1.0 - parallaxUv.y);
-             vec3 litInterior = roomSeed > 0.91 ? daylightOffice : warmArchLight;
-             roomCol = mix(roomCol, litInterior * ceilingGrid, 0.75);
+           // Realistic warm evening/night lit offices & condos with recessed 3D depth falloff
+           if (roomSeed > 0.76) {
+             vec3 warmArchLight = mix(vec3(0.90, 0.74, 0.50), vec3(0.22, 0.16, 0.10), clamp(-roomHit.z, 0.0, 1.0) * 0.65);
+             vec3 daylightOffice = mix(vec3(0.60, 0.72, 0.80), vec3(0.14, 0.19, 0.24), clamp(-roomHit.z, 0.0, 1.0) * 0.65);
+             vec3 litInterior = roomSeed > 0.90 ? daylightOffice : warmArchLight;
+             roomCol = mix(roomCol, litInterior * ceilingGrid, 0.78);
            }
 
            // Anodized architectural charcoal-bronze mullions & bleached precast limestone slab bands
@@ -923,15 +1014,17 @@ export function createArtDecoStuccoMaterial(texLoader?: THREE.TextureLoader): TH
            gDecoGlassMask = winBox * (1.0 - frameBorder);
 
            float rSeed = hash21D(winId + floor(vWorldPosDeco.xz * 0.02));
-           // Dark solar-tinted reflective glass in daylight + sheer curtain slats + ~24% warm golden lit rooms
-           float curtainSlat = 0.88 + 0.12 * sin(f.x * 55.0);
+           vec3 decoView = normalize(vWorldPosDeco - cameraPosition);
+           vec2 decoParallax = clamp(f + vec2(decoView.x + decoView.z, decoView.y) * 0.11, 0.0, 1.0);
+           // Dark solar-tinted reflective glass in daylight + sheer curtain slats + recessed warm ceiling gradient
+           float curtainSlat = 0.88 + 0.12 * sin(decoParallax.x * 55.0);
            vec3 darkSkyGlass = vec3(0.038, 0.062, 0.088) * curtainSlat;
            if (rSeed > 0.45 && rSeed <= 0.76) {
              // Sunlit sheer white linen hotel drapes behind glass
-             float drapeMask = (1.0 - smoothstep(0.24, 0.42, f.x)) + smoothstep(0.58, 0.76, f.x);
+             float drapeMask = (1.0 - smoothstep(0.24, 0.42, decoParallax.x)) + smoothstep(0.58, 0.76, decoParallax.x);
              darkSkyGlass = mix(darkSkyGlass, vec3(0.22, 0.21, 0.19) * curtainSlat, clamp(drapeMask, 0.0, 1.0) * 0.65);
            }
-           vec3 warmRoomGlow = mix(vec3(0.90, 0.73, 0.46), vec3(0.32, 0.21, 0.12), 1.0 - f.y) * curtainSlat;
+           vec3 warmRoomGlow = mix(vec3(0.92, 0.74, 0.46), vec3(0.26, 0.17, 0.10), 1.0 - decoParallax.y) * curtainSlat;
            vec3 glassCol = rSeed > 0.76 ? warmRoomGlow : darkSkyGlass;
 
            // Under-sill weathering drip stain on stucco

@@ -13,6 +13,8 @@ import {
   createLightPoolDecalMaterial,
   createNeonSignMaterial,
   createPalmBarkMaterial,
+  sharedWindStrengthUniform,
+  sharedWorldTimeUniform,
 } from './worldMaterials';
 import {
   type ParkedVehicleKind,
@@ -1326,15 +1328,37 @@ export function buildStreetPropsAndAtmosphere(
   palmTrunkInst.castShadow = true;
   palmTrunkInst.receiveShadow = true;
 
+  const palmCanopyMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.58,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+  });
+  palmCanopyMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uWindTime = sharedWorldTimeUniform;
+    shader.uniforms.uWindStrength = sharedWindStrengthUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nuniform float uWindTime;\nuniform float uWindStrength;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+         vec3 instOffset = vec3(0.0);
+         #ifdef USE_INSTANCING
+           instOffset = instanceMatrix[3].xyz;
+         #endif
+         float tipFlex = smoothstep(0.35, 3.4, length(position.xz));
+         float gust = sin(uWindTime * 1.85 + instOffset.x * 0.09 + instOffset.z * 0.07) * 0.65
+                    + cos(uWindTime * 3.1 + position.x * 0.8 + instOffset.z * 0.13) * 0.35;
+         transformed.x += gust * tipFlex * 0.26 * uWindStrength;
+         transformed.y += sin(uWindTime * 2.4 + length(position.xz) * 1.4 + instOffset.x * 0.1) * tipFlex * 0.11 * uWindStrength;
+        `,
+      );
+  };
+
   const palmCanopyInst = new THREE.InstancedMesh(
     buildPalmCanopyGeometry(),
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      vertexColors: true,
-      roughness: 0.58,
-      metalness: 0.02,
-      side: THREE.DoubleSide,
-    }),
+    palmCanopyMat,
     palmCoords.length,
   );
   palmCanopyInst.castShadow = true;

@@ -4,6 +4,7 @@ import type {
   BuildingCollider,
   DestructibleProp,
   DestructiblePropKind,
+  InteriorZone,
 } from '../viceCityWorld';
 import { isReservedCorridorBlock } from './worldLayout';
 import {
@@ -221,6 +222,7 @@ export function createLandmarkAndInteriorBuilder(
   registerCollider: (b: BuildingCollider) => void,
   destructibles: DestructibleProp[],
   rand: () => number,
+  registerInterior?: (zone: InteriorZone) => void,
 ): LandmarkAndInteriorBuilder {
   const dummy = new THREE.Object3D();
   const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -867,6 +869,15 @@ export function createLandmarkAndInteriorBuilder(
       maxZ: z + d * 0.5,
       minY: 4.45,
       roofY: totalH,
+    });
+    registerInterior?.({
+      minX: x - w * 0.5 + wallT * 0.75,
+      maxX: x + w * 0.5 - wallT * 0.75,
+      minZ: z - d * 0.5 + wallT * 0.75,
+      maxZ: z + d * 0.5 - wallT * 0.75,
+      floorY: 0,
+      ceilY,
+      theme,
     });
 
     const innerW = alongZ ? w - wallT * 2 : d - wallT * 2;

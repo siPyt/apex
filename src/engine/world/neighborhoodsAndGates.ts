@@ -679,6 +679,7 @@ export function buildDiverseBuildingsAndNeighborhoods(
   destructibles: DestructibleProp[],
   rand: () => number,
   extraEnterables: EnterableShellOptions[] = [],
+  registerInterior?: (zone: import('../viceCityWorld').InteriorZone) => void,
 ): DiverseWorldAdditions {
   const dummy = new THREE.Object3D();
   const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -692,6 +693,7 @@ export function buildDiverseBuildingsAndNeighborhoods(
     registerCollider,
     destructibles,
     rand,
+    registerInterior,
   );
   landmarkBuilder.buildSignatureLandmarksAndStreetDetails();
   for (const opt of extraEnterables) {

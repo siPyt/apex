@@ -7,6 +7,18 @@
 
 const POLICE_SHOT_VOLUME = 0.17;
 
+export type FootstepSurface = 'asphalt' | 'marble' | 'wood' | 'sand' | 'puddle';
+
+export interface AcousticEnvironmentState {
+  isIndoors: boolean;
+  interiorTheme?: string | null;
+  isRaining: boolean;
+  isFlying: boolean;
+  altitude: number;
+  oceanProximity: number;
+  speed: number;
+}
+
 function clampSample(v: number): number {
   return Math.max(-1, Math.min(1, v));
 }
@@ -15,7 +27,18 @@ class ProceduralSoundEngine {
   private ctx: AudioContext | null = null;
   private gritCurve: Float32Array<ArrayBuffer> | null = null;
   private masterOut: AudioNode | null = null;
+  private worldExternalBus: BiquadFilterNode | null = null;
+  private roomReverbSend: GainNode | null = null;
+  private ambientBedReady = false;
+  private oceanGain: GainNode | null = null;
+  private rainGain: GainNode | null = null;
+  private windGain: GainNode | null = null;
+  private cityGain: GainNode | null = null;
+  private vehicleEngineOsc: OscillatorNode | null = null;
+  private vehicleEngineGain: GainNode | null = null;
+  private vehicleEngineFilter: BiquadFilterNode | null = null;
   private lastZapTime = -10;
+  private lastCarPassAt = -10;
   public muted = false;
 
   private ensureContext(): AudioContext | null {
@@ -27,7 +50,18 @@ class ProceduralSoundEngine {
     if (!this.ctx) {
       this.ctx = new AudioCtx();
       this.masterOut = null;
+      this.worldExternalBus = null;
+      this.roomReverbSend = null;
+      this.ambientBedReady = false;
+      this.oceanGain = null;
+      this.rainGain = null;
+      this.windGain = null;
+      this.cityGain = null;
+      this.vehicleEngineOsc = null;
+      this.vehicleEngineGain = null;
+      this.vehicleEngineFilter = null;
       this.lastZapTime = -10;
+      this.lastCarPassAt = -10;
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -51,6 +85,96 @@ class ProceduralSoundEngine {
     }
     this.masterOut = ctx.destination;
     return ctx.destination;
+  }
+
+  /** Outdoor soundscape bus muffled smoothly behind glass/concrete walls when inside interiors. */
+  private getWorldExternalBus(ctx: AudioContext): AudioNode {
+    if (this.worldExternalBus) return this.worldExternalBus;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 18000;
+    filter.Q.value = 0.65;
+    filter.connect(this.getOutputNode(ctx));
+    this.worldExternalBus = filter;
+    return filter;
+  }
+
+  /** Procedural room-reflection convolver bus ramped up inside banks, clubs, and lobbies. */
+  private getRoomReverbSend(ctx: AudioContext): GainNode | null {
+    if (this.roomReverbSend) return this.roomReverbSend;
+    if (typeof ctx.createConvolver !== 'function') return null;
+
+    const irDur = 0.72;
+    const irLen = Math.max(128, Math.floor(ctx.sampleRate * irDur));
+    const irBuf = ctx.createBuffer(2, irLen, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const data = irBuf.getChannelData(ch);
+      for (let i = 0; i < irLen; i++) {
+        const env = Math.pow(1 - i / irLen, 2.6);
+        data[i] = (Math.random() * 2 - 1) * env * 0.48;
+      }
+    }
+    const convolver = ctx.createConvolver();
+    convolver.buffer = irBuf;
+
+    const wetGain = ctx.createGain();
+    wetGain.gain.value = 0.0;
+    wetGain.connect(convolver);
+    convolver.connect(this.getOutputNode(ctx));
+    this.roomReverbSend = wetGain;
+    return wetGain;
+  }
+
+  private ensureAmbientBeds(ctx: AudioContext): void {
+    if (this.ambientBedReady || ctx.state === 'suspended') return;
+    this.ambientBedReady = true;
+
+    const dur = 3.6;
+    const len = Math.floor(ctx.sampleRate * dur);
+    const bedBuf = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let ch = 0; ch < 2; ch++) {
+      const out = bedBuf.getChannelData(ch);
+      let b0 = 0;
+      let b1 = 0;
+      let b2 = 0;
+      for (let i = 0; i < len; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.99765 * b0 + w * 0.099046;
+        b1 = 0.963 * b1 + w * 0.2965164;
+        b2 = 0.57 * b2 + w * 1.0526913;
+        out[i] = clampSample((b0 + b1 + b2 + w * 0.1848) * 0.14);
+      }
+    }
+
+    const extBus = this.getWorldExternalBus(ctx);
+    const master = this.getOutputNode(ctx);
+
+    const makeBranch = (
+      type: BiquadFilterType,
+      freq: number,
+      q: number,
+      dest: AudioNode,
+    ): GainNode => {
+      const src = ctx.createBufferSource();
+      src.buffer = bedBuf;
+      src.loop = true;
+      const filter = ctx.createBiquadFilter();
+      filter.type = type;
+      filter.frequency.value = freq;
+      filter.Q.value = q;
+      const gain = ctx.createGain();
+      gain.gain.value = 0.0;
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(dest);
+      src.start();
+      return gain;
+    };
+
+    this.oceanGain = makeBranch('lowpass', 520, 0.7, extBus);
+    this.rainGain = makeBranch('bandpass', 2400, 0.55, extBus);
+    this.cityGain = makeBranch('lowpass', 210, 0.7, extBus);
+    this.windGain = makeBranch('bandpass', 480, 1.15, master);
   }
 
   private getGritDistortionCurve(): Float32Array<ArrayBuffer> {
@@ -633,9 +757,296 @@ class ProceduralSoundEngine {
     tg.gain.setValueAtTime(vol * 0.85, now + 0.02);
     tg.gain.exponentialRampToValueAtTime(0.002, now + 0.16);
     thud.connect(tg);
-    tg.connect(ctx.destination);
+    tg.connect(this.getOutputNode(ctx));
     thud.start(now + 0.02);
     thud.stop(now + 0.16);
+  }
+
+  /**
+   * Updates continuous world soundscape beds (ocean surf, rain hiss, skyline wind, city hum),
+   * indoor wall low-pass muffling, and room reverb reflection send.
+   */
+  public updateAmbientEnvironment(state: AcousticEnvironmentState): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const smoothRamp = (param: AudioParam | undefined, target: number, tc = 0.18) => {
+      if (!param) return;
+      if (typeof param.setTargetAtTime === 'function') {
+        param.setTargetAtTime(target, now, tc);
+      } else {
+        param.value = target;
+      }
+    };
+
+    if (this.muted) {
+      smoothRamp(this.oceanGain?.gain, 0, 0.05);
+      smoothRamp(this.rainGain?.gain, 0, 0.05);
+      smoothRamp(this.windGain?.gain, 0, 0.05);
+      smoothRamp(this.cityGain?.gain, 0, 0.05);
+      return;
+    }
+
+    this.ensureAmbientBeds(ctx);
+    const ext = this.getWorldExternalBus(ctx) as BiquadFilterNode;
+    const reverb = this.getRoomReverbSend(ctx);
+
+    // Stepping into a building gently muffles outside traffic/rain and adds subtle room tail.
+    const cutoffTarget = state.isIndoors ? 640 : 18500;
+    smoothRamp(ext.frequency, cutoffTarget, 0.16);
+
+    const reverbTarget = state.isIndoors
+      ? state.interiorTheme === 'club' || state.interiorTheme === 'bank'
+        ? 0.36
+        : 0.22
+      : 0.0;
+    smoothRamp(reverb?.gain, reverbTarget, 0.14);
+
+    if (!this.ambientBedReady) return;
+
+    const swell = 0.8 + 0.2 * Math.sin(now * 0.85);
+    const oceanTarget = state.oceanProximity * 0.11 * swell * (state.isIndoors ? 0.35 : 1.0);
+    const rainTarget = (state.isRaining ? 0.095 : 0.0) * (state.isIndoors ? 0.28 : 1.0);
+    const altWind = Math.min(1, Math.max(0, (state.altitude - 14) / 70));
+    const speedWind = Math.min(1, state.speed / 55);
+    const windTarget = state.isIndoors
+      ? 0.0
+      : (altWind * 0.075 + speedWind * 0.045) * (state.isRaining ? 1.35 : 1.0);
+    const cityTarget = (1 - state.oceanProximity * 0.65) * 0.032 * (state.isIndoors ? 0.4 : 1.0);
+
+    smoothRamp(this.oceanGain?.gain, oceanTarget, 0.25);
+    smoothRamp(this.rainGain?.gain, rainTarget, 0.25);
+    smoothRamp(this.windGain?.gain, windTarget, 0.2);
+    smoothRamp(this.cityGain?.gain, cityTarget, 0.25);
+  }
+
+  /**
+   * Surface-aware procedural footsteps & landings across asphalt, marble interiors, boardwalks, sand & puddles.
+   */
+  public playFootstep(
+    surface: FootstepSurface,
+    sprinting = false,
+    isLanding = false,
+  ): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const out = this.getOutputNode(ctx);
+    const reverb = this.getRoomReverbSend(ctx);
+    const intensity = (sprinting ? 1.15 : 0.78) * (isLanding ? 1.45 : 1.0);
+
+    // 1. Sole/grit contact noise burst shaped per ground surface
+    const dur = surface === 'sand' ? 0.095 : surface === 'puddle' ? 0.12 : 0.055;
+    const len = Math.max(64, Math.floor(ctx.sampleRate * dur));
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const t = i / len;
+      const env =
+        surface === 'sand'
+          ? Math.sin(Math.min(1, t * 2.5) * Math.PI * 0.5) * Math.pow(1 - t, 1.3)
+          : Math.exp(-t * (surface === 'puddle' ? 7.5 : 11));
+      data[i] = (Math.random() * 2 - 1) * env;
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = surface === 'puddle' ? 'highpass' : 'bandpass';
+    filter.frequency.value =
+      surface === 'marble'
+        ? 2500 + Math.random() * 400
+        : surface === 'wood'
+          ? 760 + Math.random() * 140
+          : surface === 'sand'
+            ? 1450 + Math.random() * 320
+            : surface === 'puddle'
+              ? 1850
+              : 1200 + Math.random() * 280;
+    filter.Q.value = surface === 'marble' ? 1.8 : 1.1;
+
+    const gain = ctx.createGain();
+    const vol = (surface === 'marble' ? 0.11 : surface === 'puddle' ? 0.13 : 0.09) * intensity;
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.002, now + dur);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(out);
+    if (reverb) gain.connect(reverb);
+    src.start(now);
+
+    // 2. Heel weight body thud (deeper on hollow wood boardwalks & heavy landings)
+    if (surface !== 'sand') {
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      const fStart = surface === 'wood' ? 142 : surface === 'marble' ? 168 : 108;
+      osc.frequency.setValueAtTime(fStart * (0.95 + Math.random() * 0.1), now);
+      osc.frequency.exponentialRampToValueAtTime(surface === 'wood' ? 68 : 42, now + 0.065);
+      const tg = ctx.createGain();
+      tg.gain.setValueAtTime(0.08 * intensity, now);
+      tg.gain.exponentialRampToValueAtTime(0.002, now + 0.07);
+      osc.connect(tg);
+      tg.connect(out);
+      if (reverb && surface === 'marble') tg.connect(reverb);
+      osc.start(now);
+      osc.stop(now + 0.07);
+    }
+  }
+
+  /** Stereo passing-car tire whoosh with subtle Doppler downward sweep. */
+  public playCarPassWhoosh(pan: number, speed: number, distanceMeters: number): void {
+    const ctx = this.ensureContext();
+    if (!ctx || distanceMeters > 18 || speed < 7) return;
+    const now = ctx.currentTime;
+    if (now - this.lastCarPassAt < 0.72) return;
+    this.lastCarPassAt = now;
+
+    const dur = 0.42;
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      const u = i / len;
+      data[i] = (Math.random() * 2 - 1) * Math.sin(u * Math.PI);
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    const startHz = 520 + Math.min(480, speed * 14);
+    filter.frequency.setValueAtTime(startHz, now);
+    filter.frequency.exponentialRampToValueAtTime(startHz * 0.42, now + dur);
+    filter.Q.value = 1.2;
+
+    const g = ctx.createGain();
+    const vol = Math.min(0.16, (0.14 * Math.min(1.3, speed / 22)) / (1 + distanceMeters / 8));
+    g.gain.setValueAtTime(vol, now);
+    g.gain.exponentialRampToValueAtTime(0.002, now + dur);
+
+    src.connect(filter);
+    filter.connect(g);
+    const ext = this.getWorldExternalBus(ctx);
+    if (typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.setValueAtTime(clampSample(pan), now);
+      g.connect(panner);
+      panner.connect(ext);
+    } else {
+      g.connect(ext);
+    }
+    src.start(now);
+  }
+
+  /** Shattering tempered glass burst for storefront doors and windows. */
+  public playGlassShatter(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const out = this.getOutputNode(ctx);
+
+    for (let shard = 0; shard < 4; shard++) {
+      const delay = shard * 0.042 + Math.random() * 0.025;
+      const dur = 0.14;
+      const len = Math.floor(ctx.sampleRate * dur);
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp((-i / len) * 6.5);
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(2600 + shard * 950 + Math.random() * 650, now + delay);
+      bp.Q.value = 3.2;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.18 - shard * 0.03, now + delay);
+      g.gain.exponentialRampToValueAtTime(0.002, now + delay + dur);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(out);
+      src.start(now + delay);
+    }
+  }
+
+  /** Dual-tone Leonida street horn for drivable vehicles (`[H]`). */
+  public playCarHorn(shortTap = false): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const dur = shortTap ? 0.16 : 0.38;
+    const out = this.getOutputNode(ctx);
+
+    for (const freq of [392, 493.88]) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now);
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 1450;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.09, now);
+      g.gain.setValueAtTime(0.09, now + dur * 0.8);
+      g.gain.exponentialRampToValueAtTime(0.002, now + dur);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(out);
+      osc.start(now);
+      osc.stop(now + dur);
+    }
+  }
+
+  /** Continuous subtle vehicle engine hum while driving (`speedRatio` in [0, 1]). */
+  public updateVehicleEngine(isDriving: boolean, speedRatio: number): void {
+    const ctx = this.ctx;
+    if (!ctx || this.muted || !isDriving) {
+      if (this.vehicleEngineGain && ctx) {
+        if (typeof this.vehicleEngineGain.gain.setTargetAtTime === 'function') {
+          this.vehicleEngineGain.gain.setTargetAtTime(0, ctx.currentTime, 0.08);
+        } else {
+          this.vehicleEngineGain.gain.value = 0;
+        }
+      }
+      return;
+    }
+
+    if (!this.vehicleEngineOsc) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.value = 54;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 240;
+      const g = ctx.createGain();
+      g.gain.value = 0;
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.getOutputNode(ctx));
+      osc.start();
+      this.vehicleEngineOsc = osc;
+      this.vehicleEngineFilter = lp;
+      this.vehicleEngineGain = g;
+    }
+
+    const now = ctx.currentTime;
+    const clamped = Math.max(0, Math.min(1, speedRatio));
+    const targetHz = 52 + clamped * 92;
+    const filterHz = 210 + clamped * 520;
+    const targetVol = 0.055 + clamped * 0.065;
+    if (typeof this.vehicleEngineOsc.frequency.setTargetAtTime === 'function') {
+      this.vehicleEngineOsc.frequency.setTargetAtTime(targetHz, now, 0.08);
+      this.vehicleEngineFilter?.frequency.setTargetAtTime(filterHz, now, 0.08);
+      this.vehicleEngineGain?.gain.setTargetAtTime(targetVol, now, 0.08);
+    } else {
+      this.vehicleEngineOsc.frequency.value = targetHz;
+      if (this.vehicleEngineFilter) this.vehicleEngineFilter.frequency.value = filterHz;
+      if (this.vehicleEngineGain) this.vehicleEngineGain.gain.value = targetVol;
+    }
   }
 }
 

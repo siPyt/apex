@@ -103,11 +103,39 @@ ion-content {
   font-family: var(--font-hud);
 }
 
+.hud-top-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .hud-district {
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.08em;
   color: #38bdf8;
+}
+
+.hud-wanted {
+  font-size: 13px;
+  letter-spacing: 2px;
+  color: #fbbf24;
+  text-shadow: 0 0 8px rgba(239, 68, 68, 0.85);
+}
+
+.hud-wanted.evading {
+  animation: wantedBlink 0.7s infinite alternate;
+}
+
+@keyframes wantedBlink {
+  from {
+    opacity: 0.3;
+    color: #93c5fd;
+  }
+  to {
+    opacity: 1;
+    color: #ef4444;
+  }
 }
 
 .hud-meta {

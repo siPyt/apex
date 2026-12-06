@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { buildSeatedCarDriver } from './imageCharacterForge';
+import { sharedWorldTimeUniform } from './world/worldMaterials';
 import { getLeonidaSunDirection } from './hdriEnvironment';
 import {
   HORDE_SPAWN_CONFIGS,
@@ -43,6 +44,18 @@ export {
   getGroundHeightAt,
 };
 export type { WorldBounds, HordeSpawnConfig };
+
+import type { InteriorTheme } from './world/uniqueLandmarksAndInteriors';
+
+export interface InteriorZone {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  floorY: number;
+  ceilY: number;
+  theme: InteriorTheme;
+}
 
 export interface BuildingCollider {
   minX: number;
@@ -143,6 +156,19 @@ export interface WorldVehicle {
   turnState?: VehicleTurnState | null;
   brakeHoldTimer?: number;
   policeStrobe?: { left: THREE.Mesh; right: THREE.Mesh };
+  chassisGroup?: THREE.Group;
+  frontWheelPivots?: THREE.Group[];
+  taillightMat?: THREE.MeshBasicMaterial;
+  headlightBeam?: THREE.Mesh;
+  leftSignalMesh?: THREE.Mesh;
+  rightSignalMesh?: THREE.Mesh;
+  suspPitch?: number;
+  suspRoll?: number;
+  steerAngle?: number;
+  lastSpeed?: number;
+  hp?: number;
+  smokeCooldown?: number;
+  playerDriven?: boolean;
   sillOffsetY?: number;
   halfHeight?: number;
   hitRadius?: number;
@@ -170,9 +196,11 @@ export interface ViceCityEnvironment {
   ambientCrowds: AmbientCrowdSystem;
   destructibles: DestructibleProp[];
   liftableAssets: LiftableWorldAsset[];
+  interiorZones: InteriorZone[];
   roadAvenuesX: number[];
   roadAvenuesZ: number[];
   queryBuildingAt: (x: number, z: number, pad?: number, actorFootY?: number) => BuildingCollider | null;
+  queryInteriorAt: (x: number, y: number, z: number) => InteriorZone | null;
   queryCameraSafeFraction: (
     ax: number,
     ay: number,
@@ -203,6 +231,28 @@ export function buildViceCityWorld(
   const spatialCells = new Map<string, BuildingCollider[]>();
   const destructibles: DestructibleProp[] = [];
   const liftableAssets: LiftableWorldAsset[] = [];
+  const interiorZones: InteriorZone[] = [];
+
+  const registerInterior = (z: InteriorZone) => {
+    interiorZones.push(z);
+  };
+
+  const queryInteriorAt = (x: number, y: number, z: number): InteriorZone | null => {
+    for (let i = 0; i < interiorZones.length; i++) {
+      const zone = interiorZones[i];
+      if (
+        y >= zone.floorY - 0.5 &&
+        y < zone.ceilY - 0.1 &&
+        x > zone.minX &&
+        x < zone.maxX &&
+        z > zone.minZ &&
+        z < zone.maxZ
+      ) {
+        return zone;
+      }
+    }
+    return null;
+  };
 
   const registerCollider = (b: BuildingCollider) => {
     const minCX = Math.floor((b.minX - 4) / cellSize);
@@ -350,8 +400,9 @@ export function buildViceCityWorld(
     envMapIntensity: 0.92,
   });
 
-  // World-space coastal bathymetry tint: natural Biscayne turquoise shoals grading into deep Atlantic slate-blue
+  // World-space coastal bathymetry tint + animated shoreline surf foam & shimmering wave crests
   oceanMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uOceanTime = sharedWorldTimeUniform;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vOceanXZ;')
       .replace(
@@ -361,7 +412,7 @@ export function buildViceCityWorld(
         `,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vOceanXZ;')
+      .replace('#include <common>', '#include <common>\nuniform float uOceanTime;\nvarying vec2 vOceanXZ;')
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -370,7 +421,14 @@ export function buildViceCityWorld(
          float shoal = clamp(max(bayMask, keysMask), 0.0, 1.0);
          vec3 deepGulf = vec3(0.016, 0.17, 0.27);
          vec3 turquoiseLagoon = vec3(0.042, 0.41, 0.46);
-         diffuseColor.rgb = mix(deepGulf, turquoiseLagoon, shoal);
+         vec3 baseWater = mix(deepGulf, turquoiseLagoon, shoal);
+         float waveCrest = sin(vOceanXZ.x * 0.22 + uOceanTime * 1.85 + cos(vOceanXZ.y * 0.14) * 1.5);
+         float surfRibbon = smoothstep(0.68, 0.96, waveCrest) * shoal;
+         // Breaking shoreline whitewater surge along South Beach (x ~ 470..520) & East Island beaches
+         float eastShore = exp(-pow((vOceanXZ.x - (492.0 + sin(vOceanXZ.y * 0.012) * 10.0 + sin(uOceanTime * 1.15) * 4.5)) * 0.095, 2.0));
+         float foamLace = smoothstep(0.2, 0.85, sin(vOceanXZ.x * 0.7 - uOceanTime * 2.2) * cos(vOceanXZ.y * 0.5 + uOceanTime * 1.4) * 0.5 + 0.5);
+         float foam = clamp(eastShore * (0.35 + 0.65 * foamLace) + surfRibbon * 0.16, 0.0, 0.88);
+         diffuseColor.rgb = mix(baseWater, vec3(0.84, 0.94, 0.96), foam);
         `,
       );
   };
@@ -392,6 +450,7 @@ export function buildViceCityWorld(
     destructibles,
     liftableAssets,
     rand,
+    registerInterior,
   );
 
   // 5. Build Human-Scale Street Vehicles, Trucks, Bus Stops, Lifeguard Towers, Palms, Lights & Cumulonimbus Clouds
@@ -409,7 +468,11 @@ export function buildViceCityWorld(
     deviceTier,
     registerCollider,
   );
-  const ambientTraffic = buildAmbientCityTraffic(scene, deviceTier);
+  const ambientTraffic = buildAmbientCityTraffic(
+    scene,
+    deviceTier,
+    streetAtmosphere.trafficSignals,
+  );
   const ambientCrowds = buildAmbientCityCrowds(scene, deviceTier);
   const integratedGroundHeight = (x: number, z: number, currentY?: number): number => {
     const terrainY = getGroundHeightAt(x, z, currentY);
@@ -439,9 +502,11 @@ export function buildViceCityWorld(
     ambientCrowds,
     destructibles,
     liftableAssets,
+    interiorZones,
     roadAvenuesX: TRAFFIC_AVENUES_X,
     roadAvenuesZ: TRAFFIC_AVENUES_Z,
     queryBuildingAt,
+    queryInteriorAt,
     queryCameraSafeFraction,
     getGroundHeightAt: integratedGroundHeight,
     worldBounds: WORLD_BOUNDS,
