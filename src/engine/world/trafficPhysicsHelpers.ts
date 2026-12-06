@@ -1,241 +1,352 @@
-import * as THREE from 'three';
+import type * as CANNON from 'cannon-es';
 import type { VehicleTurnState, WorldVehicle } from '../viceCityWorld';
 import { getRightHandLaneOffset, type RoadCorridor } from './roadNetwork';
-import { getGroundHeightAt, isCityParkBlock } from './worldLayout';
+import {
+  getGroundHeightAt,
+  isCityParkBlock,
+  TRAFFIC_AVENUES_X,
+  TRAFFIC_AVENUES_Z,
+} from './worldLayout';
 
-export function getVehicleHalfExtents(v: WorldVehicle): { halfW: number; halfL: number } {
-  const shape = v.body.shapes[0];
-  if (shape && 'halfExtents' in shape) {
-    const he = (shape as { halfExtents: { x: number; z: number } }).halfExtents;
-    return { halfW: he.x, halfL: he.z };
+const DEFAULT_HALF_W = 0.96;
+const DEFAULT_HALF_H = 0.66;
+const DEFAULT_HALF_L = 2.25;
+const SIDEWALK_CURB_HALF_WIDTH = 13.2;
+const CROSSWALK_JUNCTION_HALF_SPAN = 19.5;
+const SEGMENT_COLLISION_PAD = 0.08;
+
+/** Extracts oriented collision half-extents for a physics vehicle chassis. */
+export function getVehicleHalfExtents(v: WorldVehicle): {
+  halfW: number;
+  halfH: number;
+  halfL: number;
+} {
+  const shape = v.body.shapes[0] as CANNON.Box | undefined;
+  const he = shape && 'halfExtents' in shape ? shape.halfExtents : undefined;
+  return {
+    halfW: he ? Math.max(0.65, he.x) : DEFAULT_HALF_W,
+    halfH: he ? Math.max(0.45, he.y) : DEFAULT_HALF_H,
+    halfL: he ? Math.max(1.4, he.z) : DEFAULT_HALF_L,
+  };
+}
+
+/** Computes world XZ forward unit vector (+Z local rotated by body quaternion). */
+function getVehicleForwardXZ(v: WorldVehicle): { fx: number; fz: number } {
+  const { x: qx, y: qy, z: qz, w: qw } = v.body.quaternion;
+  const rawX = 2 * (qx * qz + qw * qy);
+  const rawZ = 1 - 2 * (qx * qx + qy * qy);
+  const mag = Math.hypot(rawX, rawZ);
+  if (mag > 1e-5) {
+    return { fx: rawX / mag, fz: rawZ / mag };
   }
-  return { halfW: 0.96, halfL: 2.35 };
+  const sign = Math.sign(v.driveDir || 1);
+  return v.driveAxis === 'x' ? { fx: sign, fz: 0 } : { fx: 0, fz: sign };
+}
+
+/** Evaluates position and normalized tangent along a quadratic Bezier turn curve. */
+export function evaluateBezierTurn(
+  turn: VehicleTurnState,
+  tRaw: number,
+): { x: number; z: number; tangentX: number; tangentZ: number } {
+  const t = Math.max(0, Math.min(1, tRaw));
+  const u = 1 - t;
+
+  const x = u * u * turn.startX + 2 * u * t * turn.ctrlX + t * t * turn.endX;
+  const z = u * u * turn.startZ + 2 * u * t * turn.ctrlZ + t * t * turn.endZ;
+
+  const dxdt = 2 * u * (turn.ctrlX - turn.startX) + 2 * t * (turn.endX - turn.ctrlX);
+  const dzdt = 2 * u * (turn.ctrlZ - turn.startZ) + 2 * t * (turn.endZ - turn.ctrlZ);
+  const mag = Math.hypot(dxdt, dzdt);
+  if (mag > 1e-6) {
+    return { x, z, tangentX: dxdt / mag, tangentZ: dzdt / mag };
+  }
+
+  const fallbackX = turn.endX - turn.startX;
+  const fallbackZ = turn.endZ - turn.startZ;
+  const fbMag = Math.hypot(fallbackX, fallbackZ);
+  if (fbMag > 1e-6) {
+    return { x, z, tangentX: fallbackX / fbMag, tangentZ: fallbackZ / fbMag };
+  }
+  return { x, z, tangentX: 0, tangentZ: 1 };
 }
 
 /**
- * Initiates a smooth 90° Quadratic-Bezier arc turn onto `targetCorridor` while verifying every point
- * along the curve stays safely over drivable road/bridge deck (never off bridge railings into water).
+ * Builds a smooth 90° intersection Bezier turn onto `targetCorridor` after validating
+ * approach alignment (`entryDot >= -1.5`), target corridor bounds, and bridge/road deck
+ * support across the full arc and downstream exit so vehicles never drive off bridges.
  */
 export function createBridgeSafeTurnArc(
   v: WorldVehicle,
   targetCorridor: RoadCorridor,
-  newDir: 1 | -1,
-  laneIdx: 0 | 1,
-): { newLaneCoord: number; turnState: VehicleTurnState } | null {
-  const vx = v.body.position.x;
-  const vz = v.body.position.z;
-  const refY = v.body.position.y;
-  const newLaneCoord =
-    targetCorridor.coord + getRightHandLaneOffset(targetCorridor.axis, newDir, laneIdx);
+  newDir: number,
+  laneIndex: 0 | 1 = 0,
+): { turnState: VehicleTurnState; newLaneCoord: number } | null {
+  if (targetCorridor.axis === v.driveAxis) return null;
 
-  const arcReach = 11.5;
-  let ctrlX = vx;
-  let ctrlZ = vz;
-  let endX = vx;
-  let endZ = vz;
+  const dirSign = Math.sign(v.driveDir || 1);
+  const newDirSign = Math.sign(newDir || 1);
+  const newLaneCoord = targetCorridor.coord + getRightHandLaneOffset(targetCorridor.axis, newDirSign, laneIndex);
 
-  if (v.driveAxis === 'z' && targetCorridor.axis === 'x') {
-    ctrlX = vx;
-    ctrlZ = newLaneCoord;
-    endX = ctrlX + newDir * arcReach;
-    endZ = newLaneCoord;
-  } else if (v.driveAxis === 'x' && targetCorridor.axis === 'z') {
-    ctrlX = newLaneCoord;
-    ctrlZ = vz;
-    endX = newLaneCoord;
-    endZ = ctrlZ + newDir * arcReach;
-  } else {
-    return null;
-  }
+  const startX = v.body.position.x;
+  const startZ = v.body.position.z;
+  const fwdX = v.driveAxis === 'x' ? dirSign : 0;
+  const fwdZ = v.driveAxis === 'z' ? dirSign : 0;
+  const exitX = targetCorridor.axis === 'x' ? newDirSign : 0;
+  const exitZ = targetCorridor.axis === 'z' ? newDirSign : 0;
 
-  const entryDot = v.driveAxis === 'z' ? (ctrlZ - vz) * v.driveDir : (ctrlX - vx) * v.driveDir;
-  if (entryDot < -1.5) {
-    return null;
-  }
+  const ctrlX = targetCorridor.axis === 'x' ? startX : newLaneCoord;
+  const ctrlZ = targetCorridor.axis === 'x' ? newLaneCoord : startZ;
+
+  // Reject late turns once a car has already passed the target lane to avoid backward hooks
+  const entryDot = (ctrlX - startX) * fwdX + (ctrlZ - startZ) * fwdZ;
+  if (entryDot < -1.5) return null;
+
+  const exitReach = Math.max(9.0, Math.min(18.5, entryDot > 4.0 ? entryDot : 12.5));
+  const endX = ctrlX + exitX * exitReach;
+  const endZ = ctrlZ + exitZ * exitReach;
 
   const endAlong = targetCorridor.axis === 'x' ? endX : endZ;
   if (endAlong < targetCorridor.minAlong + 6 || endAlong > targetCorridor.maxAlong - 6) {
     return null;
   }
 
-  // Probe midpoint & exit points so no car turns over a bridge rail or into ocean water
-  const midX = 0.25 * vx + 0.5 * ctrlX + 0.25 * endX;
-  const midZ = 0.25 * vz + 0.5 * ctrlZ + 0.25 * endZ;
-  if (
-    getGroundHeightAt(ctrlX, ctrlZ, refY) < -0.05 ||
-    getGroundHeightAt(midX, midZ, refY) < -0.05 ||
-    getGroundHeightAt(endX, endZ, refY) < -0.05
-  ) {
-    return null;
+  const draftTurn: VehicleTurnState = {
+    active: true,
+    progress: 0,
+    arcLen: 16,
+    startX,
+    startZ,
+    ctrlX,
+    ctrlZ,
+    endX,
+    endZ,
+  };
+
+  // Probe the full turn curve + outgoing corridor deck for water or off-bridge voids
+  const probeTs = [0.2, 0.4, 0.6, 0.8, 1.0];
+  for (const ptT of probeTs) {
+    const pt = evaluateBezierTurn(draftTurn, ptT);
+    if (getGroundHeightAt(pt.x, pt.z, v.body.position.y) < -0.05) {
+      return null;
+    }
+  }
+  for (const lookahead of [8, 16]) {
+    const lx = endX + exitX * lookahead;
+    const lz = endZ + exitZ * lookahead;
+    if (getGroundHeightAt(lx, lz, v.body.position.y) < -0.05) {
+      return null;
+    }
   }
 
-  const d1 = Math.hypot(ctrlX - vx, ctrlZ - vz);
-  const d2 = Math.hypot(endX - ctrlX, endZ - ctrlZ);
-  const arcLen = Math.max(6.0, d1 + d2);
+  let arcLen = 0;
+  let prevX = startX;
+  let prevZ = startZ;
+  const steps = 8;
+  for (let i = 1; i <= steps; i++) {
+    const pt = evaluateBezierTurn(draftTurn, i / steps);
+    arcLen += Math.hypot(pt.x - prevX, pt.z - prevZ);
+    prevX = pt.x;
+    prevZ = pt.z;
+  }
+  draftTurn.arcLen = Math.max(2, arcLen);
 
-  return {
-    newLaneCoord,
-    turnState: {
-      active: true,
-      progress: 0,
-      arcLen,
-      startX: vx,
-      startZ: vz,
-      ctrlX,
-      ctrlZ,
-      endX,
-      endZ,
-    },
-  };
-}
-
-export function evaluateBezierTurn(
-  turn: VehicleTurnState,
-  tClamped: number,
-): { x: number; z: number; tangentX: number; tangentZ: number } {
-  const t = THREE.MathUtils.clamp(tClamped, 0, 1);
-  const omt = 1 - t;
-  const x = omt * omt * turn.startX + 2 * omt * t * turn.ctrlX + t * t * turn.endX;
-  const z = omt * omt * turn.startZ + 2 * omt * t * turn.ctrlZ + t * t * turn.endZ;
-  const tx = 2 * omt * (turn.ctrlX - turn.startX) + 2 * t * (turn.endX - turn.ctrlX);
-  const tz = 2 * omt * (turn.ctrlZ - turn.startZ) + 2 * t * (turn.endZ - turn.ctrlZ);
-  const len = Math.hypot(tx, tz) || 1;
-  return { x, z, tangentX: tx / len, tangentZ: tz / len };
+  return { turnState: draftTurn, newLaneCoord };
 }
 
 /**
- * Dual-axle oriented capsule solver so vehicles never pass through each other (head-on,
- * rear-end, lane-change, or perpendicular T-bone intersections).
+ * Computes minimum distance and normalized separation direction (from A toward B)
+ * between two 2D line segments `A0-A1` and `B0-B1`.
  */
-export function resolveActiveVehicleCollisions(vehicles: WorldVehicle[]): void {
-  const n = vehicles.length;
-  const forwardVec = new THREE.Vector3();
+function closestSegmentPair2D(
+  ax0: number,
+  az0: number,
+  ax1: number,
+  az1: number,
+  bx0: number,
+  bz0: number,
+  bx1: number,
+  bz1: number,
+): { distSq: number; nx: number; nz: number } {
+  const ux = ax1 - ax0;
+  const uz = az1 - az0;
+  const vx = bx1 - bx0;
+  const vz = bz1 - bz0;
+  const wx = ax0 - bx0;
+  const wz = az0 - bz0;
 
-  const meta: Array<{
-    v: WorldVehicle;
-    fx: number;
-    fz: number;
-    halfL: number;
-    capR: number;
-    pts: Array<[number, number]>;
-  } | null> = new Array(n);
+  const a = ux * ux + uz * uz;
+  const b = ux * vx + uz * vz;
+  const c = vx * vx + vz * vz;
+  const d = ux * wx + uz * wz;
+  const e = vx * wx + vz * wz;
+  const D = a * c - b * b;
 
-  for (let i = 0; i < n; i++) {
-    const v = vehicles[i];
-    if (v.exploded || v.isHeld || v.isThrown) {
-      meta[i] = null;
-      continue;
+  let sc: number;
+  let sN: number;
+  let sD = D;
+  let tc: number;
+  let tN: number;
+  let tD = D;
+
+  if (D < 1e-7) {
+    sN = 0;
+    sD = 1;
+    tN = e;
+    tD = c;
+  } else {
+    sN = b * e - c * d;
+    tN = a * e - b * d;
+    if (sN < 0) {
+      sN = 0;
+      tN = e;
+      tD = c;
+    } else if (sN > sD) {
+      sN = sD;
+      tN = e + b;
+      tD = c;
     }
-    const { halfW, halfL } = getVehicleHalfExtents(v);
-    forwardVec.set(0, 0, 1).applyQuaternion(
-      new THREE.Quaternion(
-        v.body.quaternion.x,
-        v.body.quaternion.y,
-        v.body.quaternion.z,
-        v.body.quaternion.w,
-      ),
-    );
-    const flen = Math.hypot(forwardVec.x, forwardVec.z) || 1;
-    const fx = forwardVec.x / flen;
-    const fz = forwardVec.z / flen;
-    const capR = halfW * 0.94;
-    const span = Math.max(0.4, halfL - capR * 0.72);
-    const px = v.body.position.x;
-    const pz = v.body.position.z;
-    const pts: Array<[number, number]> = [
-      [px + fx * span, pz + fz * span],
-      [px + fx * (span * 0.34), pz + fz * (span * 0.34)],
-      [px - fx * (span * 0.34), pz - fz * (span * 0.34)],
-      [px - fx * span, pz - fz * span],
-    ];
-    meta[i] = {
-      v,
-      fx,
-      fz,
-      halfL,
-      capR,
-      pts,
-    };
   }
 
-  for (let i = 0; i < n; i++) {
-    const a = meta[i];
-    if (!a) continue;
-    for (let j = i + 1; j < n; j++) {
-      const b = meta[j];
-      if (!b) continue;
-      if (Math.abs(a.v.body.position.y - b.v.body.position.y) > 2.4) continue;
+  if (tN < 0) {
+    tN = 0;
+    if (-d < 0) sN = 0;
+    else if (-d > a) sN = sD;
+    else {
+      sN = -d;
+      sD = a;
+    }
+  } else if (tN > tD) {
+    tN = tD;
+    if (-d + b < 0) sN = 0;
+    else if (-d + b > a) sN = sD;
+    else {
+      sN = -d + b;
+      sD = a;
+    }
+  }
 
-      const maxRange = a.halfL + b.halfL + 0.8;
-      const cdx = b.v.body.position.x - a.v.body.position.x;
-      const cdz = b.v.body.position.z - a.v.body.position.z;
-      if (cdx * cdx + cdz * cdz > maxRange * maxRange) continue;
+  sc = Math.abs(sN) < 1e-7 ? 0 : sN / sD;
+  tc = Math.abs(tN) < 1e-7 ? 0 : tN / tD;
 
-      const minSep = a.capR + b.capR;
-      const minSepSq = minSep * minSep;
+  const dx = bx0 + tc * vx - (ax0 + sc * ux);
+  const dz = bz0 + tc * vz - (az0 + sc * uz);
+  const distSq = dx * dx + dz * dz;
+  if (distSq > 1e-8) {
+    const dist = Math.sqrt(distSq);
+    return { distSq, nx: dx / dist, nz: dz / dist };
+  }
+  return { distSq: 0, nx: 0, nz: 0 };
+}
 
-      let bestOverlap = 0;
-      let bestNx = 0;
-      let bestNz = 0;
+interface VehicleCollisionMeta {
+  v: WorldVehicle;
+  halfW: number;
+  halfL: number;
+  fx: number;
+  fz: number;
+  axle: number;
+  rad: number;
+}
 
-      for (const [p1x, p1z] of a.pts) {
-        for (const [p2x, p2z] of b.pts) {
-          const dx = p2x - p1x;
-          const dz = p2z - p1z;
-          const dSq = dx * dx + dz * dz;
-          if (dSq < minSepSq) {
-            const d = Math.sqrt(dSq);
-            const ov = minSep - d;
-            if (ov > bestOverlap) {
-              bestOverlap = ov;
-              if (d > 1e-4) {
-                bestNx = dx / d;
-                bestNz = dz / d;
-              } else {
-                bestNx = -a.fx;
-                bestNz = -a.fz;
-              }
-            }
+/**
+ * Separates overlapping active vehicles using dual-axle oriented capsules, damps closing
+ * velocities, and sets `brakeHoldTimer` on rear/oncoming vehicles so traffic stacks cleanly.
+ */
+export function resolveActiveVehicleCollisions(vehicles: WorldVehicle[]): void {
+  const active: VehicleCollisionMeta[] = [];
+  for (const v of vehicles) {
+    if (v.exploded || v.isHeld || v.isThrown) continue;
+    const { halfW, halfL } = getVehicleHalfExtents(v);
+    const { fx, fz } = getVehicleForwardXZ(v);
+    const rad = halfW + SEGMENT_COLLISION_PAD;
+    const axle = Math.max(0.15, halfL - halfW * 0.8);
+    active.push({ v, halfW, halfL, fx, fz, axle, rad });
+  }
+
+  const count = active.length;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < count; i++) {
+      const a = active[i];
+      for (let j = i + 1; j < count; j++) {
+        const b = active[j];
+        const ap = a.v.body.position;
+        const bp = b.v.body.position;
+
+        // Broadphase + vertical bridge separation check
+        if (Math.abs(ap.y - bp.y) > 2.2) continue;
+        const reach = a.halfL + b.halfL + 1.2;
+        const cdx = bp.x - ap.x;
+        const cdz = bp.z - ap.z;
+        if (Math.abs(cdx) > reach || Math.abs(cdz) > reach) continue;
+
+        const seg = closestSegmentPair2D(
+          ap.x - a.fx * a.axle,
+          ap.z - a.fz * a.axle,
+          ap.x + a.fx * a.axle,
+          ap.z + a.fz * a.axle,
+          bp.x - b.fx * b.axle,
+          bp.z - b.fz * b.axle,
+          bp.x + b.fx * b.axle,
+          bp.z + b.fz * b.axle,
+        );
+
+        const sumRad = a.rad + b.rad;
+        if (seg.distSq >= sumRad * sumRad) continue;
+
+        let nx = seg.nx;
+        let nz = seg.nz;
+        let penetration: number;
+
+        if (seg.distSq > 1e-6) {
+          penetration = sumRad - Math.sqrt(seg.distSq);
+        } else {
+          // Crossing/heavy core overlap: separate along center-to-center (or forward fallback)
+          const cDist = Math.hypot(cdx, cdz);
+          if (cDist > 1e-4) {
+            nx = cdx / cDist;
+            nz = cdz / cDist;
+          } else {
+            nx = a.fx;
+            nz = a.fz;
+          }
+          const projA = Math.abs(a.fx * nx + a.fz * nz) * a.axle + a.rad;
+          const projB = Math.abs(b.fx * nx + b.fz * nz) * b.axle + b.rad;
+          penetration = Math.max(0.25, projA + projB - cDist);
+        }
+
+        const push = penetration * 0.52;
+        ap.x -= nx * push;
+        ap.z -= nz * push;
+        bp.x += nx * push;
+        bp.z += nz * push;
+
+        if (pass === 0) {
+          const av = a.v.body.velocity;
+          const bv = b.v.body.velocity;
+          const closing = (av.x - bv.x) * nx + (av.z - bv.z) * nz;
+          if (closing > 0) {
+            const impulse = closing * 0.6;
+            av.x -= nx * impulse;
+            av.z -= nz * impulse;
+            bv.x += nx * (closing * 0.35);
+            bv.z += nz * (closing * 0.35);
+          }
+
+          if (a.fx * nx + a.fz * nz > 0.25) {
+            a.v.brakeHoldTimer = Math.max(a.v.brakeHoldTimer ?? 0, 0.75);
+          }
+          if (-(b.fx * nx + b.fz * nz) > 0.25) {
+            b.v.brakeHoldTimer = Math.max(b.v.brakeHoldTimer ?? 0, 0.75);
           }
         }
       }
-
-      if (bestOverlap > 0.005) {
-        const push = Math.min(0.95, bestOverlap * 0.52);
-        a.v.body.position.x -= bestNx * push;
-        a.v.body.position.z -= bestNz * push;
-        b.v.body.position.x += bestNx * push;
-        b.v.body.position.z += bestNz * push;
-
-        for (const p of a.pts) {
-          p[0] -= bestNx * push;
-          p[1] -= bestNz * push;
-        }
-        for (const p of b.pts) {
-          p[0] += bestNx * push;
-          p[1] += bestNz * push;
-        }
-
-        const rvx = a.v.body.velocity.x - b.v.body.velocity.x;
-        const rvz = a.v.body.velocity.z - b.v.body.velocity.z;
-        const closing = rvx * bestNx + rvz * bestNz;
-        if (closing > 0) {
-          a.v.body.velocity.x -= bestNx * closing * 0.65;
-          a.v.body.velocity.z -= bestNz * closing * 0.65;
-          b.v.body.velocity.x += bestNx * closing * 0.35;
-          b.v.body.velocity.z += bestNz * closing * 0.35;
-        }
-        const aInto = a.fx * bestNx + a.fz * bestNz;
-        const bInto = -(b.fx * bestNx + b.fz * bestNz);
-        if (aInto > 0.35) a.v.brakeHoldTimer = Math.max(a.v.brakeHoldTimer ?? 0, 0.55);
-        if (bInto > 0.35) b.v.brakeHoldTimer = Math.max(b.v.brakeHoldTimer ?? 0, 0.55);
-      }
     }
   }
 }
 
 /**
- * Checks whether a pedestrian or zombie is inside a moving car's oriented chassis footprint.
+ * Tests whether a moving vehicle (`speed > 3.2 m/s`) strikes a pedestrian/zombie at `(px, py, pz)`
+ * in the vehicle's oriented chassis footprint while respecting vertical bridge/overpass separation.
  */
 export function testVehicleHitCharacter(
   v: WorldVehicle,
@@ -243,35 +354,40 @@ export function testVehicleHitCharacter(
   py: number,
   pz: number,
 ): boolean {
-  if (Math.abs(py - v.body.position.y) > 2.4) return false;
-  const speedSq = v.body.velocity.x * v.body.velocity.x + v.body.velocity.z * v.body.velocity.z;
-  if (speedSq < 3.2 * 3.2 && !v.isThrown) return false;
+  if (v.exploded || v.isHeld) return false;
+  const vx = v.body.velocity.x;
+  const vz = v.body.velocity.z;
+  if (vx * vx + vz * vz <= 3.2 * 3.2 && !v.isThrown) return false;
 
-  const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(
-    new THREE.Quaternion(
-      v.body.quaternion.x,
-      v.body.quaternion.y,
-      v.body.quaternion.z,
-      v.body.quaternion.w,
-    ),
-  );
-  const flen = Math.hypot(fwd.x, fwd.z) || 1;
-  const fx = fwd.x / flen;
-  const fz = fwd.z / flen;
-  const rx = fz;
-  const rz = -fx;
+  const { halfW, halfH, halfL } = getVehicleHalfExtents(v);
+  if (Math.abs(v.body.position.y - (py + 0.9)) > halfH + 1.8) return false;
 
+  const { fx, fz } = getVehicleForwardXZ(v);
   const dx = px - v.body.position.x;
   const dz = pz - v.body.position.z;
-  const along = dx * fx + dz * fz;
-  const lat = dx * rx + dz * rz;
-  const { halfW, halfL } = getVehicleHalfExtents(v);
-  return Math.abs(along) <= halfL + 0.45 && Math.abs(lat) <= halfW + 0.36;
+
+  const localFwd = Math.abs(dx * fx + dz * fz);
+  const localSide = Math.abs(-dx * fz + dz * fx);
+  return localSide <= halfW + 0.32 && localFwd <= halfL + 0.35;
+}
+
+function findNearestCoord(sorted: number[], value: number): number {
+  let lo = 0;
+  let hi = sorted.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (sorted[mid] < value) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo > 0 && Math.abs(sorted[lo - 1] - value) < Math.abs(sorted[lo] - value)) {
+    return sorted[lo - 1];
+  }
+  return sorted[lo];
 }
 
 /**
- * Keeps calm pedestrians cleanly on city sidewalks / painted zebra crosswalks when walking
- * inside the 80m urban street grid (ignoring off-grid beaches, parks, and wilderness).
+ * Keeps calm pedestrians strictly on raised sidewalks mid-block while allowing crossings
+ * through painted intersection crosswalk zones (`within 19.5m` of cross-streets).
  */
 export function constrainCalmPedestrianStep(
   curX: number,
@@ -279,43 +395,43 @@ export function constrainCalmPedestrianStep(
   nextX: number,
   nextZ: number,
 ): { x: number; z: number; hitCurb: boolean } {
-  const inEastPeninsula = nextX >= -980 && nextX <= 336 && nextZ >= -2120 && nextZ <= 1800;
-  const inWestMainland = nextX >= -2420 && nextX <= -1100 && nextZ >= -2120 && nextZ <= 1480;
-  if (!inEastPeninsula && !inWestMainland) {
-    return { x: nextX, z: nextZ, hitCurb: false };
-  }
   const bx = Math.round((nextX - 40) / 80) * 80 + 40;
   const bz = Math.round((nextZ - 40) / 80) * 80 + 40;
   if (isCityParkBlock(bx, bz)) {
     return { x: nextX, z: nextZ, hitCurb: false };
   }
 
-  const modX = ((nextX % 80) + 80) % 80;
-  const modZ = ((nextZ % 80) + 80) % 80;
-  const distX = Math.min(modX, 80 - modX);
-  const distZ = Math.min(modZ, 80 - modZ);
+  let outX = nextX;
+  let outZ = nextZ;
+  let hitCurb = false;
 
-  const inCrosswalkX = distX < 13.2 && distZ >= 13.0 && distZ <= 18.0;
-  const inCrosswalkZ = distZ < 13.2 && distX >= 13.0 && distX <= 18.0;
-  const inCornerCross = distX < 18.0 && distZ < 18.0;
-  if ((distX >= 13.2 && distZ >= 13.2) || inCrosswalkX || inCrosswalkZ || inCornerCross) {
-    return { x: nextX, z: nextZ, hitCurb: false };
+  const nearestAx = findNearestCoord(TRAFFIC_AVENUES_X, nextX);
+  const nearestAz = findNearestCoord(TRAFFIC_AVENUES_Z, nextZ);
+
+  const inGridBoundsX = nearestAx >= -1600 && nearestAx <= 320 && Math.abs(nextZ) <= 1780;
+  const inGridBoundsZ = Math.abs(nextX) <= 1620 && Math.abs(nearestAz) <= 1780;
+
+  if (
+    inGridBoundsX &&
+    Math.abs(nextX - nearestAx) < SIDEWALK_CURB_HALF_WIDTH &&
+    Math.abs(nextZ - nearestAz) > CROSSWALK_JUNCTION_HALF_SPAN &&
+    getGroundHeightAt(nearestAx, nextZ, 0) >= -0.05
+  ) {
+    const curbSide = (curX - nearestAx !== 0 ? curX - nearestAx : nextX - nearestAx) >= 0 ? 1 : -1;
+    outX = nearestAx + curbSide * SIDEWALK_CURB_HALF_WIDTH;
+    hitCurb = true;
   }
 
-  let clampedX = nextX;
-  let clampedZ = nextZ;
-  if (distX < 13.2) {
-    const signX = modX <= 40 ? 1 : -1;
-    const roadCenterX = nextX - (modX <= 40 ? modX : modX - 80);
-    clampedX = roadCenterX + signX * 13.65;
-  }
-  if (distZ < 13.2) {
-    const signZ = modZ <= 40 ? 1 : -1;
-    const roadCenterZ = nextZ - (modZ <= 40 ? modZ : modZ - 80);
-    clampedZ = roadCenterZ + signZ * 13.65;
+  if (
+    inGridBoundsZ &&
+    Math.abs(nextZ - nearestAz) < SIDEWALK_CURB_HALF_WIDTH &&
+    Math.abs(outX - nearestAx) > CROSSWALK_JUNCTION_HALF_SPAN &&
+    getGroundHeightAt(outX, nearestAz, 0) >= -0.05
+  ) {
+    const curbSide = (curZ - nearestAz !== 0 ? curZ - nearestAz : nextZ - nearestAz) >= 0 ? 1 : -1;
+    outZ = nearestAz + curbSide * SIDEWALK_CURB_HALF_WIDTH;
+    hitCurb = true;
   }
 
-  if (distX < 13.2 && distZ >= 18.0) clampedX = THREE.MathUtils.lerp(curX, clampedX, 0.85);
-  if (distZ < 13.2 && distX >= 18.0) clampedZ = THREE.MathUtils.lerp(curZ, clampedZ, 0.85);
-  return { x: clampedX, z: clampedZ, hitCurb: true };
+  return { x: outX, z: outZ, hitCurb };
 }
