@@ -24,6 +24,14 @@ import {
   buildTransitNetwork,
   TransitNetwork,
 } from './world/transitNetwork';
+import {
+  buildAmbientCityTraffic,
+  type AmbientTrafficSystem,
+} from './world/ambientTraffic';
+import {
+  buildAmbientCityCrowds,
+  type AmbientCrowdSystem,
+} from './world/ambientCrowds';
 
 export {
   WORLD_BOUNDS,
@@ -116,6 +124,10 @@ export interface WorldVehicle {
   laneCoord: number;
   driveDir: number;
   baseSpeed: number;
+  roadCoord?: number;
+  laneIndex?: 0 | 1;
+  vehicleKind?: string;
+  turnGraceTimer?: number;
   policeStrobe?: { left: THREE.Mesh; right: THREE.Mesh };
   sillOffsetY?: number;
   halfHeight?: number;
@@ -140,6 +152,8 @@ export interface ViceCityEnvironment {
   cityDrones: AerialDroneActor[];
   trafficSignals: TrafficSignalNetwork;
   transitNetwork: TransitNetwork;
+  ambientTraffic: AmbientTrafficSystem;
+  ambientCrowds: AmbientCrowdSystem;
   destructibles: DestructibleProp[];
   liftableAssets: LiftableWorldAsset[];
   roadAvenuesX: number[];
@@ -381,6 +395,8 @@ export function buildViceCityWorld(
     deviceTier,
     registerCollider,
   );
+  const ambientTraffic = buildAmbientCityTraffic(scene, deviceTier);
+  const ambientCrowds = buildAmbientCityCrowds(scene, deviceTier);
   const integratedGroundHeight = (x: number, z: number, currentY?: number): number => {
     const terrainY = getGroundHeightAt(x, z, currentY);
     const subwayY = transitNetwork.getSubwayHeightAt(x, z, currentY);
@@ -405,6 +421,8 @@ export function buildViceCityWorld(
     cityDrones: districtOut.cityDrones,
     trafficSignals: streetAtmosphere.trafficSignals,
     transitNetwork,
+    ambientTraffic,
+    ambientCrowds,
     destructibles,
     liftableAssets,
     roadAvenuesX: TRAFFIC_AVENUES_X,
@@ -446,6 +464,8 @@ export function spawnFerrariVehicle(
   scene: THREE.Scene,
   physicsWorld: CANNON.World,
   skipDriver = false,
+  roadCoord?: number,
+  laneIndex: 0 | 1 = 0,
 ): WorldVehicle {
   if (!sharedFerrariAOMat) {
     const aoTex = new THREE.TextureLoader().load('/assets/textures/ferrari_ao.png');
@@ -555,11 +575,13 @@ export function spawnFerrariVehicle(
 
   scene.add(mesh);
 
+  const groundY = Math.max(0, getGroundHeightAt(x, z, 20));
+  const baseSpeed = 20 + (id % 5) * 2.2;
   const body = new CANNON.Body({
     mass: 1250,
     shape: new CANNON.Box(new CANNON.Vec3(1.02, 0.58, 2.25)),
-    position: new CANNON.Vec3(x, 0.65, z),
-    linearDamping: 0.18,
+    position: new CANNON.Vec3(x, groundY + 0.65, z),
+    linearDamping: 0.14,
     angularDamping: 0.35,
     collisionFilterGroup: 2,
     // Traffic cars collide with the world but not each other; the AI spacing controller owns queues.
@@ -568,7 +590,12 @@ export function spawnFerrariVehicle(
   const initYaw =
     driveAxis === 'z' ? (driveDir > 0 ? 0 : Math.PI) : driveDir > 0 ? Math.PI / 2 : -Math.PI / 2;
   body.quaternion.setFromEuler(0, initYaw, 0);
+  if (driveAxis === 'z') body.velocity.set(0, 0, driveDir * baseSpeed);
+  else body.velocity.set(driveDir * baseSpeed, 0, 0);
   physicsWorld.addBody(body);
+
+  mesh.position.set(x, groundY, z);
+  mesh.rotation.y = initYaw;
 
   return {
     id,
@@ -585,9 +612,14 @@ export function spawnFerrariVehicle(
     exploded: false,
     respawnTimer: 0,
     driveAxis,
+    roadCoord: roadCoord ?? (driveAxis === 'z' ? Math.round(laneCoord / 80) * 80 : Math.round(laneCoord / 80) * 80),
     laneCoord,
+    laneIndex,
     driveDir,
-    baseSpeed: 13 + (id % 5) * 2.5,
+    baseSpeed,
+    halfHeight: 0.58,
+    vehicleKind: 'ferrari',
+    turnGraceTimer: 0,
     policeStrobe,
   };
 }

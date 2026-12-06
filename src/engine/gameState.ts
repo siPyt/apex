@@ -67,7 +67,10 @@ export function resolveDistrictName(x: number, z: number, altitude = 0): string 
   const importedDistrict = altitude <= 340 ? resolveImportedDistrictName(x, z) : null;
   if (importedDistrict) return importedDistrict;
 
-  // Outer Mountain Ranges, Foothills & Offshore Volcanic Island
+  // Expanded Port Vice Harbor, Airport, Bahia Key & Fisher Reef Districts
+  if (altitude <= 120 && x >= 3100 && x <= 3620 && z >= -2120 && z <= -1080) {
+    return 'PORT VICE HARBOR // MOUNT VICE BAY';
+  }
   if (x >= 2960 && x <= 6280 && z >= -3840 && z <= -560) return 'MOUNT VICE VOLCANIC ISLAND';
   if (z < -4100) return 'MOUNT LEONIDA ALPINE PEAKS';
   if (z < -2480) return 'LEONIDA FOOTHILLS & PINE FORESTS';
@@ -87,6 +90,9 @@ export function resolveDistrictName(x: number, z: number, altitude = 0): string 
   }
 
   // Expanded Greater Leonida Outer Districts (GTA 6 regions)
+  if (x >= -2580 && x <= -1100 && z >= 2020 && z <= 2860) return 'VICE CITY INTL AIRPORT';
+  if (z >= 3600 && x >= -620 && x <= 780) return 'BAHIA HONDA KEY // OVERSEAS HWY';
+  if (x >= 1720 && z >= 1460) return 'FISHER REEF ISLAND // SOUTH BEACH';
   if (z > 1980) return 'LEONIDA KEYS // OVERSEAS HWY';
   if (x < -1400 && z > 880) return 'GRASSRIVERS WETLANDS // LEONIDA';
   if (x < -1120) {

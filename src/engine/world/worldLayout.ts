@@ -68,11 +68,11 @@ export interface WildernessPatchSpec {
  * - 23km x 23km unrestricted supersonic flight envelope (`clampExtent = 11500`).
  */
 export const WORLD_BOUNDS: WorldBounds = {
-  minX: -9200,
-  maxX: 6600,
-  minZ: -9800,
-  maxZ: 3800,
-  clampExtent: 11500,
+  minX: -9800,
+  maxX: 7400,
+  minZ: -10200,
+  maxZ: 5200,
+  clampExtent: 12800,
   maxAltitude: 7500,
 };
 
@@ -84,21 +84,27 @@ export const RECOMMENDED_FOG_HEX = 0x8ea6be;
 export const RECOMMENDED_FOG_DENSITY = 0.000024;
 
 /**
- * North-South avenues aligned to the 80m world-space city grid (skipping the x = -1080 Bayshore Canal & I-95 corridor).
+ * North-South avenues aligned to the 80m world-space city grid across Greater Leonida
+ * (West Mainland, East Peninsula, Star Island, East Barrier Island, Fisher Reef, Keys & Port Vice).
  */
 export const TRAFFIC_AVENUES_X: number[] = [
   -2400, -2240, -2080, -1920, -1760, -1600, -1440, -1280, -1120,
   -960, -880, -800, -720, -640, -560, -480, -400, -320, -240, -160, -80,
   0, 80, 160, 240, 320,
+  880, 1040, 1200, 1360, 1440,
+  1840, 2000, 2160, 2320,
+  3200, 3360, 3520,
 ];
 
 /**
- * East-West avenues aligned to the 80m world-space city grid across North Beach, Downtown, Midtown, Little Havana & Vice Port.
+ * East-West avenues aligned to the 80m world-space city grid across Greater Leonida
+ * (North Beach, Downtown, Midtown, Little Havana, Vice Port, Airport, Fisher Reef, Keys & Port Vice).
  */
 export const TRAFFIC_AVENUES_Z: number[] = [
   -2240, -2080, -1920, -1760, -1600, -1440, -1280, -1120, -960, -800,
   -640, -560, -480, -400, -320, -240, -160, -80, 0, 80, 160, 240, 320,
   400, 480, 560, 640, 800, 960, 1120, 1280, 1440, 1600, 1760,
+  2080, 2240, 2880, 3040, 3200, 3840, 4000, 4160, 4320,
 ];
 
 /**
@@ -133,6 +139,10 @@ export const HORDE_SPAWN_CONFIGS: HordeSpawnConfig[] = [
   { id: 26, x: 5600, z: 3100, dirX: -0.7, dirZ: -0.7, speed: 3.4, district: 'MELBOURNE SOUTH WATERFRONT' },
   { id: 27, x: 1900, z: -3500, dirX: -0.6, dirZ: 0.8, speed: 3.6, district: 'LEONIDA SKYLINE SOUTH' },
   { id: 28, x: -7800, z: 3000, dirX: 0.9, dirZ: -0.4, speed: 3.5, district: 'LEONIDA ENERGY SOUTH' },
+  { id: 29, x: -1840, z: 2160, dirX: 1, dirZ: 0, speed: 3.5, district: 'VICE CITY INTL AIRPORT' },
+  { id: 30, x: 80, z: 4080, dirX: 0.7, dirZ: -0.7, speed: 3.4, district: 'BAHIA HONDA KEY // OVERSEAS HWY' },
+  { id: 31, x: 2080, z: 1920, dirX: 0, dirZ: -1, speed: 3.6, district: 'FISHER REEF ISLAND' },
+  { id: 32, x: 3360, z: -1520, dirX: 0, dirZ: 1, speed: 3.4, district: 'PORT VICE // MOUNT VICE BAY' },
 ];
 
 export const MARINA_FINGER_PIERS_Z = [620, 780, 940, 1100];
@@ -422,6 +432,15 @@ export function evalParkVertexHeight(zone: CityParkZone, x: number, z: number): 
 export function evalWildernessVertexHeight(x: number, z: number): number {
   // --- A) Mount Vice Offshore Volcanic Mountain Island (East Atlantic: x = 3000..6280, z = -3840..-560) ---
   if (x >= 2960 && x <= 6320 && z >= -3880 && z <= -520) {
+    // Keep the Port Vice western harbor resort pad (`x = 3120..3560, z = -2080..-1120`) cleanly underneath y = 0
+    // and smoothly slope the foothills upward east of the coastal avenue!
+    if (x < 3120 && z >= -2120 && z <= -1080) {
+      return -2.2;
+    }
+    const dzTown = Math.max(-2080 - z, 0, z - -1120);
+    if (x >= 3120 && x <= 3560 && dzTown === 0) {
+      return -1.6;
+    }
     const icx = 4640;
     const icz = -2200;
     const dx = x - icx;
@@ -443,6 +462,12 @@ export function evalWildernessVertexHeight(x: number, z: number): number {
     // Walkable volcanic summit caldera bowl at the peak!
     if (dist < 220) {
       h -= 52 * (1 - smoothRamp(dist / 220));
+    }
+    if (x >= 3120) {
+      const dTown = Math.hypot(Math.max(0, x - 3560), dzTown);
+      if (dTown < 260) {
+        h = THREE.MathUtils.lerp(-0.1, h, smoothRamp(dTown / 260));
+      }
     }
     return h;
   }
@@ -621,12 +646,38 @@ export function getGroundHeightAt(x: number, z: number, currentY?: number): numb
     }
   }
 
-  // 5. Overseas Keys Causeway Bridge (x = 80, half-width 14m, z = 1995..2725)
-  if (Math.abs(x - 80) <= 14 && z >= 1995 && z <= 2725) {
-    const t = THREE.MathUtils.clamp((z - 1995) / (2725 - 1995), 0, 1);
-    if (t < 0.16) return smoothRamp(t / 0.16) * 4.2;
-    if (t > 0.84) return smoothRamp((1 - t) / 0.16) * 4.2;
-    return 4.2;
+  // 5. Overseas Keys Causeway Bridges (North span z = 1995..2725, South Bahia span z = 3355..3725)
+  if (Math.abs(x - 80) <= 14) {
+    if (z >= 1995 && z <= 2725) {
+      const t = THREE.MathUtils.clamp((z - 1995) / (2725 - 1995), 0, 1);
+      if (t < 0.16) return smoothRamp(t / 0.16) * 4.2;
+      if (t > 0.84) return smoothRamp((1 - t) / 0.16) * 4.2;
+      return 4.2;
+    }
+    if (z >= 3355 && z <= 3725) {
+      const t = THREE.MathUtils.clamp((z - 3355) / (3725 - 3355), 0, 1);
+      return Math.sin(t * Math.PI) * 4.4;
+    }
+  }
+
+  // 5b. Grand Atlantic Causeway Bridge (z = -1280, x = 2360..3140) linking Vice Beach East to Port Vice Harbor
+  if (Math.abs(z - -1280) <= 14 && x >= 2360 && x <= 3140) {
+    return bridgeArchProfile(x, 2360, 3140, 4.6);
+  }
+
+  // 5c. Fisher Inlet Bridge (x = 2000, z = 1380..1540) linking Vice Beach East to Fisher Reef Island
+  if (Math.abs(x - 2000) <= 14 && z >= 1380 && z <= 1540) {
+    const t = THREE.MathUtils.clamp((z - 1380) / (1540 - 1380), 0, 1);
+    return Math.sin(t * Math.PI) * 2.8;
+  }
+
+  // 5d. Vice City International Airport Connector Bridges
+  if (Math.abs(z - 2080) <= 14 && x >= -1140 && x <= -940) {
+    return bridgeArchProfile(x, -1140, -940, 2.2);
+  }
+  if ((Math.abs(x - -1280) <= 14 || Math.abs(x - -1760) <= 14) && z >= 1990 && z <= 2050) {
+    const t = THREE.MathUtils.clamp((z - 1990) / 60, 0, 1);
+    return Math.sin(t * Math.PI) * 1.4;
   }
 
   // 6. Sculpted 3D Urban & Island City Parks (rolling green hills, meadows & shallow ponds)
@@ -689,6 +740,30 @@ export function getGroundHeightAt(x: number, z: number, currentY?: number): numb
 
   // 13. Key Leonida Tropical Island (x = -360..520, z = 2720..3360)
   if (x >= -360 && x <= 520 && z >= 2720 && z <= 3360) {
+    return 0;
+  }
+
+  // 13b. Bahia Honda Southern Resort Key (x = -520..680, z = 3720..4520)
+  if (x >= -520 && x <= 680 && z >= 3720 && z <= 4520) {
+    return 0;
+  }
+
+  // 13c. Fisher Reef Resort Island & Beaches (x = 1760..2610, z = 1520..2560)
+  if (x >= 1760 && x <= 2610 && z >= 1520 && z <= 2560) {
+    if (x > 2480) {
+      const eastSandT = (x - 2480) / 130;
+      return THREE.MathUtils.lerp(0.08, -0.32, eastSandT);
+    }
+    return 0;
+  }
+
+  // 13d. Vice City International Airport Peninsula (x = -2560..-1102, z = 2040..2840)
+  if (x >= -2560 && x <= -1102 && z >= 2040 && z <= 2840) {
+    return 0;
+  }
+
+  // 13e. Port Vice Harbor Coastal Resort Town at Mount Vice Bay (x = 3120..3560, z = -2080..-1120)
+  if (x >= 3120 && x <= 3560 && z >= -2080 && z <= -1120) {
     return 0;
   }
 

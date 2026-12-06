@@ -14,657 +14,18 @@ import {
   createNeonSignMaterial,
   createPalmBarkMaterial,
 } from './worldMaterials';
+import {
+  type ParkedVehicleKind,
+  getVehicleMetricSpec,
+  buildSculptedVehicleGeometry,
+  buildSculptedCabinGlassGeometry,
+  buildSculptedWheelGeometry,
+} from './vehicleModels';
 
-type ParkedVehicleKind =
-  | 'sedan'
-  | 'muscle'
-  | 'suv'
-  | 'van'
-  | 'pickup'
-  | 'boxtruck'
-  | 'police'
-  | 'bus';
 
-interface VehicleMetricSpec {
-  width: number;
-  length: number;
-  height: number;
-  wheelR: number;
-  wheelW: number;
-  wheelBaseFrac: number;
-  groundClear: number;
-  beltY: number;
-  frontBumperZ: number;
-  hoodStartZ: number;
-  cowlZ: number;
-  roofFrontZ: number;
-  roofRearZ: number;
-  deckZ: number;
-  tumblehome: number;
-  fenderFlare: number;
-}
 
-function getVehicleMetricSpec(kind: ParkedVehicleKind): VehicleMetricSpec {
-  switch (kind) {
-    case 'muscle':
-      return {
-        width: 1.98,
-        length: 4.96,
-        height: 1.40,
-        wheelR: 0.37,
-        wheelW: 0.29,
-        wheelBaseFrac: 0.31,
-        groundClear: 0.19,
-        beltY: 0.90,
-        frontBumperZ: 0.48,
-        hoodStartZ: 0.43,
-        cowlZ: 0.14,
-        roofFrontZ: -0.04,
-        roofRearZ: -0.24,
-        deckZ: -0.44,
-        tumblehome: 0.78,
-        fenderFlare: 0.065,
-      };
-    case 'suv':
-      return {
-        width: 2.08,
-        length: 5.14,
-        height: 1.84,
-        wheelR: 0.43,
-        wheelW: 0.30,
-        wheelBaseFrac: 0.31,
-        groundClear: 0.27,
-        beltY: 1.16,
-        frontBumperZ: 0.48,
-        hoodStartZ: 0.44,
-        cowlZ: 0.19,
-        roofFrontZ: 0.04,
-        roofRearZ: -0.42,
-        deckZ: -0.48,
-        tumblehome: 0.84,
-        fenderFlare: 0.055,
-      };
-    case 'van':
-      return {
-        width: 2.10,
-        length: 5.48,
-        height: 2.24,
-        wheelR: 0.40,
-        wheelW: 0.28,
-        wheelBaseFrac: 0.33,
-        groundClear: 0.25,
-        beltY: 1.22,
-        frontBumperZ: 0.485,
-        hoodStartZ: 0.44,
-        cowlZ: 0.31,
-        roofFrontZ: 0.16,
-        roofRearZ: -0.46,
-        deckZ: -0.49,
-        tumblehome: 0.89,
-        fenderFlare: 0.035,
-      };
-    case 'pickup':
-      return {
-        width: 2.14,
-        length: 5.86,
-        height: 1.94,
-        wheelR: 0.45,
-        wheelW: 0.32,
-        wheelBaseFrac: 0.33,
-        groundClear: 0.29,
-        beltY: 1.24,
-        frontBumperZ: 0.48,
-        hoodStartZ: 0.44,
-        cowlZ: 0.18,
-        roofFrontZ: 0.04,
-        roofRearZ: -0.06,
-        deckZ: -0.10,
-        tumblehome: 0.85,
-        fenderFlare: 0.072,
-      };
-    case 'boxtruck':
-      return {
-        width: 2.46,
-        length: 8.35,
-        height: 2.48,
-        wheelR: 0.48,
-        wheelW: 0.34,
-        wheelBaseFrac: 0.33,
-        groundClear: 0.30,
-        beltY: 1.38,
-        frontBumperZ: 0.49,
-        hoodStartZ: 0.46,
-        cowlZ: 0.35,
-        roofFrontZ: 0.27,
-        roofRearZ: 0.14,
-        deckZ: 0.11,
-        tumblehome: 0.90,
-        fenderFlare: 0.035,
-      };
-    case 'police':
-      return {
-        width: 1.96,
-        length: 5.02,
-        height: 1.49,
-        wheelR: 0.37,
-        wheelW: 0.28,
-        wheelBaseFrac: 0.31,
-        groundClear: 0.21,
-        beltY: 0.94,
-        frontBumperZ: 0.48,
-        hoodStartZ: 0.43,
-        cowlZ: 0.17,
-        roofFrontZ: -0.01,
-        roofRearZ: -0.24,
-        deckZ: -0.38,
-        tumblehome: 0.81,
-        fenderFlare: 0.048,
-      };
-    case 'bus':
-      return {
-        width: 2.58,
-        length: 11.4,
-        height: 3.12,
-        wheelR: 0.52,
-        wheelW: 0.34,
-        wheelBaseFrac: 0.32,
-        groundClear: 0.30,
-        beltY: 1.48,
-        frontBumperZ: 0.49,
-        hoodStartZ: 0.485,
-        cowlZ: 0.47,
-        roofFrontZ: 0.43,
-        roofRearZ: -0.46,
-        deckZ: -0.49,
-        tumblehome: 0.93,
-        fenderFlare: 0.02,
-      };
-    case 'sedan':
-    default:
-      return {
-        width: 1.92,
-        length: 4.86,
-        height: 1.46,
-        wheelR: 0.36,
-        wheelW: 0.27,
-        wheelBaseFrac: 0.31,
-        groundClear: 0.20,
-        beltY: 0.92,
-        frontBumperZ: 0.48,
-        hoodStartZ: 0.43,
-        cowlZ: 0.17,
-        roofFrontZ: -0.01,
-        roofRearZ: -0.24,
-        deckZ: -0.38,
-        tumblehome: 0.80,
-        fenderFlare: 0.048,
-      };
-  }
-}
 
-function smoothStep(edge0: number, edge1: number, x: number): number {
-  const t = THREE.MathUtils.clamp((x - edge0) / (edge1 - edge0 || 1e-5), 0, 1);
-  return t * t * (3 - 2 * t);
-}
 
-/**
- * Evaluates longitudinal upper silhouette `yTop(zn)`, beltline `yBelt(zn)`, underbody `yBot(zn)`,
- * plan-view taper `planScale(zn)`, fender swell, and wheel-well arch cutout lift for `zn` in `[-0.5, +0.5]`.
- */
-function sampleVehicleProfile(spec: VehicleMetricSpec, zn: number, kind: ParkedVehicleKind) {
-  const halfW = spec.width * 0.5;
-  const wheelZ = spec.wheelBaseFrac;
-  const archHalfSpan = (spec.wheelR * 1.18) / spec.length;
-
-  // Semicircular wheel-well arch cutout over front (+wheelZ) and rear (-wheelZ) axles
-  let archLift = 0;
-  let archFlare = 0;
-  for (const axleZ of [-wheelZ, wheelZ]) {
-    const u = (zn - axleZ) / archHalfSpan;
-    if (Math.abs(u) < 1) {
-      const dome = Math.sqrt(Math.max(0, 1 - u * u));
-      archLift = Math.max(archLift, dome * (spec.wheelR * 1.12 - spec.groundClear * 0.65));
-    }
-    const flareDome = Math.exp(-Math.pow((zn - axleZ) / (archHalfSpan * 1.35), 2));
-    archFlare = Math.max(archFlare, flareDome * spec.fenderFlare);
-  }
-
-  // Plan-view aerodynamic corner rounding at front nose & rear bumper
-  let planTaper = 1.0;
-  if (zn > 0.34) {
-    const t = (zn - 0.34) / 0.16;
-    planTaper = 1.0 - t * t * (kind === 'bus' ? 0.08 : 0.22);
-  } else if (zn < -0.36) {
-    const t = (-0.36 - zn) / 0.14;
-    planTaper = 1.0 - t * t * (kind === 'bus' ? 0.06 : 0.16);
-  }
-
-  // Lower valence approach/departure upward sweep at front & rear bumpers
-  let yBot = spec.groundClear;
-  if (zn > 0.38) {
-    yBot += Math.pow((zn - 0.38) / 0.12, 1.8) * 0.11;
-  } else if (zn < -0.38) {
-    yBot += Math.pow((-0.38 - zn) / 0.12, 1.8) * 0.12;
-  }
-
-  // Swept beltline rising subtly from nose toward muscular rear haunch
-  const beltSweep = (0.5 - zn) * (kind === 'bus' ? 0.02 : 0.09);
-  let yBelt = spec.beltY + beltSweep;
-  if (zn > spec.hoodStartZ) {
-    const nt = (zn - spec.hoodStartZ) / (0.5 - spec.hoodStartZ);
-    yBelt = THREE.MathUtils.lerp(yBelt, spec.groundClear + 0.42, nt * nt * (kind === 'bus' ? 0.2 : 0.82));
-  } else if (zn < -0.43) {
-    const rt = (-0.43 - zn) / 0.07;
-    yBelt = THREE.MathUtils.lerp(yBelt, spec.groundClear + 0.48, rt * rt * (kind === 'bus' || kind === 'van' ? 0.15 : 0.65));
-  }
-
-  // Upper silhouette profile: front bumper -> grille -> sloped hood -> raked A-pillar -> arched roof -> C/D-pillar -> trunk/tailgate
-  let yTop: number;
-  let inCabinZone = false;
-
-  if (kind === 'bus') {
-    if (zn > 0.45) {
-      const t = (zn - 0.45) / 0.05;
-      yTop = THREE.MathUtils.lerp(spec.height * 0.96, spec.beltY * 0.85, t * t);
-    } else if (zn < -0.46) {
-      const t = (-0.46 - zn) / 0.04;
-      yTop = THREE.MathUtils.lerp(spec.height * 0.97, spec.beltY * 0.95, t * t);
-    } else {
-      const crown = Math.cos((zn / 0.46) * Math.PI * 0.42) * 0.06;
-      yTop = spec.height - 0.05 + crown;
-      inCabinZone = zn > -0.44 && zn < 0.46;
-    }
-  } else if (zn >= spec.hoodStartZ) {
-    // Front fascia & rounded upper grille nose
-    const t = (zn - spec.hoodStartZ) / (0.5 - spec.hoodStartZ);
-    const hoodFrontY = spec.beltY - (kind === 'suv' || kind === 'van' ? 0.04 : 0.11);
-    yTop = THREE.MathUtils.lerp(hoodFrontY, spec.groundClear + 0.36, Math.pow(t, 1.65));
-  } else if (zn >= spec.cowlZ) {
-    // Sloped aerodynamic hood from cowl down to grille header
-    const t = (zn - spec.cowlZ) / Math.max(0.01, spec.hoodStartZ - spec.cowlZ);
-    const hoodFrontY = spec.beltY - (kind === 'suv' || kind === 'van' ? 0.04 : 0.11);
-    const cowlY = spec.beltY + 0.02;
-    yTop = THREE.MathUtils.lerp(cowlY, hoodFrontY, Math.pow(t, 0.88)) + Math.sin(t * Math.PI) * 0.025;
-  } else if (zn >= spec.roofFrontZ) {
-    // Raked A-pillar windshield climb
-    const t = smoothStep(spec.cowlZ, spec.roofFrontZ, zn);
-    yTop = THREE.MathUtils.lerp(spec.beltY + 0.02, spec.height - 0.02, t);
-    inCabinZone = true;
-  } else if (zn >= spec.roofRearZ) {
-    // Gently arched roof with subtle aerodynamic crown
-    const mid = (spec.roofFrontZ + spec.roofRearZ) * 0.5;
-    const span = Math.max(0.05, (spec.roofFrontZ - spec.roofRearZ) * 0.5);
-    const u = (zn - mid) / span;
-    yTop = spec.height - u * u * 0.025;
-    inCabinZone = true;
-  } else if (zn >= spec.deckZ) {
-    // Raked C-pillar / fastback / SUV D-pillar backlight
-    const t = smoothStep(spec.roofRearZ, spec.deckZ, zn);
-    const deckEndH = kind === 'suv' || kind === 'van' ? spec.beltY + 0.08 : spec.beltY + 0.06;
-    yTop = THREE.MathUtils.lerp(spec.height - 0.025, deckEndH, t);
-    inCabinZone = true;
-  } else {
-    // Rear trunk decklid + subtle aero lip spoiler + rounded rear bumper wrap
-    const t = (spec.deckZ - zn) / Math.max(0.02, 0.5 + spec.deckZ);
-    const deckStartH = kind === 'suv' || kind === 'van' ? spec.beltY + 0.08 : spec.beltY + 0.06;
-    const lipBoost = kind === 'muscle' || kind === 'sedan' ? Math.exp(-Math.pow((t - 0.62) * 5.5, 2)) * 0.035 : 0;
-    if (t < 0.72) {
-      yTop = THREE.MathUtils.lerp(deckStartH, deckStartH - 0.03, t / 0.72) + lipBoost;
-    } else {
-      const bt = (t - 0.72) / 0.28;
-      yTop = THREE.MathUtils.lerp(deckStartH - 0.03, spec.groundClear + 0.44, bt * bt);
-    }
-  }
-
-  yTop = Math.max(yTop, yBelt + 0.015);
-
-  return {
-    halfW: halfW * planTaper,
-    archLift,
-    archFlare,
-    yBot,
-    yBelt,
-    yTop,
-    inCabinZone,
-  };
-}
-
-/**
- * Builds a true smooth-normal 3D lofted automotive body mesh (`28` longitudinal stations x `18` cross-section ring vertices)
- * with rounded bumpers, sloped crowned hood, flared muscular fenders, wheel-well arch cutouts, door character sculpt,
- * raked A-pillars, tumblehome-narrowed arched roof, and C/D-pillars!
- */
-function buildSculptedVehicleGeometry(kind: ParkedVehicleKind): THREE.BufferGeometry {
-  const spec = getVehicleMetricSpec(kind);
-  const zFracs = [
-    -0.50, -0.485, -0.46, -0.42, -0.38, -0.345, -0.31, -0.275, -0.24,
-    -0.18, -0.11, -0.04, 0.02, 0.08, 0.14, 0.18, 0.22,
-    0.275, 0.31, 0.345, 0.38, 0.42, 0.455, 0.48, 0.494, 0.50,
-  ];
-
-  const RING = 18;
-  const stationRings: Array<Array<[number, number, number]>> = [];
-
-  for (const zn of zFracs) {
-    const z = zn * spec.length;
-    const p = sampleVehicleProfile(spec, zn, kind);
-    const wBase = p.halfW;
-    const wSill = wBase * 0.90;
-    const wMidDoor = wBase * (0.97 + p.archFlare * 0.6);
-    const wShoulder = wBase * (1.0 + p.archFlare);
-    const wBelt = wBase * 0.94;
-    const cabinRise = Math.max(0, p.yTop - p.yBelt);
-    const cabinBlend = smoothStep(0.03, 0.32, cabinRise);
-    const wUpper = THREE.MathUtils.lerp(wBelt * 0.92, wBase * spec.tumblehome, cabinBlend);
-    const wRoofEdge = wUpper * 0.92;
-    const wRoofMid = wRoofEdge * 0.52;
-
-    const ySill = Math.max(p.yBot + 0.03, p.yBot + p.archLift);
-    const yMidDoor = THREE.MathUtils.lerp(ySill, p.yBelt, 0.46);
-    const yShoulder = p.yBelt - 0.045;
-    const yUpper = THREE.MathUtils.lerp(p.yBelt, p.yTop, 0.68);
-    const yRoofEdge = p.yTop - 0.028 * cabinBlend - 0.01;
-    const yCrown = p.yTop + 0.018;
-
-    const ring: Array<[number, number, number]> = [
-      [0, p.yBot, z],
-      [wSill * 0.72, p.yBot, z],
-      [wSill, ySill, z],
-      [wMidDoor, yMidDoor, z],
-      [wShoulder, yShoulder, z],
-      [wBelt, p.yBelt, z],
-      [wUpper, yUpper, z],
-      [wRoofEdge, yRoofEdge, z],
-      [wRoofMid, yCrown - 0.005, z],
-      [0, yCrown, z],
-      [-wRoofMid, yCrown - 0.005, z],
-      [-wRoofEdge, yRoofEdge, z],
-      [-wUpper, yUpper, z],
-      [-wBelt, p.yBelt, z],
-      [-wShoulder, yShoulder, z],
-      [-wMidDoor, yMidDoor, z],
-      [-wSill, ySill, z],
-      [-wSill * 0.72, p.yBot, z],
-    ];
-    stationRings.push(ring);
-  }
-
-  const numZ = stationRings.length;
-  const vertCount = numZ * RING + 2;
-  const positions = new Float32Array(vertCount * 3);
-  let vPtr = 0;
-
-  for (let i = 0; i < numZ; i++) {
-    for (let k = 0; k < RING; k++) {
-      const [vx, vy, vz] = stationRings[i][k];
-      positions[vPtr++] = vx;
-      positions[vPtr++] = vy;
-      positions[vPtr++] = vz;
-    }
-  }
-
-  // Rear & Front cap center vertices
-  const rearCenterIdx = numZ * RING;
-  const rearY = (stationRings[0][0][1] + stationRings[0][9][1]) * 0.5;
-  positions[vPtr++] = 0;
-  positions[vPtr++] = rearY;
-  positions[vPtr++] = stationRings[0][0][2] - 0.02;
-
-  const frontCenterIdx = numZ * RING + 1;
-  const frontY = (stationRings[numZ - 1][0][1] + stationRings[numZ - 1][9][1]) * 0.5;
-  positions[vPtr++] = 0;
-  positions[vPtr++] = frontY;
-  positions[vPtr++] = stationRings[numZ - 1][0][2] + 0.02;
-
-  const indices: number[] = [];
-  for (let i = 0; i < numZ - 1; i++) {
-    const rowA = i * RING;
-    const rowB = (i + 1) * RING;
-    for (let k = 0; k < RING; k++) {
-      const kNext = (k + 1) % RING;
-      const a = rowA + k;
-      const b = rowB + k;
-      const c = rowB + kNext;
-      const d = rowA + kNext;
-      // Verified outward-pointing winding (AD x AB)
-      indices.push(a, d, b, b, d, c);
-    }
-  }
-
-  // Rear cap (-Z normal) & Front cap (+Z normal)
-  for (let k = 0; k < RING; k++) {
-    const kNext = (k + 1) % RING;
-    indices.push(rearCenterIdx, kNext, k);
-    const fBase = (numZ - 1) * RING;
-    indices.push(frontCenterIdx, fBase + k, fBase + kNext);
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/**
- * Builds the flush, raked dark-tinted sky-reflecting automotive glass cabin shell
- * (raked front windshield, side window daylight openings, and raked rear backlight)
- * seated flush onto `buildSculptedVehicleGeometry(kind)` while leaving painted A-pillars & roof cap exposed!
- */
-function buildSculptedCabinGlassGeometry(kind: ParkedVehicleKind): THREE.BufferGeometry {
-  const spec = getVehicleMetricSpec(kind);
-  const zStart = kind === 'bus' ? -0.45 : spec.deckZ + 0.012;
-  const zEnd = kind === 'bus' ? 0.475 : spec.cowlZ - 0.008;
-
-  const positions: number[] = [];
-  const indices: number[] = [];
-
-  // 1) Side window wrap-around glass ribbons (left & right flush curved side glass between beltline and roof rail)
-  const sideSteps = 12;
-  for (const side of [-1, 1]) {
-    const baseV = positions.length / 3;
-    const sideZ0 = kind === 'bus' ? -0.43 : spec.deckZ + 0.045;
-    const sideZ1 = kind === 'bus' ? 0.42 : spec.cowlZ - 0.045;
-    for (let i = 0; i <= sideSteps; i++) {
-      const t = i / sideSteps;
-      const zn = THREE.MathUtils.lerp(sideZ0, sideZ1, t);
-      const z = zn * spec.length;
-      const p = sampleVehicleProfile(spec, zn, kind);
-      const cabinRise = Math.max(0.02, p.yTop - p.yBelt);
-      const cabinBlend = smoothStep(0.03, 0.32, cabinRise);
-      const wBelt = p.halfW * 0.94 + 0.009;
-      const wUpper = THREE.MathUtils.lerp(wBelt * 0.92, p.halfW * spec.tumblehome, cabinBlend) + 0.009;
-
-      const yBotG = p.yBelt + 0.028;
-      const yTopG = Math.max(yBotG + 0.04, THREE.MathUtils.lerp(p.yBelt, p.yTop, 0.84) - 0.025);
-      const xBot = side * THREE.MathUtils.lerp(wBelt, wUpper, 0.08);
-      const xTop = side * THREE.MathUtils.lerp(wBelt, wUpper, 0.88);
-
-      positions.push(xBot, yBotG, z);
-      positions.push(xTop, yTopG, z);
-    }
-    for (let i = 0; i < sideSteps; i++) {
-      const a = baseV + i * 2;
-      const b = baseV + (i + 1) * 2;
-      const c = b + 1;
-      const d = a + 1;
-      if (side > 0) {
-        indices.push(a, d, b, b, d, c);
-      } else {
-        indices.push(a, b, d, b, c, d);
-      }
-    }
-  }
-
-  // 2) Flush Raked Front Windshield (framed by painted left & right A-pillars!)
-  const wsCols = 8;
-  const wsRows = 6;
-  const wsBase = positions.length / 3;
-  const wsZ0 = kind === 'bus' ? 0.435 : spec.roofFrontZ + 0.015;
-  const wsZ1 = zEnd;
-  for (let r = 0; r <= wsRows; r++) {
-    const vr = r / wsRows;
-    const zn = THREE.MathUtils.lerp(wsZ0, wsZ1, vr);
-    const z = zn * spec.length + 0.012;
-    const p = sampleVehicleProfile(spec, zn, kind);
-    const cabinRise = Math.max(0.01, p.yTop - p.yBelt);
-    const cabinBlend = smoothStep(0.03, 0.32, cabinRise);
-    const wSpan = THREE.MathUtils.lerp(p.halfW * 0.82, p.halfW * spec.tumblehome * 0.82, cabinBlend);
-    const yRow = p.yTop + 0.012;
-    for (let c = 0; c <= wsCols; c++) {
-      const u = (c / wsCols) * 2 - 1;
-      const archDrop = u * u * 0.018;
-      const zCurve = (1 - u * u) * 0.035;
-      positions.push(u * wSpan, yRow - archDrop, z + zCurve);
-    }
-  }
-  for (let r = 0; r < wsRows; r++) {
-    for (let c = 0; c < wsCols; c++) {
-      const a = wsBase + r * (wsCols + 1) + c;
-      const b = a + 1;
-      const d = a + (wsCols + 1);
-      const e = d + 1;
-      indices.push(a, d, b, b, d, e);
-    }
-  }
-
-  // 3) Flush Raked Rear Backlight / Tailgate Window (framed by painted C/D-pillars!)
-  if (kind !== 'van' && kind !== 'boxtruck') {
-    const rwBase = positions.length / 3;
-    const rwZ0 = zStart;
-    const rwZ1 = kind === 'bus' ? -0.43 : spec.roofRearZ - 0.015;
-    for (let r = 0; r <= wsRows; r++) {
-      const vr = r / wsRows;
-      const zn = THREE.MathUtils.lerp(rwZ0, rwZ1, vr);
-      const z = zn * spec.length - 0.012;
-      const p = sampleVehicleProfile(spec, zn, kind);
-      const cabinRise = Math.max(0.01, p.yTop - p.yBelt);
-      const cabinBlend = smoothStep(0.03, 0.32, cabinRise);
-      const wSpan = THREE.MathUtils.lerp(p.halfW * 0.78, p.halfW * spec.tumblehome * 0.80, cabinBlend);
-      const yRow = p.yTop + 0.012;
-      for (let c = 0; c <= wsCols; c++) {
-        const u = (c / wsCols) * 2 - 1;
-        const archDrop = u * u * 0.016;
-        const zCurve = -(1 - u * u) * 0.03;
-        positions.push(u * wSpan, yRow - archDrop, z + zCurve);
-      }
-    }
-    for (let r = 0; r < wsRows; r++) {
-      for (let c = 0; c < wsCols; c++) {
-        const a = rwBase + r * (wsCols + 1) + c;
-        const b = a + 1;
-        const d = a + (wsCols + 1);
-        const e = d + 1;
-        indices.push(a, d, b, b, d, e);
-      }
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/**
- * Builds a unit-scale (`radius = 1`, `width = 1` along X) sculpted tire + 5-spoke metallic silver alloy rim geometry
- * using vertex colors so ALL wheels in the city render with rounded rubber shoulders & recessed alloy spokes in 1 draw call!
- */
-function buildSculptedWheelGeometry(): THREE.BufferGeometry {
-  const segs = 20;
-  const positions: number[] = [];
-  const colors: number[] = [];
-  const indices: number[] = [];
-
-  const pushVert = (x: number, y: number, z: number, r: number, g: number, b: number) => {
-    positions.push(x, y, z);
-    colors.push(r, g, b);
-    return positions.length / 3 - 1;
-  };
-
-  // Profile stations from inner sidewall (-0.5) -> tread -> rounded outer sidewall -> alloy rim flange -> recessed barrel -> hub
-  // Symmetric on BOTH -X and +X faces so left & right wheels both display full 5-spoke alloy rims outward!
-  const profile: Array<[number, number, [number, number, number]]> = [
-    [-0.36, 0.62, [0.72, 0.75, 0.80]], // -X alloy rim flange
-    [-0.46, 0.72, [0.10, 0.11, 0.12]], // -X sidewall mid
-    [-0.50, 0.88, [0.09, 0.095, 0.11]], // -X rounded tire shoulder
-    [-0.38, 1.00, [0.07, 0.075, 0.085]], // -X tread edge
-    [0.38, 1.00, [0.07, 0.075, 0.085]], // +X tread edge
-    [0.50, 0.88, [0.09, 0.095, 0.11]], // +X rounded tire shoulder
-    [0.46, 0.72, [0.10, 0.11, 0.12]], // +X sidewall mid
-    [0.36, 0.62, [0.72, 0.75, 0.80]], // +X alloy rim flange
-  ];
-
-  const pCount = profile.length;
-  for (let p = 0; p < pCount; p++) {
-    const [px, rad, [cr, cg, cb]] = profile[p];
-    for (let s = 0; s < segs; s++) {
-      const ang = (s / segs) * Math.PI * 2;
-      pushVert(px, Math.cos(ang) * rad, Math.sin(ang) * rad, cr, cg, cb);
-    }
-  }
-
-  for (let p = 0; p < pCount - 1; p++) {
-    const rowA = p * segs;
-    const rowB = (p + 1) * segs;
-    for (let s = 0; s < segs; s++) {
-      const sNext = (s + 1) % segs;
-      const a = rowA + s;
-      const b = rowB + s;
-      const c = rowB + sNext;
-      const d = rowA + sNext;
-      indices.push(a, d, b, b, d, c);
-    }
-  }
-
-  // Recessed dark brake rotor disc + 5 sculpted silver alloy spokes on BOTH wheel faces (-X and +X)
-  for (const side of [-1, 1]) {
-    const discX = side * 0.30;
-    const centerIdx = pushVert(discX, 0, 0, 0.12, 0.13, 0.15);
-    const ringStart = positions.length / 3;
-    for (let s = 0; s < segs; s++) {
-      const ang = (s / segs) * Math.PI * 2;
-      pushVert(discX, Math.cos(ang) * 0.62, Math.sin(ang) * 0.62, 0.09, 0.10, 0.12);
-    }
-    for (let s = 0; s < segs; s++) {
-      const sNext = (s + 1) % segs;
-      if (side > 0) {
-        indices.push(centerIdx, ringStart + s, ringStart + sNext);
-      } else {
-        indices.push(centerIdx, ringStart + sNext, ringStart + s);
-      }
-    }
-
-    // 5 Raised Metallic Alloy Spokes + Center Hub Cap
-    const hubX = side * 0.42;
-    const rimX = side * 0.40;
-    for (let sp = 0; sp < 5; sp++) {
-      const ang = (sp / 5) * Math.PI * 2;
-      const cos = Math.cos(ang);
-      const sin = Math.sin(ang);
-      const px = -sin * 0.075;
-      const pz = cos * 0.075;
-
-      const i0 = pushVert(hubX, cos * 0.10 - px, sin * 0.10 - pz, 0.78, 0.81, 0.86);
-      const i1 = pushVert(hubX, cos * 0.10 + px, sin * 0.10 + pz, 0.78, 0.81, 0.86);
-      const i2 = pushVert(rimX, cos * 0.60 + px * 0.82, sin * 0.60 + pz * 0.82, 0.72, 0.76, 0.82);
-      const i3 = pushVert(rimX, cos * 0.60 - px * 0.82, sin * 0.60 - pz * 0.82, 0.72, 0.76, 0.82);
-      if (side > 0) {
-        indices.push(i0, i2, i1, i0, i3, i2);
-      } else {
-        indices.push(i0, i1, i2, i0, i2, i3);
-      }
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
-}
 
 const PALM_CROWN_OFFSET_X = 0.34;
 const PALM_TRUNK_HEIGHT = 8.8;
@@ -965,10 +326,13 @@ export function buildStreetPropsAndAtmosphere(
     }
   }
 
-  // Star Island & Vice Beach East curbside SUVs / Muscle Cars / Sedans
-  for (const ax of [880, 1120, 1360, 1840, 2240]) {
-    for (let z = -680; z <= 680; z += 95) {
-      if (Math.abs(z % 80) < 22 || Math.abs(z - 360) < 35) continue;
+  // Star Island, Vice Beach East, Fisher Reef & Port Vice curbside SUVs / Muscle Cars / Sedans
+  for (const ax of [880, 1120, 1360, 1840, 2240, 3200, 3360]) {
+    const zStart = ax >= 3000 ? -1960 : -680;
+    const zEnd = ax >= 3000 ? -1180 : ax >= 1800 ? 2360 : 680;
+    for (let z = zStart; z <= zEnd; z += 110) {
+      if (Math.abs(z % 80) < 22 || Math.abs(z - 360) < 35 || Math.abs(z - -1280) < 35) continue;
+      if (getGroundHeightAt(ax + 11.35, z, 0) < -0.05) continue;
       const kind = pickKind(rand(), true);
       if (kind === 'bus') continue;
       vehiclePlacements.push({
@@ -2011,8 +1375,9 @@ export function buildStreetPropsAndAtmosphere(
   for (const ax of TRAFFIC_AVENUES_X) {
     if (ax < -1600) continue;
     for (const az of TRAFFIC_AVENUES_Z) {
-      if (Math.abs(az) > 1280) continue;
+      if (Math.abs(az) > 1280 && az < 2000) continue;
       if (Math.abs(ax) > 480 && (Math.abs(ax % 160) > 1 || Math.abs(az % 160) > 1)) continue;
+      if (getGroundHeightAt(ax, az, 0) < -0.05) continue;
       const isOcean = ax >= 240;
       const hasTrafficSignal = Math.abs(ax) <= 320 && Math.abs(az) <= 640;
       lamps.push({
@@ -2239,34 +1604,46 @@ export function buildStreetPropsAndAtmosphere(
       paintTrafficSignals();
     },
     shouldStop: (axis, direction, x, z) => {
+      if (Math.abs(x) > 345 || Math.abs(z) > 665) return false;
       const alongRoads = axis === 'z' ? TRAFFIC_AVENUES_Z : TRAFFIC_AVENUES_X;
       const position = axis === 'z' ? z : x;
-      let intersection = Number.POSITIVE_INFINITY;
+      let distToStopBar = Number.POSITIVE_INFINITY;
+      let intersectionCoord = 0;
       if (direction > 0) {
         for (const road of alongRoads) {
-          const distance = road - position - 7;
-          if (distance >= 0 && distance < intersection) intersection = distance;
+          const distance = road - position - 13.5;
+          if (distance >= 0 && distance < distToStopBar) {
+            distToStopBar = distance;
+            intersectionCoord = road;
+          }
         }
       } else {
         for (const road of alongRoads) {
-          const distance = position - road - 7;
-          if (distance >= 0 && distance < intersection) intersection = distance;
+          const distance = position - road - 13.5;
+          if (distance >= 0 && distance < distToStopBar) {
+            distToStopBar = distance;
+            intersectionCoord = road;
+          }
         }
       }
-      if (intersection > 24 || !Number.isFinite(intersection)) return false;
+      if (distToStopBar > 9.0 || !Number.isFinite(distToStopBar)) return false;
 
       const nearestX = axis === 'z'
         ? TRAFFIC_AVENUES_X.reduce((best, value) =>
           Math.abs(value - x) < Math.abs(best - x) ? value : best,
         TRAFFIC_AVENUES_X[0])
-        : position + (direction > 0 ? intersection + 7 : -intersection - 7);
+        : intersectionCoord;
       const nearestZ = axis === 'z'
-        ? position + (direction > 0 ? intersection + 7 : -intersection - 7)
+        ? intersectionCoord
         : TRAFFIC_AVENUES_Z.reduce((best, value) =>
           Math.abs(value - z) < Math.abs(best - z) ? value : best,
         TRAFFIC_AVENUES_Z[0]);
       if (Math.abs(nearestX) > 320 || Math.abs(nearestZ) > 640) return false;
-      return getTrafficLightState(axis, nearestX, nearestZ, signalElapsed) !== 'green';
+      const state = getTrafficLightState(axis, nearestX, nearestZ, signalElapsed);
+      if (state === 'green') return false;
+      // Close cars on late yellow clear the crosswalk smoothly instead of slamming brakes
+      if (state === 'yellow' && distToStopBar < 2.8) return false;
+      return true;
     },
   };
 

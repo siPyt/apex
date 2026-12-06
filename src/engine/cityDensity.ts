@@ -6,37 +6,45 @@ export interface CityDensityBudget {
   pedestrians: number;
   initialPedestrians: number;
   policeOfficers: number;
+  ambientVehicles: number;
+  ambientPedestrians: number;
   highwayVehicles: number;
   metroTrains: number;
 }
 
 const CITY_DENSITY_BUDGETS: Record<DeviceTier, CityDensityBudget> = {
   phone: {
-    roadVehicles: 24,
-    initialRoadVehicles: 12,
-    pedestrians: 24,
-    initialPedestrians: 8,
-    policeOfficers: 4,
-    highwayVehicles: 480,
-    metroTrains: 24,
+    roadVehicles: 42,
+    initialRoadVehicles: 24,
+    pedestrians: 56,
+    initialPedestrians: 28,
+    policeOfficers: 7,
+    ambientVehicles: 520,
+    ambientPedestrians: 560,
+    highwayVehicles: 600,
+    metroTrains: 28,
   },
   tablet: {
-    roadVehicles: 48,
-    initialRoadVehicles: 24,
-    pedestrians: 64,
-    initialPedestrians: 16,
-    policeOfficers: 9,
-    highwayVehicles: 960,
-    metroTrains: 36,
+    roadVehicles: 80,
+    initialRoadVehicles: 48,
+    pedestrians: 112,
+    initialPedestrians: 56,
+    policeOfficers: 14,
+    ambientVehicles: 1100,
+    ambientPedestrians: 1200,
+    highwayVehicles: 1200,
+    metroTrains: 40,
   },
   desktop: {
-    roadVehicles: 96,
-    initialRoadVehicles: 32,
-    pedestrians: 128,
-    initialPedestrians: 24,
-    policeOfficers: 16,
-    highwayVehicles: 1920,
-    metroTrains: 48,
+    roadVehicles: 140,
+    initialRoadVehicles: 84,
+    pedestrians: 200,
+    initialPedestrians: 100,
+    policeOfficers: 22,
+    ambientVehicles: 2200,
+    ambientPedestrians: 2400,
+    highwayVehicles: 2400,
+    metroTrains: 56,
   },
 };
 

@@ -11,6 +11,11 @@ describe('Leonida city population density', () => {
     expect(tablet.pedestrians).toBeGreaterThan(phone.pedestrians);
     expect(desktop.pedestrians).toBeGreaterThan(tablet.pedestrians);
     expect(desktop.highwayVehicles).toBeGreaterThanOrEqual(1_500);
+    expect(phone.ambientVehicles).toBeGreaterThanOrEqual(400);
+    expect(desktop.ambientVehicles).toBeGreaterThan(tablet.ambientVehicles);
+    expect(tablet.ambientVehicles).toBeGreaterThan(phone.ambientVehicles);
+    expect(desktop.ambientPedestrians).toBeGreaterThan(tablet.ambientPedestrians);
+    expect(tablet.ambientPedestrians).toBeGreaterThan(phone.ambientPedestrians);
   });
 
   it('starts enough traffic immediately and progressively fills the remaining budget', () => {

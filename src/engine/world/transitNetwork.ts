@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { DeviceTier } from './importedDistricts';
 import type { BuildingCollider } from '../viceCityWorld';
 import { getCityDensityBudget } from '../cityDensity';
+import { getSharedVehicleGeometries } from './vehicleModels';
 
 type RoutePoint = readonly [number, number];
 
@@ -72,6 +73,19 @@ export const HIGHWAY_ROUTES: readonly TransitRoute[] = [
       [-5000, -2200],
       [-7800, 3000],
       [-8800, 500],
+    ],
+  },
+  {
+    id: 'i-keys-bay',
+    name: 'Keys & Mount Vice Bay Causeway',
+    color: 0xf59e0b,
+    points: [
+      [-1840, 2160],
+      [80, 2880],
+      [80, 4120],
+      [2080, 2040],
+      [3360, -1600],
+      [4800, -1800],
     ],
   },
 ];
@@ -723,69 +737,42 @@ function makeMovingVehicles(
   routes: SampledRoute[],
   count: number,
   train: boolean,
-): { mesh: THREE.InstancedMesh; vehicles: MovingTransitVehicle[] } {
+): { mesh: THREE.InstancedMesh; glassMesh?: THREE.InstancedMesh; vehicles: MovingTransitVehicle[] } {
+  const muscleGeos = train ? null : getSharedVehicleGeometries('muscle');
   const geometry = train
     ? new THREE.BoxGeometry(3.2, 3.6, 18)
-    : new THREE.BufferGeometry().copy(new THREE.BoxGeometry(1.9, 1.05, 4.6));
-  if (!train) {
-    const position = geometry.getAttribute('position');
-    const count = position.count;
-    const baseVertices = new Float32Array(position.array as ArrayLike<number>);
-    const cabin = new THREE.BoxGeometry(1.62, 0.72, 2.15);
-    cabin.translate(0, 0.82, -0.25);
-    const cabinPosition = cabin.getAttribute('position');
-    const merged = new THREE.BufferGeometry();
-    merged.setAttribute(
-      'position',
-      new THREE.Float32BufferAttribute(
-        [...baseVertices, ...Array.from(cabinPosition.array)],
-        3,
-      ),
-    );
-    merged.setAttribute(
-      'normal',
-      new THREE.Float32BufferAttribute(
-        [
-          ...Array.from(geometry.getAttribute('normal').array),
-          ...Array.from(cabin.getAttribute('normal').array),
-        ],
-        3,
-      ),
-    );
-    merged.setAttribute(
-      'uv',
-      new THREE.Float32BufferAttribute(
-        [
-          ...Array.from(geometry.getAttribute('uv').array),
-          ...Array.from(cabin.getAttribute('uv').array),
-        ],
-        2,
-      ),
-    );
-    merged.setIndex([
-      ...(geometry.getIndex()?.array ?? Array.from({ length: count }, (_, index) => index)),
-      ...Array.from(
-        cabin.getIndex()?.array ?? Array.from({ length: cabinPosition.count }, (_, index) => index),
-        (index) => Number(index) + count,
-      ),
-    ]);
-    geometry.dispose();
-    cabin.dispose();
-    geometry.copy(merged);
-    merged.dispose();
-  }
+    : muscleGeos!.bodyGeo;
   const material = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    emissive: train ? 0x173d52 : 0x101010,
-    emissiveIntensity: train ? 0.7 : 0.3,
-    metalness: train ? 0.68 : 0.35,
-    roughness: train ? 0.3 : 0.48,
+    emissive: train ? 0x173d52 : 0x0c0c0c,
+    emissiveIntensity: train ? 0.7 : 0.2,
+    metalness: train ? 0.68 : 0.78,
+    roughness: train ? 0.3 : 0.16,
   });
   const mesh = new THREE.InstancedMesh(geometry, material, count);
   mesh.name = train ? 'Leonida Metro Trains' : 'Greater Leonida Highway Traffic';
   mesh.frustumCulled = false;
   mesh.castShadow = false;
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+  let glassMesh: THREE.InstancedMesh | undefined;
+  if (!train && muscleGeos) {
+    glassMesh = new THREE.InstancedMesh(
+      muscleGeos.glassGeo,
+      new THREE.MeshPhysicalMaterial({
+        color: 0x091018,
+        metalness: 0.15,
+        roughness: 0.05,
+        clearcoat: 1.0,
+      }),
+      count,
+    );
+    glassMesh.name = 'Greater Leonida Highway Traffic Glass';
+    glassMesh.frustumCulled = false;
+    glassMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    scene.add(glassMesh);
+  }
+
   const vehicles: MovingTransitVehicle[] = [];
   for (let i = 0; i < count; i++) {
     const routeIndex = i % routes.length;
@@ -797,11 +784,11 @@ function makeMovingVehicles(
     vehicles.push({
       routeIndex,
       distance: ((routeOrdinal / vehiclesPerRoute) * route.totalLength) % route.totalLength,
-      speed: train ? 34 + (laneIndex % 4) * 5 : 42 + (routeOrdinal % 6) * 4,
+      speed: train ? 36 + (laneIndex % 4) * 5 : 46 + (routeOrdinal % 6) * 4.5,
       lane,
-      direction: train ? 1 : laneIndex < 2 ? -1 : 1,
+      direction: train ? 1 : laneIndex < 2 ? 1 : -1,
     });
-    const highwayColors = [0xf0f2f4, 0x1c2f48, 0x9d1d2c, 0xd8a72f, 0x4b5563, 0x168a8a];
+    const highwayColors = [0xf0f2f4, 0x1c2f48, 0x9d1d2c, 0xd8a72f, 0x4b5563, 0x168a8a, 0x111317];
     mesh.setColorAt(
       i,
       new THREE.Color(train ? route.route.color : highwayColors[i % highwayColors.length]),
@@ -809,7 +796,7 @@ function makeMovingVehicles(
   }
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   scene.add(mesh);
-  return { mesh, vehicles };
+  return { mesh, glassMesh, vehicles };
 }
 
 function updateMovingVehicles(
@@ -818,6 +805,7 @@ function updateMovingVehicles(
   vehicles: MovingTransitVehicle[],
   dt: number,
   verticalOffset: number,
+  glassMesh?: THREE.InstancedMesh,
 ): void {
   const queues = new Map<string, MovingTransitVehicle[]>();
   for (const vehicle of vehicles) {
@@ -845,8 +833,8 @@ function updateMovingVehicles(
     const vehicle = vehicles[i];
     const route = routes[vehicle.routeIndex];
     const leadGap = leadGaps.get(vehicle) ?? route.totalLength;
-    const safeSpeed = leadGap < 34
-      ? vehicle.speed * THREE.MathUtils.clamp((leadGap - 8) / 20, 0, 1)
+    const safeSpeed = leadGap < 24
+      ? vehicle.speed * THREE.MathUtils.clamp((leadGap - 7) / 17, 0.08, 1)
       : vehicle.speed;
     vehicle.distance =
       (vehicle.distance + safeSpeed * vehicle.direction * dt + route.totalLength) %
@@ -865,8 +853,10 @@ function updateMovingVehicles(
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     mesh.setMatrixAt(i, dummy.matrix);
+    if (glassMesh) glassMesh.setMatrixAt(i, dummy.matrix);
   }
   mesh.instanceMatrix.needsUpdate = true;
+  if (glassMesh) glassMesh.instanceMatrix.needsUpdate = true;
 }
 
 export function buildTransitNetwork(
@@ -899,7 +889,8 @@ export function buildTransitNetwork(
     highwayRoutes,
     highwayTraffic.vehicles,
     0,
-    1.1,
+    0.65,
+    highwayTraffic.glassMesh,
   );
   updateMovingVehicles(metroTrains.mesh, subwayRoutes, metroTrains.vehicles, 0, 1.9);
 
@@ -910,7 +901,8 @@ export function buildTransitNetwork(
         highwayRoutes,
         highwayTraffic.vehicles,
         dt,
-        1.1,
+        0.65,
+        highwayTraffic.glassMesh,
       );
       updateMovingVehicles(metroTrains.mesh, subwayRoutes, metroTrains.vehicles, dt, 1.9);
     },

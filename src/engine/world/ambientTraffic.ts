@@ -1,0 +1,362 @@
+import * as THREE from 'three';
+import type { DeviceTier } from './importedDistricts';
+import { getCityDensityBudget } from '../cityDensity';
+import {
+  buildSurfaceArterialRoutes,
+  getGroundElevationForSurfacePoint,
+  getRightHandLaneOffset,
+  type SurfaceArterialLoop,
+} from './roadNetwork';
+import {
+  AUTOMOTIVE_PAINT_PALETTE,
+  type ParkedVehicleKind,
+  getSharedVehicleGeometries,
+  getVehicleMetricSpec,
+} from './vehicleModels';
+
+interface SampledLoopNode {
+  x: number;
+  y: number;
+  z: number;
+  dist: number;
+}
+
+interface SampledArterial {
+  loop: SurfaceArterialLoop;
+  nodes: SampledLoopNode[];
+  totalLen: number;
+}
+
+interface AmbientCar {
+  arterialIdx: number;
+  kind: ParkedVehicleKind;
+  slotInKind: number;
+  distance: number;
+  speed: number;
+  dir: 1 | -1;
+  laneOffset: number;
+  laneIndex: 0 | 1;
+}
+
+export interface AmbientTrafficSystem {
+  update(dt: number, playerX: number, playerY: number, playerZ: number): void;
+}
+
+const AMBIENT_KINDS: readonly ParkedVehicleKind[] = [
+  'sedan',
+  'muscle',
+  'suv',
+  'pickup',
+  'van',
+  'boxtruck',
+  'police',
+  'bus',
+];
+
+function sampleArterialLoop(loop: SurfaceArterialLoop): SampledArterial {
+  const nodes: SampledLoopNode[] = [];
+  let dist = 0;
+  let prev: readonly [number, number] | null = null;
+  for (const pt of loop.points) {
+    if (prev) {
+      const dx = pt[0] - prev[0];
+      const dz = pt[1] - prev[1];
+      const len = Math.hypot(dx, dz);
+      const steps = Math.max(1, Math.ceil(len / 35));
+      for (let s = 1; s <= steps; s++) {
+        const t = s / steps;
+        const x = prev[0] + dx * t;
+        const z = prev[1] + dz * t;
+        const last = nodes[nodes.length - 1];
+        dist += Math.hypot(x - last.x, z - last.z);
+        nodes.push({ x, y: getGroundElevationForSurfacePoint(x, z), z, dist });
+      }
+    } else {
+      nodes.push({
+        x: pt[0],
+        y: getGroundElevationForSurfacePoint(pt[0], pt[1]),
+        z: pt[1],
+        dist: 0,
+      });
+    }
+    prev = pt;
+  }
+  return { loop, nodes, totalLen: Math.max(1, dist) };
+}
+
+function evalLoopAt(
+  arterial: SampledArterial,
+  requestedDist: number,
+  outPos: THREE.Vector3,
+  outDir: THREE.Vector3,
+): void {
+  const d = ((requestedDist % arterial.totalLen) + arterial.totalLen) % arterial.totalLen;
+  const nodes = arterial.nodes;
+  let lo = 0;
+  let hi = nodes.length - 1;
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (nodes[mid].dist < d) lo = mid;
+    else hi = mid;
+  }
+  const a = nodes[lo];
+  const b = nodes[hi];
+  const span = Math.max(0.001, b.dist - a.dist);
+  const t = THREE.MathUtils.clamp((d - a.dist) / span, 0, 1);
+  outPos.set(
+    THREE.MathUtils.lerp(a.x, b.x, t),
+    THREE.MathUtils.lerp(a.y, b.y, t),
+    THREE.MathUtils.lerp(a.z, b.z, t),
+  );
+  outDir.set(b.x - a.x, b.y - a.y, b.z - a.z).normalize();
+}
+
+function pickAmbientKind(index: number): ParkedVehicleKind {
+  const r = index % 20;
+  if (r < 6) return 'sedan';
+  if (r < 10) return 'muscle';
+  if (r < 14) return 'suv';
+  if (r < 17) return 'pickup';
+  if (r === 17) return 'van';
+  if (r === 18) return 'boxtruck';
+  return index % 40 === 19 ? 'bus' : 'police';
+}
+
+export function buildAmbientCityTraffic(
+  scene: THREE.Scene,
+  deviceTier: DeviceTier,
+): AmbientTrafficSystem {
+  const budget = getCityDensityBudget(deviceTier);
+  const totalCount = budget.ambientVehicles;
+  const arterials = buildSurfaceArterialRoutes().map(sampleArterialLoop);
+
+  const cars: AmbientCar[] = [];
+  const countsByKind: Record<ParkedVehicleKind, number> = {
+    sedan: 0,
+    muscle: 0,
+    suv: 0,
+    van: 0,
+    pickup: 0,
+    boxtruck: 0,
+    police: 0,
+    bus: 0,
+  };
+
+  for (let i = 0; i < totalCount; i++) {
+    const arterialIdx = i % arterials.length;
+    const arterial = arterials[arterialIdx];
+    const ordinal = Math.floor(i / arterials.length);
+    const totalPerLoop = Math.max(1, Math.ceil(totalCount / arterials.length));
+    const dir: 1 | -1 = ordinal % 2 === 0 ? 1 : -1;
+    const laneIndex: 0 | 1 = arterial.loop.lanesPerSide > 1 ? ((ordinal >> 1) % 2 as 0 | 1) : 0;
+    // 'z' convention matches right-hand side relative to travel tangent: (-dir.z, 0, dir.x)
+    const laneOffset = getRightHandLaneOffset('z', dir, laneIndex);
+    const kind = pickAmbientKind(i);
+    const slotInKind = countsByKind[kind]++;
+    const laneBonus = laneIndex === 0 ? 3.5 : -1.5;
+    const kindFactor = kind === 'bus' || kind === 'boxtruck' ? 0.78 : kind === 'muscle' ? 1.15 : 1.0;
+
+    cars.push({
+      arterialIdx,
+      kind,
+      slotInKind,
+      distance: ((ordinal / totalPerLoop) * arterial.totalLen + (laneIndex * 19)) % arterial.totalLen,
+      speed: (arterial.loop.speed + laneBonus + (ordinal % 4) * 1.1) * kindFactor,
+      dir,
+      laneOffset,
+      laneIndex,
+    });
+  }
+
+  const paintMat = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    metalness: 0.80,
+    roughness: 0.14,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.04,
+    envMapIntensity: 1.2,
+  });
+  const glassMat = new THREE.MeshPhysicalMaterial({
+    color: 0x090f16,
+    metalness: 0.15,
+    roughness: 0.04,
+    clearcoat: 1.0,
+    envMapIntensity: 1.3,
+  });
+
+  const bodyInstByKind = {} as Record<ParkedVehicleKind, THREE.InstancedMesh | undefined>;
+  const glassInstByKind = {} as Record<ParkedVehicleKind, THREE.InstancedMesh | undefined>;
+  for (const kind of AMBIENT_KINDS) {
+    const n = countsByKind[kind];
+    if (n === 0) continue;
+    const { bodyGeo, glassGeo } = getSharedVehicleGeometries(kind);
+    const bodyInst = new THREE.InstancedMesh(bodyGeo, paintMat, n);
+    bodyInst.frustumCulled = false;
+    bodyInst.receiveShadow = true;
+    bodyInst.castShadow = false;
+    bodyInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+    const glassInst = new THREE.InstancedMesh(glassGeo, glassMat, n);
+    glassInst.frustumCulled = false;
+    glassInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+    scene.add(bodyInst, glassInst);
+    bodyInstByKind[kind] = bodyInst;
+    glassInstByKind[kind] = glassInst;
+  }
+
+  // Color every instance
+  const tmpColor = new THREE.Color();
+  for (let i = 0; i < cars.length; i++) {
+    const car = cars[i];
+    const bodyInst = bodyInstByKind[car.kind];
+    if (!bodyInst) continue;
+    const hex =
+      car.kind === 'police'
+        ? 0x11151e
+        : car.kind === 'bus'
+          ? 0xd8dee6
+          : AUTOMOTIVE_PAINT_PALETTE[i % AUTOMOTIVE_PAINT_PALETTE.length];
+    tmpColor.setHex(hex);
+    bodyInst.setColorAt(car.slotInKind, tmpColor);
+  }
+  for (const kind of AMBIENT_KINDS) {
+    const inst = bodyInstByKind[kind];
+    if (inst?.instanceColor) inst.instanceColor.needsUpdate = true;
+  }
+
+  // Headlights & Taillights in 1 InstancedMesh (4 boxes per car: 2 headlights, 2 taillights)
+  const lightInst = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(1, 1, 1),
+    new THREE.MeshBasicMaterial({ color: 0xffffff }),
+    totalCount * 4,
+  );
+  lightInst.frustumCulled = false;
+  lightInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const headCol = new THREE.Color(0xfff5d6);
+  const tailCol = new THREE.Color(0xff1a38);
+  for (let i = 0; i < totalCount; i++) {
+    lightInst.setColorAt(i * 4, headCol);
+    lightInst.setColorAt(i * 4 + 1, headCol);
+    lightInst.setColorAt(i * 4 + 2, tailCol);
+    lightInst.setColorAt(i * 4 + 3, tailCol);
+  }
+  if (lightInst.instanceColor) lightInst.instanceColor.needsUpdate = true;
+  scene.add(lightInst);
+
+  const dummy = new THREE.Object3D();
+  const lightDummy = new THREE.Object3D();
+  const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
+  const pos = new THREE.Vector3();
+  const dirVec = new THREE.Vector3();
+  const sideVec = new THREE.Vector3();
+  const lightOffset = new THREE.Vector3();
+  const queues = new Map<string, AmbientCar[]>();
+  const leadGaps = new Map<AmbientCar, number>();
+
+  const stepAndRender = (dt: number, playerX: number, playerY: number, playerZ: number) => {
+    queues.clear();
+    for (const car of cars) {
+      const key = `${car.arterialIdx}:${car.dir}:${car.laneIndex}`;
+      const q = queues.get(key);
+      if (q) q.push(car);
+      else queues.set(key, [car]);
+    }
+
+    leadGaps.clear();
+    for (const q of queues.values()) {
+      q.sort((a, b) => a.distance - b.distance);
+      const loopLen = arterials[q[0].arterialIdx].totalLen;
+      for (let i = 0; i < q.length; i++) {
+        const c = q[i];
+        const aheadIdx = c.dir > 0 ? (i + 1) % q.length : (i - 1 + q.length) % q.length;
+        let gap = (q[aheadIdx].distance - c.distance) * c.dir;
+        if (gap <= 0) gap += loopLen;
+        leadGaps.set(c, gap);
+      }
+    }
+
+    // Hide ambient cars right inside the interactive Cannon physics bubble when player is near ground
+    const hideRadiusSq = playerY < 160 ? 115 * 115 : 0;
+
+    for (let i = 0; i < cars.length; i++) {
+      const car = cars[i];
+      const arterial = arterials[car.arterialIdx];
+      const gap = leadGaps.get(car) ?? arterial.totalLen;
+      const safeSpeed =
+        gap < 22 ? car.speed * THREE.MathUtils.clamp((gap - 7) / 15, 0.05, 1) : car.speed;
+
+      car.distance =
+        (car.distance + safeSpeed * car.dir * dt + arterial.totalLen) % arterial.totalLen;
+      evalLoopAt(arterial, car.distance, pos, dirVec);
+
+      sideVec.set(-dirVec.z, 0, dirVec.x).normalize();
+      pos.addScaledVector(sideVec, car.laneOffset);
+
+      const dx = pos.x - playerX;
+      const dz = pos.z - playerZ;
+      const hidden = dx * dx + dz * dz < hideRadiusSq;
+      const bodyInst = bodyInstByKind[car.kind]!;
+      const glassInst = glassInstByKind[car.kind]!;
+
+      if (hidden) {
+        bodyInst.setMatrixAt(car.slotInKind, zeroMat);
+        glassInst.setMatrixAt(car.slotInKind, zeroMat);
+        lightInst.setMatrixAt(i * 4, zeroMat);
+        lightInst.setMatrixAt(i * 4 + 1, zeroMat);
+        lightInst.setMatrixAt(i * 4 + 2, zeroMat);
+        lightInst.setMatrixAt(i * 4 + 3, zeroMat);
+        continue;
+      }
+
+      const yaw = Math.atan2(dirVec.x, dirVec.z) + (car.dir < 0 ? Math.PI : 0);
+      const pitch = -Math.asin(THREE.MathUtils.clamp(dirVec.y * car.dir, -0.35, 0.35));
+
+      dummy.position.copy(pos);
+      dummy.rotation.order = 'YXZ';
+      dummy.rotation.set(pitch, yaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      bodyInst.setMatrixAt(car.slotInKind, dummy.matrix);
+      glassInst.setMatrixAt(car.slotInKind, dummy.matrix);
+
+      const spec = getVehicleMetricSpec(car.kind);
+      const headY = car.kind === 'suv' || car.kind === 'pickup' || car.kind === 'boxtruck' ? 0.90 : 0.70;
+      const tailY = car.kind === 'suv' || car.kind === 'pickup' || car.kind === 'boxtruck' ? 1.02 : 0.84;
+      const halfW = spec.width * 0.34;
+      const halfL = spec.length * 0.49;
+
+      const lightSpecs: Array<[number, number, number]> = [
+        [-halfW, headY, halfL],
+        [halfW, headY, halfL],
+        [-halfW, tailY, -halfL],
+        [halfW, tailY, -halfL],
+      ];
+      for (let li = 0; li < 4; li++) {
+        const [ox, oy, oz] = lightSpecs[li];
+        lightOffset.set(ox, oy, oz).applyEuler(dummy.rotation).add(pos);
+        lightDummy.position.copy(lightOffset);
+        lightDummy.rotation.copy(dummy.rotation);
+        lightDummy.scale.set(0.32, 0.11, 0.08);
+        lightDummy.updateMatrix();
+        lightInst.setMatrixAt(i * 4 + li, lightDummy.matrix);
+      }
+    }
+
+    for (const kind of AMBIENT_KINDS) {
+      const b = bodyInstByKind[kind];
+      const g = glassInstByKind[kind];
+      if (b) b.instanceMatrix.needsUpdate = true;
+      if (g) g.instanceMatrix.needsUpdate = true;
+    }
+    lightInst.instanceMatrix.needsUpdate = true;
+  };
+
+  stepAndRender(0, 0, 0, 16);
+
+  return {
+    update: (dt, px, py, pz) => {
+      stepAndRender(dt, px, py, pz);
+    },
+  };
+}

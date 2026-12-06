@@ -111,6 +111,14 @@ export function buildLandmarksAndDistricts(
     makeHorizontalRect(2075, 0, -100, 630, 3000),
     // Key Leonida Southern Tropical Island
     makeHorizontalRect(80, 0, 3040, 880, 640),
+    // Vice City International Airport Peninsula (south of West Mainland)
+    makeHorizontalRect(-1831, 0, 2440, 1458, 800),
+    // Fisher Reef Resort Island (south of Vice Beach East)
+    makeHorizontalRect(2120, 0, 2040, 720, 1040),
+    // Bahia Honda Southern Resort Key (south of Key Leonida)
+    makeHorizontalRect(80, 0, 4120, 1200, 800),
+    // Port Vice Harbor Coastal Resort Town (western bay shore of Mount Vice Island)
+    makeHorizontalRect(3340, 0, -1600, 440, 960),
   ];
   const mergedLandMesh = new THREE.Mesh(mergeStaticGeometries(landGeos), roadMat);
   mergedLandMesh.receiveShadow = true;
@@ -152,6 +160,16 @@ export function buildLandmarksAndDistricts(
   const keySandEast = makeHorizontalRect(555, -0.06, 3040, 90, 760);
   const keySandWest = makeHorizontalRect(-395, -0.06, 3040, 90, 760);
 
+  const fisherBeachGeo = new THREE.PlaneGeometry(140, 1040);
+  fisherBeachGeo.rotateX(-Math.PI / 2);
+  fisherBeachGeo.rotateZ(-0.003);
+  fisherBeachGeo.translate(2545, -0.08, 2040);
+
+  const bahiaSandNorth = makeHorizontalRect(80, -0.06, 3685, 1260, 80);
+  const bahiaSandSouth = makeHorizontalRect(80, -0.06, 4560, 1300, 95);
+  const bahiaSandEast = makeHorizontalRect(720, -0.06, 4120, 95, 920);
+  const bahiaSandWest = makeHorizontalRect(-560, -0.06, 4120, 95, 920);
+
   const beachMesh = new THREE.Mesh(
     mergeStaticGeometries([
       southBeachGeo,
@@ -161,6 +179,11 @@ export function buildLandmarksAndDistricts(
       keySandSouth,
       keySandEast,
       keySandWest,
+      fisherBeachGeo,
+      bahiaSandNorth,
+      bahiaSandSouth,
+      bahiaSandEast,
+      bahiaSandWest,
     ]),
     beachMat,
   );
@@ -185,6 +208,13 @@ export function buildLandmarksAndDistricts(
     // East Atlantic Barrier Island bayfront seawall & ocean boardwalk
     [1760, 0.36, -100, 1.6, 0.78, 3000],
     [2386, 0.14, -100, 12, 0.28, 3000],
+    // Fisher Reef bayfront seawall & boardwalk
+    [1760, 0.36, 2040, 1.6, 0.78, 1040],
+    [2474, 0.14, 2040, 12, 0.28, 1040],
+    // Port Vice Harbor western quay wall
+    [3120, 0.42, -1600, 2.0, 0.92, 960],
+    // Vice Airport northern canal seawall
+    [-1831, 0.4, 2040, 1458, 0.85, 1.8],
   ];
   const seawallInst = new THREE.InstancedMesh(
     unitBox,
@@ -405,8 +435,20 @@ export function buildLandmarksAndDistricts(
   addSampledSpanX(330, 800, -640, 28, 12, 2, true);
   addSampledSpanX(1520, 1780, -640, 28, 8, 2, false);
 
-  // 5) Overseas Keys Causeway Bridge (x = 80, z = 1995..2725)
+  // 5) Overseas Keys Causeway Bridges (North Key span + South Bahia Honda Key span)
   addSampledSpanZ(80, 1995, 2725, 28, 16, 1, true);
+  addSampledSpanZ(80, 3355, 3725, 28, 10, 2, true);
+
+  // 5b) Grand Atlantic Causeway Bridge (z = -1280, x = 2360..3140) linking Vice Beach East to Port Vice Harbor
+  addSampledSpanX(2360, 3140, -1280, 28, 18, 2, true);
+
+  // 5c) Fisher Inlet Bridge (x = 2000, z = 1380..1540)
+  addSampledSpanZ(2000, 1380, 1540, 28, 6, 2, true);
+
+  // 5d) Vice City International Airport Connector Bridges
+  addSampledSpanX(-1140, -940, 2080, 26, 6, 2, true);
+  addSampledSpanZ(-1280, 1990, 2050, 26, 4, 2, true);
+  addSampledSpanZ(-1760, 1990, 2050, 26, 4, 2, true);
 
   // 6) 6 Bayshore Canal Street Cross-Bridges
   for (const cbz of CANAL_CROSS_BRIDGES_Z) {
@@ -470,6 +512,9 @@ export function buildLandmarksAndDistricts(
     // Signature MacArthur I-395 Skyway Structural Pylons
     [680, 360, 86, 0xe2e6ec],
     [960, 360, 86, 0xe2e6ec],
+    // Grand Atlantic Causeway Pylons to Port Vice / Mount Vice Island
+    [2620, -1280, 68, 0xd8dee6],
+    [2880, -1280, 68, 0xd8dee6],
   ];
   const pylonInst = new THREE.InstancedMesh(
     unitBox,
@@ -1054,7 +1099,7 @@ export function buildLandmarksAndDistricts(
     }
   }
 
-  // --- E) Key Leonida Tropical Cabanas & Beach Houses (z = 2760 .. 3320) ---
+  // --- E) Key Leonida & Bahia Honda Southern Key Tropical Cabanas & Beach Resorts ---
   for (let kx = -280; kx <= 440; kx += 80) {
     for (let kz = 2800; kz <= 3200; kz += 80) {
       if (Math.abs(kx - 80) < 55) continue; // Keep central avenue to Lighthouse clear!
@@ -1068,6 +1113,190 @@ export function buildLandmarksAndDistricts(
         wallColor: pastelDecoPalette[Math.floor(rand() * pastelDecoPalette.length)],
         roofColor: roofTilePalette[Math.floor(rand() * roofTilePalette.length)],
       });
+    }
+  }
+  for (let kx = -440; kx <= 600; kx += 80) {
+    for (let kz = 3760; kz <= 4440; kz += 80) {
+      if (Math.abs(kx - 80) < 55) continue;
+      if (kx >= 440 && kz >= 3920 && kz <= 4320) {
+        decoBlocks.push({
+          x: kx,
+          z: kz,
+          w: 36,
+          h: 14 + rand() * 14,
+          d: 40,
+          color: pastelDecoPalette[Math.floor(rand() * pastelDecoPalette.length)],
+          neonColor: neonPalette[Math.floor(rand() * neonPalette.length)],
+          hasRoofPool: true,
+          hasFinTower: rand() > 0.4,
+          addPhysics: false,
+        });
+      } else {
+        lawnPads.push([kx, kz, 46, 46]);
+        suburbanHouses.push({
+          x: kx,
+          z: kz,
+          w: 19 + rand() * 5,
+          h: 4.6 + rand() * 2.4,
+          d: 16 + rand() * 4,
+          wallColor: pastelDecoPalette[Math.floor(rand() * pastelDecoPalette.length)],
+          roofColor: roofTilePalette[Math.floor(rand() * roofTilePalette.length)],
+        });
+      }
+    }
+  }
+
+  // --- F) Fisher Reef Resort Island (x = 1800..2440, z = 1560..2480) ---
+  for (let fx = 1800; fx <= 2440; fx += 80) {
+    for (let fz = 1560; fz <= 2480; fz += 80) {
+      if (fx >= 2360) {
+        decoBlocks.push({
+          x: fx,
+          z: fz,
+          w: 36,
+          h: 16 + rand() * 18,
+          d: 42,
+          color: pastelDecoPalette[Math.floor(rand() * pastelDecoPalette.length)],
+          neonColor: neonPalette[Math.floor(rand() * neonPalette.length)],
+          hasRoofPool: rand() > 0.35,
+          hasFinTower: rand() > 0.35,
+          addPhysics: false,
+        });
+      } else if (fx === 2120) {
+        const shaftH = 52 + rand() * 88;
+        glassTowers.push({
+          x: fx,
+          z: fz,
+          podiumW: 36,
+          podiumD: 36,
+          podiumH: 10,
+          shaftW: 25,
+          shaftD: 25,
+          shaftH,
+          topW: 17,
+          topD: 17,
+          topH: shaftH + 12,
+          archetype: towerArchetypes[Math.floor(rand() * 3)],
+          tint: glassTints[Math.floor(rand() * glassTints.length)],
+          crownColor: neonPalette[Math.floor(rand() * neonPalette.length)],
+          hasSpire: shaftH > 115,
+          hasHelipad: false,
+          addPhysics: false,
+        });
+      } else {
+        lawnPads.push([fx, fz, 48, 48]);
+        suburbanHouses.push({
+          x: fx,
+          z: fz,
+          w: 22 + rand() * 5,
+          h: 6.5 + rand() * 2.5,
+          d: 18 + rand() * 4,
+          wallColor: pastelDecoPalette[Math.floor(rand() * pastelDecoPalette.length)],
+          roofColor: roofTilePalette[Math.floor(rand() * roofTilePalette.length)],
+        });
+      }
+    }
+  }
+
+  // --- G) Port Vice Harbor Coastal Town (x = 3160..3480, z = -2040..-1160) ---
+  for (let px = 3240; px <= 3480; px += 80) {
+    for (let pz = -2040; pz <= -1160; pz += 80) {
+      if (Math.abs(pz - -1280) < 35) continue;
+      if (px === 3240) {
+        decoBlocks.push({
+          x: px,
+          z: pz,
+          w: 32,
+          h: 12 + rand() * 14,
+          d: 36,
+          color: pastelDecoPalette[Math.floor(rand() * pastelDecoPalette.length)],
+          neonColor: neonPalette[Math.floor(rand() * neonPalette.length)],
+          hasRoofPool: rand() > 0.5,
+          hasFinTower: rand() > 0.45,
+          addPhysics: false,
+        });
+      } else {
+        lawnPads.push([px, pz, 46, 46]);
+        suburbanHouses.push({
+          x: px,
+          z: pz,
+          w: 20 + rand() * 5,
+          h: 5.5 + rand() * 2.5,
+          d: 16 + rand() * 4,
+          wallColor: pastelDecoPalette[Math.floor(rand() * pastelDecoPalette.length)],
+          roofColor: roofTilePalette[Math.floor(rand() * roofTilePalette.length)],
+        });
+      }
+    }
+  }
+
+  // --- H) Vice City International Airport Runways, Terminal & Control Tower (x = -2520..-1140, z = 2040..2840) ---
+  {
+    const runwayMat = new THREE.MeshStandardMaterial({ color: 0x1e2228, roughness: 0.88, metalness: 0.04 });
+    const stripeMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9 });
+    for (const rz of [2480, 2690]) {
+      const rwy = new THREE.Mesh(new THREE.PlaneGeometry(1220, 44), runwayMat);
+      rwy.rotation.x = -Math.PI / 2;
+      rwy.position.set(-1840, 0.06, rz);
+      rwy.receiveShadow = true;
+      scene.add(rwy);
+
+      for (let rx = -2410; rx <= -1270; rx += 56) {
+        const dash = new THREE.Mesh(new THREE.PlaneGeometry(24, 1.4), stripeMat);
+        dash.rotation.x = -Math.PI / 2;
+        dash.position.set(rx, 0.08, rz);
+        scene.add(dash);
+      }
+    }
+    // Concourse Terminal & Air Traffic Control Tower
+    decoBlocks.push({
+      x: -1840,
+      z: 2160,
+      w: 260,
+      h: 16,
+      d: 46,
+      color: new THREE.Color(0xe2e8f0),
+      neonColor: new THREE.Color(0x38bdf8),
+      hasRoofPool: false,
+      hasFinTower: false,
+      addPhysics: true,
+    });
+    glassTowers.push({
+      x: -1420,
+      z: 2140,
+      podiumW: 22,
+      podiumD: 22,
+      podiumH: 10,
+      shaftW: 9,
+      shaftD: 9,
+      shaftH: 48,
+      topW: 16,
+      topD: 16,
+      topH: 58,
+      archetype: 'stepped',
+      tint: glassTints[0],
+      crownColor: new THREE.Color(0x38bdf8),
+      hasSpire: true,
+      hasHelipad: false,
+      addPhysics: true,
+    });
+    // Parked Commercial Airliners on Terminal Apron (`z = 2310`)
+    const jetWhiteMat = new THREE.MeshPhysicalMaterial({ color: 0xf8fafc, roughness: 0.22, metalness: 0.35, clearcoat: 0.9 });
+    const jetTailMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35, metalness: 0.3 });
+    for (const jx of [-2120, -1900, -1680, -1460]) {
+      const jg = new THREE.Group();
+      const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.0, 38, 12), jetWhiteMat);
+      fuselage.rotation.x = Math.PI / 2;
+      fuselage.position.y = 3.2;
+      const wings = new THREE.Mesh(new THREE.BoxGeometry(36, 0.45, 5.2), jetWhiteMat);
+      wings.position.set(0, 2.8, 1.5);
+      const tail = new THREE.Mesh(new THREE.BoxGeometry(0.45, 7.2, 5.5), jetTailMat);
+      tail.position.set(0, 7.2, -16);
+      jg.add(fuselage, wings, tail);
+      jg.position.set(jx, 0, 2310);
+      jg.rotation.y = Math.PI;
+      scene.add(jg);
+      registerCollider({ minX: jx - 18, maxX: jx + 18, minZ: 2292, maxZ: 2328, roofY: 11 });
     }
   }
 
