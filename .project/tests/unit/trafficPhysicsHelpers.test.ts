@@ -1,0 +1,124 @@
+import * as THREE from 'three';
+import * as CANNON from 'cannon-es';
+import { describe, expect, it } from 'vitest';
+import type { WorldVehicle } from '../../../src/engine/viceCityWorld';
+import {
+  constrainCalmPedestrianStep,
+  createBridgeSafeTurnArc,
+  evaluateBezierTurn,
+  resolveActiveVehicleCollisions,
+  testVehicleHitCharacter,
+} from '../../../src/engine/world/trafficPhysicsHelpers';
+import { findCorridorAt } from '../../../src/engine/world/roadNetwork';
+
+function makeDummyVehicle(
+  id: number,
+  x: number,
+  y: number,
+  z: number,
+  vx: number,
+  vz: number,
+  driveAxis: 'x' | 'z' = 'z',
+  driveDir = 1,
+): WorldVehicle {
+  const body = new CANNON.Body({
+    mass: 1500,
+    shape: new CANNON.Box(new CANNON.Vec3(0.95, 0.65, 2.3)),
+    position: new CANNON.Vec3(x, y, z),
+  });
+  body.velocity.set(vx, 0, vz);
+  const yaw =
+    driveAxis === 'z' ? (driveDir > 0 ? 0 : Math.PI) : driveDir > 0 ? Math.PI / 2 : -Math.PI / 2;
+  body.quaternion.setFromEuler(0, yaw, 0);
+
+  return {
+    id,
+    name: 'Test Sedan',
+    mesh: new THREE.Group(),
+    driverMesh: new THREE.Group(),
+    hasDriver: true,
+    wheels: [],
+    body,
+    paintMat: new THREE.MeshPhysicalMaterial(),
+    originalColor: 0xffffff,
+    isHeld: false,
+    isThrown: false,
+    exploded: false,
+    respawnTimer: 0,
+    driveAxis,
+    roadCoord: 0,
+    laneCoord: driveAxis === 'z' ? x : z,
+    laneIndex: 0,
+    driveDir,
+    baseSpeed: 20,
+  };
+}
+
+describe('Bridge-safe vehicle turns, car collisions, roadkill, and calm sidewalk rules', () => {
+  it('builds smooth curved 90° intersection turns and rejects turns off bridge railings into ocean water', () => {
+    const cross = findCorridorAt('x', 0, 0)!;
+    expect(cross).not.toBeNull();
+
+    const car = makeDummyVehicle(1, -3.4, 0.7, -14, 0, 18, 'z', 1);
+    const arc = createBridgeSafeTurnArc(car, cross, 1, 0);
+    expect(arc).not.toBeNull();
+    expect(arc!.turnState.active).toBe(true);
+
+    const mid = evaluateBezierTurn(arc!.turnState, 0.5);
+    const end = evaluateBezierTurn(arc!.turnState, 1.0);
+    expect(Math.hypot(mid.tangentX, mid.tangentZ)).toBeCloseTo(1, 5);
+    expect(end.tangentX).toBeGreaterThan(0.95);
+    expect(end.z).toBeCloseTo(arc!.newLaneCoord, 3);
+
+    // Turning onto open ocean water off Fisher Reef bridge should be rejected
+    const oceanCar = makeDummyVehicle(2, 2003.4, 2.5, 1460, 0, 18, 'z', 1);
+    const bridgeFakeCorridor = { ...cross, coord: 1460, minAlong: 1840, maxAlong: 2320 };
+    expect(createBridgeSafeTurnArc(oceanCar, bridgeFakeCorridor, 1, 0)).toBeNull();
+  });
+
+  it('prevents vehicles from driving through each other by separating overlaps and damping closing velocity', () => {
+    const carA = makeDummyVehicle(1, -3.4, 0.67, 10.0, 0, 20, 'z', 1);
+    const carB = makeDummyVehicle(2, -3.4, 0.67, 11.4, 0, 0, 'z', 1);
+
+    resolveActiveVehicleCollisions([carA, carB]);
+
+    const distAfter = Math.hypot(
+      carA.body.position.x - carB.body.position.x,
+      carA.body.position.z - carB.body.position.z,
+    );
+    expect(distAfter).toBeGreaterThan(1.4);
+    expect(carA.body.velocity.z).toBeLessThan(20);
+    expect(carA.brakeHoldTimer ?? 0).toBeGreaterThan(0);
+
+    // Perpendicular T-bone intersection overlap is also separated
+    const perpA = makeDummyVehicle(3, 0, 0.67, 0.5, 0, 16, 'z', 1);
+    const perpB = makeDummyVehicle(4, 0.6, 0.67, 0.5, 16, 0, 'x', 1);
+    resolveActiveVehicleCollisions([perpA, perpB]);
+    const perpDist = Math.hypot(
+      perpA.body.position.x - perpB.body.position.x,
+      perpA.body.position.z - perpB.body.position.z,
+    );
+    expect(perpDist).toBeGreaterThan(0.6);
+  });
+
+  it('detects high-speed vehicle impacts against pedestrians on the street while ignoring sidewalk bystanders', () => {
+    const fastCar = makeDummyVehicle(1, -3.4, 0.67, 10, 0, 22, 'z', 1);
+    expect(testVehicleHitCharacter(fastCar, -3.4, 0, 11.2)).toBe(true);
+    expect(testVehicleHitCharacter(fastCar, -15.4, 0, 11.2)).toBe(false);
+
+    const parkedCar = makeDummyVehicle(2, -3.4, 0.67, 10, 0, 0, 'z', 1);
+    expect(testVehicleHitCharacter(parkedCar, -3.4, 0, 10.5)).toBe(false);
+  });
+
+  it('keeps calm pedestrians strictly on sidewalks mid-block while allowing painted crosswalk crossings', () => {
+    // Stepping off mid-block curb onto x = 11.5 at z = 40 gets clamped onto curb (>= 13.2)
+    const midBlock = constrainCalmPedestrianStep(14.5, 40, 11.5, 40);
+    expect(midBlock.hitCurb).toBe(true);
+    expect(midBlock.x).toBeGreaterThanOrEqual(13.2);
+
+    // Crossing through painted intersection crosswalk (z = 15, x = 10 -> 8) is permitted
+    const crosswalk = constrainCalmPedestrianStep(13.6, 15, 10.0, 15.0);
+    expect(crosswalk.hitCurb).toBe(false);
+    expect(crosswalk.x).toBeCloseTo(10.0, 4);
+  });
+});

@@ -75,6 +75,14 @@ import {
   pickSidewalkWalkSpots,
 } from './world/roadNetwork';
 import {
+  constrainCalmPedestrianStep,
+  createBridgeSafeTurnArc,
+  evaluateBezierTurn,
+  getVehicleHalfExtents,
+  resolveActiveVehicleCollisions,
+  testVehicleHitCharacter,
+} from './world/trafficPhysicsHelpers';
+import {
   pickTrafficVehicleKind,
   spawnSculptedDrivingVehicle,
 } from './world/vehicleModels';
@@ -154,6 +162,13 @@ interface ActiveCivilian {
   heading: number;
   wanderTimer: number;
   pauseTimer: number;
+  hp: number;
+  panicTimer: number;
+  deadTimer: number;
+  deadY: number;
+  deadVx: number;
+  deadVy: number;
+  deadVz: number;
   isPolice: boolean;
   shootCooldown: number;
   shotTargetId: number | null;
@@ -510,7 +525,7 @@ export class ApexOpenWorldEngine {
 
         // 2. Fill the avenues with a diverse, fast-flowing GTA 6 vehicle fleet across multi-lane roads.
         const densityBudget = getCityDensityBudget(this.deviceTier);
-        const maxSpawnRadius = this.isPhoneDevice ? 160 : this.isMobileDevice ? 195 : 230;
+        const maxSpawnRadius = this.isPhoneDevice ? 160 : this.isMobileDevice ? 172 : 188;
         const spawnCandidates = pickNearestRoadSpawns(
           this.playerPos.x,
           this.playerPos.z,
@@ -573,21 +588,23 @@ export class ApexOpenWorldEngine {
           }
         }
 
-        // 3. Populate sidewalks without blocking the first playable frame.
+        // 3. Populate sidewalks & immediately spawn active Downtown / Beach zombie hordes in visible street view!
         for (let c = 0; c < densityBudget.initialPedestrians; c++) {
           this.spawnSidewalkCivilian();
         }
-        const hordeTotal = this.rovingHordes.length;
-        const initHordes = this.isPhoneDevice
-          ? 3
-          : this.isMobileDevice
-            ? 5
-            : Math.min(6, hordeTotal);
-        for (let h = 1; h <= initHordes; h++) {
-          this.spawnZombie('roving_horde', h);
-          if (!this.isMobileDevice) {
-            this.spawnZombie('roving_horde', h);
+        const localHordes = this.rovingHordes.filter(
+          (h) => Math.hypot(h.x - this.playerPos.x, h.z - this.playerPos.z) <= 380,
+        );
+        const hordeSeeds = localHordes.length > 0 ? localHordes : this.rovingHordes.slice(0, 6);
+        const initPerHorde = this.isPhoneDevice ? 2 : this.isMobileDevice ? 3 : 5;
+        for (const h of hordeSeeds) {
+          for (let m = 0; m < initPerHorde; m++) {
+            this.spawnZombie('roving_horde', h.id);
           }
+        }
+        const initProwlers = this.isPhoneDevice ? 4 : this.isMobileDevice ? 6 : 10;
+        for (let s = 0; s < initProwlers; s++) {
+          this.spawnZombie('lone_prowler', 0);
         }
 
         const queuedCivilians = densityBudget.pedestrians - densityBudget.initialPedestrians;
@@ -595,26 +612,16 @@ export class ApexOpenWorldEngine {
           this.pendingSpawnQueue.push(() => this.spawnSidewalkCivilian());
         }
 
-        if (!this.isMobileDevice) {
-          for (let h = 1; h <= hordeTotal; h++) {
-            for (let m = 0; m < 3; m++) {
-              const hordeId = h;
-              this.pendingSpawnQueue.push(() => this.spawnZombie('roving_horde', hordeId));
-            }
-          }
-          for (let s = 0; s < 10; s++) {
-            this.pendingSpawnQueue.push(() => this.spawnZombie('lone_prowler', 0));
-          }
-        } else {
-          const queuedHordes = this.isPhoneDevice ? Math.min(6, hordeTotal) : hordeTotal;
-          for (let h = 1; h <= queuedHordes; h++) {
-            const hordeId = h;
+        const queuedPerHorde = this.isPhoneDevice ? 2 : this.isMobileDevice ? 4 : 6;
+        for (let m = 0; m < queuedPerHorde; m++) {
+          for (const h of hordeSeeds) {
+            const hordeId = h.id;
             this.pendingSpawnQueue.push(() => this.spawnZombie('roving_horde', hordeId));
           }
-          const queuedProwlers = this.isPhoneDevice ? 4 : 8;
-          for (let s = 0; s < queuedProwlers; s++) {
-            this.pendingSpawnQueue.push(() => this.spawnZombie('lone_prowler', 0));
-          }
+        }
+        const queuedProwlers = this.isPhoneDevice ? 10 : this.isMobileDevice ? 18 : 28;
+        for (let s = 0; s < queuedProwlers; s++) {
+          this.pendingSpawnQueue.push(() => this.spawnZombie('lone_prowler', 0));
         }
 
         this.flamingos = spawnSouthBeachFlamingos(glbs.flamingo, this.scene);
@@ -1732,11 +1739,18 @@ export class ApexOpenWorldEngine {
       dirZ: initDirZ,
       targetDirX: initDirX,
       targetDirZ: initDirZ,
-      speed: panicked ? 5.2 : 1.3 + Math.random() * 0.95,
-      currentSpeed: panicked ? 4.2 : 1.1,
+      speed: panicked ? 5.6 : 1.35 + Math.random() * 0.9,
+      currentSpeed: panicked ? 4.4 : 1.15,
       heading: Math.atan2(initDirX, initDirZ),
       wanderTimer: 3 + Math.random() * 5,
-      pauseTimer: panicked ? 0 : Math.random() < 0.2 ? Math.random() * 0.8 : 0,
+      pauseTimer: panicked ? 0 : Math.random() < 0.16 ? Math.random() * 0.7 : 0,
+      hp: isPolice ? 5 : 3,
+      panicTimer: panicked ? 6.0 : 0,
+      deadTimer: 0,
+      deadY: 0,
+      deadVx: 0,
+      deadVy: 0,
+      deadVz: 0,
       isPolice,
       shootCooldown: isPolice ? 0.4 : 0,
       shotTargetId: null,
@@ -1745,27 +1759,45 @@ export class ApexOpenWorldEngine {
     });
   }
 
-  private spawnZombie(role: ZombieBehaviorRole, hordeId: number): void {
-    const maxZombies = this.isPhoneDevice ? 24 : this.isMobileDevice ? 42 : 72;
+  private spawnZombie(
+    role: ZombieBehaviorRole,
+    hordeId: number,
+    exactPos?: { x: number; y: number; z: number; yaw?: number },
+    allowConversionOverflow = false,
+  ): void {
+    const baseMax = this.isPhoneDevice ? 48 : this.isMobileDevice ? 88 : 150;
+    const maxZombies = allowConversionOverflow ? baseMax + 40 : baseMax;
     if (!this.glbs || this.zombies.length >= maxZombies) return;
 
     const archetype = pickZombieArchetype(this.vitals.threatLevel, Math.random());
     const stats = getScaledZombieStats(archetype, this.vitals.threatLevel);
 
-    let sx = 0;
-    let sz = 0;
+    let sx = exactPos?.x ?? 0;
+    let sz = exactPos?.z ?? 0;
+    let sy = exactPos?.y ?? 0;
     let hordeOffsetX = 0;
     let hordeOffsetZ = 0;
 
-    if (role === 'roving_horde') {
+    if (exactPos) {
+      if (role === 'roving_horde') {
+        const horde =
+          this.rovingHordes.find((h) => h.id === hordeId) || this.rovingHordes[0];
+        const ang = Math.random() * Math.PI * 2;
+        const r = 3.5 + Math.random() * 11.0;
+        hordeOffsetX = Math.cos(ang) * r;
+        hordeOffsetZ = Math.sin(ang) * r;
+        if (!horde) hordeOffsetX = 0;
+      }
+    } else if (role === 'roving_horde') {
       const horde =
         this.rovingHordes.find((h) => h.id === hordeId) || this.rovingHordes[0];
       const ang = Math.random() * Math.PI * 2;
-      const r = 4.0 + Math.random() * 12.0;
+      const r = 3.5 + Math.random() * 14.0;
       hordeOffsetX = Math.cos(ang) * r;
       hordeOffsetZ = Math.sin(ang) * r;
       sx = horde.x + hordeOffsetX;
       sz = horde.z + hordeOffsetZ;
+      sy = Math.max(0, this.worldEnv.getGroundHeightAt(sx, sz, 0));
     } else {
       const anchorX = THREE.MathUtils.clamp(
         this.playerPos.x,
@@ -1778,13 +1810,14 @@ export class ApexOpenWorldEngine {
         WORLD_BOUNDS.maxZ - 200,
       );
       let valid = false;
-      for (let attempt = 0; attempt < 14; attempt++) {
+      for (let attempt = 0; attempt < 16; attempt++) {
         const ang = Math.random() * Math.PI * 2;
-        const dist = 130 + Math.random() * 130;
+        const dist = 38 + Math.random() * 120;
         sx = anchorX + Math.cos(ang) * dist;
         sz = anchorZ + Math.sin(ang) * dist;
         const gh = this.worldEnv.getGroundHeightAt(sx, sz, 0);
-        if (gh >= -0.05 && gh <= 260 && !this.worldEnv.queryBuildingAt(sx, sz, 1.8)) {
+        if (gh >= -0.05 && gh <= 260 && !this.worldEnv.queryBuildingAt(sx, sz, 1.8, gh)) {
+          sy = gh;
           valid = true;
           break;
         }
@@ -1794,7 +1827,7 @@ export class ApexOpenWorldEngine {
 
     const id = this.nextEntityId++;
     const rig = this.acquireZombieRig(archetype);
-    rig.root.position.set(sx, 0, sz);
+    rig.root.position.set(sx, sy, sz);
 
     this.zombies.push({
       id,
@@ -1807,7 +1840,7 @@ export class ApexOpenWorldEngine {
       wanderTimer: 2 + Math.random() * 4,
       rig,
       x: sx,
-      y: 0,
+      y: sy,
       z: sz,
       vx: 0,
       vy: 0,
@@ -1816,7 +1849,7 @@ export class ApexOpenWorldEngine {
       moveVz: 0,
       hp: stats.maxHp,
       maxHp: stats.maxHp,
-      speed: stats.speed * (0.88 + Math.random() * 0.2),
+      speed: stats.speed * (0.9 + Math.random() * 0.22),
       attackRange: Math.max(2.35, stats.attackRange),
       attackCooldown: stats.attackCooldown,
       attackTimer: 0,
@@ -1826,12 +1859,73 @@ export class ApexOpenWorldEngine {
       clawStrikePending: false,
       isLeapingAirborne: false,
       currentMoveRatio: 0.5,
-      facingYaw: Math.random() * Math.PI * 2,
+      facingYaw: exactPos?.yaw ?? Math.random() * Math.PI * 2,
       leapCooldown: 2 + Math.random() * 2.5,
       ragdollTimer: 0,
       burnTimer: 0,
       animPhase: Math.random() * Math.PI * 2,
     });
+  }
+
+  private convertCivilianToZombie(civ: ActiveCivilian, attacker: ActiveZombie): void {
+    const idx = this.civilians.indexOf(civ);
+    if (idx < 0) return;
+    const standY = Math.max(0, this.worldEnv.getGroundHeightAt(civ.x, civ.z, 0));
+    const cx = civ.x;
+    const cz = civ.z;
+    const yaw = civ.heading;
+    this.releaseCivilianRig(civ.rig);
+    this.civilians.splice(idx, 1);
+
+    this.spawnBloodBurst(new THREE.Vector3(cx, standY + 1.1, cz), 22);
+    this.spawnShockwaveRing(new THREE.Vector3(cx, standY + 0.12, cz), 0x991b1b, 3.8, 0.36);
+    const distP = Math.hypot(cx - this.playerPos.x, cz - this.playerPos.z);
+    if (distP < 65) {
+      soundFX.playZombieAggroSnarl(distP);
+    }
+
+    // Turned victim swells the attacking zombie's horde immediately!
+    const targetHordeId = attacker.hordeId > 0 ? attacker.hordeId : ((attacker.id % 6) + 1);
+    const role: ZombieBehaviorRole = targetHordeId > 0 ? 'roving_horde' : 'lone_prowler';
+    this.spawnZombie(role, targetHordeId, { x: cx, y: standY, z: cz, yaw }, true);
+
+    // Nearby sidewalk pedestrians panic when they witness an infection turn!
+    for (const nearby of this.civilians) {
+      if (nearby.deadTimer > 0 || nearby.rescuedTimer > 0 || nearby.isPolice) continue;
+      if (Math.hypot(nearby.x - cx, nearby.z - cz) < 22) {
+        nearby.panicTimer = Math.max(nearby.panicTimer, 5.5);
+        nearby.endangered = true;
+        nearby.pauseTimer = 0;
+      }
+    }
+  }
+
+  private killCivilianByVehicle(civ: ActiveCivilian, v: WorldVehicle): void {
+    if (civ.deadTimer > 0) return;
+    const groundY = Math.max(0, this.worldEnv.getGroundHeightAt(civ.x, civ.z, 0));
+    const speed = Math.hypot(v.body.velocity.x, v.body.velocity.z);
+    civ.deadTimer = 2.4;
+    civ.deadY = groundY;
+    civ.deadVx = v.body.velocity.x * 0.68 + (Math.random() - 0.5) * 2.5;
+    civ.deadVz = v.body.velocity.z * 0.68 + (Math.random() - 0.5) * 2.5;
+    civ.deadVy = 4.6 + Math.min(7.5, speed * 0.28);
+    civ.endangered = false;
+    civ.panicTimer = 0;
+    civ.rescuedTimer = 0;
+    civ.rig.beaconMesh.visible = false;
+    v.brakeHoldTimer = Math.max(v.brakeHoldTimer ?? 0, 0.55);
+
+    this.spawnBloodBurst(new THREE.Vector3(civ.x, groundY + 0.95, civ.z), 26);
+
+    // Trigger panic among bystanders watching a car strike a pedestrian
+    for (const other of this.civilians) {
+      if (other === civ || other.deadTimer > 0 || other.isPolice) continue;
+      if (Math.hypot(other.x - civ.x, other.z - civ.z) < 20) {
+        other.panicTimer = Math.max(other.panicTimer, 5.0);
+        other.endangered = true;
+        other.pauseTimer = 0;
+      }
+    }
   }
 
   private damageZombie(
@@ -2050,6 +2144,39 @@ export class ApexOpenWorldEngine {
       lifetime: 0.35,
       fadeOpacity: true,
       velocity: new THREE.Vector3(0, 3.6, 0),
+    });
+  }
+
+  private spawnBloodBurst(center: THREE.Vector3, count = 20): void {
+    this.spawnSparkBurst(center, 0x8f0b14, Math.min(8, Math.ceil(count * 0.3)));
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      positions[i * 3] = center.x + (Math.random() - 0.5) * 0.9;
+      positions[i * 3 + 1] = center.y + (Math.random() - 0.5) * 0.8;
+      positions[i * 3 + 2] = center.z + (Math.random() - 0.5) * 0.9;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const pts = new THREE.Points(
+      geo,
+      new THREE.PointsMaterial({
+        color: 0x990f18,
+        size: 0.34,
+        map: this.sparkTexture ?? undefined,
+        alphaTest: 0.02,
+        transparent: true,
+        opacity: 0.95,
+        depthWrite: false,
+      }),
+    );
+    this.scene.add(pts);
+    this.vfxList.push({
+      mesh: pts,
+      age: 0,
+      lifetime: 0.55,
+      fadeOpacity: true,
+      gravity: 16,
+      velocity: new THREE.Vector3((Math.random() - 0.5) * 3.5, 4.2, (Math.random() - 0.5) * 3.5),
     });
   }
 
@@ -3195,7 +3322,7 @@ export class ApexOpenWorldEngine {
 
   private updateVehicles(dt: number): void {
     const strobeOn = Math.floor(this.elapsedTotal * 10) % 2 === 0;
-    const maxCarRadius = this.isPhoneDevice ? 185 : this.isMobileDevice ? 225 : 265;
+    const maxCarRadius = this.isPhoneDevice ? 185 : this.isMobileDevice ? 205 : 228;
     const targetQuat = new THREE.Quaternion();
     const targetEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
@@ -3240,69 +3367,110 @@ export class ApexOpenWorldEngine {
         const isGroundedOnRoad = v.body.position.y <= roadFloorY + halfH + 2.0;
 
         if (isGroundedOnRoad && v.hasDriver) {
-          // Suspend ground/slab contact drag while driven on validated road corridors so cars never stall on bridge seams
+          // Suspend ground/slab contact drag while driven on validated road corridors
           v.body.collisionFilterMask = 0;
           v.body.angularVelocity.set(0, 0, 0);
-          const targetBodyY = roadFloorY + halfH + 0.02;
-          v.body.position.y = THREE.MathUtils.lerp(v.body.position.y, targetBodyY, Math.min(1, dt * 22));
-          v.body.velocity.y = 0;
-
+          v.brakeHoldTimer = Math.max(0, (v.brakeHoldTimer ?? 0) - dt);
           v.turnGraceTimer = Math.max(0, (v.turnGraceTimer ?? 0) - dt);
+
           const along = v.driveAxis === 'z' ? vz : vx;
           const roadCoord = v.roadCoord ?? Math.round(v.laneCoord / 80) * 80;
           const corridor = findCorridorAt(v.driveAxis, roadCoord, along, 16);
 
-          // Turn onto an intersecting street or cleanly reverse at island edges so cars never hit the sea
+          let targetSpeed = Math.max(v.baseSpeed, corridor?.speedLimit ?? v.baseSpeed);
+          if ((v.brakeHoldTimer ?? 0) > 0) {
+            targetSpeed = Math.min(targetSpeed, 1.5);
+          }
+
+          // Smooth curved Quadratic-Bezier intersection/bridge turning
+          if (v.turnState?.active) {
+            const turnSpeed = Math.min(targetSpeed, 14.5);
+            v.turnState.progress += (turnSpeed * dt) / Math.max(4, v.turnState.arcLen);
+            const pt = evaluateBezierTurn(v.turnState, v.turnState.progress);
+            const nextFloorY = Math.max(-0.15, this.worldEnv.getGroundHeightAt(pt.x, pt.z, v.body.position.y));
+            if (nextFloorY >= -0.05) {
+              v.body.position.set(pt.x, nextFloorY + halfH + 0.02, pt.z);
+              v.body.velocity.set(pt.tangentX * turnSpeed, 0, pt.tangentZ * turnSpeed);
+              const aheadTurnY = Math.max(
+                -0.15,
+                this.worldEnv.getGroundHeightAt(pt.x + pt.tangentX * 3.0, pt.z + pt.tangentZ * 3.0, nextFloorY),
+              );
+              const pitch = -Math.atan2(aheadTurnY - nextFloorY, 3.0);
+              const yaw = Math.atan2(pt.tangentX, pt.tangentZ);
+              targetEuler.set(pitch, yaw, 0, 'YXZ');
+              targetQuat.setFromEuler(targetEuler);
+              const cq = new THREE.Quaternion(
+                v.body.quaternion.x,
+                v.body.quaternion.y,
+                v.body.quaternion.z,
+                v.body.quaternion.w,
+              );
+              cq.slerp(targetQuat, Math.min(1, dt * 12));
+              v.body.quaternion.set(cq.x, cq.y, cq.z, cq.w);
+              for (const w of v.wheels) w.rotation.x += turnSpeed * dt * 2.2;
+            }
+            if (v.turnState.progress >= 1.0) {
+              v.turnState = null;
+            }
+            continue;
+          }
+
+          const targetBodyY = roadFloorY + halfH + 0.02;
+          v.body.position.y = THREE.MathUtils.lerp(v.body.position.y, targetBodyY, Math.min(1, dt * 22));
+          v.body.velocity.y = 0;
+
+          // Edge-of-corridor / bridge-end turns: strictly turn onto validated intersecting corridors or reverse safely on land
           if (
             !corridor ||
-            (v.driveDir > 0 && along >= corridor.maxAlong - 12) ||
-            (v.driveDir < 0 && along <= corridor.minAlong + 12)
+            (v.driveDir > 0 && along >= corridor.maxAlong - 14) ||
+            (v.driveDir < 0 && along <= corridor.minAlong + 14)
           ) {
-            const edgeCross = findCrossRoadForTurn(v.driveAxis, roadCoord, along, 14);
+            const edgeCross = findCrossRoadForTurn(v.driveAxis, roadCoord, along, 16);
+            let startedEdgeTurn = false;
             if (edgeCross && (v.turnGraceTimer ?? 0) <= 0) {
-              const canPos = roadCoord + 24 <= edgeCross.maxAlong;
-              const canNeg = roadCoord - 24 >= edgeCross.minAlong;
-              if (canPos || canNeg) {
-                const newDir: 1 | -1 = canPos && canNeg ? (v.id % 2 === 0 ? 1 : -1) : canPos ? 1 : -1;
-                const laneIdx = v.laneIndex ?? 0;
-                v.driveAxis = edgeCross.axis;
-                v.roadCoord = edgeCross.coord;
-                v.driveDir = newDir;
-                v.laneCoord = edgeCross.coord + getRightHandLaneOffset(edgeCross.axis, newDir, laneIdx);
-                v.turnGraceTimer = 2.6;
-              } else {
-                v.driveDir *= -1;
-                v.laneCoord = roadCoord + getRightHandLaneOffset(v.driveAxis, v.driveDir, v.laneIndex ?? 0);
-                v.turnGraceTimer = 1.8;
+              const dirs: Array<1 | -1> = v.id % 2 === 0 ? [1, -1] : [-1, 1];
+              for (const tryDir of dirs) {
+                const arc = createBridgeSafeTurnArc(v, edgeCross, tryDir, v.laneIndex ?? 0);
+                if (arc) {
+                  v.driveAxis = edgeCross.axis;
+                  v.roadCoord = edgeCross.coord;
+                  v.driveDir = tryDir;
+                  v.laneCoord = arc.newLaneCoord;
+                  v.turnState = arc.turnState;
+                  v.turnGraceTimer = 2.8;
+                  startedEdgeTurn = true;
+                  break;
+                }
               }
-            } else {
+            }
+            if (!startedEdgeTurn) {
               v.driveDir *= -1;
               v.laneCoord = roadCoord + getRightHandLaneOffset(v.driveAxis, v.driveDir, v.laneIndex ?? 0);
-              v.turnGraceTimer = 1.8;
+              v.turnGraceTimer = 2.0;
             }
           } else if ((v.turnGraceTimer ?? 0) <= 0) {
-            const cross = findCrossRoadForTurn(v.driveAxis, roadCoord, along, 8.5);
+            const cross = findCrossRoadForTurn(v.driveAxis, roadCoord, along, 10.5);
             if (cross) {
               const turnHash = Math.abs(Math.imul(v.id + Math.round(cross.coord), 2654435761)) % 100;
-              if (turnHash < 28) {
+              if (turnHash < 26) {
                 const newDir: 1 | -1 = (turnHash % 2 === 0 ? 1 : -1);
-                // US right-hand turn check: right turns initiate earlier at curb corner, left turns past center
                 const isRightTurn =
                   v.driveAxis === 'z'
                     ? (v.driveDir > 0 ? newDir < 0 : newDir > 0)
                     : (v.driveDir > 0 ? newDir > 0 : newDir < 0);
-                const idealTurnAlong = cross.coord + (isRightTurn ? -5.8 : 2.2) * v.driveDir;
-                if (
-                  Math.abs(along - idealTurnAlong) <= 3.6 &&
-                  roadCoord + newDir * 24 >= cross.minAlong &&
-                  roadCoord + newDir * 24 <= cross.maxAlong
-                ) {
-                  const laneIdx = v.laneIndex ?? 0;
-                  v.driveAxis = cross.axis;
-                  v.roadCoord = cross.coord;
-                  v.driveDir = newDir;
-                  v.laneCoord = cross.coord + getRightHandLaneOffset(cross.axis, newDir, laneIdx);
-                  v.turnGraceTimer = 2.8;
+                const idealEntry = cross.coord + (isRightTurn ? -9.5 : -4.5) * v.driveDir;
+                if (Math.abs(along - idealEntry) <= 3.8) {
+                  const arc = createBridgeSafeTurnArc(v, cross, newDir, v.laneIndex ?? 0);
+                  if (arc) {
+                    v.driveAxis = cross.axis;
+                    v.roadCoord = cross.coord;
+                    v.driveDir = newDir;
+                    v.laneCoord = arc.newLaneCoord;
+                    v.turnState = arc.turnState;
+                    v.turnGraceTimer = 3.0;
+                  } else {
+                    v.turnGraceTimer = 1.4;
+                  }
                 }
               } else {
                 v.turnGraceTimer = 1.1;
@@ -3310,8 +3478,8 @@ export class ApexOpenWorldEngine {
             }
           }
 
-          let targetSpeed = Math.max(v.baseSpeed, corridor?.speedLimit ?? v.baseSpeed);
           let nearestGap = Number.POSITIVE_INFINITY;
+          let crossBlocking = false;
           let adjLaneClear = true;
           const adjLaneIndex: 0 | 1 = (v.laneIndex ?? 0) === 0 ? 1 : 0;
           const adjLaneCoord =
@@ -3319,35 +3487,39 @@ export class ApexOpenWorldEngine {
             getRightHandLaneOffset(v.driveAxis, v.driveDir, adjLaneIndex);
 
           for (const other of this.vehicles) {
-            if (
-              other === v ||
-              other.exploded ||
-              other.isHeld ||
-              other.isThrown ||
-              other.driveAxis !== v.driveAxis ||
-              other.driveDir !== v.driveDir
-            ) {
-              continue;
-            }
-            const gap =
-              v.driveAxis === 'z'
-                ? (other.body.position.z - vz) * v.driveDir
-                : (other.body.position.x - vx) * v.driveDir;
-            if (Math.abs(other.laneCoord - v.laneCoord) <= 2.2) {
-              if (gap > 0 && gap < nearestGap) nearestGap = gap;
-            } else if (Math.abs(other.laneCoord - adjLaneCoord) <= 2.4 && gap > -8 && gap < 15) {
-              adjLaneClear = false;
+            if (other === v || other.exploded || other.isHeld || other.isThrown) continue;
+            const ox = other.body.position.x;
+            const oz = other.body.position.z;
+            if (Math.abs(other.body.position.y - v.body.position.y) > 2.4) continue;
+
+            if (other.driveAxis === v.driveAxis && other.driveDir === v.driveDir && !other.turnState?.active) {
+              const gap = v.driveAxis === 'z' ? (oz - vz) * v.driveDir : (ox - vx) * v.driveDir;
+              if (Math.abs(other.laneCoord - v.laneCoord) <= 2.3) {
+                if (gap > 0 && gap < nearestGap) nearestGap = gap;
+              } else if (Math.abs(other.laneCoord - adjLaneCoord) <= 2.5 && gap > -8 && gap < 16) {
+                adjLaneClear = false;
+              }
+            } else {
+              // Yield cleanly when another car / perpendicular cross-car / turning car occupies our path ahead
+              const fwdDot = v.driveAxis === 'z' ? (oz - vz) * v.driveDir : (ox - vx) * v.driveDir;
+              const latDist = v.driveAxis === 'z' ? Math.abs(ox - vx) : Math.abs(oz - vz);
+              if (fwdDot > 1.5 && fwdDot < 13.5 && latDist < 4.5) {
+                crossBlocking = true;
+              }
             }
           }
 
-          // Overtake slow vehicles smoothly mid-block when adjacent lane is open
+          // Overtake slow vehicles smoothly mid-block when adjacent lane is open and no cross hazard
           const modAlong = Math.abs(((along % 80) + 80) % 80);
-          const midBlock = modAlong > 18 && modAlong < 62;
-          if (nearestGap < 12.5 && adjLaneClear && midBlock) {
+          const midBlock = modAlong > 20 && modAlong < 60;
+          if (nearestGap < 12.5 && adjLaneClear && midBlock && !crossBlocking) {
             v.laneIndex = adjLaneIndex;
             v.laneCoord = adjLaneCoord;
-          } else if (nearestGap < 9.2) {
-            targetSpeed *= THREE.MathUtils.clamp((nearestGap - 5.4) / 3.8, 0, 1);
+          } else if (nearestGap < 10.2) {
+            targetSpeed *= THREE.MathUtils.clamp((nearestGap - 5.6) / 4.6, 0, 1);
+          }
+          if (crossBlocking) {
+            targetSpeed = Math.min(targetSpeed, 1.5);
           }
 
           // Yield cleanly if APEX stands right in the car's lane at ground level
@@ -3381,7 +3553,7 @@ export class ApexOpenWorldEngine {
           const roadPitch = -Math.atan2(aheadH - roadFloorY, 3.0);
 
           if (v.driveAxis === 'z') {
-            const accelRate = targetSpeed < Math.abs(v.body.velocity.z) ? 12.0 : 6.4;
+            const accelRate = targetSpeed < Math.abs(v.body.velocity.z) ? 14.0 : 6.4;
             v.body.velocity.z = THREE.MathUtils.lerp(
               v.body.velocity.z,
               v.driveDir * targetSpeed,
@@ -3390,7 +3562,7 @@ export class ApexOpenWorldEngine {
             v.body.velocity.x = THREE.MathUtils.clamp((v.laneCoord - vx) * 4.5, -14, 14);
             targetEuler.set(roadPitch, v.driveDir > 0 ? 0 : Math.PI, 0, 'YXZ');
           } else {
-            const accelRate = targetSpeed < Math.abs(v.body.velocity.x) ? 12.0 : 6.4;
+            const accelRate = targetSpeed < Math.abs(v.body.velocity.x) ? 14.0 : 6.4;
             v.body.velocity.x = THREE.MathUtils.lerp(
               v.body.velocity.x,
               v.driveDir * targetSpeed,
@@ -3459,24 +3631,50 @@ export class ApexOpenWorldEngine {
           this.detonateVehicle(v);
         }
       }
+    }
 
-      if (!v.isHeld) {
-        v.mesh.quaternion.set(
-          v.body.quaternion.x,
-          v.body.quaternion.y,
-          v.body.quaternion.z,
-          v.body.quaternion.w,
-        );
-        if (v.isThrown) {
-          const off = new THREE.Vector3(0, -halfH, 0).applyQuaternion(v.mesh.quaternion);
-          v.mesh.position.set(
-            v.body.position.x + off.x,
-            v.body.position.y + off.y,
-            v.body.position.z + off.z,
-          );
-        } else {
-          v.mesh.position.set(v.body.position.x, v.body.position.y - halfH, v.body.position.z);
+    // Enforce hard non-overlapping capsule collision between ALL active vehicles + curbside parked cars
+    resolveActiveVehicleCollisions(this.vehicles);
+    for (const v of this.vehicles) {
+      if (v.exploded || v.isHeld || v.isThrown) continue;
+      const { halfW, halfL } = getVehicleHalfExtents(v);
+      for (const a of this.worldEnv.liftableAssets) {
+        if (a.claimed || a.category === 'boat') continue;
+        const dx = v.body.position.x - a.x;
+        const dz = v.body.position.z - a.z;
+        const minD = halfW + a.halfW + 0.15;
+        if (dx * dx + dz * dz < (halfL + a.halfL) ** 2) {
+          const dist = Math.hypot(dx, dz) || 1;
+          if (dist < minD) {
+            const push = minD - dist;
+            v.body.position.x += (dx / dist) * push;
+            v.body.position.z += (dz / dist) * push;
+            v.brakeHoldTimer = Math.max(v.brakeHoldTimer ?? 0, 0.35);
+          }
         }
+      }
+    }
+
+    // Sync visual car meshes cleanly after final collision resolution
+    for (const v of this.vehicles) {
+      if (v.isHeld) continue;
+      const shape = v.body.shapes[0];
+      const halfH = shape instanceof CANNON.Box ? shape.halfExtents.y : (v.halfHeight ?? 0.58);
+      v.mesh.quaternion.set(
+        v.body.quaternion.x,
+        v.body.quaternion.y,
+        v.body.quaternion.z,
+        v.body.quaternion.w,
+      );
+      if (v.isThrown) {
+        const off = new THREE.Vector3(0, -halfH, 0).applyQuaternion(v.mesh.quaternion);
+        v.mesh.position.set(
+          v.body.position.x + off.x,
+          v.body.position.y + off.y,
+          v.body.position.z + off.z,
+        );
+      } else {
+        v.mesh.position.set(v.body.position.x, v.body.position.y - halfH, v.body.position.z);
       }
     }
   }
@@ -3494,7 +3692,9 @@ export class ApexOpenWorldEngine {
     v.body.collisionFilterGroup = 2;
     v.body.collisionFilterMask = 1;
 
-    const maxSpawnRadius = this.isPhoneDevice ? 165 : this.isMobileDevice ? 200 : 235;
+    v.turnState = null;
+    v.brakeHoldTimer = 0;
+    const maxSpawnRadius = this.isPhoneDevice ? 165 : this.isMobileDevice ? 182 : 198;
     const candidates = pickNearestRoadSpawns(
       this.playerPos.x,
       this.playerPos.z,
@@ -3606,6 +3806,50 @@ export class ApexOpenWorldEngine {
       const castShad = distPlayer < 56;
       for (const sm of civ.rig.shadowMeshes) sm.castShadow = castShad;
 
+      if (civ.deadTimer > 0) {
+        civ.deadTimer -= dt;
+        civ.deadVy -= 26 * dt;
+        civ.x += civ.deadVx * dt;
+        civ.z += civ.deadVz * dt;
+        civ.deadY += civ.deadVy * dt;
+        const floorY = Math.max(0, this.worldEnv.getGroundHeightAt(civ.x, civ.z, 0));
+        if (civ.deadY <= floorY) {
+          civ.deadY = floorY;
+          civ.deadVy = 0;
+          civ.deadVx *= 0.65;
+          civ.deadVz *= 0.65;
+        }
+        civ.rig.root.position.set(civ.x, civ.deadY + 0.14, civ.z);
+        civ.rig.root.rotation.set(Math.PI / 2, civ.heading, 0);
+        if (civ.deadTimer <= 0) {
+          civ.rig.root.rotation.set(0, 0, 0);
+          this.releaseCivilianRig(civ.rig);
+          this.civilians.splice(i, 1);
+        }
+        continue;
+      }
+
+      // Reset upright orientation when pooled rig starts alive
+      civ.rig.root.rotation.x = 0;
+      civ.rig.root.rotation.z = 0;
+
+      // Vehicles hitting pedestrians kill them realistically on impact!
+      const civGroundNow = Math.max(0, this.worldEnv.getGroundHeightAt(civ.x, civ.z, 0));
+      let hitByCar = false;
+      for (const v of this.vehicles) {
+        if (v.exploded || v.isHeld) continue;
+        if (
+          Math.abs(v.body.position.x - civ.x) < 7 &&
+          Math.abs(v.body.position.z - civ.z) < 7 &&
+          testVehicleHitCharacter(v, civ.x, civGroundNow, civ.z)
+        ) {
+          this.killCivilianByVehicle(civ, v);
+          hitByCar = true;
+          break;
+        }
+      }
+      if (hitByCar) continue;
+
       if (civ.rescuedTimer > 0) {
         civ.rescuedTimer -= dt;
         civ.rig.beaconMesh.visible = false;
@@ -3615,8 +3859,9 @@ export class ApexOpenWorldEngine {
           continue;
         }
       } else {
+        civ.panicTimer = Math.max(0, civ.panicTimer - dt);
         let nearestZ: ActiveZombie | null = null;
-        let nearestDist = civ.isPolice ? 38 : 20;
+        let nearestDist = civ.isPolice ? 38 : 26;
         for (const z of this.zombies) {
           if (z.hp <= 0) continue;
           const dz = Math.hypot(z.x - civ.x, z.z - civ.z);
@@ -3626,7 +3871,7 @@ export class ApexOpenWorldEngine {
           }
         }
 
-        civ.endangered = !civ.isPolice && nearestZ !== null;
+        civ.endangered = !civ.isPolice && (nearestZ !== null || civ.panicTimer > 0);
         civ.rig.beaconMesh.visible = civ.endangered;
         civ.rig.beaconMesh.rotation.y += dt * 4;
         civ.rig.beaconMesh.position.y = 2.15 + Math.sin(this.elapsedTotal * 6) * 0.14;
@@ -3644,6 +3889,7 @@ export class ApexOpenWorldEngine {
             this.firePoliceShot(civ, nearestZ);
           }
         } else if (nearestZ) {
+          civ.panicTimer = Math.max(civ.panicTimer, 4.5);
           civ.shotTargetId = null;
           const awayX = civ.x - nearestZ.x;
           const awayZ = civ.z - nearestZ.z;
@@ -3661,6 +3907,10 @@ export class ApexOpenWorldEngine {
           ) {
             this.completeCivilianRescue(civ);
           }
+        } else if (civ.panicTimer > 0) {
+          // Still fleeing terror away from outbreak even after breaking immediate zombie line-of-sight
+          civ.shotTargetId = null;
+          civ.pauseTimer = 0;
         } else {
           civ.wanderTimer -= dt;
           if (civ.pauseTimer > 0) {
@@ -3715,19 +3965,19 @@ export class ApexOpenWorldEngine {
               ? civ.speed * 0.72
               : 0
           : civ.endangered
-            ? 4.8
+            ? 5.8
             : civ.speed;
 
       for (const other of this.civilians) {
-        if (other === civ) continue;
+        if (other === civ || other.deadTimer > 0) continue;
         const ox = civ.x - other.x;
         const oz = civ.z - other.z;
         const dSq = ox * ox + oz * oz;
-        if (dSq > 0.0001 && dSq < 3.2 * 3.2) {
+        if (dSq > 0.0001 && dSq < 3.0 * 3.0) {
           const distance = Math.sqrt(dSq);
-          const push = (3.2 - distance) / 3.2;
-          desiredX += (ox / distance) * push * 1.8;
-          desiredZ += (oz / distance) * push * 1.8;
+          const push = (3.0 - distance) / 3.0;
+          desiredX += (ox / distance) * push * (civ.endangered ? 1.8 : 0.7);
+          desiredZ += (oz / distance) * push * (civ.endangered ? 1.8 : 0.7);
         }
       }
       const desiredLength = Math.hypot(desiredX, desiredZ);
@@ -3736,27 +3986,42 @@ export class ApexOpenWorldEngine {
         desiredZ /= desiredLength;
       }
       if (targetSpeed > 0 && !civ.endangered) {
-        // Pedestrians only pause when stepping off either side of a corner curb into a crosswalk
-        const modX = Math.abs(((civ.x % 80) + 80) % 80);
-        const modZ = Math.abs(((civ.z % 80) + 80) % 80);
+        // Calm pedestrians strictly obey signalized crosswalks & wait behind concrete curbs if cars approach
+        const modX = ((civ.x % 80) + 80) % 80;
+        const modZ = ((civ.z % 80) + 80) % 80;
         const distX = Math.min(modX, 80 - modX);
         const distZ = Math.min(modZ, 80 - modZ);
         if (distX < 22 && distZ < 22) {
-          const nearCurbX = distX > 12.2 && distX < 15.2;
-          const nearCurbZ = distZ > 12.2 && distZ < 15.2;
+          const nearCurbX = distX >= 12.8 && distX <= 15.6;
+          const nearCurbZ = distZ >= 12.8 && distZ <= 15.6;
           const pedestrianAxis: 'x' | 'z' =
             Math.abs(desiredX) > Math.abs(desiredZ) ? 'x' : 'z';
-          if (
-            (pedestrianAxis === 'x' && nearCurbX) ||
-            (pedestrianAxis === 'z' && nearCurbZ)
-          ) {
-            const trafficSlowdown = this.worldEnv.trafficSignals.shouldStop(
-              pedestrianAxis,
-              Math.sign(pedestrianAxis === 'x' ? desiredX : desiredZ) || 1,
-              civ.x,
-              civ.z,
-            );
-            if (trafficSlowdown) {
+          const steppingIntoRoad =
+            (pedestrianAxis === 'x' && nearCurbX && (distX - Math.abs(desiredX) * 0.6 < 13.0)) ||
+            (pedestrianAxis === 'z' && nearCurbZ && (distZ - Math.abs(desiredZ) * 0.6 < 13.0));
+          if (steppingIntoRoad) {
+            const waitSignal = this.worldEnv.trafficSignals.shouldPedestrianWait
+              ? this.worldEnv.trafficSignals.shouldPedestrianWait(pedestrianAxis, civ.x, civ.z)
+              : this.worldEnv.trafficSignals.shouldStop(
+                  pedestrianAxis,
+                  Math.sign(pedestrianAxis === 'x' ? desiredX : desiredZ) || 1,
+                  civ.x,
+                  civ.z,
+                );
+            let carInCrosswalk = false;
+            if (!waitSignal) {
+              const crossAxis = pedestrianAxis === 'x' ? 'z' : 'x';
+              for (const v of this.vehicles) {
+                if (v.exploded || v.isHeld) continue;
+                const speed = Math.hypot(v.body.velocity.x, v.body.velocity.z);
+                if (speed < 2.0) continue;
+                if (v.driveAxis === crossAxis && Math.hypot(v.body.position.x - civ.x, v.body.position.z - civ.z) < 24) {
+                  carInCrosswalk = true;
+                  break;
+                }
+              }
+            }
+            if (waitSignal || carInCrosswalk) {
               targetSpeed = 0;
             }
           }
@@ -3766,8 +4031,8 @@ export class ApexOpenWorldEngine {
       const velocity = approachPlanarVelocity(
         { x: civ.dirX * civ.currentSpeed, z: civ.dirZ * civ.currentSpeed },
         { x: desiredX * targetSpeed, z: desiredZ * targetSpeed },
-        civ.endangered ? 7 : 2.2,
-        5.5,
+        civ.endangered ? 8.2 : 2.5,
+        5.8,
         dt,
       );
       civ.currentSpeed = Math.hypot(velocity.x, velocity.z);
@@ -3777,8 +4042,19 @@ export class ApexOpenWorldEngine {
       }
 
       const prevGround = Math.max(0, this.worldEnv.getGroundHeightAt(civ.x, civ.z, 0));
-      const nx = civ.x + velocity.x * dt;
-      const nz = civ.z + velocity.z * dt;
+      let nx = civ.x + velocity.x * dt;
+      let nz = civ.z + velocity.z * dt;
+      if (!civ.endangered && !civ.isPolice) {
+        const clamped = constrainCalmPedestrianStep(civ.x, civ.z, nx, nz);
+        nx = clamped.x;
+        nz = clamped.z;
+        if (clamped.hitCurb) {
+          // Turn cleanly along the sidewalk instead of continually pushing into traffic
+          const oldX = civ.targetDirX;
+          civ.targetDirX = -civ.targetDirZ;
+          civ.targetDirZ = oldX;
+        }
+      }
       const civGround = this.worldEnv.getGroundHeightAt(nx, nz, prevGround);
       if (
         !this.worldEnv.queryBuildingAt(nx, nz, 0.75, civGround) &&
@@ -3890,15 +4166,15 @@ export class ApexOpenWorldEngine {
       this.pendingSpawnQueue.length === 0 &&
       this.playerPos.y < 240
     ) {
-      this.zombieSpawnTimer = 0.28;
+      this.zombieSpawnTimer = 0.22;
       const hordeCount = this.zombies.filter((z) => z.role === 'roving_horde').length;
-      const nearbyHorde = this.rovingHordes.find(
-        (horde) =>
-          Math.hypot(horde.x - this.playerPos.x, horde.z - this.playerPos.z) < 210,
+      const nearbyHordes = this.rovingHordes.filter(
+        (horde) => Math.hypot(horde.x - this.playerPos.x, horde.z - this.playerPos.z) < 250,
       );
-      const maxHordeZombies = this.isPhoneDevice ? 18 : this.isMobileDevice ? 34 : 60;
-      if (hordeCount < maxHordeZombies && nearbyHorde) {
-        this.spawnZombie('roving_horde', nearbyHorde.id);
+      const maxHordeZombies = this.isPhoneDevice ? 32 : this.isMobileDevice ? 60 : 110;
+      if (hordeCount < maxHordeZombies && nearbyHordes.length > 0) {
+        const chosen = nearbyHordes[Math.floor(Math.random() * nearbyHordes.length)];
+        this.spawnZombie('roving_horde', chosen.id);
       } else {
         this.spawnZombie('lone_prowler', 0);
       }
@@ -4002,13 +4278,37 @@ export class ApexOpenWorldEngine {
           this.playerPos.y < groundFloor + 12 &&
           (z.role === 'roving_horde' ? distToHero2D < 40 : distToHero2D < 24);
 
-        let chasedCiv: ActiveCivilian | null = null;
-        for (const civ of this.civilians) {
-          if (civ.rescuedTimer > 0) continue;
-          const civilDist = Math.hypot(civ.x - z.x, civ.z - z.z);
-          if (civilDist < (civ.isPolice ? 18 : 30)) {
-            chasedCiv = civ;
+        // Moving cars plowing at high speed hit & crush zombies!
+        for (const v of this.vehicles) {
+          if (v.exploded || v.isHeld) continue;
+          const vSpeed = Math.hypot(v.body.velocity.x, v.body.velocity.z);
+          if (
+            vSpeed > 6.5 &&
+            Math.abs(v.body.position.x - z.x) < 7 &&
+            Math.abs(v.body.position.z - z.z) < 7 &&
+            testVehicleHitCharacter(v, z.x, groundFloor, z.z)
+          ) {
+            const impactDmg = Math.round(vSpeed * 16);
+            this.spawnBloodBurst(new THREE.Vector3(z.x, groundFloor + 1.0, z.z), 18);
+            this.damageZombie(
+              z,
+              impactDmg,
+              new THREE.Vector3(v.body.velocity.x * 0.9, 9.5, v.body.velocity.z * 0.9),
+            );
             break;
+          }
+        }
+        if (z.hp <= 0 || z.ragdollTimer > 0) continue;
+
+        let chasedCiv: ActiveCivilian | null = null;
+        let closestCivDist = 36;
+        for (const civ of this.civilians) {
+          if (civ.rescuedTimer > 0 || civ.deadTimer > 0) continue;
+          const civilDist = Math.hypot(civ.x - z.x, civ.z - z.z);
+          const detectDist = civ.isPolice ? 22 : 34;
+          if (civilDist < detectDist && civilDist < closestCivDist) {
+            closestCivDist = civilDist;
+            chasedCiv = civ;
           }
         }
         if (heroClose) {
@@ -4147,11 +4447,24 @@ export class ApexOpenWorldEngine {
 
         z.animPhase += dt * (1.4 + actualSpeed * 1.18);
 
-        // Also swipe claws at endangered civilians if right on top of them
+        // Attack living civilians & turn victims into fresh horde zombies!
         if (chasedCiv && z.clawTimer <= 0 && Math.hypot(chasedCiv.x - z.x, chasedCiv.z - z.z) < 2.2) {
+          z.facingYaw = Math.atan2(chasedCiv.x - z.x, chasedCiv.z - z.z);
+          z.rig.root.rotation.y = z.facingYaw;
           z.clawVariant = (z.clawVariant + 1) % 3;
           z.clawTimer = z.clawDuration;
           soundFX.playZombieClawSlash(distToHero2D);
+          chasedCiv.panicTimer = Math.max(chasedCiv.panicTimer, 6.0);
+          chasedCiv.endangered = true;
+          chasedCiv.pauseTimer = 0;
+          chasedCiv.hp -= z.archetype === 'brute' ? 3 : 1;
+          this.spawnBloodBurst(
+            new THREE.Vector3(chasedCiv.x, groundFloor + 1.15, chasedCiv.z),
+            14,
+          );
+          if (chasedCiv.hp <= 0) {
+            this.convertCivilianToZombie(chasedCiv, z);
+          }
         }
       }
 

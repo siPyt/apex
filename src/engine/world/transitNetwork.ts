@@ -3,6 +3,7 @@ import type { DeviceTier } from './importedDistricts';
 import type { BuildingCollider } from '../viceCityWorld';
 import { getCityDensityBudget } from '../cityDensity';
 import { getSharedVehicleGeometries } from './vehicleModels';
+import { roundPolylineCorners } from './roadNetwork';
 
 type RoutePoint = readonly [number, number];
 
@@ -269,12 +270,17 @@ function sampleRoutes(
   elevation: (x: number, z: number) => number,
   rise: number,
   spacing: number,
+  smoothCornersRadius = 0,
 ): SampledRoute[] {
   return routes.map((route) => {
+    const pts =
+      smoothCornersRadius > 0
+        ? roundPolylineCorners(route.points, smoothCornersRadius, 4)
+        : route.points;
     const samples: TransitSample[] = [];
     let distance = 0;
     let previous: RoutePoint | null = null;
-    for (const point of route.points) {
+    for (const point of pts) {
       if (previous) {
         const dx = point[0] - previous[0];
         const dz = point[1] - previous[1];
@@ -906,12 +912,13 @@ export function buildTransitNetwork(
   deviceTier: DeviceTier,
   registerCollider: (collider: BuildingCollider) => void,
 ): TransitNetwork {
-  const highwayRoutes = sampleRoutes(HIGHWAY_ROUTES, groundHeight, 18, 110);
+  const highwayRoutes = sampleRoutes(HIGHWAY_ROUTES, groundHeight, 18, 95, 11);
   const subwayRoutes = sampleRoutes(
     SUBWAY_ROUTES,
     groundHeight,
     -SUBWAY_DEPTH,
-    75,
+    70,
+    12,
   );
   buildBoxNetwork(scene, highwayRoutes, subwayRoutes, groundHeight, registerCollider);
   const metroEntrances = buildMetroStations(scene, SUBWAY_ROUTES, groundHeight);

@@ -77,8 +77,8 @@ function buildCoreCorridors(): RoadCorridor[] {
       id: `ep-ns-${ax}`,
       axis: 'z',
       coord: ax,
-      minAlong: core ? -2240 : -1840,
-      maxAlong: ax === 80 ? 4440 : ax === -960 ? 2080 : core ? 1840 : 1760,
+      minAlong: core ? -2080 : -1760,
+      maxAlong: ax === 80 ? 4320 : ax === -960 ? 2080 : 1760,
       speedLimit: ax >= 240 || ax === 0 ? 22 : 19,
       hasSignals: core,
     });
@@ -113,7 +113,7 @@ function buildCoreCorridors(): RoadCorridor[] {
       axis: 'z',
       coord: ax,
       minAlong: -2080,
-      maxAlong: ax === -1760 || ax === -1280 ? 2240 : 1760,
+      maxAlong: ax === -1760 || ax === -1280 ? 2240 : ax === -1120 ? 2080 : 1440,
       speedLimit: 20,
       hasSignals: false,
     });
@@ -136,8 +136,8 @@ function buildCoreCorridors(): RoadCorridor[] {
       id: `star-ns-${sx}`,
       axis: 'z',
       coord: sx,
-      minAlong: -720,
-      maxAlong: 720,
+      minAlong: -640,
+      maxAlong: 640,
       speedLimit: 20,
       hasSignals: false,
     });
@@ -147,8 +147,8 @@ function buildCoreCorridors(): RoadCorridor[] {
       id: `star-ew-${sz}`,
       axis: 'x',
       coord: sz,
-      minAlong: 840,
-      maxAlong: 1480,
+      minAlong: 880,
+      maxAlong: 1440,
       speedLimit: 19,
       hasSignals: false,
     });
@@ -162,8 +162,8 @@ function buildCoreCorridors(): RoadCorridor[] {
         id: `eb-ns-${ex}`,
         axis: 'z',
         coord: ex,
-        minAlong: -1440,
-        maxAlong: 2440,
+        minAlong: -1280,
+        maxAlong: 2400,
         speedLimit: 23,
         hasSignals: false,
       });
@@ -172,8 +172,8 @@ function buildCoreCorridors(): RoadCorridor[] {
         id: `eb-ns-${ex}-n`,
         axis: 'z',
         coord: ex,
-        minAlong: -1440,
-        maxAlong: 1320,
+        minAlong: -1280,
+        maxAlong: 1280,
         speedLimit: 21,
         hasSignals: false,
       });
@@ -181,8 +181,8 @@ function buildCoreCorridors(): RoadCorridor[] {
         id: `eb-ns-${ex}-s`,
         axis: 'z',
         coord: ex,
-        minAlong: 1560,
-        maxAlong: 2440,
+        minAlong: 1600,
+        maxAlong: 2400,
         speedLimit: 20,
         hasSignals: false,
       });
@@ -216,7 +216,7 @@ function buildCoreCorridors(): RoadCorridor[] {
     id: 'ap-ns--1120',
     axis: 'z',
     coord: -1120,
-    minAlong: 2040,
+    minAlong: 2080,
     maxAlong: 2880,
     speedLimit: 24,
     hasSignals: false,
@@ -239,8 +239,8 @@ function buildCoreCorridors(): RoadCorridor[] {
       id: `key-ew-${kz}`,
       axis: 'x',
       coord: kz,
-      minAlong: kz === 2880 ? -1120 : -280,
-      maxAlong: 440,
+      minAlong: kz === 2880 ? -1120 : -240,
+      maxAlong: 320,
       speedLimit: kz === 2880 ? 25 : 19,
       hasSignals: false,
     });
@@ -250,8 +250,8 @@ function buildCoreCorridors(): RoadCorridor[] {
       id: `bahia-ew-${bz}`,
       axis: 'x',
       coord: bz,
-      minAlong: -440,
-      maxAlong: 600,
+      minAlong: -240,
+      maxAlong: 320,
       speedLimit: 19,
       hasSignals: false,
     });
@@ -274,8 +274,8 @@ function buildCoreCorridors(): RoadCorridor[] {
       id: `pv-ns-${px}`,
       axis: 'z',
       coord: px,
-      minAlong: -2000,
-      maxAlong: -1160,
+      minAlong: -1920,
+      maxAlong: -1280,
       speedLimit: 19,
       hasSignals: false,
     });
@@ -568,6 +568,65 @@ export function pickSidewalkWalkSpots(
  * Multi-kilometer surface avenue, causeway & coastal boulevard loops for the GPU-instanced
  * ambient traffic layer so every road across the skyline streams with vehicles 24/7.
  */
+export function roundPolylineCorners(
+  points: ReadonlyArray<readonly [number, number]>,
+  cornerRadius = 15,
+  arcSteps = 4,
+): Array<[number, number]> {
+  if (points.length < 3) return points.map(([x, z]) => [x, z]);
+  const isClosed =
+    points[0][0] === points[points.length - 1][0] &&
+    points[0][1] === points[points.length - 1][1];
+  const base = isClosed ? points.slice(0, -1) : points;
+  const n = base.length;
+  if (n < 3) return points.map(([x, z]) => [x, z]);
+
+  const out: Array<[number, number]> = [];
+  for (let i = 0; i < n; i++) {
+    if (!isClosed && (i === 0 || i === n - 1)) {
+      out.push([base[i][0], base[i][1]]);
+      continue;
+    }
+    const prev = base[(i - 1 + n) % n];
+    const curr = base[i];
+    const next = base[(i + 1) % n];
+
+    const dx1 = prev[0] - curr[0];
+    const dz1 = prev[1] - curr[1];
+    const dx2 = next[0] - curr[0];
+    const dz2 = next[1] - curr[1];
+    const len1 = Math.hypot(dx1, dz1);
+    const len2 = Math.hypot(dx2, dz2);
+    if (len1 < 4 || len2 < 4) {
+      out.push([curr[0], curr[1]]);
+      continue;
+    }
+
+    const r = Math.min(cornerRadius, len1 * 0.35, len2 * 0.35);
+    const ux1 = dx1 / len1;
+    const uz1 = dz1 / len1;
+    const ux2 = dx2 / len2;
+    const uz2 = dz2 / len2;
+    const ax = curr[0] + ux1 * r;
+    const az = curr[1] + uz1 * r;
+    const bx = curr[0] + ux2 * r;
+    const bz = curr[1] + uz2 * r;
+
+    for (let s = 0; s <= arcSteps; s++) {
+      const t = s / arcSteps;
+      const omt = 1 - t;
+      out.push([
+        omt * omt * ax + 2 * omt * t * curr[0] + t * t * bx,
+        omt * omt * az + 2 * omt * t * curr[1] + t * t * bz,
+      ]);
+    }
+  }
+  if (isClosed && out.length > 0) {
+    out.push([out[0][0], out[0][1]]);
+  }
+  return out;
+}
+
 export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
   return [
     // Downtown Central Spine (N-S x = 0 & x = 320 Ocean Drive)
@@ -576,24 +635,24 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
       speed: 22,
       lanesPerSide: 2,
       points: [
-        [0, -2240],
+        [0, -2080],
         [0, 1760],
         [320, 1760],
-        [320, -2240],
-        [0, -2240],
+        [320, -2080],
+        [0, -2080],
       ],
     },
-    // Downtown Inner Avenues (x = -80 & x = 80 Overseas Hwy approach -> x = 160 & x = 240)
+    // Downtown Inner Avenues (x = -80 & x = 80 Overseas Hwy approach)
     {
       id: 'downtown-inner-80',
       speed: 21,
       lanesPerSide: 2,
       points: [
-        [-80, -1840],
+        [-80, -1760],
         [-80, 1760],
         [80, 1760],
-        [80, -1840],
-        [-80, -1840],
+        [80, -1760],
+        [-80, -1760],
       ],
     },
     {
@@ -601,14 +660,14 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
       speed: 21,
       lanesPerSide: 2,
       points: [
-        [160, -1840],
+        [160, -1760],
         [160, 1600],
         [240, 1600],
-        [240, -1840],
-        [160, -1840],
+        [240, -1760],
+        [160, -1760],
       ],
     },
-    // Downtown Midtown Cross-Streets (z = -80, z = 80, z = 160, z = -160)
+    // Downtown Midtown Cross-Streets (z = -80, z = 80)
     {
       id: 'downtown-ew-inner',
       speed: 20,
@@ -640,14 +699,41 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
       lanesPerSide: 2,
       points: [
         [320, 0],
-        [1840, 0],
         [2320, 0],
         [2320, -640],
         [320, -640],
         [320, 0],
       ],
     },
-    // East Peninsula Midtown & Stockyard Loop (-320 .. -960)
+    // North Biscayne Trans-Bay Express (North Beach -> East Beach via -1280 & -640 Venetian)
+    {
+      id: 'north-biscayne-cross',
+      speed: 26,
+      lanesPerSide: 2,
+      points: [
+        [320, -1280],
+        [2000, -1280],
+        [2000, -640],
+        [320, -640],
+        [320, -1280],
+      ],
+    },
+    // Grand Atlantic Causeway (x=2000 East Beach -> x=3200..3520 Port Vice Harbor, all corners on solid land)
+    {
+      id: 'grand-atlantic-port-vice',
+      speed: 25,
+      lanesPerSide: 2,
+      points: [
+        [2000, -1280],
+        [3520, -1280],
+        [3520, -1920],
+        [3200, -1920],
+        [3200, -1280],
+        [2000, -960],
+        [2000, -1280],
+      ],
+    },
+    // East Peninsula Midtown & Stockyard Loop (-160 .. -960)
     {
       id: 'midtown-west-loop',
       speed: 21,
@@ -673,23 +759,6 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
         [-2400, 0],
       ],
     },
-    // North Biscayne Trans-Bay Express (West Mainland -> North Beach -> East Beach -> Port Vice)
-    {
-      id: 'north-biscayne-grand-atlantic',
-      speed: 27,
-      lanesPerSide: 2,
-      points: [
-        [-960, -1280],
-        [3520, -1280],
-        [3520, -1920],
-        [3200, -1920],
-        [3200, -1280],
-        [320, -1280],
-        [320, -1760],
-        [-960, -1760],
-        [-960, -1280],
-      ],
-    },
     // Little Havana & Port Gellhorn West Mainland Loop
     {
       id: 'port-gellhorn-loop',
@@ -698,23 +767,22 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
       points: [
         [-2400, -2080],
         [-1120, -2080],
-        [-1120, 1600],
-        [-2400, 1600],
+        [-1120, 1440],
+        [-2400, 1440],
         [-2400, -2080],
       ],
     },
-    // Overseas Highway US-1 -> Key Leonida -> Bahia Honda Key -> Airport South Bay Ring!
+    // Overseas Highway US-1 -> Key Leonida -> Bahia Honda Key -> Airport South Bay Ring (no overlapping bridge foldback)
     {
       id: 'overseas-keys-arterial',
-      speed: 27,
+      speed: 26,
       lanesPerSide: 2,
       points: [
         [80, 1280],
         [80, 4320],
         [320, 4320],
         [320, 3840],
-        [80, 3840],
-        [80, 2880],
+        [320, 2880],
         [-1120, 2880],
         [-1120, 2080],
         [-960, 2080],
@@ -722,7 +790,7 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
         [80, 1280],
       ],
     },
-    // Vice Beach East -> Fisher Reef Loop
+    // Vice Beach East -> Fisher Reef Loop (clean rectangle without crossing own bridge)
     {
       id: 'atlantic-islands-express',
       speed: 25,
@@ -732,9 +800,8 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
         [2000, 2400],
         [2320, 2400],
         [2320, 1600],
-        [2000, 1600],
-        [2000, 0],
-        [2320, 0],
+        [2000, 1280],
+        [2320, 1280],
         [2320, -1280],
         [2000, -1280],
       ],
@@ -746,9 +813,7 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
       lanesPerSide: 2,
       points: [
         [-2400, 2080],
-        [-960, 2080],
-        [-960, 1600],
-        [-1120, 1600],
+        [-1120, 2080],
         [-1120, 2240],
         [-2400, 2240],
         [-2400, 2080],
@@ -760,11 +825,11 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
       speed: 21,
       lanesPerSide: 1,
       points: [
-        [880, -720],
-        [1440, -720],
-        [1440, 720],
-        [880, 720],
-        [880, -720],
+        [880, -640],
+        [1440, -640],
+        [1440, 640],
+        [880, 640],
+        [880, -640],
       ],
     },
     // Outer Imported District Ring Boulevards

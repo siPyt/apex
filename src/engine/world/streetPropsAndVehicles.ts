@@ -200,6 +200,11 @@ export interface TrafficSignalNetwork {
     x: number,
     z: number,
   ): boolean;
+  shouldPedestrianWait?: (
+    axis: TrafficAxis,
+    x: number,
+    z: number,
+  ) => boolean;
 }
 
 export interface StreetAtmosphereBuildOutput {
@@ -1648,6 +1653,21 @@ export function buildStreetPropsAndAtmosphere(
       // Close cars on late yellow clear the crosswalk smoothly instead of slamming brakes
       if (state === 'yellow' && distToStopBar < 4.0) return false;
       return true;
+    },
+    shouldPedestrianWait: (axis, x, z) => {
+      if (Math.abs(x) > 345 || Math.abs(z) > 665) return false;
+      const nearestX = TRAFFIC_AVENUES_X.reduce(
+        (best, value) => (Math.abs(value - x) < Math.abs(best - x) ? value : best),
+        TRAFFIC_AVENUES_X[0],
+      );
+      const nearestZ = TRAFFIC_AVENUES_Z.reduce(
+        (best, value) => (Math.abs(value - z) < Math.abs(best - z) ? value : best),
+        TRAFFIC_AVENUES_Z[0],
+      );
+      if (Math.abs(nearestX) > 320 || Math.abs(nearestZ) > 640) return false;
+      const state = getTrafficLightState(axis, nearestX, nearestZ, signalElapsed);
+      // Calm pedestrians strictly wait at the curb unless Walk signal (green) is active
+      return state !== 'green';
     },
   };
 

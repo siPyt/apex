@@ -106,6 +106,18 @@ export interface LiftableWorldAsset {
   };
 }
 
+export interface VehicleTurnState {
+  active: boolean;
+  progress: number;
+  arcLen: number;
+  startX: number;
+  startZ: number;
+  ctrlX: number;
+  ctrlZ: number;
+  endX: number;
+  endZ: number;
+}
+
 export interface WorldVehicle {
   id: number;
   name: string;
@@ -128,6 +140,8 @@ export interface WorldVehicle {
   laneIndex?: 0 | 1;
   vehicleKind?: string;
   turnGraceTimer?: number;
+  turnState?: VehicleTurnState | null;
+  brakeHoldTimer?: number;
   policeStrobe?: { left: THREE.Mesh; right: THREE.Mesh };
   sillOffsetY?: number;
   halfHeight?: number;

@@ -4,7 +4,7 @@ import { getCityDensityBudget } from '../cityDensity';
 import {
   buildSurfaceArterialRoutes,
   getGroundElevationForSurfacePoint,
-  getRightHandLaneOffset,
+  roundPolylineCorners,
   type SurfaceArterialLoop,
 } from './roadNetwork';
 import {
@@ -54,15 +54,16 @@ const AMBIENT_KINDS: readonly ParkedVehicleKind[] = [
 ];
 
 function sampleArterialLoop(loop: SurfaceArterialLoop): SampledArterial {
+  const smoothedPoints = roundPolylineCorners(loop.points, 14, 4);
   const nodes: SampledLoopNode[] = [];
   let dist = 0;
   let prev: readonly [number, number] | null = null;
-  for (const pt of loop.points) {
+  for (const pt of smoothedPoints) {
     if (prev) {
       const dx = pt[0] - prev[0];
       const dz = pt[1] - prev[1];
       const len = Math.hypot(dx, dz);
-      const steps = Math.max(1, Math.ceil(len / 35));
+      const steps = Math.max(1, Math.ceil(len / 28));
       for (let s = 1; s <= steps; s++) {
         const t = s / steps;
         const x = prev[0] + dx * t;
@@ -277,15 +278,37 @@ export function buildAmbientCityTraffic(
       }
     }
 
-    // Hide ambient cars right inside the tight foreground physics bubble (62m) when near street level
-    const hideRadiusSq = playerY < 160 ? 62 * 62 : 0;
+    // Match foreground physics car radius (168m) so ambient & interactive physics cars never overlap on streets
+    const hideRadiusSq = playerY < 160 ? 168 * 168 : 0;
+
+    // Lightweight spatial intersection check so crossing arterial loops never clip through each other
+    const occupiedCells = new Set<number>();
+    for (let i = 0; i < cars.length; i++) {
+      const car = cars[i];
+      const arterial = arterials[car.arterialIdx];
+      evalLoopAt(arterial, car.distance, pos, dirVec);
+      sideVec.set(-dirVec.z, 0, dirVec.x).normalize();
+      pos.addScaledVector(sideVec, car.laneOffset);
+      const gx = Math.round(pos.x / 6);
+      const gz = Math.round(pos.z / 6);
+      occupiedCells.add(((gx + 4096) << 14) ^ (gz + 4096));
+    }
 
     for (let i = 0; i < cars.length; i++) {
       const car = cars[i];
       const arterial = arterials[car.arterialIdx];
       const gap = leadGaps.get(car) ?? arterial.totalLen;
-      const safeSpeed =
-        gap < 15 ? car.speed * THREE.MathUtils.clamp((gap - 6) / 9, 0.08, 1) : car.speed;
+      let safeSpeed =
+        gap < 15 ? car.speed * THREE.MathUtils.clamp((gap - 6.5) / 8.5, 0, 1) : car.speed;
+
+      // Probe 8m ahead for cross-arterial traffic inside intersections
+      evalLoopAt(arterial, car.distance + car.dir * 8.5, pos, dirVec);
+      sideVec.set(-dirVec.z, 0, dirVec.x).normalize();
+      pos.addScaledVector(sideVec, car.laneOffset);
+      const aheadKey = ((Math.round(pos.x / 6) + 4096) << 14) ^ (Math.round(pos.z / 6) + 4096);
+      if (occupiedCells.has(aheadKey) && (i + car.arterialIdx) % 2 === 1) {
+        safeSpeed *= 0.15;
+      }
 
       car.distance =
         (car.distance + safeSpeed * car.dir * dt + arterial.totalLen) % arterial.totalLen;

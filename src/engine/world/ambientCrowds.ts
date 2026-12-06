@@ -118,25 +118,30 @@ function buildWalkSegments(): CrowdSegment[] {
   const segs: CrowdSegment[] = [];
 
   for (const c of ROAD_CORRIDORS) {
-    const isCore = Math.abs(c.coord) <= 640 && c.minAlong >= -2240 && c.maxAlong <= 2000;
+    const isCore = Math.abs(c.coord) <= 640 && c.minAlong >= -2080 && c.maxAlong <= 1840;
     const w = isCore ? 3.8 : 1.1;
-    for (const side of [-15.4, 15.4]) {
-      if (c.axis === 'z') {
-        segs.push({
-          x0: c.coord + side,
-          z0: c.minAlong + 18,
-          x1: c.coord + side,
-          z1: c.maxAlong - 18,
-          weight: w,
-        });
-      } else {
-        segs.push({
-          x0: c.minAlong + 18,
-          z0: c.coord + side,
-          x1: c.maxAlong - 18,
-          z1: c.coord + side,
-          weight: w,
-        });
+    // Keep calm sidewalk walkers inside concrete block sidewalk stretches (between 80m intersections)
+    for (let blockStart = c.minAlong + 17; blockStart <= c.maxAlong - 63; blockStart += 80) {
+      const blockEnd = Math.min(c.maxAlong - 17, blockStart + 46);
+      if (blockEnd - blockStart < 14) continue;
+      for (const side of [-15.4, 15.4]) {
+        if (c.axis === 'z') {
+          segs.push({
+            x0: c.coord + side,
+            z0: blockStart,
+            x1: c.coord + side,
+            z1: blockEnd,
+            weight: w,
+          });
+        } else {
+          segs.push({
+            x0: blockStart,
+            z0: c.coord + side,
+            x1: blockEnd,
+            z1: c.coord + side,
+            weight: w,
+          });
+        }
       }
     }
   }
