@@ -271,19 +271,14 @@ function zombieMaterial(base: THREE.Material, tint: number): THREE.Material {
   if (!(base instanceof THREE.MeshStandardMaterial)) return base;
   const m = base.clone();
   m.color.multiply(new THREE.Color(tint));
+  m.roughness = Math.max(0.56, m.roughness);
   m.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <map_fragment>',
-        `#include <map_fragment>
-        float zLuma = max(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
-        diffuseColor.rgb *= min(pow(zLuma, -0.3), 3.0);`,
-      )
-      .replace(
-        '#include <emissivemap_fragment>',
-        `#include <emissivemap_fragment>
-        totalEmissiveRadiance += diffuseColor.rgb * 0.18;`,
-      );
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `#include <map_fragment>
+      float zLuma = max(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+      diffuseColor.rgb *= min(pow(zLuma, -0.14), 1.45);`,
+    );
   };
   return m;
 }

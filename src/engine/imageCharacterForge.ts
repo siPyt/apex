@@ -678,7 +678,7 @@ export function animateZombieBiomechanics(
 
   if (spd < 0.08) {
     // Grounded, menacing infected stalker stance (calm weight shift & breathing, arms relaxed cleanly outside ribs)
-    const crouchDrop = -0.015 - Math.abs(weightSway) * 0.008;
+    const crouchDrop = 0.012 - Math.abs(weightSway) * 0.006;
     rig.bodyPivot.position.set(weightSway * 0.018, crouchDrop, 0);
     rig.bodyPivot.rotation.set(crouchBase + breath * 0.012, weightSway * 0.03, 0);
 
@@ -741,8 +741,8 @@ export function animateZombieBiomechanics(
     const leftLimbScale = limpSide < 0 ? 1 - 0.14 * (1 - sprintBlend) : 1.0;
     const rightLimbScale = limpSide > 0 ? 1 - 0.14 * (1 - sprintBlend) : 1.0;
 
-    // Anchor pelvis cleanly so weighted stance foot stays solidly planted on asphalt without floating
-    const pelvisDrop = -0.025 - 0.035 * sprintBlend - Math.abs(s) * 0.014;
+    // Anchor pelvis slightly lifted during knee flexion so feet & boots stay cleanly above pavement (zero sink!)
+    const pelvisDrop = 0.032 + 0.022 * sprintBlend + Math.abs(s) * 0.014;
     rig.bodyPivot.position.set(0, pelvisDrop, 0);
     rig.bodyPivot.rotation.set(THREE.MathUtils.lerp(0.025, 0.065, sprintBlend), 0, 0);
 
@@ -3191,44 +3191,79 @@ function mountTripoGlbOnApexSkeleton(
       pos.setXYZ(i, wp.x, wp.y, wp.z);
     }
 
-    // Remove the fused watertight-scan kiss triangles bridging hanging arms/hands into trousers or lower torso, or inner-knee leg welds
+    // 2-pass neighbor Laplacian skin-weight relaxation along bone seams (preserves 100% of mesh triangles — zero holes!)
     if ((isArmsDown || isBroadBrute) && g.index) {
-      const srcIdx = g.index;
-      const cleanIdx: number[] = [];
-      const boneNameOf = (vi: number) => boneByIdx.get(skinIndices[vi * 4]) ?? '';
-      const isDistalArm = (vi: number) => {
-        const bn = boneNameOf(vi);
-        return bn.includes('Arm') || bn.includes('Hand');
-      };
-      const isTorsoOrLeg = (vi: number) => {
-        const bn = boneNameOf(vi);
-        return bn.includes('Leg') || bn.includes('Foot') || bn === 'Hips' || bn === 'Spine' || bn === 'Spine1' || bn === 'Spine2';
-      };
-      const isLeftLegBone = (vi: number) => {
-        const bn = boneNameOf(vi);
-        return bn.startsWith('Left') && (bn.includes('Leg') || bn.includes('Foot'));
-      };
-      const isRightLegBone = (vi: number) => {
-        const bn = boneNameOf(vi);
-        return bn.startsWith('Right') && (bn.includes('Leg') || bn.includes('Foot'));
-      };
-      for (let f = 0; f < srcIdx.count; f += 3) {
-        const i0 = srcIdx.getX(f);
-        const i1 = srcIdx.getX(f + 1);
-        const i2 = srcIdx.getX(f + 2);
-        const hasArm = isDistalArm(i0) || isDistalArm(i1) || isDistalArm(i2);
-        const hasBody = isTorsoOrLeg(i0) || isTorsoOrLeg(i1) || isTorsoOrLeg(i2);
-        if (hasArm && hasBody) {
-          const minTriY = Math.min(uyCache[i0], uyCache[i1], uyCache[i2]);
-          const bHasLeg = boneNameOf(i0).includes('Leg') || boneNameOf(i1).includes('Leg') || boneNameOf(i2).includes('Leg');
-          if (bHasLeg || minTriY < (isBroadBrute ? 1.36 : 1.31)) continue;
-        }
-        if ((isLeftLegBone(i0) || isLeftLegBone(i1) || isLeftLegBone(i2)) && (isRightLegBone(i0) || isRightLegBone(i1) || isRightLegBone(i2))) {
-          if (Math.min(uyCache[i0], uyCache[i1], uyCache[i2]) < 0.78) continue;
-        }
-        cleanIdx.push(i0, i1, i2);
+      const idxAttr = g.index;
+      const adj: number[][] = Array.from({ length: vCount }, () => []);
+      for (let f = 0; f < idxAttr.count; f += 3) {
+        const a = idxAttr.getX(f);
+        const b = idxAttr.getX(f + 1);
+        const c = idxAttr.getX(f + 2);
+        adj[a].push(b, c);
+        adj[b].push(a, c);
+        adj[c].push(a, b);
       }
-      g.setIndex(cleanIdx);
+      const nBones = activeSkeleton.bones.length;
+      const dense = new Float32Array(vCount * nBones);
+      for (let i = 0; i < vCount; i++) {
+        for (let k = 0; k < 4; k++) {
+          const w = skinWeights[i * 4 + k];
+          if (w > 0) dense[i * nBones + skinIndices[i * 4 + k]] += w;
+        }
+      }
+      const isSeamVert = new Uint8Array(vCount);
+      for (let i = 0; i < vCount; i++) {
+        const myB = skinIndices[i * 4];
+        for (const nb of adj[i]) {
+          if (skinIndices[nb * 4] !== myB) {
+            isSeamVert[i] = 1;
+            break;
+          }
+        }
+      }
+      const nextDense = new Float32Array(dense);
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 0; i < vCount; i++) {
+          if (!isSeamVert[i]) continue;
+          const nbs = adj[i];
+          if (nbs.length === 0) continue;
+          const invN = 0.5 / nbs.length;
+          const base = i * nBones;
+          for (let bi = 0; bi < nBones; bi++) nextDense[base + bi] = dense[base + bi] * 0.5;
+          for (const nb of nbs) {
+            const nbBase = nb * nBones;
+            for (let bi = 0; bi < nBones; bi++) {
+              nextDense[base + bi] += dense[nbBase + bi] * invN;
+            }
+          }
+        }
+        dense.set(nextDense);
+      }
+      // Write top-4 smoothed weights back
+      const topB = [0, 0, 0, 0];
+      const topW = [0, 0, 0, 0];
+      for (let i = 0; i < vCount; i++) {
+        topB.fill(0);
+        topW.fill(0);
+        const base = i * nBones;
+        for (let bi = 0; bi < nBones; bi++) {
+          const w = dense[base + bi];
+          if (w <= 0.001) continue;
+          if (w > topW[3]) {
+            topW[3] = w;
+            topB[3] = bi;
+            for (let k = 2; k >= 0 && topW[k + 1] > topW[k]; k--) {
+              const tw = topW[k]; topW[k] = topW[k + 1]; topW[k + 1] = tw;
+              const tb = topB[k]; topB[k] = topB[k + 1]; topB[k + 1] = tb;
+            }
+          }
+        }
+        const sum = topW[0] + topW[1] + topW[2] + topW[3] || 1;
+        for (let k = 0; k < 4; k++) {
+          skinIndices[i * 4 + k] = topB[k];
+          skinWeights[i * 4 + k] = topW[k] / sum;
+        }
+      }
     }
 
     g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
@@ -4211,17 +4246,10 @@ export function buildRealZombie(
         }
         obj.material = cachedZombieBootMat;
       } else if (!isRPMBase) {
-        // Preserve authentic baked Tripo3D zombie mesh (`zombie_rigged_tripo.glb`) with subtle city-shadow readability
+        // Preserve authentic baked Tripo3D PBR materials (`zombie_rigged_tripo.glb`) with natural depth (no flat emissive wash)
         if (orig) {
           const zMat = orig.clone();
-          zMat.roughness = Math.max(0.45, orig.roughness);
-          zMat.onBeforeCompile = (shader) => {
-            shader.fragmentShader = shader.fragmentShader.replace(
-              '#include <emissivemap_fragment>',
-              `#include <emissivemap_fragment>
-               totalEmissiveRadiance += diffuseColor.rgb * 0.14;`,
-            );
-          };
+          zMat.roughness = Math.max(0.58, orig.roughness);
           obj.material = zMat;
         }
         obj.castShadow = true;
