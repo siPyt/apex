@@ -172,6 +172,10 @@ interface ActiveCivilian {
   isPolice: boolean;
   shootCooldown: number;
   shotTargetId: number | null;
+  aimBlend: number;
+  aimHoldTimer: number;
+  recoilTimer: number;
+  aimPitch: number;
   endangered: boolean;
   rescuedTimer: number;
 }
@@ -1754,6 +1758,10 @@ export class ApexOpenWorldEngine {
       isPolice,
       shootCooldown: isPolice ? 0.4 : 0,
       shotTargetId: null,
+      aimBlend: 0,
+      aimHoldTimer: 0,
+      recoilTimer: 0,
+      aimPitch: 0,
       endangered: panicked,
       rescuedTimer: 0,
     });
@@ -3860,8 +3868,10 @@ export class ApexOpenWorldEngine {
         }
       } else {
         civ.panicTimer = Math.max(0, civ.panicTimer - dt);
+        civ.aimHoldTimer = Math.max(0, civ.aimHoldTimer - dt);
+        civ.recoilTimer = Math.max(0, civ.recoilTimer - dt);
         let nearestZ: ActiveZombie | null = null;
-        let nearestDist = civ.isPolice ? 38 : 26;
+        let nearestDist = civ.isPolice ? 48 : 26;
         for (const z of this.zombies) {
           if (z.hp <= 0) continue;
           const dz = Math.hypot(z.x - civ.x, z.z - civ.z);
@@ -3876,17 +3886,55 @@ export class ApexOpenWorldEngine {
         civ.rig.beaconMesh.rotation.y += dt * 4;
         civ.rig.beaconMesh.position.y = 2.15 + Math.sin(this.elapsedTotal * 6) * 0.14;
 
+        let policeTargetSpeed = 0;
+        let policeAimWanted = false;
+        let policeFaceVelocity = false;
+        let pendingPoliceShotTarget: ActiveZombie | null = null;
+
         if (civ.isPolice && nearestZ) {
           const towardX = nearestZ.x - civ.x;
           const towardZ = nearestZ.z - civ.z;
           const distance = Math.hypot(towardX, towardZ) || 1;
-          civ.targetDirX = towardX / distance;
-          civ.targetDirZ = towardZ / distance;
+          const dirToX = towardX / distance;
+          const dirToZ = towardZ / distance;
           civ.shotTargetId = nearestZ.id;
           civ.shootCooldown = Math.max(0, civ.shootCooldown - dt);
-          if (civ.shootCooldown <= 0 && distance <= 32) {
+
+          const dyAim = nearestZ.y + 1.15 - (civGroundNow + 1.42);
+          civ.aimPitch = THREE.MathUtils.clamp(
+            Math.atan2(dyAim, Math.max(1.5, distance)),
+            -0.45,
+            0.45,
+          );
+
+          if (distance < 5.5) {
+            // Break away smoothly when swarmed inside 5.5m without moonwalking
+            civ.targetDirX = -dirToX;
+            civ.targetDirZ = -dirToZ;
+            policeTargetSpeed = 4.4;
+            policeAimWanted = distance >= 4.2;
+            policeFaceVelocity = true;
+          } else if (distance > 19) {
+            // Sprint/jog briskly into crisp firing range while raising gun as range closes
+            civ.targetDirX = dirToX;
+            civ.targetDirZ = dirToZ;
+            policeTargetSpeed = distance > 26 ? 4.35 : 3.2;
+            policeAimWanted = distance <= 26;
+            policeFaceVelocity = distance > 24;
+          } else {
+            // Planted tactical shooting pocket (5.5..19m): raise left gun arm & fire!
+            civ.targetDirX = dirToX;
+            civ.targetDirZ = dirToZ;
+            policeTargetSpeed = 0;
+            policeAimWanted = true;
+            civ.aimHoldTimer = Math.max(civ.aimHoldTimer, 0.45);
+          }
+
+          if (civ.shootCooldown <= 0 && distance <= 28 && civ.aimBlend > 0.68) {
             civ.shootCooldown = 0.68 + Math.random() * 0.16;
-            this.firePoliceShot(civ, nearestZ);
+            civ.recoilTimer = 0.22;
+            civ.aimHoldTimer = 1.05;
+            pendingPoliceShotTarget = nearestZ;
           }
         } else if (nearestZ) {
           civ.panicTimer = Math.max(civ.panicTimer, 4.5);
@@ -3953,151 +4001,240 @@ export class ApexOpenWorldEngine {
           }
           civ.shotTargetId = null;
         }
-      }
 
-      let desiredX = civ.targetDirX;
-      let desiredZ = civ.targetDirZ;
-      let targetSpeed =
-        civ.rescuedTimer > 0 || civ.pauseTimer > 0
-          ? 0
-          : civ.isPolice
-            ? civ.shotTargetId === null
-              ? civ.speed * 0.72
-              : 0
-          : civ.endangered
-            ? 5.8
-            : civ.speed;
+        const wantAim = civ.isPolice && (policeAimWanted || civ.aimHoldTimer > 0) ? 1 : 0;
+        const aimRate = wantAim > civ.aimBlend ? 6.5 : 4.2;
+        civ.aimBlend = THREE.MathUtils.clamp(
+          civ.aimBlend + Math.sign(wantAim - civ.aimBlend) * Math.min(Math.abs(wantAim - civ.aimBlend), aimRate * dt),
+          0,
+          1,
+        );
 
-      for (const other of this.civilians) {
-        if (other === civ || other.deadTimer > 0) continue;
-        const ox = civ.x - other.x;
-        const oz = civ.z - other.z;
-        const dSq = ox * ox + oz * oz;
-        if (dSq > 0.0001 && dSq < 3.0 * 3.0) {
-          const distance = Math.sqrt(dSq);
-          const push = (3.0 - distance) / 3.0;
-          desiredX += (ox / distance) * push * (civ.endangered ? 1.8 : 0.7);
-          desiredZ += (oz / distance) * push * (civ.endangered ? 1.8 : 0.7);
+        let desiredX = civ.targetDirX;
+        let desiredZ = civ.targetDirZ;
+        const inCombatPolice = civ.isPolice && civ.shotTargetId !== null;
+        let targetSpeed =
+          civ.rescuedTimer > 0 || civ.pauseTimer > 0
+            ? 0
+            : inCombatPolice
+              ? policeTargetSpeed
+              : civ.isPolice
+                ? civ.speed * 0.92
+                : civ.endangered
+                  ? 5.8
+                  : civ.speed;
+
+        for (const other of this.civilians) {
+          if (other === civ || other.deadTimer > 0) continue;
+          const ox = civ.x - other.x;
+          const oz = civ.z - other.z;
+          const dSq = ox * ox + oz * oz;
+          if (dSq > 0.0001 && dSq < 3.0 * 3.0) {
+            const distance = Math.sqrt(dSq);
+            const push = (3.0 - distance) / 3.0;
+            desiredX += (ox / distance) * push * (civ.endangered ? 1.8 : 0.7);
+            desiredZ += (oz / distance) * push * (civ.endangered ? 1.8 : 0.7);
+          }
         }
-      }
-      const desiredLength = Math.hypot(desiredX, desiredZ);
-      if (desiredLength > 0.001) {
-        desiredX /= desiredLength;
-        desiredZ /= desiredLength;
-      }
-      if (targetSpeed > 0 && !civ.endangered) {
-        // Calm pedestrians strictly obey signalized crosswalks & wait behind concrete curbs if cars approach
-        const modX = ((civ.x % 80) + 80) % 80;
-        const modZ = ((civ.z % 80) + 80) % 80;
-        const distX = Math.min(modX, 80 - modX);
-        const distZ = Math.min(modZ, 80 - modZ);
-        if (distX < 22 && distZ < 22) {
-          const nearCurbX = distX >= 12.8 && distX <= 15.6;
-          const nearCurbZ = distZ >= 12.8 && distZ <= 15.6;
-          const pedestrianAxis: 'x' | 'z' =
-            Math.abs(desiredX) > Math.abs(desiredZ) ? 'x' : 'z';
-          const steppingIntoRoad =
-            (pedestrianAxis === 'x' && nearCurbX && (distX - Math.abs(desiredX) * 0.6 < 13.0)) ||
-            (pedestrianAxis === 'z' && nearCurbZ && (distZ - Math.abs(desiredZ) * 0.6 < 13.0));
-          if (steppingIntoRoad) {
-            const waitSignal = this.worldEnv.trafficSignals.shouldPedestrianWait
-              ? this.worldEnv.trafficSignals.shouldPedestrianWait(pedestrianAxis, civ.x, civ.z)
-              : this.worldEnv.trafficSignals.shouldStop(
-                  pedestrianAxis,
-                  Math.sign(pedestrianAxis === 'x' ? desiredX : desiredZ) || 1,
-                  civ.x,
-                  civ.z,
-                );
-            let carInCrosswalk = false;
-            if (!waitSignal) {
-              const crossAxis = pedestrianAxis === 'x' ? 'z' : 'x';
-              for (const v of this.vehicles) {
-                if (v.exploded || v.isHeld) continue;
-                const speed = Math.hypot(v.body.velocity.x, v.body.velocity.z);
-                if (speed < 2.0) continue;
-                if (v.driveAxis === crossAxis && Math.hypot(v.body.position.x - civ.x, v.body.position.z - civ.z) < 24) {
-                  carInCrosswalk = true;
-                  break;
+        const desiredLength = Math.hypot(desiredX, desiredZ);
+        if (desiredLength > 0.001) {
+          desiredX /= desiredLength;
+          desiredZ /= desiredLength;
+        }
+        const obeyTrafficRules = !civ.endangered && !inCombatPolice;
+        if (targetSpeed > 0 && obeyTrafficRules) {
+          // Calm pedestrians & patrolling officers strictly obey signalized crosswalks & wait at curbs
+          const modX = ((civ.x % 80) + 80) % 80;
+          const modZ = ((civ.z % 80) + 80) % 80;
+          const distX = Math.min(modX, 80 - modX);
+          const distZ = Math.min(modZ, 80 - modZ);
+          if (distX < 22 && distZ < 22) {
+            const nearCurbX = distX >= 12.8 && distX <= 15.6;
+            const nearCurbZ = distZ >= 12.8 && distZ <= 15.6;
+            const pedestrianAxis: 'x' | 'z' =
+              Math.abs(desiredX) > Math.abs(desiredZ) ? 'x' : 'z';
+            const steppingIntoRoad =
+              (pedestrianAxis === 'x' && nearCurbX && distX - Math.abs(desiredX) * 0.6 < 13.0) ||
+              (pedestrianAxis === 'z' && nearCurbZ && distZ - Math.abs(desiredZ) * 0.6 < 13.0);
+            if (steppingIntoRoad) {
+              const waitSignal = this.worldEnv.trafficSignals.shouldPedestrianWait
+                ? this.worldEnv.trafficSignals.shouldPedestrianWait(pedestrianAxis, civ.x, civ.z)
+                : this.worldEnv.trafficSignals.shouldStop(
+                    pedestrianAxis,
+                    Math.sign(pedestrianAxis === 'x' ? desiredX : desiredZ) || 1,
+                    civ.x,
+                    civ.z,
+                  );
+              let carInCrosswalk = false;
+              if (!waitSignal) {
+                const crossAxis = pedestrianAxis === 'x' ? 'z' : 'x';
+                for (const v of this.vehicles) {
+                  if (v.exploded || v.isHeld) continue;
+                  const speed = Math.hypot(v.body.velocity.x, v.body.velocity.z);
+                  if (speed < 2.0) continue;
+                  if (v.driveAxis === crossAxis && Math.hypot(v.body.position.x - civ.x, v.body.position.z - civ.z) < 24) {
+                    carInCrosswalk = true;
+                    break;
+                  }
                 }
               }
-            }
-            if (waitSignal || carInCrosswalk) {
-              targetSpeed = 0;
+              if (waitSignal || carInCrosswalk) {
+                targetSpeed = 0;
+              }
             }
           }
         }
+
+        const velocity = approachPlanarVelocity(
+          { x: civ.dirX * civ.currentSpeed, z: civ.dirZ * civ.currentSpeed },
+          { x: desiredX * targetSpeed, z: desiredZ * targetSpeed },
+          civ.endangered || inCombatPolice ? 8.2 : 2.8,
+          5.8,
+          dt,
+        );
+        civ.currentSpeed = Math.hypot(velocity.x, velocity.z);
+        if (civ.currentSpeed > 0.025) {
+          civ.dirX = velocity.x / civ.currentSpeed;
+          civ.dirZ = velocity.z / civ.currentSpeed;
+        }
+
+        const prevGround = Math.max(0, this.worldEnv.getGroundHeightAt(civ.x, civ.z, 0));
+        let nx = civ.x + velocity.x * dt;
+        let nz = civ.z + velocity.z * dt;
+        if (obeyTrafficRules) {
+          const clamped = constrainCalmPedestrianStep(civ.x, civ.z, nx, nz);
+          nx = clamped.x;
+          nz = clamped.z;
+          if (clamped.hitCurb) {
+            // Turn cleanly along the sidewalk instead of continually pushing into traffic
+            const oldX = civ.targetDirX;
+            civ.targetDirX = -civ.targetDirZ;
+            civ.targetDirZ = oldX;
+          }
+        }
+        const civGround = this.worldEnv.getGroundHeightAt(nx, nz, prevGround);
+        if (
+          !this.worldEnv.queryBuildingAt(nx, nz, 0.75, civGround) &&
+          civGround >= -0.04 &&
+          Math.abs(civGround - prevGround) <= 1.8
+        ) {
+          civ.x = nx;
+          civ.z = nz;
+        } else {
+          const oldX = civ.targetDirX;
+          civ.targetDirX = -civ.targetDirZ;
+          civ.targetDirZ = oldX;
+          civ.currentSpeed *= 0.2;
+        }
+
+        // Biomechanical gait cadence (smooth natural walk -> athletic run cycle)
+        if (civ.currentSpeed > 0.05) {
+          civ.rig.animPhase += dt * (2.6 + civ.currentSpeed * 1.75);
+        } else {
+          civ.rig.animPhase += dt * 0.4;
+        }
+
+        const standY = Math.max(0, this.worldEnv.getGroundHeightAt(civ.x, civ.z, 0));
+        civ.rig.root.position.set(civ.x, standY, civ.z);
+        let desiredHeading = Math.atan2(civ.dirX, civ.dirZ);
+        if (civ.isPolice && civ.shotTargetId !== null && !policeFaceVelocity) {
+          const target = this.zombies.find((candidate) => candidate.id === civ.shotTargetId);
+          if (target) desiredHeading = Math.atan2(target.x - civ.x, target.z - civ.z);
+        }
+        civ.heading = approachAngle(
+          civ.heading,
+          desiredHeading,
+          civ.endangered || civ.isPolice ? 6.2 : 2.6,
+          dt,
+        );
+        civ.rig.root.rotation.y = civ.heading;
+
+        if (distPlayer < 72 || civ.endangered || civ.isPolice || (this.animTick + civ.id) % 2 === 0) {
+          animateHumanLocomotion(
+            civ.rig.bones,
+            civ.rig.animPhase,
+            THREE.MathUtils.clamp(civ.currentSpeed / 4.8, 0, 1),
+            false,
+            this.elapsedTotal + civ.id,
+            0,
+            0,
+            civ.isPolice
+              ? {
+                  leftArmAim: civ.aimBlend,
+                  leftArmPitch: civ.aimPitch,
+                  leftArmRecoil: THREE.MathUtils.clamp(civ.recoilTimer / 0.22, 0, 1),
+                }
+              : undefined,
+          );
+        }
+        if (pendingPoliceShotTarget) {
+          this.firePoliceShot(civ, pendingPoliceShotTarget);
+        }
+        continue;
       }
 
+      // Post-rescue sprint away from player (rescuedTimer > 0)
+      const desiredX = civ.targetDirX;
+      const desiredZ = civ.targetDirZ;
       const velocity = approachPlanarVelocity(
         { x: civ.dirX * civ.currentSpeed, z: civ.dirZ * civ.currentSpeed },
-        { x: desiredX * targetSpeed, z: desiredZ * targetSpeed },
-        civ.endangered ? 8.2 : 2.5,
+        { x: 0, z: 0 },
+        3.5,
         5.8,
         dt,
       );
       civ.currentSpeed = Math.hypot(velocity.x, velocity.z);
-      if (civ.currentSpeed > 0.025) {
-        civ.dirX = velocity.x / civ.currentSpeed;
-        civ.dirZ = velocity.z / civ.currentSpeed;
-      }
-
-      const prevGround = Math.max(0, this.worldEnv.getGroundHeightAt(civ.x, civ.z, 0));
-      let nx = civ.x + velocity.x * dt;
-      let nz = civ.z + velocity.z * dt;
-      if (!civ.endangered && !civ.isPolice) {
-        const clamped = constrainCalmPedestrianStep(civ.x, civ.z, nx, nz);
-        nx = clamped.x;
-        nz = clamped.z;
-        if (clamped.hitCurb) {
-          // Turn cleanly along the sidewalk instead of continually pushing into traffic
-          const oldX = civ.targetDirX;
-          civ.targetDirX = -civ.targetDirZ;
-          civ.targetDirZ = oldX;
-        }
-      }
-      const civGround = this.worldEnv.getGroundHeightAt(nx, nz, prevGround);
-      if (
-        !this.worldEnv.queryBuildingAt(nx, nz, 0.75, civGround) &&
-        civGround >= -0.04 &&
-        Math.abs(civGround - prevGround) <= 1.8
-      ) {
-        civ.x = nx;
-        civ.z = nz;
-      } else {
-        const oldX = civ.targetDirX;
-        civ.targetDirX = -civ.targetDirZ;
-        civ.targetDirZ = oldX;
-        civ.currentSpeed *= 0.2;
-      }
-
-      civ.rig.animPhase += dt * (1.1 + civ.currentSpeed * 2.9);
-      if (distPlayer < 58 || civ.endangered || (this.animTick + civ.id) % 2 === 0) {
+      civ.x += velocity.x * dt;
+      civ.z += velocity.z * dt;
+      civ.rig.animPhase += dt * (2.6 + civ.currentSpeed * 1.75);
+      if (distPlayer < 72 || (this.animTick + civ.id) % 2 === 0) {
         animateHumanLocomotion(
           civ.rig.bones,
           civ.rig.animPhase,
-          THREE.MathUtils.clamp(civ.currentSpeed / 5, 0, 1),
+          THREE.MathUtils.clamp(civ.currentSpeed / 4.8, 0, 1),
           false,
           this.elapsedTotal + civ.id,
         );
       }
-
       const standY = Math.max(0, this.worldEnv.getGroundHeightAt(civ.x, civ.z, 0));
       civ.rig.root.position.set(civ.x, standY, civ.z);
-      let desiredHeading = Math.atan2(civ.dirX, civ.dirZ);
-      if (civ.isPolice && civ.shotTargetId !== null) {
-        const target = this.zombies.find((candidate) => candidate.id === civ.shotTargetId);
-        if (target) desiredHeading = Math.atan2(target.x - civ.x, target.z - civ.z);
-      }
-      civ.heading = approachAngle(civ.heading, desiredHeading, civ.endangered ? 5 : 2.4, dt);
+      const desiredHeading = Math.atan2(desiredX, desiredZ);
+      civ.heading = approachAngle(civ.heading, desiredHeading, 2.4, dt);
       civ.rig.root.rotation.y = civ.heading;
     }
   }
 
   private firePoliceShot(officer: ActiveCivilian, zombie: ActiveZombie): void {
     if (zombie.hp <= 0) return;
-    const groundY = Math.max(0, this.worldEnv.getGroundHeightAt(officer.x, officer.z, 0));
-    const start = new THREE.Vector3(officer.x, groundY + 1.52, officer.z);
+    officer.rig.root.updateMatrixWorld(true);
+    let start: THREE.Vector3;
+    if (officer.rig.bones.leftHand) {
+      start = officer.rig.bones.leftHand.bone.localToWorld(new THREE.Vector3(0, 0.175, 0));
+    } else {
+      const groundY = Math.max(0, this.worldEnv.getGroundHeightAt(officer.x, officer.z, 0));
+      start = new THREE.Vector3(
+        officer.x + Math.sin(officer.heading) * 0.56,
+        groundY + 1.44,
+        officer.z + Math.cos(officer.heading) * 0.56,
+      );
+    }
     const end = new THREE.Vector3(zombie.x, zombie.y + 1.12, zombie.z);
+    const muzzleFlash = new THREE.Mesh(
+      new THREE.SphereGeometry(0.085, 8, 6),
+      new THREE.MeshBasicMaterial({
+        color: 0xffe699,
+        transparent: true,
+        opacity: 0.95,
+      }),
+    );
+    muzzleFlash.position.copy(start);
+    this.scene.add(muzzleFlash);
+    this.vfxList.push({
+      mesh: muzzleFlash,
+      age: 0,
+      lifetime: 0.055,
+      fadeOpacity: true,
+    });
     const tracer = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints([start, end]),
       new THREE.LineBasicMaterial({
@@ -4113,6 +4250,7 @@ export class ApexOpenWorldEngine {
       lifetime: 0.075,
       fadeOpacity: true,
     });
+    this.spawnSparkBurst(start, 0xffe082, 2);
     this.spawnSparkBurst(end, 0xffb04a, 3);
     soundFX.playPoliceGunshot(
       Math.hypot(
