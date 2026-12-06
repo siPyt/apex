@@ -363,7 +363,7 @@ export function findCrossRoadForTurn(
   const crossAxis: RoadAxis = currentAxis === 'z' ? 'x' : 'z';
   for (const cross of CORRIDORS_BY_AXIS[crossAxis]) {
     if (Math.abs(cross.coord - alongCoord) > tolerance) continue;
-    if (currentRoadCoord >= cross.minAlong + 16 && currentRoadCoord <= cross.maxAlong - 16) {
+    if (currentRoadCoord >= cross.minAlong - 2 && currentRoadCoord <= cross.maxAlong + 2) {
       return cross;
     }
   }
@@ -718,7 +718,7 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
         [320, -1280],
       ],
     },
-    // Grand Atlantic Causeway (x=2000 East Beach -> x=3200..3520 Port Vice Harbor, all corners on solid land)
+    // Grand Atlantic Causeway (x=2000 East Beach -> x=3200..3520 Port Vice Harbor, strictly over causeway & harbor avenues)
     {
       id: 'grand-atlantic-port-vice',
       speed: 25,
@@ -729,7 +729,6 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
         [3520, -1920],
         [3200, -1920],
         [3200, -1280],
-        [2000, -960],
         [2000, -1280],
       ],
     },
@@ -772,7 +771,7 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
         [-2400, -2080],
       ],
     },
-    // Overseas Highway US-1 -> Key Leonida -> Bahia Honda Key -> Airport South Bay Ring (no overlapping bridge foldback)
+    // Overseas Highway US-1 -> Key Leonida -> Bahia Honda Key -> Airport South Bay Ring (strictly over Overseas bridges)
     {
       id: 'overseas-keys-arterial',
       speed: 26,
@@ -780,9 +779,10 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
       points: [
         [80, 1280],
         [80, 4320],
-        [320, 4320],
-        [320, 3840],
-        [320, 2880],
+        [-240, 4320],
+        [-240, 3840],
+        [80, 3840],
+        [80, 2880],
         [-1120, 2880],
         [-1120, 2080],
         [-960, 2080],
@@ -790,7 +790,7 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
         [80, 1280],
       ],
     },
-    // Vice Beach East -> Fisher Reef Loop (clean rectangle without crossing own bridge)
+    // Vice Beach East -> Fisher Reef Loop (clean orthogonal land + Fisher Inlet bridge)
     {
       id: 'atlantic-islands-express',
       speed: 25,
@@ -800,6 +800,7 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
         [2000, 2400],
         [2320, 2400],
         [2320, 1600],
+        [2000, 1600],
         [2000, 1280],
         [2320, 1280],
         [2320, -1280],

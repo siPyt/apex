@@ -367,7 +367,7 @@ export function animateHumanLocomotion(
     );
     poseCalibratedBone(
       bones.head,
-      headPitch - breath * 0.016 - 0.04 * aim,
+      headPitch - breath * 0.016 - aimPitch * 0.55 * aim - 0.04 * aim,
       -sway * 0.01 * (1 - aim),
       headYaw - sway * 0.02 * (1 - aim) + 0.24 * aim,
     );
@@ -463,7 +463,7 @@ export function animateHumanLocomotion(
     );
     poseCalibratedBone(
       bones.head,
-      headPitch - 0.06 * intensity - 0.04 * run,
+      headPitch - 0.06 * intensity - 0.04 * run - aimPitch * 0.5 * aim,
       -s * 0.018 * intensity,
       headYaw + s * 0.10 * intensity * (1 - aim * 0.7) + 0.18 * aim,
     );
@@ -596,6 +596,21 @@ export function animateHumanLocomotion(
       bones.leftHand.bone.quaternion.slerpQuaternions(_poseTmpA, _poseTmpB, aim);
     }
   }
+}
+
+/** Relaxes limbs into a natural slumped ragdoll posture after a fatal vehicle strike. */
+export function poseDeadHumanRagdoll(bones: CalibratedHumanSkeleton, variant = 0): void {
+  const side = variant % 2 === 0 ? 1 : -1;
+  poseCalibratedBone(bones.spine, 0.16, side * 0.12, side * 0.18);
+  poseCalibratedBone(bones.head, 0.28, -side * 0.24, side * 0.36);
+  aimCalibratedLimb(bones.leftArm, bones.modelRoot, 0.45, -0.78, 0.25, 0, 0.4, 1, 0, 0, 1);
+  aimCalibratedLimb(bones.leftForeArm, bones.modelRoot, 0.35, -0.62, 0.65, 0, 0.4, 1, 0, 0, 1);
+  aimCalibratedLimb(bones.rightArm, bones.modelRoot, -0.48, -0.75, 0.32, 0, 0.4, 1, 0, 0, 1);
+  aimCalibratedLimb(bones.rightForeArm, bones.modelRoot, -0.32, -0.58, 0.68, 0, 0.4, 1, 0, 0, 1);
+  poseCalibratedBone(bones.leftUpLeg, -0.24, 0.14, side * 0.12);
+  poseCalibratedBone(bones.leftLeg, 0.55);
+  poseCalibratedBone(bones.rightUpLeg, -0.14, -0.18, -side * 0.1);
+  poseCalibratedBone(bones.rightLeg, 0.38);
 }
 
 export interface ZombieAnimParams {

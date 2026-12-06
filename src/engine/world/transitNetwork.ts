@@ -275,7 +275,7 @@ function sampleRoutes(
   return routes.map((route) => {
     const pts =
       smoothCornersRadius > 0
-        ? roundPolylineCorners(route.points, smoothCornersRadius, 4)
+        ? roundPolylineCorners(route.points, smoothCornersRadius, 8)
         : route.points;
     const samples: TransitSample[] = [];
     let distance = 0;
@@ -865,7 +865,7 @@ function updateMovingVehicles(
     const route = routes[vehicle.routeIndex];
     const leadGap = leadGaps.get(vehicle) ?? route.totalLength;
     const safeSpeed = leadGap < 22
-      ? vehicle.speed * THREE.MathUtils.clamp((leadGap - 7) / 15, 0.1, 1)
+      ? vehicle.speed * THREE.MathUtils.clamp((leadGap - 7.5) / 14.5, 0, 1)
       : vehicle.speed;
     vehicle.distance =
       (vehicle.distance + safeSpeed * vehicle.direction * dt + route.totalLength) %
@@ -912,13 +912,13 @@ export function buildTransitNetwork(
   deviceTier: DeviceTier,
   registerCollider: (collider: BuildingCollider) => void,
 ): TransitNetwork {
-  const highwayRoutes = sampleRoutes(HIGHWAY_ROUTES, groundHeight, 18, 95, 11);
+  const highwayRoutes = sampleRoutes(HIGHWAY_ROUTES, groundHeight, 18, 95, 42);
   const subwayRoutes = sampleRoutes(
     SUBWAY_ROUTES,
     groundHeight,
     -SUBWAY_DEPTH,
     70,
-    12,
+    28,
   );
   buildBoxNetwork(scene, highwayRoutes, subwayRoutes, groundHeight, registerCollider);
   const metroEntrances = buildMetroStations(scene, SUBWAY_ROUTES, groundHeight);

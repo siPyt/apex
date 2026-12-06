@@ -122,5 +122,24 @@ describe('Greater Leonida road network & expanded geography', () => {
 
     // Airport <-> Key Leonida South Bay Causeway Bridge (z = 2880)
     expect(getGroundHeightAt(-740, 2880, 14)).toBeGreaterThan(3.0);
+
+    // Bridge-landing T-junctions allow turning onto island & causeway cross-streets
+    expect(findCrossRoadForTurn('x', -640, 880, 6)).not.toBeNull();
+    expect(findCrossRoadForTurn('z', 2000, 1280, 6)).not.toBeNull();
+    expect(findCrossRoadForTurn('x', -1280, 3200, 6)).not.toBeNull();
+
+    // Critical bridge arterial loops never slice across open ocean water between segments
+    const loops = buildSurfaceArterialRoutes();
+    for (const id of ['grand-atlantic-port-vice', 'overseas-keys-arterial', 'atlantic-islands-express']) {
+      const loop = loops.find((l) => l.id === id);
+      expect(loop).toBeDefined();
+      for (let i = 1; i < loop!.points.length; i++) {
+        const [x0, z0] = loop!.points[i - 1];
+        const [x1, z1] = loop!.points[i];
+        const midX = (x0 + x1) * 0.5;
+        const midZ = (z0 + z1) * 0.5;
+        expect(getGroundHeightAt(midX, midZ, 20), `${id} seg ${i} mid`).toBeGreaterThanOrEqual(-0.05);
+      }
+    }
   });
 });

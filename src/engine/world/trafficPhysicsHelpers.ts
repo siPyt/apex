@@ -101,7 +101,7 @@ export function createBridgeSafeTurnArc(
   const entryDot = (ctrlX - startX) * fwdX + (ctrlZ - startZ) * fwdZ;
   if (entryDot < -1.5) return null;
 
-  const exitReach = Math.max(9.0, Math.min(18.5, entryDot > 4.0 ? entryDot : 12.5));
+  const exitReach = Math.max(9.5, Math.min(18.5, Math.max(entryDot, 11.5)));
   const endX = ctrlX + exitX * exitReach;
   const endZ = ctrlZ + exitZ * exitReach;
 
@@ -122,11 +122,19 @@ export function createBridgeSafeTurnArc(
     endZ,
   };
 
-  // Probe the full turn curve + outgoing corridor deck for water or off-bridge voids
+  // Probe the full turn curve, lateral bridge deck shoulders (±2.4m), and downstream exit for water/voids
   const probeTs = [0.2, 0.4, 0.6, 0.8, 1.0];
   for (const ptT of probeTs) {
     const pt = evaluateBezierTurn(draftTurn, ptT);
     if (getGroundHeightAt(pt.x, pt.z, v.body.position.y) < -0.05) {
+      return null;
+    }
+    const perpX = -pt.tangentZ * 2.4;
+    const perpZ = pt.tangentX * 2.4;
+    if (
+      getGroundHeightAt(pt.x + perpX, pt.z + perpZ, v.body.position.y) < -0.05 ||
+      getGroundHeightAt(pt.x - perpX, pt.z - perpZ, v.body.position.y) < -0.05
+    ) {
       return null;
     }
   }

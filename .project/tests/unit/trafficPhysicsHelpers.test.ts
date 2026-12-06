@@ -121,4 +121,20 @@ describe('Bridge-safe vehicle turns, car collisions, roadkill, and calm sidewalk
     expect(crosswalk.hitCurb).toBe(false);
     expect(crosswalk.x).toBeCloseTo(10.0, 4);
   });
+
+  it('gives outer-lane right turns a generous arc and separates sedans from long buses without ghosting', () => {
+    const cross = findCorridorAt('x', 0, 0)!;
+    const outerRightCar = makeDummyVehicle(5, -7.8, 0.7, -17.3, 0, 18, 'z', 1);
+    outerRightCar.laneIndex = 1;
+    const outerArc = createBridgeSafeTurnArc(outerRightCar, cross, -1, 1);
+    expect(outerArc).not.toBeNull();
+    expect(outerArc!.turnState.arcLen).toBeGreaterThan(12);
+
+    // Long bus (halfL=5.4) stopped in traffic colliding with trailing sedan separates cleanly
+    const sedan = makeDummyVehicle(6, -3.4, 0.67, 5.0, 0, 22, 'z', 1);
+    const bus = makeDummyVehicle(7, -3.4, 1.4, 11.2, 0, 0, 'z', 1);
+    bus.body.shapes[0] = new CANNON.Box(new CANNON.Vec3(1.22, 1.38, 5.4));
+    resolveActiveVehicleCollisions([sedan, bus]);
+    expect(Math.abs(bus.body.position.z - sedan.body.position.z)).toBeGreaterThan(6.4);
+  });
 });

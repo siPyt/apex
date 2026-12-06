@@ -255,6 +255,14 @@ export function buildAmbientCityTraffic(
   const lightOffset = new THREE.Vector3();
   const queues = new Map<string, AmbientCar[]>();
   const leadGaps = new Map<AmbientCar, number>();
+  const hideRadius = deviceTier === 'phone' ? 190 : deviceTier === 'tablet' ? 210 : 234;
+  const carCount = cars.length;
+  const carX = new Float32Array(carCount);
+  const carY = new Float32Array(carCount);
+  const carZ = new Float32Array(carCount);
+  const carFx = new Float32Array(carCount);
+  const carFz = new Float32Array(carCount);
+  const cellIndex = new Map<number, number[]>();
 
   const stepAndRender = (dt: number, playerX: number, playerY: number, playerZ: number) => {
     queues.clear();
@@ -278,36 +286,73 @@ export function buildAmbientCityTraffic(
       }
     }
 
-    // Match foreground physics car radius (168m) so ambient & interactive physics cars never overlap on streets
-    const hideRadiusSq = playerY < 160 ? 168 * 168 : 0;
+    // Match active physics car culling bubble (185 / 205 / 228m) with headroom so ambient & physics cars NEVER overlap
+    const hideRadiusSq = playerY < 320 ? hideRadius * hideRadius : 0;
 
-    // Lightweight spatial intersection check so crossing arterial loops never clip through each other
-    const occupiedCells = new Set<number>();
-    for (let i = 0; i < cars.length; i++) {
+    // Spatial grid across ALL overlapping & crossing arterial loops so ambient cars never ghost through each other
+    cellIndex.clear();
+    for (let i = 0; i < carCount; i++) {
       const car = cars[i];
       const arterial = arterials[car.arterialIdx];
       evalLoopAt(arterial, car.distance, pos, dirVec);
       sideVec.set(-dirVec.z, 0, dirVec.x).normalize();
       pos.addScaledVector(sideVec, car.laneOffset);
-      const gx = Math.round(pos.x / 6);
-      const gz = Math.round(pos.z / 6);
-      occupiedCells.add(((gx + 4096) << 14) ^ (gz + 4096));
+      carX[i] = pos.x;
+      carY[i] = pos.y;
+      carZ[i] = pos.z;
+      carFx[i] = dirVec.x * car.dir;
+      carFz[i] = dirVec.z * car.dir;
+      const gx = Math.round(pos.x / 8);
+      const gz = Math.round(pos.z / 8);
+      const key = ((gx + 4096) << 14) ^ (gz + 4096);
+      let list = cellIndex.get(key);
+      if (!list) {
+        list = [];
+        cellIndex.set(key, list);
+      }
+      list.push(i);
     }
 
-    for (let i = 0; i < cars.length; i++) {
+    for (let i = 0; i < carCount; i++) {
       const car = cars[i];
       const arterial = arterials[car.arterialIdx];
       const gap = leadGaps.get(car) ?? arterial.totalLen;
       let safeSpeed =
-        gap < 15 ? car.speed * THREE.MathUtils.clamp((gap - 6.5) / 8.5, 0, 1) : car.speed;
+        gap < 16 ? car.speed * THREE.MathUtils.clamp((gap - 7.5) / 8.5, 0, 1) : car.speed;
 
-      // Probe 8m ahead for cross-arterial traffic inside intersections
-      evalLoopAt(arterial, car.distance + car.dir * 8.5, pos, dirVec);
-      sideVec.set(-dirVec.z, 0, dirVec.x).normalize();
-      pos.addScaledVector(sideVec, car.laneOffset);
-      const aheadKey = ((Math.round(pos.x / 6) + 4096) << 14) ^ (Math.round(pos.z / 6) + 4096);
-      if (occupiedCells.has(aheadKey) && (i + car.arterialIdx) % 2 === 1) {
-        safeSpeed *= 0.15;
+      // Check 7m and 11.5m forward along travel direction across neighboring arterial cells
+      if (safeSpeed > 0.1) {
+        const px0 = carX[i];
+        const py0 = carY[i];
+        const pz0 = carZ[i];
+        const fx = carFx[i];
+        const fz = carFz[i];
+        const pgx = Math.round((px0 + fx * 8.5) / 8);
+        const pgz = Math.round((pz0 + fz * 8.5) / 8);
+        let blocked = false;
+        for (let ox = -1; ox <= 1 && !blocked; ox++) {
+          for (let oz = -1; oz <= 1 && !blocked; oz++) {
+            const list = cellIndex.get(((pgx + ox + 4096) << 14) ^ (pgz + oz + 4096));
+            if (!list) continue;
+            for (const j of list) {
+              if (j === i || Math.abs(carY[j] - py0) > 2.2) continue;
+              const dx = carX[j] - px0;
+              const dz = carZ[j] - pz0;
+              const fwdDist = dx * fx + dz * fz;
+              if (fwdDist < 2.5 || fwdDist > 12.5) continue;
+              const latDist = Math.abs(-dx * fz + dz * fx);
+              if (latDist < 3.4) {
+                const sameWay = carFx[j] * fx + carFz[j] * fz;
+                // Always brake for a car directly in front of our lane; yield by deterministic priority on cross intersections
+                if (sameWay > 0.5 || fwdDist < 6.8 || j < i) {
+                  blocked = true;
+                  break;
+                }
+              }
+            }
+          }
+        }
+        if (blocked) safeSpeed = 0;
       }
 
       car.distance =

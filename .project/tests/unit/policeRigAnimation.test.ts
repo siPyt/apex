@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   animateHumanLocomotion,
   buildRealisticCivilian,
+  poseDeadHumanRagdoll,
 } from '../../../src/engine/imageCharacterForge';
 
 /**
@@ -201,5 +202,11 @@ describe('Police officer rigging, left-hand gun raise, and natural walk/run', ()
     const rightFootRun = officer.bones.rightFoot!.bone.getWorldPosition(new THREE.Vector3());
     expect(leftFootRun.z - rightFootRun.z).toBeGreaterThan(0.45);
     expect(Number.isFinite(leftFootRun.y)).toBe(true);
+
+    // 5. Vehicle impact slumped ragdoll settles cleanly with finite bone transforms
+    poseDeadHumanRagdoll(officer.bones, 3);
+    officer.root.updateMatrixWorld(true);
+    const headRag = officer.bones.head!.bone.getWorldPosition(new THREE.Vector3());
+    expect(Number.isFinite(headRag.y)).toBe(true);
   });
 });

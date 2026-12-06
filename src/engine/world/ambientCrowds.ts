@@ -233,7 +233,7 @@ export function buildAmbientCityCrowds(
   for (let i = 0; i < count; i++) {
     const seg = pickSegment();
     const t = rand();
-    const lateral = (rand() - 0.5) * (seg.isBeach ? 14 : 2.6);
+    const lateral = (rand() - 0.5) * (seg.isBeach ? 14 : 2.1);
     const sx = seg.x1 - seg.x0;
     const sz = seg.z1 - seg.z0;
     const slen = Math.hypot(sx, sz) || 1;
