@@ -3449,7 +3449,7 @@ export class ApexOpenWorldEngine {
 
           let targetSpeed = Math.max(v.baseSpeed, corridor?.speedLimit ?? v.baseSpeed);
           if ((v.brakeHoldTimer ?? 0) > 0) {
-            targetSpeed = Math.min(targetSpeed, 1.5);
+            targetSpeed = 0;
           }
 
           // Smooth curved Quadratic-Bezier intersection/bridge turning with forward blocker yielding
@@ -3463,8 +3463,8 @@ export class ApexOpenWorldEngine {
               const dz = other.body.position.z - curPt.z;
               const fwdDist = dx * curPt.tangentX + dz * curPt.tangentZ;
               const latDist = Math.abs(-dx * curPt.tangentZ + dz * curPt.tangentX);
-              if (fwdDist > 1.2 && fwdDist < 8.8 && latDist < 2.65) {
-                turnSpeed = Math.min(turnSpeed, 0.8);
+              if (fwdDist > 1.2 && fwdDist < 9.2 && latDist < 2.75) {
+                turnSpeed = 0;
                 break;
               }
             }
@@ -3603,11 +3603,11 @@ export class ApexOpenWorldEngine {
           if (nearestBumperGap < 7.5 && adjLaneClear && midBlock && !crossBlocking) {
             v.laneIndex = adjLaneIndex;
             v.laneCoord = adjLaneCoord;
-          } else if (nearestBumperGap < 7.0) {
-            targetSpeed *= THREE.MathUtils.clamp((nearestBumperGap - 2.2) / 4.8, 0, 1);
+          } else if (nearestBumperGap < 7.2) {
+            targetSpeed *= THREE.MathUtils.clamp((nearestBumperGap - 2.6) / 4.6, 0, 1);
           }
           if (crossBlocking) {
-            targetSpeed = Math.min(targetSpeed, 1.0);
+            targetSpeed = 0;
           }
 
           // Yield cleanly if APEX stands right in the car's lane at ground level
@@ -4014,7 +4014,7 @@ export class ApexOpenWorldEngine {
             civ.aimHoldTimer = Math.max(civ.aimHoldTimer, 0.45);
           }
 
-          if (civ.shootCooldown <= 0 && distance <= 23 && civ.aimBlend > 0.68) {
+          if (civ.shootCooldown <= 0 && distance <= 23 && civ.aimBlend >= 0.88) {
             civ.shootCooldown = 0.92 + Math.random() * 0.28;
             civ.recoilTimer = 0.22;
             civ.aimHoldTimer = 1.05;
@@ -4052,8 +4052,11 @@ export class ApexOpenWorldEngine {
             if (Math.random() < 0.14) {
               civ.pauseTimer = 0.35 + Math.random() * 0.85;
             }
-            civ.speed =
-              Math.random() < 0.12
+            civ.speed = civ.isPolice
+              ? Math.random() < 0.16
+                ? 2.85 + Math.random() * 0.55
+                : 1.55 + Math.random() * 0.65
+              : Math.random() < 0.12
                 ? 3.1 + Math.random() * 0.75
                 : 1.35 + Math.random() * 0.9;
             // Keep calm pedestrians along concrete sidewalks (~15.4m offset) rather than wandering into traffic
@@ -4087,7 +4090,7 @@ export class ApexOpenWorldEngine {
         }
 
         const wantAim = civ.isPolice && (policeAimWanted || civ.aimHoldTimer > 0) ? 1 : 0;
-        const aimRate = wantAim > civ.aimBlend ? 6.5 : 4.2;
+        const aimRate = wantAim > civ.aimBlend ? 7.8 : 4.4;
         civ.aimBlend = THREE.MathUtils.clamp(
           civ.aimBlend + Math.sign(wantAim - civ.aimBlend) * Math.min(Math.abs(wantAim - civ.aimBlend), aimRate * dt),
           0,
@@ -4105,7 +4108,7 @@ export class ApexOpenWorldEngine {
               : inCombatPolice
                 ? policeTargetSpeed
                 : civ.isPolice
-                  ? civ.speed * 0.92
+                  ? Math.max(1.45, civ.speed)
                   : civ.endangered
                     ? 5.8
                     : civ.speed;
@@ -4686,15 +4689,15 @@ export class ApexOpenWorldEngine {
           const dC = Math.hypot(dxC, dzC) || 1;
           z.facingYaw = Math.atan2(dxC, dzC);
           z.rig.root.rotation.y = z.facingYaw;
-          z.x = chasedCiv.x - (dxC / dC) * 0.78;
-          z.z = chasedCiv.z - (dzC / dC) * 0.78;
+          z.x = chasedCiv.x - (dxC / dC) * 0.74;
+          z.z = chasedCiv.z - (dzC / dC) * 0.74;
           z.grappledTargetId = chasedCiv.id;
-          z.grappleTimer = 0.65;
+          z.grappleTimer = 0.68;
           z.clawVariant = (z.clawVariant + 1) % 3;
           z.clawTimer = z.clawDuration;
           soundFX.playZombieClawSlash(distToHero2D);
           chasedCiv.panicTimer = Math.max(chasedCiv.panicTimer, 6.5);
-          chasedCiv.grappleSlowTimer = 0.75;
+          chasedCiv.grappleSlowTimer = 0.78;
           chasedCiv.endangered = !chasedCiv.isPolice;
           chasedCiv.pauseTimer = 0;
           chasedCiv.hp -= z.archetype === 'brute' ? 3 : 2;
@@ -4702,6 +4705,14 @@ export class ApexOpenWorldEngine {
             new THREE.Vector3(chasedCiv.x, groundFloor + 1.15, chasedCiv.z),
             18,
           );
+          for (const bystander of this.civilians) {
+            if (bystander === chasedCiv || bystander.deadTimer > 0 || bystander.isPolice) continue;
+            if ((bystander.x - chasedCiv.x) ** 2 + (bystander.z - chasedCiv.z) ** 2 < 16 * 16) {
+              bystander.panicTimer = Math.max(bystander.panicTimer, 4.8);
+              bystander.endangered = true;
+              bystander.pauseTimer = 0;
+            }
+          }
           if (chasedCiv.hp <= 0) {
             z.grappledTargetId = null;
             z.grappleTimer = 0;
@@ -4709,12 +4720,15 @@ export class ApexOpenWorldEngine {
           }
         } else if ((z.grappleTimer ?? 0) > 0 && z.grappledTargetId && chasedCiv && chasedCiv.id === z.grappledTargetId) {
           z.grappleTimer = Math.max(0, (z.grappleTimer ?? 0) - dt);
+          chasedCiv.grappleSlowTimer = Math.max(chasedCiv.grappleSlowTimer ?? 0, 0.25);
           const dxC = chasedCiv.x - z.x;
           const dzC = chasedCiv.z - z.z;
           const dC = Math.hypot(dxC, dzC) || 1;
-          if (dC > 0.9 && dC < 2.8) {
-            z.x = chasedCiv.x - (dxC / dC) * 0.78;
-            z.z = chasedCiv.z - (dzC / dC) * 0.78;
+          z.facingYaw = Math.atan2(dxC, dzC);
+          z.rig.root.rotation.y = z.facingYaw;
+          if (dC < 2.8) {
+            z.x = chasedCiv.x - (dxC / dC) * 0.74;
+            z.z = chasedCiv.z - (dzC / dC) * 0.74;
           }
         } else {
           z.grappledTargetId = null;

@@ -602,11 +602,13 @@ export function roundPolylineCorners(
       continue;
     }
 
-    const r = Math.min(cornerRadius, len1 * 0.35, len2 * 0.35);
     const ux1 = dx1 / len1;
     const uz1 = dz1 / len1;
     const ux2 = dx2 / len2;
     const uz2 = dz2 / len2;
+    const dot = ux1 * ux2 + uz1 * uz2;
+    const sharpBoost = dot > 0.1 ? 1 + dot * 2.4 : 1;
+    const r = Math.min(cornerRadius * sharpBoost, len1 * 0.42, len2 * 0.42);
     const ax = curr[0] + ux1 * r;
     const az = curr[1] + uz1 * r;
     const bx = curr[0] + ux2 * r;
@@ -724,12 +726,15 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
       speed: 25,
       lanesPerSide: 2,
       points: [
-        [2000, -1280],
+        [2000, -960],
+        [1840, -960],
+        [1840, -1280],
         [3520, -1280],
         [3520, -1920],
         [3200, -1920],
         [3200, -1280],
         [2000, -1280],
+        [2000, -960],
       ],
     },
     // East Peninsula Midtown & Stockyard Loop (-160 .. -960)
@@ -833,21 +838,41 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
         [880, -640],
       ],
     },
-    // Outer Imported District Ring Boulevards
-    ...IMPORTED_DISTRICTS.slice(0, 18).map((dist) => {
-      const r = Math.round(dist.footprint * 0.34);
-      return {
-        id: `imp-loop-${dist.id}`,
-        speed: 21,
-        lanesPerSide: 1,
-        points: [
+    // Outer Imported District Ring Boulevards (strictly kept on validated dry terrain)
+    ...IMPORTED_DISTRICTS.slice(0, 18).flatMap((dist) => {
+      const candidateRadii = [
+        Math.round(dist.footprint * 0.21),
+        Math.round(dist.footprint * 0.14),
+      ];
+      for (const r of candidateRadii) {
+        const ringSamples: ReadonlyArray<readonly [number, number]> = [
           [dist.x - r, dist.z - r],
+          [dist.x, dist.z - r],
           [dist.x + r, dist.z - r],
+          [dist.x + r, dist.z],
           [dist.x + r, dist.z + r],
+          [dist.x, dist.z + r],
           [dist.x - r, dist.z + r],
-          [dist.x - r, dist.z - r],
-        ] as ReadonlyArray<readonly [number, number]>,
-      };
+          [dist.x - r, dist.z],
+        ];
+        if (ringSamples.every(([px, pz]) => getGroundHeightAt(px, pz, 20) >= -0.04)) {
+          return [
+            {
+              id: `imp-loop-${dist.id}`,
+              speed: 21,
+              lanesPerSide: 1,
+              points: [
+                [dist.x - r, dist.z - r],
+                [dist.x + r, dist.z - r],
+                [dist.x + r, dist.z + r],
+                [dist.x - r, dist.z + r],
+                [dist.x - r, dist.z - r],
+              ] as ReadonlyArray<readonly [number, number]>,
+            },
+          ];
+        }
+      }
+      return [];
     }),
   ];
 }

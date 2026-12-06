@@ -54,7 +54,7 @@ const AMBIENT_KINDS: readonly ParkedVehicleKind[] = [
 ];
 
 function sampleArterialLoop(loop: SurfaceArterialLoop): SampledArterial {
-  const smoothedPoints = roundPolylineCorners(loop.points, 14, 4);
+  const smoothedPoints = roundPolylineCorners(loop.points, 10, 4);
   const nodes: SampledLoopNode[] = [];
   let dist = 0;
   let prev: readonly [number, number] | null = null;

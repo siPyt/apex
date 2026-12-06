@@ -273,9 +273,10 @@ function sampleRoutes(
   smoothCornersRadius = 0,
 ): SampledRoute[] {
   return routes.map((route) => {
+    const arcSteps = smoothCornersRadius > 48 ? 10 : 8;
     const pts =
       smoothCornersRadius > 0
-        ? roundPolylineCorners(route.points, smoothCornersRadius, 8)
+        ? roundPolylineCorners(route.points, smoothCornersRadius, arcSteps)
         : route.points;
     const samples: TransitSample[] = [];
     let distance = 0;
@@ -912,7 +913,7 @@ export function buildTransitNetwork(
   deviceTier: DeviceTier,
   registerCollider: (collider: BuildingCollider) => void,
 ): TransitNetwork {
-  const highwayRoutes = sampleRoutes(HIGHWAY_ROUTES, groundHeight, 18, 95, 42);
+  const highwayRoutes = sampleRoutes(HIGHWAY_ROUTES, groundHeight, 18, 95, 110);
   const subwayRoutes = sampleRoutes(
     SUBWAY_ROUTES,
     groundHeight,
