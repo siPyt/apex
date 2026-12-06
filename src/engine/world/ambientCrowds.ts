@@ -119,7 +119,7 @@ function buildWalkSegments(): CrowdSegment[] {
 
   for (const c of ROAD_CORRIDORS) {
     const isCore = Math.abs(c.coord) <= 640 && c.minAlong >= -2240 && c.maxAlong <= 2000;
-    const w = isCore ? 2.4 : 1.0;
+    const w = isCore ? 3.8 : 1.1;
     for (const side of [-15.4, 15.4]) {
       if (c.axis === 'z') {
         segs.push({
@@ -241,7 +241,7 @@ export function buildAmbientCityCrowds(
     const dirZ = (sz / slen) * sign;
     const isJogger = seg.isBeach && rand() < 0.25;
     const speed = isJogger ? 3.2 + rand() * 1.1 : 1.15 + rand() * 0.65;
-    const y = getGroundElevationForSurfacePoint(x, z);
+    const y = Math.max(0, getGroundElevationForSurfacePoint(x, z));
 
     walkers.push({
       minX: Math.min(seg.x0, seg.x1) - Math.abs(nx * 14),
@@ -354,8 +354,8 @@ export function buildAmbientCityCrowds(
 
   const stepAndRender = (dt: number, px: number, py: number, pz: number) => {
     timeUniform.value += dt;
-    // Within 45m, foreground skinned Tripo/ReadyPlayerMe NPCs & police own the view
-    const hideRadiusSq = py < 95 ? 45 * 45 : 0;
+    // Within 34m, foreground skinned Tripo/ReadyPlayerMe NPCs & police own the street view
+    const hideRadiusSq = py < 95 ? 34 * 34 : 0;
 
     for (let i = 0; i < walkers.length; i++) {
       const w = walkers[i];

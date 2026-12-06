@@ -78,7 +78,7 @@ function buildCoreCorridors(): RoadCorridor[] {
       axis: 'z',
       coord: ax,
       minAlong: core ? -2240 : -1840,
-      maxAlong: ax === 80 ? 4440 : core ? 1840 : 1760,
+      maxAlong: ax === 80 ? 4440 : ax === -960 ? 2080 : core ? 1840 : 1760,
       speedLimit: ax >= 240 || ax === 0 ? 22 : 19,
       hasSignals: core,
     });
@@ -92,15 +92,16 @@ function buildCoreCorridors(): RoadCorridor[] {
     const isCanalBridge =
       az === -1600 || az === -960 || az === -320 || az === 0 || az === 640 || az === 1280;
     const isCausewayEast = az === 0 || az === -640;
-    const minAlong = isCanalBridge ? -2360 : -960;
-    const maxAlong = isCausewayEast ? 2320 : 320;
+    const isGrandTransBay = az === -1280;
+    const minAlong = isCanalBridge || isGrandTransBay ? -2360 : -960;
+    const maxAlong = isGrandTransBay ? 3520 : isCausewayEast ? 2320 : 320;
     list.push({
       id: `ep-ew-${az}`,
       axis: 'x',
       coord: az,
       minAlong,
       maxAlong,
-      speedLimit: isCausewayEast ? 25 : 19,
+      speedLimit: isCausewayEast || isGrandTransBay ? 26 : 19,
       hasSignals: Math.abs(az) <= 640,
     });
   }
@@ -187,15 +188,14 @@ function buildCoreCorridors(): RoadCorridor[] {
       });
     }
   }
-  for (const ez of [-1280, -960, -320, 320, 640, 960, 1280]) {
-    const isGrandAtlantic = ez === -1280;
+  for (const ez of [-960, -320, 320, 640, 960, 1280]) {
     list.push({
       id: `eb-ew-${ez}`,
       axis: 'x',
       coord: ez,
       minAlong: 1840,
-      maxAlong: isGrandAtlantic ? 3520 : 2320,
-      speedLimit: isGrandAtlantic ? 26 : 19,
+      maxAlong: 2320,
+      speedLimit: 19,
       hasSignals: false,
     });
   }
@@ -211,28 +211,37 @@ function buildCoreCorridors(): RoadCorridor[] {
     });
   }
 
-  // 6. Vice City International Airport Boulevards & Connector Bridge
+  // 6. Vice City International Airport Boulevards, East Perimeter & Connector Bridge
+  list.push({
+    id: 'ap-ns--1120',
+    axis: 'z',
+    coord: -1120,
+    minAlong: 2040,
+    maxAlong: 2880,
+    speedLimit: 24,
+    hasSignals: false,
+  });
   for (const az of [2080, 2240]) {
     list.push({
       id: `ap-ew-${az}`,
       axis: 'x',
       coord: az,
       minAlong: -2400,
-      maxAlong: az === 2080 ? -960 : -1280,
+      maxAlong: az === 2080 ? -960 : -1120,
       speedLimit: 22,
       hasSignals: false,
     });
   }
 
-  // 7. Key Leonida & Bahia Honda Southern Key
+  // 7. Key Leonida, Airport-Keys Causeway (z = 2880) & Bahia Honda Southern Key
   for (const kz of [2880, 3040, 3200]) {
     list.push({
       id: `key-ew-${kz}`,
       axis: 'x',
       coord: kz,
-      minAlong: -280,
+      minAlong: kz === 2880 ? -1120 : -280,
       maxAlong: 440,
-      speedLimit: 19,
+      speedLimit: kz === 2880 ? 25 : 19,
       hasSignals: false,
     });
   }
@@ -384,11 +393,11 @@ export function pickNearestRoadSpawns(
     const maxSeg = Math.min(c.maxAlong - 12, playerAlong + maxDist);
     if (maxSeg <= minSeg) continue;
 
-    const step = 48;
+    const step = 28;
     const startAlong = Math.ceil(minSeg / step) * step;
     for (let along = startAlong; along <= maxSeg; along += step) {
       // Avoid spawning right inside intersection centers
-      if (Math.abs(((along % 80) + 80) % 80) < 16) continue;
+      if (Math.abs(((along % 80) + 80) % 80) < 15) continue;
       for (const dir of [1, -1] as const) {
         const laneIndex: 0 | 1 = ((Math.abs(Math.round(along + c.coord + seedOffset)) + (dir > 0 ? 0 : 1)) % 2) as 0 | 1;
         const laneCoord = c.coord + getRightHandLaneOffset(c.axis, dir, laneIndex);
@@ -419,15 +428,21 @@ export function pickNearestRoadSpawns(
   }
 
   if (candidates.length === 0) return [];
-  // Spread selections evenly across distance bands instead of clustering on one street
+  // Concentrate half of spawns on close-in streets (< 45% radius) so immediate sightlines burst with traffic,
+  // and distribute the rest smoothly across surrounding blocks.
   candidates.sort((a, b) => a.score - b.score);
   const picked: RoadSpawnCandidate[] = [];
-  const stride = Math.max(1, Math.floor(candidates.length / count));
-  for (let i = 0; i < candidates.length && picked.length < count; i += stride) {
+  const nearLimit = Math.min(candidates.length, Math.max(24, Math.floor(count * 0.65)));
+  const nearStride = Math.max(1, Math.floor(nearLimit / Math.max(1, Math.floor(count * 0.5))));
+  for (let i = 0; i < nearLimit && picked.length < count * 0.55; i += nearStride) {
+    picked.push(candidates[i].item);
+  }
+  const farStride = Math.max(1, Math.floor(candidates.length / count));
+  for (let i = seedOffset % farStride; i < candidates.length && picked.length < count; i += farStride) {
     picked.push(candidates[i].item);
   }
   for (let i = 0; i < candidates.length && picked.length < count; i++) {
-    if (i % stride !== 0) picked.push(candidates[i].item);
+    if (i % farStride !== 0) picked.push(candidates[i].item);
   }
   return picked;
 }
@@ -555,10 +570,10 @@ export function pickSidewalkWalkSpots(
  */
 export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
   return [
-    // Downtown Central Spine (N-S x = 0) & North Beach / Vice Port loop
+    // Downtown Central Spine (N-S x = 0 & x = 320 Ocean Drive)
     {
       id: 'downtown-spine',
-      speed: 21,
+      speed: 22,
       lanesPerSide: 2,
       points: [
         [0, -2240],
@@ -568,10 +583,60 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
         [0, -2240],
       ],
     },
+    // Downtown Inner Avenues (x = -80 & x = 80 Overseas Hwy approach -> x = 160 & x = 240)
+    {
+      id: 'downtown-inner-80',
+      speed: 21,
+      lanesPerSide: 2,
+      points: [
+        [-80, -1840],
+        [-80, 1760],
+        [80, 1760],
+        [80, -1840],
+        [-80, -1840],
+      ],
+    },
+    {
+      id: 'downtown-east-160-240',
+      speed: 21,
+      lanesPerSide: 2,
+      points: [
+        [160, -1840],
+        [160, 1600],
+        [240, 1600],
+        [240, -1840],
+        [160, -1840],
+      ],
+    },
+    // Downtown Midtown Cross-Streets (z = -80, z = 80, z = 160, z = -160)
+    {
+      id: 'downtown-ew-inner',
+      speed: 20,
+      lanesPerSide: 2,
+      points: [
+        [-960, 80],
+        [320, 80],
+        [320, -80],
+        [-960, -80],
+        [-960, 80],
+      ],
+    },
+    {
+      id: 'downtown-ew-mid',
+      speed: 21,
+      lanesPerSide: 2,
+      points: [
+        [-960, 320],
+        [320, 320],
+        [320, -160],
+        [-960, -160],
+        [-960, 320],
+      ],
+    },
     // Ocean Drive & Star / Venetian Causeway Grand Bay Loop
     {
       id: 'bay-causeway-loop',
-      speed: 24,
+      speed: 25,
       lanesPerSide: 2,
       points: [
         [320, 0],
@@ -582,23 +647,23 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
         [320, 0],
       ],
     },
-    // East Peninsula Midtown & Stockyard Loop
+    // East Peninsula Midtown & Stockyard Loop (-320 .. -960)
     {
       id: 'midtown-west-loop',
-      speed: 20,
+      speed: 21,
       lanesPerSide: 2,
       points: [
-        [-320, -1760],
-        [-320, 1600],
+        [-160, -1760],
+        [-160, 1600],
         [-960, 1600],
         [-960, -1760],
-        [-320, -1760],
+        [-160, -1760],
       ],
     },
-    // Downtown East-West Cross-Town Arterials (z = -320, z = 0, z = 320)
+    // Downtown East-West Cross-Town Arterials (z = -320, z = 0 Calle Ocho)
     {
       id: 'crosstown-calle-ocho',
-      speed: 22,
+      speed: 23,
       lanesPerSide: 2,
       points: [
         [-2400, 0],
@@ -608,10 +673,27 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
         [-2400, 0],
       ],
     },
+    // North Biscayne Trans-Bay Express (West Mainland -> North Beach -> East Beach -> Port Vice)
+    {
+      id: 'north-biscayne-grand-atlantic',
+      speed: 27,
+      lanesPerSide: 2,
+      points: [
+        [-960, -1280],
+        [3520, -1280],
+        [3520, -1920],
+        [3200, -1920],
+        [3200, -1280],
+        [320, -1280],
+        [320, -1760],
+        [-960, -1760],
+        [-960, -1280],
+      ],
+    },
     // Little Havana & Port Gellhorn West Mainland Loop
     {
       id: 'port-gellhorn-loop',
-      speed: 21,
+      speed: 22,
       lanesPerSide: 2,
       points: [
         [-2400, -2080],
@@ -621,50 +703,53 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
         [-2400, -2080],
       ],
     },
-    // Overseas Highway US-1 -> Key Leonida -> Bahia Honda Key Loop
+    // Overseas Highway US-1 -> Key Leonida -> Bahia Honda Key -> Airport South Bay Ring!
     {
       id: 'overseas-keys-arterial',
-      speed: 26,
-      lanesPerSide: 1,
+      speed: 27,
+      lanesPerSide: 2,
       points: [
         [80, 1280],
         [80, 4320],
         [320, 4320],
         [320, 3840],
         [80, 3840],
+        [80, 2880],
+        [-1120, 2880],
+        [-1120, 2080],
+        [-960, 2080],
+        [-960, 1280],
         [80, 1280],
       ],
     },
-    // Vice Beach East -> Fisher Reef -> Grand Atlantic Bridge -> Port Vice Loop
+    // Vice Beach East -> Fisher Reef Loop
     {
       id: 'atlantic-islands-express',
       speed: 25,
       lanesPerSide: 2,
       points: [
         [2000, -1280],
-        [3520, -1280],
-        [3520, -1920],
-        [3200, -1920],
-        [3200, -1280],
-        [2000, -1280],
         [2000, 2400],
         [2320, 2400],
         [2320, 1600],
         [2000, 1600],
+        [2000, 0],
+        [2320, 0],
+        [2320, -1280],
         [2000, -1280],
       ],
     },
     // Vice City International Airport & Port Connector Loop
     {
       id: 'airport-connector-loop',
-      speed: 23,
+      speed: 24,
       lanesPerSide: 2,
       points: [
         [-2400, 2080],
         [-960, 2080],
         [-960, 1600],
-        [-1280, 1600],
-        [-1280, 2240],
+        [-1120, 1600],
+        [-1120, 2240],
         [-2400, 2240],
         [-2400, 2080],
       ],
@@ -672,7 +757,7 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
     // Star Island Inner Waterfront Ring
     {
       id: 'star-island-ring',
-      speed: 20,
+      speed: 21,
       lanesPerSide: 1,
       points: [
         [880, -720],
@@ -683,7 +768,7 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
       ],
     },
     // Outer Imported District Ring Boulevards
-    ...IMPORTED_DISTRICTS.slice(0, 12).map((dist) => {
+    ...IMPORTED_DISTRICTS.slice(0, 18).map((dist) => {
       const r = Math.round(dist.footprint * 0.34);
       return {
         id: `imp-loop-${dist.id}`,

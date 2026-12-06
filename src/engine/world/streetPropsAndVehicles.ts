@@ -255,21 +255,21 @@ export function buildStreetPropsAndAtmosphere(
 
   const vehiclePlacements: ParkedVehiclePlacement[] = [];
 
-  // Hero-scale sculpted showcase vehicles & heavy trucks right around player spawn (0, 0, 16)!
+  // Hero-scale sculpted showcase vehicles & heavy trucks framed neatly along spawn curbs
   const heroScaleShowcase: Array<[number, number, number, ParkedVehicleKind, number]> = [
-    [11.35, 14, 0, 'suv', 0x111317],            // Obsidian Black Luxury SUV right beside 1.88m hero
-    [-11.35, 18, Math.PI, 'bus', 0xdde2e8],     // Pearl-Silver & Slate Metro Transit Coach across the street
-    [-11.35, 32, Math.PI, 'pickup', 0x12233d],  // Midnight Sapphire 4x4 Lifted Crew-Cab Pickup Truck!
-    [11.35, 25, 0, 'police', 0x12161f],         // Leonida PD Black-and-White Interceptor Cruiser
-    [-11.35, -14, Math.PI, 'van', 0xe6e8ec],    // Pearl White Commercial Sprinter Van
-    [11.35, -12, 0, 'muscle', 0x5e121a],        // Deep Crimson Metallic Widebody Fastback Muscle Car
-    [11.35, -26, 0, 'sedan', 0x9097a0],         // Liquid Silver Executive Sport Sedan
-    [24, 11.35, Math.PI / 2, 'pickup', 0x5e121a],
-    [-26, 11.35, -Math.PI / 2, 'boxtruck', 0xe6e8ec], // Heavy 6-Wheel Commercial Box Freight Truck!
-    [-24, -11.35, -Math.PI / 2, 'sedan', 0x2c3138],
-    [112, 134, 0.25, 'pickup', 0x142c23],       // Showroom lot 4x4 Pickup
-    [126, 134, -0.2, 'boxtruck', 0xd8dee6],     // Showroom lot Commercial Freight Truck
-    [-195, -92, Math.PI / 2, 'boxtruck', 0xe6e8ec], // Industrial yard Box Freight Truck
+    [11.35, 32, 0, 'suv', 0x111317],            // Obsidian Black Luxury SUV on East curb
+    [-11.35, 38, Math.PI, 'bus', 0xdde2e8],     // Metro Transit Coach across the street
+    [-11.35, 56, Math.PI, 'pickup', 0x12233d],  // Midnight Sapphire 4x4 Crew-Cab Pickup Truck
+    [11.35, 48, 0, 'police', 0x12161f],         // Leonida PD Interceptor Cruiser
+    [-11.35, -34, Math.PI, 'van', 0xe6e8ec],    // Commercial Sprinter Van
+    [11.35, -32, 0, 'muscle', 0x5e121a],        // Widebody Fastback Muscle Car
+    [11.35, -48, 0, 'sedan', 0x9097a0],         // Executive Sport Sedan
+    [32, 11.35, Math.PI / 2, 'pickup', 0x5e121a],
+    [-34, 11.35, -Math.PI / 2, 'boxtruck', 0xe6e8ec], // Commercial Box Freight Truck
+    [-32, -11.35, -Math.PI / 2, 'sedan', 0x2c3138],
+    [112, 134, 0.25, 'pickup', 0x142c23],
+    [126, 134, -0.2, 'boxtruck', 0xd8dee6],
+    [-195, -92, Math.PI / 2, 'boxtruck', 0xe6e8ec],
     [-275, -92, Math.PI / 2, 'boxtruck', 0x9097a0],
   ];
   for (const [vx, vz, rot, kind, hex] of heroScaleShowcase) {
@@ -1566,7 +1566,7 @@ export function buildStreetPropsAndAtmosphere(
   if (lightPoolInst.instanceColor) lightPoolInst.instanceColor.needsUpdate = true;
   scene.add(poleInst, armInst, signalHousingInst, emissiveBulbInst, lightPoolInst);
 
-  let signalElapsed = 0;
+  let signalElapsed = 16.5;
   let lastSignalWindow = -1;
   const paintTrafficSignals = (): void => {
     for (const signal of signalBulbs) {
@@ -1639,10 +1639,14 @@ export function buildStreetPropsAndAtmosphere(
           Math.abs(value - z) < Math.abs(best - z) ? value : best,
         TRAFFIC_AVENUES_Z[0]);
       if (Math.abs(nearestX) > 320 || Math.abs(nearestZ) > 640) return false;
+      // Hold cross-traffic primarily at major 160m arterial intersections so boulevard waves keep rolling
+      const gridX = Math.round(nearestX / 80);
+      const gridZ = Math.round(nearestZ / 80);
+      if ((gridX & 1) !== 0 || (gridZ & 1) !== 0) return false;
       const state = getTrafficLightState(axis, nearestX, nearestZ, signalElapsed);
       if (state === 'green') return false;
       // Close cars on late yellow clear the crosswalk smoothly instead of slamming brakes
-      if (state === 'yellow' && distToStopBar < 2.8) return false;
+      if (state === 'yellow' && distToStopBar < 4.0) return false;
       return true;
     },
   };

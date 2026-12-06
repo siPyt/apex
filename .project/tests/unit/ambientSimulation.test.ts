@@ -3,6 +3,8 @@ import * as CANNON from 'cannon-es';
 import { describe, expect, it } from 'vitest';
 import { buildAmbientCityTraffic } from '../../../src/engine/world/ambientTraffic';
 import { buildAmbientCityCrowds } from '../../../src/engine/world/ambientCrowds';
+import { buildTransitNetwork } from '../../../src/engine/world/transitNetwork';
+import { getGroundHeightAt } from '../../../src/engine/world/worldLayout';
 import {
   pickTrafficVehicleKind,
   spawnSculptedDrivingVehicle,
@@ -98,5 +100,24 @@ describe('Ambient traffic, crowds, and sculpted driving vehicles', () => {
     const sampled = new Set<ParkedVehicleKind>();
     for (let i = 0; i < 40; i++) sampled.add(pickTrafficVehicleKind(i));
     expect(sampled.size).toBeGreaterThanOrEqual(6);
+  });
+
+  it('builds and steps highway traffic with right-hand wheels and glass without NaN matrices', () => {
+    const scene = new THREE.Scene();
+    const transit = buildTransitNetwork(scene, (x, z) => getGroundHeightAt(x, z), 'tablet', () => {});
+    for (let i = 0; i < 8; i++) {
+      transit.update(0.05);
+    }
+
+    const hwMesh = scene.getObjectByName('Greater Leonida Highway Traffic') as THREE.InstancedMesh;
+    const wheelMesh = scene.getObjectByName('Greater Leonida Highway Wheels') as THREE.InstancedMesh;
+    expect(hwMesh).toBeInstanceOf(THREE.InstancedMesh);
+    expect(wheelMesh).toBeInstanceOf(THREE.InstancedMesh);
+    expect(wheelMesh.count).toBe(hwMesh.count * 2);
+
+    const arr = wheelMesh.instanceMatrix.array as Float32Array;
+    for (let i = 0; i < arr.length; i++) {
+      expect(Number.isFinite(arr[i])).toBe(true);
+    }
   });
 });

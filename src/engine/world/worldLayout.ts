@@ -660,9 +660,15 @@ export function getGroundHeightAt(x: number, z: number, currentY?: number): numb
     }
   }
 
-  // 5b. Grand Atlantic Causeway Bridge (z = -1280, x = 2360..3140) linking Vice Beach East to Port Vice Harbor
-  if (Math.abs(z - -1280) <= 14 && x >= 2360 && x <= 3140) {
-    return bridgeArchProfile(x, 2360, 3140, 4.6);
+  // 5b. Grand Atlantic & North Biscayne Bay Causeway Bridges (z = -1280)
+  // West span links North Beach (x=330) -> Vice Beach East (x=1780); East span links East Beach (x=2360) -> Port Vice (x=3140)
+  if (Math.abs(z - -1280) <= 14) {
+    if (x >= 330 && x <= 1780) {
+      return bridgeArchProfile(x, 330, 1780, 4.2);
+    }
+    if (x >= 2360 && x <= 3140) {
+      return bridgeArchProfile(x, 2360, 3140, 4.6);
+    }
   }
 
   // 5c. Fisher Inlet Bridge (x = 2000, z = 1380..1540) linking Vice Beach East to Fisher Reef Island
@@ -671,13 +677,23 @@ export function getGroundHeightAt(x: number, z: number, currentY?: number): numb
     return Math.sin(t * Math.PI) * 2.8;
   }
 
-  // 5d. Vice City International Airport Connector Bridges
+  // 5d. Vice City International Airport Connector Bridges & Airport-Keys South Bay Causeway (z = 2880)
   if (Math.abs(z - 2080) <= 14 && x >= -1140 && x <= -940) {
     return bridgeArchProfile(x, -1140, -940, 2.2);
   }
-  if ((Math.abs(x - -1280) <= 14 || Math.abs(x - -1760) <= 14) && z >= 1990 && z <= 2050) {
-    const t = THREE.MathUtils.clamp((z - 1990) / 60, 0, 1);
-    return Math.sin(t * Math.PI) * 1.4;
+  if (
+    (Math.abs(x - -1280) <= 14 || Math.abs(x - -1760) <= 14 || Math.abs(x - -960) <= 14) &&
+    z >= 1990 &&
+    z <= 2095
+  ) {
+    const t = THREE.MathUtils.clamp((z - 1990) / 105, 0, 1);
+    return Math.sin(t * Math.PI) * 1.8;
+  }
+  if (Math.abs(x - -1120) <= 14 && ((z >= 1990 && z <= 2095) || (z >= 2830 && z <= 2894))) {
+    return 0.45;
+  }
+  if (Math.abs(z - 2880) <= 14 && x >= -1135 && x <= -340) {
+    return bridgeArchProfile(x, -1135, -340, 4.4);
   }
 
   // 6. Sculpted 3D Urban & Island City Parks (rolling green hills, meadows & shallow ponds)

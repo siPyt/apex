@@ -510,11 +510,11 @@ export class ApexOpenWorldEngine {
 
         // 2. Fill the avenues with a diverse, fast-flowing GTA 6 vehicle fleet across multi-lane roads.
         const densityBudget = getCityDensityBudget(this.deviceTier);
-        const maxSpawnRadius = this.isPhoneDevice ? 240 : this.isMobileDevice ? 320 : 400;
+        const maxSpawnRadius = this.isPhoneDevice ? 160 : this.isMobileDevice ? 195 : 230;
         const spawnCandidates = pickNearestRoadSpawns(
           this.playerPos.x,
           this.playerPos.z,
-          18,
+          14,
           maxSpawnRadius,
           densityBudget.roadVehicles,
           17,
@@ -1473,6 +1473,8 @@ export class ApexOpenWorldEngine {
     v.hasDriver = false;
     v.driverMesh.visible = false;
     v.respawnTimer = 6.5;
+    v.body.collisionResponse = true;
+    v.body.collisionFilterMask = 1;
     v.paintMat.color.setHex(0x181616);
     v.paintMat.roughness = 0.92;
     v.paintMat.metalness = 0.12;
@@ -2240,7 +2242,7 @@ export class ApexOpenWorldEngine {
     this.animTick++;
 
     // Frame-sliced progressive spawn queue (fast fill without stalling the first frame!)
-    for (let s = 0; s < 10 && this.pendingSpawnQueue.length > 0; s++) {
+    for (let s = 0; s < 14 && this.pendingSpawnQueue.length > 0; s++) {
       const task = this.pendingSpawnQueue.shift();
       if (task) task();
     }
@@ -3204,7 +3206,7 @@ export class ApexOpenWorldEngine {
 
   private updateVehicles(dt: number): void {
     const strobeOn = Math.floor(this.elapsedTotal * 10) % 2 === 0;
-    const maxCarRadius = this.isPhoneDevice ? 260 : this.isMobileDevice ? 340 : 420;
+    const maxCarRadius = this.isPhoneDevice ? 185 : this.isMobileDevice ? 225 : 265;
     const targetQuat = new THREE.Quaternion();
     const targetEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
@@ -3246,13 +3248,15 @@ export class ApexOpenWorldEngine {
         const vx = v.body.position.x;
         const vz = v.body.position.z;
         const roadFloorY = Math.max(-0.15, this.worldEnv.getGroundHeightAt(vx, vz, v.body.position.y));
-        const isGroundedOnRoad = v.body.position.y <= roadFloorY + halfH + 1.85;
+        const isGroundedOnRoad = v.body.position.y <= roadFloorY + halfH + 2.0;
 
         if (isGroundedOnRoad && v.hasDriver) {
-          // Keep wheels firmly planted across bridges, arched causeways, hills, and highland districts
-          const targetBodyY = roadFloorY + halfH + 0.03;
-          v.body.position.y = THREE.MathUtils.lerp(v.body.position.y, targetBodyY, Math.min(1, dt * 18));
-          if (v.body.velocity.y < 0) v.body.velocity.y = 0;
+          // Suspend ground/slab contact drag while driven on validated road corridors so cars never stall on bridge seams
+          v.body.collisionFilterMask = 0;
+          v.body.angularVelocity.set(0, 0, 0);
+          const targetBodyY = roadFloorY + halfH + 0.02;
+          v.body.position.y = THREE.MathUtils.lerp(v.body.position.y, targetBodyY, Math.min(1, dt * 22));
+          v.body.velocity.y = 0;
 
           v.turnGraceTimer = Math.max(0, (v.turnGraceTimer ?? 0) - dt);
           const along = v.driveAxis === 'z' ? vz : vx;
@@ -3276,24 +3280,31 @@ export class ApexOpenWorldEngine {
                 v.roadCoord = edgeCross.coord;
                 v.driveDir = newDir;
                 v.laneCoord = edgeCross.coord + getRightHandLaneOffset(edgeCross.axis, newDir, laneIdx);
-                v.turnGraceTimer = 2.8;
+                v.turnGraceTimer = 2.6;
               } else {
                 v.driveDir *= -1;
                 v.laneCoord = roadCoord + getRightHandLaneOffset(v.driveAxis, v.driveDir, v.laneIndex ?? 0);
-                v.turnGraceTimer = 2.0;
+                v.turnGraceTimer = 1.8;
               }
             } else {
               v.driveDir *= -1;
               v.laneCoord = roadCoord + getRightHandLaneOffset(v.driveAxis, v.driveDir, v.laneIndex ?? 0);
-              v.turnGraceTimer = 2.0;
+              v.turnGraceTimer = 1.8;
             }
           } else if ((v.turnGraceTimer ?? 0) <= 0) {
-            const cross = findCrossRoadForTurn(v.driveAxis, roadCoord, along, 3.0);
+            const cross = findCrossRoadForTurn(v.driveAxis, roadCoord, along, 8.5);
             if (cross) {
               const turnHash = Math.abs(Math.imul(v.id + Math.round(cross.coord), 2654435761)) % 100;
-              if (turnHash < 24) {
+              if (turnHash < 28) {
                 const newDir: 1 | -1 = (turnHash % 2 === 0 ? 1 : -1);
+                // US right-hand turn check: right turns initiate earlier at curb corner, left turns past center
+                const isRightTurn =
+                  v.driveAxis === 'z'
+                    ? (v.driveDir > 0 ? newDir < 0 : newDir > 0)
+                    : (v.driveDir > 0 ? newDir > 0 : newDir < 0);
+                const idealTurnAlong = cross.coord + (isRightTurn ? -5.8 : 2.2) * v.driveDir;
                 if (
+                  Math.abs(along - idealTurnAlong) <= 3.6 &&
                   roadCoord + newDir * 24 >= cross.minAlong &&
                   roadCoord + newDir * 24 <= cross.maxAlong
                 ) {
@@ -3302,7 +3313,7 @@ export class ApexOpenWorldEngine {
                   v.roadCoord = cross.coord;
                   v.driveDir = newDir;
                   v.laneCoord = cross.coord + getRightHandLaneOffset(cross.axis, newDir, laneIdx);
-                  v.turnGraceTimer = 3.0;
+                  v.turnGraceTimer = 2.8;
                 }
               } else {
                 v.turnGraceTimer = 1.1;
@@ -3335,17 +3346,19 @@ export class ApexOpenWorldEngine {
                 : (other.body.position.x - vx) * v.driveDir;
             if (Math.abs(other.laneCoord - v.laneCoord) <= 2.2) {
               if (gap > 0 && gap < nearestGap) nearestGap = gap;
-            } else if (Math.abs(other.laneCoord - adjLaneCoord) <= 2.4 && gap > -10 && gap < 22) {
+            } else if (Math.abs(other.laneCoord - adjLaneCoord) <= 2.4 && gap > -8 && gap < 15) {
               adjLaneClear = false;
             }
           }
 
-          // Overtake slow vehicles smoothly into the adjacent lane if clear
-          if (nearestGap < 15 && adjLaneClear && corridor && !corridor.hasSignals) {
+          // Overtake slow vehicles smoothly mid-block when adjacent lane is open
+          const modAlong = Math.abs(((along % 80) + 80) % 80);
+          const midBlock = modAlong > 18 && modAlong < 62;
+          if (nearestGap < 12.5 && adjLaneClear && midBlock) {
             v.laneIndex = adjLaneIndex;
             v.laneCoord = adjLaneCoord;
-          } else if (nearestGap < 16) {
-            targetSpeed *= THREE.MathUtils.clamp((nearestGap - 5.2) / 10.8, 0, 1);
+          } else if (nearestGap < 9.2) {
+            targetSpeed *= THREE.MathUtils.clamp((nearestGap - 5.4) / 3.8, 0, 1);
           }
 
           // Yield cleanly if APEX stands right in the car's lane at ground level
@@ -3358,8 +3371,8 @@ export class ApexOpenWorldEngine {
               v.driveAxis === 'z'
                 ? Math.abs(this.playerPos.x - vx)
                 : Math.abs(this.playerPos.z - vz);
-            if (pAlong > 0 && pAlong < 9.5 && pLat < 2.2) {
-              targetSpeed *= THREE.MathUtils.clamp((pAlong - 3.5) / 6.0, 0, 1);
+            if (pAlong > 0 && pAlong < 8.5 && pLat < 2.2) {
+              targetSpeed *= THREE.MathUtils.clamp((pAlong - 3.2) / 5.3, 0, 1);
             }
           }
 
@@ -3379,22 +3392,22 @@ export class ApexOpenWorldEngine {
           const roadPitch = -Math.atan2(aheadH - roadFloorY, 3.0);
 
           if (v.driveAxis === 'z') {
-            const accelRate = targetSpeed < Math.abs(v.body.velocity.z) ? 11.0 : 5.2;
+            const accelRate = targetSpeed < Math.abs(v.body.velocity.z) ? 12.0 : 6.4;
             v.body.velocity.z = THREE.MathUtils.lerp(
               v.body.velocity.z,
               v.driveDir * targetSpeed,
               Math.min(1, dt * accelRate),
             );
-            v.body.velocity.x = (v.laneCoord - vx) * 4.2;
+            v.body.velocity.x = THREE.MathUtils.clamp((v.laneCoord - vx) * 4.5, -14, 14);
             targetEuler.set(roadPitch, v.driveDir > 0 ? 0 : Math.PI, 0, 'YXZ');
           } else {
-            const accelRate = targetSpeed < Math.abs(v.body.velocity.x) ? 11.0 : 5.2;
+            const accelRate = targetSpeed < Math.abs(v.body.velocity.x) ? 12.0 : 6.4;
             v.body.velocity.x = THREE.MathUtils.lerp(
               v.body.velocity.x,
               v.driveDir * targetSpeed,
               Math.min(1, dt * accelRate),
             );
-            v.body.velocity.z = (v.laneCoord - vz) * 4.2;
+            v.body.velocity.z = THREE.MathUtils.clamp((v.laneCoord - vz) * 4.5, -14, 14);
             targetEuler.set(
               roadPitch,
               v.driveDir > 0 ? Math.PI / 2 : -Math.PI / 2,
@@ -3417,6 +3430,8 @@ export class ApexOpenWorldEngine {
           for (const w of v.wheels) {
             w.rotation.x += wheelSpin;
           }
+        } else {
+          v.body.collisionFilterMask = 1;
         }
       } else if (v.isThrown) {
         const speed = v.body.velocity.length();
@@ -3490,13 +3505,13 @@ export class ApexOpenWorldEngine {
     v.body.collisionFilterGroup = 2;
     v.body.collisionFilterMask = 1;
 
-    const maxSpawnRadius = this.isPhoneDevice ? 240 : this.isMobileDevice ? 320 : 395;
+    const maxSpawnRadius = this.isPhoneDevice ? 165 : this.isMobileDevice ? 200 : 235;
     const candidates = pickNearestRoadSpawns(
       this.playerPos.x,
       this.playerPos.z,
-      85,
+      58,
       maxSpawnRadius,
-      14,
+      16,
       v.id + Math.floor(this.elapsedTotal * 3),
     );
 
@@ -3662,18 +3677,40 @@ export class ApexOpenWorldEngine {
           if (civ.pauseTimer > 0) {
             civ.pauseTimer = Math.max(0, civ.pauseTimer - dt);
           } else if (civ.wanderTimer <= 0) {
-            civ.wanderTimer = 7 + Math.random() * 7;
-            if (Math.random() < 0.34) {
-              civ.pauseTimer = 0.45 + Math.random() * 1.2;
+            civ.wanderTimer = 5 + Math.random() * 6;
+            if (Math.random() < 0.14) {
+              civ.pauseTimer = 0.35 + Math.random() * 0.85;
             }
-            civ.speed = 1.2 + Math.random() * 0.75;
-            const turn = (Math.random() - 0.5) * 0.5;
-            const cos = Math.cos(turn);
-            const sin = Math.sin(turn);
-            const x = civ.targetDirX * cos - civ.targetDirZ * sin;
-            const z = civ.targetDirX * sin + civ.targetDirZ * cos;
-            civ.targetDirX = x;
-            civ.targetDirZ = z;
+            civ.speed =
+              Math.random() < 0.12
+                ? 3.1 + Math.random() * 0.75
+                : 1.35 + Math.random() * 0.9;
+            // Keep calm pedestrians along concrete sidewalks (~15.4m offset) rather than wandering into traffic
+            const modX = ((civ.x % 80) + 80) % 80;
+            const modZ = ((civ.z % 80) + 80) % 80;
+            const distX = Math.min(modX, 80 - modX);
+            const distZ = Math.min(modZ, 80 - modZ);
+            if (distX >= 12.6 && distX <= 19.6 && distZ > 14) {
+              const steerX = (15.4 - distX) * (modX < 40 ? 0.12 : -0.12);
+              const baseZ = civ.dirZ >= 0 ? 1 : -1;
+              const len = Math.hypot(steerX, baseZ) || 1;
+              civ.targetDirX = steerX / len;
+              civ.targetDirZ = baseZ / len;
+            } else if (distZ >= 12.6 && distZ <= 19.6 && distX > 14) {
+              const steerZ = (15.4 - distZ) * (modZ < 40 ? 0.12 : -0.12);
+              const baseX = civ.dirX >= 0 ? 1 : -1;
+              const len = Math.hypot(baseX, steerZ) || 1;
+              civ.targetDirX = baseX / len;
+              civ.targetDirZ = steerZ / len;
+            } else {
+              const turn = (Math.random() - 0.5) * 0.45;
+              const cos = Math.cos(turn);
+              const sin = Math.sin(turn);
+              const x = civ.targetDirX * cos - civ.targetDirZ * sin;
+              const z = civ.targetDirX * sin + civ.targetDirZ * cos;
+              civ.targetDirX = x;
+              civ.targetDirZ = z;
+            }
           }
           civ.shotTargetId = null;
         }

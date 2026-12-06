@@ -149,8 +149,9 @@ export function buildAmbientCityTraffic(
     const totalPerLoop = Math.max(1, Math.ceil(totalCount / arterials.length));
     const dir: 1 | -1 = ordinal % 2 === 0 ? 1 : -1;
     const laneIndex: 0 | 1 = arterial.loop.lanesPerSide > 1 ? ((ordinal >> 1) % 2 as 0 | 1) : 0;
-    // 'z' convention matches right-hand side relative to travel tangent: (-dir.z, 0, dir.x)
-    const laneOffset = getRightHandLaneOffset('z', dir, laneIndex);
+    // sideVec = (-dirVec.z, 0, dirVec.x) points 90° RIGHT of +dirVec.
+    // Multiplying by `dir` keeps BOTH directions strictly inside US/Florida right-hand lanes!
+    const laneOffset = dir * (laneIndex === 0 ? 3.4 : 7.8);
     const kind = pickAmbientKind(i);
     const slotInKind = countsByKind[kind]++;
     const laneBonus = laneIndex === 0 ? 3.5 : -1.5;
@@ -276,15 +277,15 @@ export function buildAmbientCityTraffic(
       }
     }
 
-    // Hide ambient cars right inside the interactive Cannon physics bubble when player is near ground
-    const hideRadiusSq = playerY < 160 ? 115 * 115 : 0;
+    // Hide ambient cars right inside the tight foreground physics bubble (62m) when near street level
+    const hideRadiusSq = playerY < 160 ? 62 * 62 : 0;
 
     for (let i = 0; i < cars.length; i++) {
       const car = cars[i];
       const arterial = arterials[car.arterialIdx];
       const gap = leadGaps.get(car) ?? arterial.totalLen;
       const safeSpeed =
-        gap < 22 ? car.speed * THREE.MathUtils.clamp((gap - 7) / 15, 0.05, 1) : car.speed;
+        gap < 15 ? car.speed * THREE.MathUtils.clamp((gap - 6) / 9, 0.08, 1) : car.speed;
 
       car.distance =
         (car.distance + safeSpeed * car.dir * dt + arterial.totalLen) % arterial.totalLen;

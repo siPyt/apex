@@ -439,16 +439,21 @@ export function buildLandmarksAndDistricts(
   addSampledSpanZ(80, 1995, 2725, 28, 16, 1, true);
   addSampledSpanZ(80, 3355, 3725, 28, 10, 2, true);
 
-  // 5b) Grand Atlantic Causeway Bridge (z = -1280, x = 2360..3140) linking Vice Beach East to Port Vice Harbor
+  // 5b) North Biscayne Bay & Grand Atlantic Causeway Bridges (z = -1280)
+  addSampledSpanX(330, 1780, -1280, 28, 28, 2, true);
   addSampledSpanX(2360, 3140, -1280, 28, 18, 2, true);
 
   // 5c) Fisher Inlet Bridge (x = 2000, z = 1380..1540)
   addSampledSpanZ(2000, 1380, 1540, 28, 6, 2, true);
 
-  // 5d) Vice City International Airport Connector Bridges
+  // 5d) Vice City International Airport Connector Bridges & Airport-Keys South Bay Causeway
   addSampledSpanX(-1140, -940, 2080, 26, 6, 2, true);
+  addSampledSpanZ(-960, 1990, 2095, 26, 4, 2, true);
+  addSampledSpanZ(-1120, 1990, 2095, 26, 4, 2, true);
   addSampledSpanZ(-1280, 1990, 2050, 26, 4, 2, true);
   addSampledSpanZ(-1760, 1990, 2050, 26, 4, 2, true);
+  addSampledSpanZ(-1120, 2830, 2894, 26, 2, 1, true);
+  addSampledSpanX(-1135, -340, 2880, 28, 18, 2, true);
 
   // 6) 6 Bayshore Canal Street Cross-Bridges
   for (const cbz of CANAL_CROSS_BRIDGES_Z) {
@@ -512,9 +517,12 @@ export function buildLandmarksAndDistricts(
     // Signature MacArthur I-395 Skyway Structural Pylons
     [680, 360, 86, 0xe2e6ec],
     [960, 360, 86, 0xe2e6ec],
-    // Grand Atlantic Causeway Pylons to Port Vice / Mount Vice Island
+    // Grand Atlantic & North Biscayne Causeway Pylons + Airport-Keys South Bay Pylon
+    [760, -1280, 62, 0xd8dee6],
+    [1340, -1280, 62, 0xd8dee6],
     [2620, -1280, 68, 0xd8dee6],
     [2880, -1280, 68, 0xd8dee6],
+    [-740, 2880, 64, 0xd8dee6],
   ];
   const pylonInst = new THREE.InstancedMesh(
     unitBox,

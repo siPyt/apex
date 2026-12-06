@@ -114,9 +114,13 @@ describe('Greater Leonida road network & expanded geography', () => {
     expect(resolveDistrictName(80, 4120, 0)).toBe('BAHIA HONDA KEY // OVERSEAS HWY');
     expect(getGroundHeightAt(80, 3540, 12)).toBeGreaterThan(3.5);
 
-    // Port Vice Harbor & Grand Atlantic Causeway Bridge elevation
+    // Port Vice Harbor & Grand Atlantic + North Biscayne Causeway Bridges
     expect(getGroundHeightAt(3340, -1600)).toBeGreaterThanOrEqual(0);
     expect(resolveDistrictName(3340, -1600, 0)).toBe('PORT VICE HARBOR // MOUNT VICE BAY');
     expect(getGroundHeightAt(2750, -1280, 14)).toBeGreaterThan(3.5);
+    expect(getGroundHeightAt(1055, -1280, 14)).toBeGreaterThan(3.0);
+
+    // Airport <-> Key Leonida South Bay Causeway Bridge (z = 2880)
+    expect(getGroundHeightAt(-740, 2880, 14)).toBeGreaterThan(3.0);
   });
 });
