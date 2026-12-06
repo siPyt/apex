@@ -1,0 +1,185 @@
+import React, { useEffect, useRef } from 'react';
+import type { MinimapBlip } from '../engine/gameState';
+
+interface LeonidaMinimapProps {
+  playerX: number;
+  playerZ: number;
+  playerHeading: number;
+  wantedLevel: number;
+  wantedEvading: boolean;
+  blips: MinimapBlip[];
+  streetName: string;
+}
+
+const RADAR_RADIUS_PX = 64;
+const RADAR_RANGE_M = 165;
+
+export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = ({
+  playerX,
+  playerZ,
+  playerHeading,
+  wantedLevel,
+  wantedEvading,
+  blips,
+  streetName,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const w = canvas.width;
+    const h = canvas.height;
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const pxPerM = RADAR_RADIUS_PX / RADAR_RANGE_M;
+
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.save();
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(2, 2, w - 4, h - 4, 14);
+    } else {
+      ctx.rect(2, 2, w - 4, h - 4);
+    }
+    ctx.clip();
+
+    // Base dark urban slate block fill
+    ctx.fillStyle = wantedLevel > 0 && !wantedEvading ? '#121827' : '#0f1623';
+    ctx.fillRect(0, 0, w, h);
+
+    // Rotate street grid cleanly so camera-forward faces straight UP on radar
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(playerHeading);
+
+    // Biscayne Bay & Ocean Drive shoreline shading east of x = 440m
+    const oceanScreenX = (440 - playerX) * pxPerM;
+    if (oceanScreenX < RADAR_RANGE_M * pxPerM + 40) {
+      ctx.fillStyle = 'rgba(14, 116, 144, 0.55)';
+      ctx.fillRect(oceanScreenX, -220, 480, 440);
+      ctx.fillStyle = 'rgba(235, 212, 173, 0.28)';
+      ctx.fillRect(oceanScreenX - 65 * pxPerM, -220, 65 * pxPerM, 440);
+    }
+
+    // Major 80m grid roads & blocks around player
+    const minGX = Math.floor((playerX - 240) / 80) * 80;
+    const maxGX = Math.ceil((playerX + 240) / 80) * 80;
+    const minGZ = Math.floor((playerZ - 240) / 80) * 80;
+    const maxGZ = Math.ceil((playerZ + 240) / 80) * 80;
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+    for (let bx = minGX; bx <= maxGX; bx += 80) {
+      for (let bz = minGZ; bz <= maxGZ; bz += 80) {
+        const sx = (bx + 14 - playerX) * pxPerM;
+        const sz = (bz + 14 - playerZ) * pxPerM;
+        ctx.fillRect(sx, sz, 52 * pxPerM, 52 * pxPerM);
+      }
+    }
+
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.52)';
+    ctx.lineWidth = Math.max(2, 18 * pxPerM);
+    for (let gx = minGX; gx <= maxGX; gx += 80) {
+      const sx = (gx - playerX) * pxPerM;
+      ctx.beginPath();
+      ctx.moveTo(sx, -240);
+      ctx.lineTo(sx, 240);
+      ctx.stroke();
+    }
+    for (let gz = minGZ; gz <= maxGZ; gz += 80) {
+      const sz = (gz - playerZ) * pxPerM;
+      ctx.beginPath();
+      ctx.moveTo(-240, sz);
+      ctx.lineTo(240, sz);
+      ctx.stroke();
+    }
+
+    // World blips: interiors, police & nearby zombies
+    for (let i = 0; i < blips.length; i++) {
+      const b = blips[i];
+      const bx = b.dx * pxPerM;
+      const bz = b.dz * pxPerM;
+      if (bx * bx + bz * bz > (RADAR_RADIUS_PX + 12) ** 2) continue;
+
+      if (b.kind === 'bank') {
+        ctx.fillStyle = '#facc15';
+        ctx.fillRect(bx - 3, bz - 3, 6, 6);
+      } else if (b.kind === 'club') {
+        ctx.fillStyle = '#f43f5e';
+        ctx.beginPath();
+        ctx.arc(bx, bz, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (b.kind === 'hospital') {
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(bx - 3, bz - 1.2, 6, 2.4);
+        ctx.fillRect(bx - 1.2, bz - 3, 2.4, 6);
+      } else if (b.kind === 'bodega' || b.kind === 'lobby') {
+        ctx.fillStyle = b.kind === 'bodega' ? '#34d399' : '#e2e8f0';
+        ctx.beginPath();
+        ctx.arc(bx, bz, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (b.kind === 'police') {
+        ctx.fillStyle = wantedLevel > 0 ? '#ef4444' : '#60a5fa';
+        ctx.beginPath();
+        ctx.arc(bx, bz, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = 'rgba(251, 146, 60, 0.85)';
+        ctx.fillRect(bx - 1.5, bz - 1.5, 3, 3);
+      }
+    }
+    ctx.restore();
+
+    // Police vision pulse border when actively wanted
+    if (wantedLevel > 0) {
+      ctx.strokeStyle = wantedEvading
+        ? 'rgba(56, 189, 248, 0.7)'
+        : 'rgba(239, 68, 68, 0.8)';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(3, 3, w - 6, h - 6);
+    }
+
+    // Center hero chevron pointing up
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#0284c7';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(0, -6.5);
+    ctx.lineTo(5, 5);
+    ctx.lineTo(0, 2.5);
+    ctx.lineTo(-5, 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // North 'N' indicator riding the perimeter
+    const northDist = RADAR_RADIUS_PX - 11;
+    const nx = cx + Math.sin(playerHeading) * northDist;
+    const ny = cy - Math.cos(playerHeading) * northDist;
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(nx, ny, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 9px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('N', nx, ny + 0.5);
+
+    ctx.restore();
+  }, [playerX, playerZ, playerHeading, wantedLevel, wantedEvading, blips]);
+
+  return (
+    <div className="leonida-minimap" aria-label="Leonida GPS Radar">
+      <canvas ref={canvasRef} width={132} height={132} />
+      <div className="leonida-street-pill">{streetName}</div>
+    </div>
+  );
+};

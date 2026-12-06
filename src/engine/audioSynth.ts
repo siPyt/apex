@@ -1048,6 +1048,86 @@ class ProceduralSoundEngine {
       if (this.vehicleEngineGain) this.vehicleEngineGain.gain.value = targetVol;
     }
   }
+
+  /** Warm dual-tone lobby elevator arrival bell (`[Q]`). */
+  public playElevatorDing(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const out = this.getOutputNode(ctx);
+    const reverb = this.getRoomReverbSend(ctx);
+    for (const [idx, freq] of [784, 1046.5].entries()) {
+      const t = now + idx * 0.14;
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.11, t);
+      g.gain.exponentialRampToValueAtTime(0.002, t + 0.55);
+      osc.connect(g);
+      g.connect(out);
+      if (reverb) g.connect(reverb);
+      osc.start(t);
+      osc.stop(t + 0.56);
+    }
+  }
+
+  /** Crisp interactive counter purchase / heal chime inside bodegas, bars & hospitals (`[Q]`). */
+  public playCounterPurchase(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const out = this.getOutputNode(ctx);
+    for (const [idx, freq] of [587.33, 880, 1174.66].entries()) {
+      const t = now + idx * 0.065;
+      const osc = ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.09, t);
+      g.gain.exponentialRampToValueAtTime(0.002, t + 0.24);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(t);
+      osc.stop(t + 0.25);
+    }
+  }
+
+  /** Distant atmospheric VCPD canyon siren wail routed through outside muffled bus & reverb. */
+  public playDistantSirenEcho(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const ext = this.getWorldExternalBus(ctx);
+    const rev = this.getRoomReverbSend(ctx);
+    const dur = 2.6;
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(560, now);
+    osc.frequency.linearRampToValueAtTime(920, now + 0.65);
+    osc.frequency.linearRampToValueAtTime(540, now + 1.35);
+    osc.frequency.linearRampToValueAtTime(900, now + 2.0);
+    osc.frequency.linearRampToValueAtTime(510, now + dur);
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 780;
+    bp.Q.value = 1.4;
+
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.038, now + 0.35);
+    g.gain.setValueAtTime(0.032, now + 1.9);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+    osc.connect(bp);
+    bp.connect(g);
+    g.connect(ext);
+    if (rev) g.connect(rev);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
 }
 
 export const soundFX = new ProceduralSoundEngine();

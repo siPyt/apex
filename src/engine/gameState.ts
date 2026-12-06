@@ -11,6 +11,12 @@ export interface CharacterCustomSkin {
   description: string;
 }
 
+export interface MinimapBlip {
+  dx: number;
+  dz: number;
+  kind: 'bank' | 'club' | 'bodega' | 'hospital' | 'lobby' | 'police' | 'zombie';
+}
+
 export interface TelemetrySnapshot {
   vitals: PlayerVitalState;
   isLoadingAssets: boolean;
@@ -23,8 +29,11 @@ export interface TelemetrySnapshot {
   drivingVehicleName?: string | null;
   nearbyDriveVehicleName?: string | null;
   interiorTheme?: string | null;
+  interiorActionPrompt?: string | null;
+  streetName?: string;
   wantedLevel?: number;
   wantedEvading?: boolean;
+  minimapBlips?: MinimapBlip[];
   activeZombieCount: number;
   endangeredCivilians: number;
   districtName: string;
@@ -125,6 +134,41 @@ export function resolveDistrictName(x: number, z: number, altitude = 0): string 
   return 'NEON PALM BOULEVARD';
 }
 
+const AVENUE_X_NAMES: Record<number, string> = {
+  [-240]: 'Brickell W Pkwy',
+  [-160]: 'Flagler Terrace',
+  [-80]: 'Biscayne West Ave',
+  0: 'Biscayne Blvd',
+  80: 'Collins Blvd',
+  160: 'Bayfront Pkwy',
+  240: 'Washington Ave',
+  320: 'Ocean Drive',
+};
+
+const AVENUE_Z_NAMES: Record<number, string> = {
+  [-240]: 'Miracle Mile',
+  [-160]: 'Coral Way',
+  [-80]: 'NE 2nd St',
+  0: 'Calle Ocho / Flagler St',
+  80: 'Venetian Cswy',
+  160: 'MacArthur Pkwy',
+  240: 'South Pointe Dr',
+};
+
+export function resolveStreetName(x: number, z: number): string {
+  const gx = Math.round(x / 80) * 80;
+  const gz = Math.round(z / 80) * 80;
+  const dx = Math.abs(x - gx);
+  const dz = Math.abs(z - gz);
+  if (dx <= dz && dx < 22) {
+    return AVENUE_X_NAMES[gx] ?? `${gx >= 0 ? 'East' : 'West'} ${Math.abs(gx / 80) + 1}th Ave`;
+  }
+  if (dz < 22) {
+    return AVENUE_Z_NAMES[gz] ?? `${gz >= 0 ? 'South' : 'North'} ${Math.abs(gz / 80) + 1}st St`;
+  }
+  return AVENUE_X_NAMES[gx] ?? AVENUE_Z_NAMES[gz] ?? 'Leonida Plaza';
+}
+
 export function createInitialTelemetry(): TelemetrySnapshot {
   return {
     vitals: createInitialPlayerState(),
@@ -138,8 +182,11 @@ export function createInitialTelemetry(): TelemetrySnapshot {
     drivingVehicleName: null,
     nearbyDriveVehicleName: null,
     interiorTheme: null,
+    interiorActionPrompt: null,
+    streetName: 'Biscayne Blvd',
     wantedLevel: 0,
     wantedEvading: false,
+    minimapBlips: [],
     activeZombieCount: 0,
     endangeredCivilians: 0,
     districtName: 'DOWNTOWN LEONIDA SUPERTALLS',

@@ -877,6 +877,10 @@ export function createLandmarkAndInteriorBuilder(
       maxZ: z + d * 0.5 - wallT * 0.75,
       floorY: 0,
       ceilY,
+      roofY: totalH,
+      cx: x,
+      cz: z,
+      rotY,
       theme,
     });
 

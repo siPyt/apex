@@ -2245,6 +2245,19 @@ export function buildLandmarksAndDistricts(
     const baseY = isDryTrailer ? 0.12 : -0.22;
     yg.position.set(vx, baseY, vz);
     yg.rotation.y = vRot;
+    if (!isDryTrailer) {
+      const wakeMat = new THREE.MeshBasicMaterial({
+        color: 0xe6f8fc,
+        transparent: true,
+        opacity: 0.32,
+        depthWrite: false,
+      });
+      const wakePlane = new THREE.Mesh(new THREE.ConeGeometry(4.2, 18.0, 3), wakeMat);
+      wakePlane.rotation.x = Math.PI / 2;
+      wakePlane.scale.set(1, 1, 0.04);
+      wakePlane.position.set(0, 0.14, -14.5);
+      yg.add(wakePlane);
+    }
     scene.add(yg);
     if (!isDryTrailer) {
       yachts.push(yg);

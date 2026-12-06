@@ -20,7 +20,7 @@ import {
   pickZombieArchetype,
   POLICE_SHOT_DAMAGE_FRACTION,
 } from './combatMath';
-import { TelemetrySnapshot, resolveDistrictName } from './gameState';
+import { type MinimapBlip, TelemetrySnapshot, resolveDistrictName, resolveStreetName } from './gameState';
 import {
   ApexHeroRig,
   RealZombieRig,
@@ -272,6 +272,23 @@ export class ApexOpenWorldEngine {
   private wantedLevel = 0;
   private evadeTimer = 0;
   private wantedEvading = false;
+  private vaultTimer = 0;
+  private sirenCooldown = 14;
+  private seagullScatterTimer = 0;
+  private skidInst: THREE.InstancedMesh | null = null;
+  private skidHead = 0;
+  private seagullInst: THREE.InstancedMesh | null = null;
+  private mothPoints: THREE.Points | null = null;
+  private chopperSpotCone: THREE.Mesh | null = null;
+  private seagulls: Array<{
+    cx: number;
+    cz: number;
+    angle: number;
+    radius: number;
+    alt: number;
+    speed: number;
+  }> = [];
+  private readonly wildlifeDummy = new THREE.Object3D();
   private machPoseBlend = 0;
   private prevPlayerYaw = Math.PI;
   private bankRoll = 0;
@@ -511,6 +528,91 @@ export class ApexOpenWorldEngine {
     });
     this.physicsWorld.broadphase = new CANNON.SAPBroadphase(this.physicsWorld);
     this.physicsWorld.defaultContactMaterial.restitution = 0.22;
+
+    // Pooled circular buffer of 120 tire skidmarks (zero GC allocation during drifts/braking)
+    const skidGeo = new THREE.PlaneGeometry(0.32, 0.95);
+    skidGeo.rotateX(-Math.PI / 2);
+    const skidMat = new THREE.MeshBasicMaterial({
+      color: 0x090a0d,
+      transparent: true,
+      opacity: 0.45,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+    });
+    this.skidInst = new THREE.InstancedMesh(skidGeo, skidMat, 120);
+    this.skidInst.frustumCulled = false;
+    const hideZero = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (let s = 0; s < 120; s++) this.skidInst.setMatrixAt(s, hideZero);
+    this.scene.add(this.skidInst);
+
+    // Coastal Leonida Beach & Marina Seagulls (react to thunder, explosions, and horns!)
+    const gullGeo = new THREE.BufferGeometry();
+    gullGeo.setAttribute(
+      'position',
+      new THREE.Float32BufferAttribute(
+        [-0.55, 0.08, -0.05, 0, 0, 0.14, 0, 0, -0.14, 0.55, 0.08, -0.05, 0, 0, 0.14, 0, 0, -0.14],
+        3,
+      ),
+    );
+    gullGeo.computeVertexNormals();
+    this.seagullInst = new THREE.InstancedMesh(
+      gullGeo,
+      new THREE.MeshBasicMaterial({ color: 0xf1f5f9, side: THREE.DoubleSide }),
+      24,
+    );
+    this.seagullInst.frustumCulled = false;
+    for (let g = 0; g < 24; g++) {
+      this.seagulls.push({
+        cx: g < 16 ? 385 + (g % 3) * 42 : 490 + (g % 2) * 55,
+        cz: -360 + g * 58,
+        angle: (g / 24) * Math.PI * 2,
+        radius: 18 + (g % 5) * 9,
+        alt: 8 + (g % 4) * 4.5,
+        speed: 0.48 + (g % 3) * 0.14,
+      });
+    }
+    this.scene.add(this.seagullInst);
+
+    // Dusk/Night warm hovering insect/moth particles catching streetlamp haze
+    const mothCount = isTouchDevice ? 36 : 84;
+    const mothArr = new Float32Array(mothCount * 3);
+    for (let m = 0; m < mothCount; m++) {
+      mothArr[m * 3] = (Math.random() - 0.5) * 28;
+      mothArr[m * 3 + 1] = 1.6 + Math.random() * 6.5;
+      mothArr[m * 3 + 2] = (Math.random() - 0.5) * 28;
+    }
+    const mothGeo = new THREE.BufferGeometry();
+    mothGeo.setAttribute('position', new THREE.BufferAttribute(mothArr, 3));
+    this.mothPoints = new THREE.Points(
+      mothGeo,
+      new THREE.PointsMaterial({
+        color: 0xffe49e,
+        size: 0.08,
+        transparent: true,
+        opacity: 0.45,
+        depthWrite: false,
+      }),
+    );
+    this.mothPoints.frustumCulled = false;
+    this.scene.add(this.mothPoints);
+
+    // Sweeping Air-One VCPD Police Helicopter searchlight beam cone during Wanted Heat
+    const coneGeo = new THREE.ConeGeometry(8.5, 48, 16, 1, true);
+    coneGeo.translate(0, -24, 0);
+    this.chopperSpotCone = new THREE.Mesh(
+      coneGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xdbeafe,
+        transparent: true,
+        opacity: 0.14,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    );
+    this.chopperSpotCone.visible = false;
+    this.scene.add(this.chopperSpotCone);
   }
 
   private initWorldAndEntities(): void {
@@ -859,11 +961,31 @@ export class ApexOpenWorldEngine {
       if (!this.isFlying && !this.isPlayerGrounded() && this.airTimeSec > 0.16) {
         this.isFlying = true;
         this.playerVel.y = Math.max(this.playerVel.y, 16);
+      } else if (!this.isFlying && this.isPlayerGrounded() && !this.drivingVehicle) {
+        // Low obstacle mantle/vault (`0.45m..2.35m` fences, jersey barriers, hoods, low walls)
+        const fX = Math.sin(this.playerYaw);
+        const fZ = Math.cos(this.playerYaw);
+        const frontHit = this.worldEnv.queryBuildingAt(
+          this.playerPos.x + fX * 0.95,
+          this.playerPos.z + fZ * 0.95,
+          0.42,
+          this.playerPos.y,
+        );
+        const climbDelta = frontHit ? frontHit.roofY - this.playerPos.y : 0;
+        if (climbDelta >= 0.45 && climbDelta <= 2.35) {
+          this.vaultTimer = 0.28;
+          this.playerVel.y = Math.max(10.5, climbDelta * 6.5);
+          this.playerVel.x = fX * 7.2;
+          this.playerVel.z = fZ * 7.2;
+          soundFX.playFootstep(this.getGroundSurfaceAt(this.playerPos.x, this.playerPos.z), true, false);
+        }
       }
     } else if (code === 'KeyE') {
       this.triggerCarGrabOrThrow();
     } else if (code === 'KeyV') {
       this.toggleEnterExitVehicle();
+    } else if (code === 'KeyQ') {
+      this.triggerInteriorInteraction();
     } else if (code === 'KeyH') {
       if (this.drivingVehicle && !this.drivingVehicle.exploded) {
         soundFX.playCarHorn();
@@ -1139,7 +1261,7 @@ export class ApexOpenWorldEngine {
 
     const isDoor =
       prop.kind === 'door' || prop.kind === 'glass_door' || prop.kind === 'rollup_door';
-    const pieceCount = isDoor ? 3 : 7;
+    const pieceCount = prop.kind === 'glass_door' ? 12 : isDoor ? 4 : 7;
 
     for (let i = 0; i < pieceCount; i++) {
       const cw = isDoor ? Math.max(0.7, prop.w * 0.44) : 0.45 + Math.random() * 0.65;
@@ -1147,14 +1269,25 @@ export class ApexOpenWorldEngine {
       const cd = isDoor ? 0.14 : 0.26 + Math.random() * 0.28;
 
       const chunk = new THREE.Mesh(
-        new THREE.BoxGeometry(cw, ch, cd),
-        new THREE.MeshStandardMaterial({
-          color: prop.kind === 'glass_door' ? 0x93c5fd : prop.colorHex,
-          roughness: prop.kind === 'glass_door' ? 0.15 : 0.78,
-          metalness: prop.kind === 'iron_gate' || prop.kind === 'rollup_door' ? 0.65 : 0.15,
-          transparent: true,
-          opacity: prop.kind === 'glass_door' ? 0.78 : 1.0,
-        }),
+        prop.kind === 'glass_door'
+          ? new THREE.CylinderGeometry(0.14 + Math.random() * 0.14, 0.02, 0.34 + Math.random() * 0.26, 3)
+          : new THREE.BoxGeometry(cw, ch, cd),
+        prop.kind === 'glass_door'
+          ? new THREE.MeshPhysicalMaterial({
+              color: 0xd0eeff,
+              roughness: 0.04,
+              metalness: 0.12,
+              clearcoat: 1.0,
+              transparent: true,
+              opacity: 0.84,
+            })
+          : new THREE.MeshStandardMaterial({
+              color: prop.colorHex,
+              roughness: 0.78,
+              metalness: prop.kind === 'iron_gate' || prop.kind === 'rollup_door' ? 0.65 : 0.15,
+              transparent: true,
+              opacity: 1.0,
+            }),
       );
       chunk.position.set(
         prop.x + (Math.random() - 0.5) * Math.min(2.4, prop.w * 0.6),
@@ -1196,6 +1329,119 @@ export class ApexOpenWorldEngine {
       if (dx * dx + dy * dy + dz * dz <= rSq) {
         this.shatterDestructibleProp(d, new THREE.Vector3(dx, 0, dz));
       }
+    }
+  }
+
+  private stampTireSkid(x: number, y: number, z: number, yaw: number): void {
+    if (!this.skidInst) return;
+    this.wildlifeDummy.position.set(x, y + 0.045, z);
+    this.wildlifeDummy.rotation.set(0, yaw, 0);
+    this.wildlifeDummy.scale.set(1, 1, 1);
+    this.wildlifeDummy.updateMatrix();
+    this.skidInst.setMatrixAt(this.skidHead, this.wildlifeDummy.matrix);
+    this.skidInst.instanceMatrix.needsUpdate = true;
+    this.skidHead = (this.skidHead + 1) % 120;
+  }
+
+  private damageVehicle(v: WorldVehicle, dmg: number): void {
+    if (v.exploded) return;
+    const prevHp = v.hp ?? 100;
+    const nextHp = Math.max(0, prevHp - dmg);
+    v.hp = nextHp;
+    if (nextHp < 28 && prevHp >= 28 && v.hasDriver && !v.playerDriven) {
+      v.hasDriver = false;
+      v.driverMesh.visible = false;
+      this.spawnSidewalkCivilian(v.body.position.x + 2.1, v.body.position.z, true);
+    }
+    if (nextHp <= 0) {
+      this.detonateVehicle(v);
+    }
+  }
+
+  private findInteriorAction(): {
+    prompt: string;
+    kind: 'elevator_up' | 'elevator_down' | 'kiosk';
+    zone: InteriorZone;
+  } | null {
+    const inside = this.currentInterior;
+    if (inside) {
+      const distCenter = Math.hypot(this.playerPos.x - inside.cx, this.playerPos.z - inside.cz);
+      const isCounterTheme =
+        inside.theme === 'bodega' ||
+        inside.theme === 'club' ||
+        inside.theme === 'hospital' ||
+        inside.theme === 'bank';
+      if (isCounterTheme && distCenter < 5.5) {
+        return {
+          prompt:
+            inside.theme === 'bank' || inside.theme === 'hospital'
+              ? '[Q] Med & Safe Harbor (+35 HP, Clears Heat)'
+              : '[Q] Counter Refill (+35 HP, +40 ⚡)',
+          kind: 'kiosk',
+          zone: inside,
+        };
+      }
+      if (inside.roofY > 10.5) {
+        return {
+          prompt: '[Q] Ride Lobby Elevator to Rooftop',
+          kind: 'elevator_up',
+          zone: inside,
+        };
+      }
+      return null;
+    }
+
+    for (let i = 0; i < this.worldEnv.interiorZones.length; i++) {
+      const z = this.worldEnv.interiorZones[i];
+      if (
+        z.roofY > 10.5 &&
+        this.playerPos.y >= z.roofY - 1.5 &&
+        this.playerPos.x > z.minX - 2 &&
+        this.playerPos.x < z.maxX + 2 &&
+        this.playerPos.z > z.minZ - 2 &&
+        this.playerPos.z < z.maxZ + 2
+      ) {
+        return {
+          prompt: '[Q] Ride Roof Elevator Down to Lobby',
+          kind: 'elevator_down',
+          zone: z,
+        };
+      }
+    }
+    return null;
+  }
+
+  public triggerInteriorInteraction(): void {
+    if (this.drivingVehicle || this.heldVehicle) return;
+    const action = this.findInteriorAction();
+    if (!action) return;
+
+    if (action.kind === 'elevator_up') {
+      soundFX.playElevatorDing();
+      this.playerPos.set(action.zone.cx, action.zone.roofY + 0.15, action.zone.cz);
+      this.playerVel.set(0, 0, 0);
+      this.cameraShake = 0.08;
+    } else if (action.kind === 'elevator_down') {
+      soundFX.playElevatorDing();
+      this.playerPos.set(action.zone.cx, 0.08, action.zone.cz);
+      this.playerVel.set(0, 0, 0);
+      this.cameraShake = 0.08;
+    } else {
+      soundFX.playCounterPurchase();
+      this.vitals = {
+        ...this.vitals,
+        hp: Math.min(this.vitals.maxHp, this.vitals.hp + 35),
+        energy: Math.min(100, this.vitals.energy + 40),
+      };
+      if (action.zone.theme === 'bank' || action.zone.theme === 'hospital') {
+        this.wantedHeat = Math.max(0, this.wantedHeat - 120);
+        this.addWantedHeat(0);
+      }
+      this.spawnSparkBurst(
+        new THREE.Vector3(this.playerPos.x, this.playerPos.y + 1.2, this.playerPos.z),
+        0x38bdf8,
+        12,
+      );
     }
   }
 
@@ -1418,6 +1664,24 @@ export class ApexOpenWorldEngine {
         0x94a3b8,
         1,
       );
+      this.stampTireSkid(
+        v.body.position.x - fwdX * 1.35 + Math.cos(newYaw) * 0.72,
+        groundY,
+        v.body.position.z - fwdZ * 1.35 - Math.sin(newYaw) * 0.72,
+        newYaw,
+      );
+      this.stampTireSkid(
+        v.body.position.x - fwdX * 1.35 - Math.cos(newYaw) * 0.72,
+        groundY,
+        v.body.position.z - fwdZ * 1.35 + Math.sin(newYaw) * 0.72,
+        newYaw,
+      );
+    } else if (this.isRaining && Math.abs(this.drivingSpeed) > 12 && Math.random() < 0.35) {
+      this.spawnSparkBurst(
+        new THREE.Vector3(v.body.position.x - fwdX * 1.5, groundY + 0.14, v.body.position.z - fwdZ * 1.5),
+        0xdbeafe,
+        1,
+      );
     }
 
     if (Math.abs(this.drivingSpeed) > 5) {
@@ -1502,6 +1766,13 @@ export class ApexOpenWorldEngine {
         restrikes: 1,
         scorchRadius: hitGround ? 1.3 : 0,
       });
+      this.worldEnv.ambientCrowds.triggerPanicPulse?.(endPt.x, endPt.z, 34);
+      this.seagullScatterTimer = Math.max(this.seagullScatterTimer, 4.0);
+      for (const v of this.vehicles) {
+        if (!v.exploded && !v.isHeld && Math.hypot(v.body.position.x - endPt.x, v.body.position.z - endPt.z) < 5.5) {
+          this.damageVehicle(v, 36);
+        }
+      }
       return;
     }
 
@@ -1809,6 +2080,13 @@ export class ApexOpenWorldEngine {
 
     const center = this.playerPos.clone();
     this.shatterDestructiblesInRadius(center, blastRadius * 0.85);
+    this.worldEnv.ambientCrowds.triggerPanicPulse?.(center.x, center.z, 46);
+    this.seagullScatterTimer = Math.max(this.seagullScatterTimer, 5.5);
+    for (const v of this.vehicles) {
+      if (!v.exploded && !v.isHeld && Math.hypot(v.body.position.x - center.x, v.body.position.z - center.z) < blastRadius * 0.7) {
+        this.damageVehicle(v, 52);
+      }
+    }
     this.addWantedHeat(38);
     this.spawnShockwaveRing(
       center,
@@ -1884,6 +2162,8 @@ export class ApexOpenWorldEngine {
 
     const pos = new THREE.Vector3(v.body.position.x, v.body.position.y, v.body.position.z);
     this.shatterDestructiblesInRadius(pos, 14);
+    this.worldEnv.ambientCrowds.triggerPanicPulse?.(pos.x, pos.z, 48);
+    this.seagullScatterTimer = Math.max(this.seagullScatterTimer, 6.0);
     soundFX.playCarExplosion(true);
     this.cameraShake = Math.max(this.cameraShake, 0.9);
 
@@ -2857,6 +3137,73 @@ export class ApexOpenWorldEngine {
       }
     }
     this.worldEnv.cloudGroup.position.x = Math.sin(this.elapsedTotal * 0.015) * 140;
+    this.atmoController.stepAdaptation?.(
+      dt,
+      Boolean(this.currentInterior),
+      this.sunLight,
+      this.hemiLight,
+      this.scene,
+      this.renderer,
+    );
+
+    // Coastal Leonida Beach Seagulls + startled flap bursts when thunder or detonations sound
+    this.seagullScatterTimer = Math.max(0, this.seagullScatterTimer - dt);
+    if (this.seagullInst) {
+      const scareBoost = this.seagullScatterTimer > 0 ? 1.9 : 1.0;
+      for (let i = 0; i < this.seagulls.length; i++) {
+        const g = this.seagulls[i];
+        g.angle += g.speed * scareBoost * dt;
+        const r = g.radius * (this.seagullScatterTimer > 0 ? 1.35 : 1.0);
+        const gx = g.cx + Math.cos(g.angle) * r;
+        const gz = g.cz + Math.sin(g.angle) * (r * 1.45);
+        const gy =
+          g.alt +
+          (this.seagullScatterTimer > 0 ? 7.5 : 0) +
+          Math.sin(this.elapsedTotal * (this.seagullScatterTimer > 0 ? 8.5 : 3.2) + i) * 0.85;
+        this.wildlifeDummy.position.set(gx, gy, gz);
+        this.wildlifeDummy.rotation.set(
+          Math.sin(this.elapsedTotal * 6 + i) * 0.14,
+          -g.angle + Math.PI * 0.5,
+          Math.sin(this.elapsedTotal * 7.5 + i) * 0.25,
+        );
+        this.wildlifeDummy.scale.setScalar(1 + (i % 3) * 0.15);
+        this.wildlifeDummy.updateMatrix();
+        this.seagullInst.setMatrixAt(i, this.wildlifeDummy.matrix);
+      }
+      this.seagullInst.instanceMatrix.needsUpdate = true;
+    }
+
+    // Dusk/Night sodium moth halos near player + Air-One sweeping spotlight cone during Wanted Heat
+    if (this.mothPoints) {
+      this.mothPoints.visible = !this.isRaining && this.atmoMode !== 'noon' && !this.currentInterior;
+      if (this.mothPoints.visible) {
+        this.mothPoints.position.set(this.playerPos.x, this.playerPos.y, this.playerPos.z);
+        this.mothPoints.rotation.y += dt * 0.45;
+      }
+    }
+    if (this.chopperSpotCone) {
+      const activeSearch = this.wantedLevel >= 1 && (this.atmoMode !== 'noon' || this.wantedLevel >= 2);
+      this.chopperSpotCone.visible = activeSearch;
+      if (activeSearch) {
+        const sweepX = this.playerPos.x + Math.sin(this.elapsedTotal * 0.85) * (this.wantedEvading ? 26 : 12);
+        const sweepZ = this.playerPos.z + Math.cos(this.elapsedTotal * 0.65) * (this.wantedEvading ? 26 : 12);
+        this.chopperSpotCone.position.set(sweepX, Math.max(46, this.playerPos.y + 42), sweepZ);
+        this.chopperSpotCone.rotation.set(
+          Math.sin(this.elapsedTotal * 1.1) * 0.18,
+          0,
+          Math.cos(this.elapsedTotal * 0.9) * 0.18,
+        );
+      }
+    }
+
+    // Occasional distant atmospheric VCPD canyon siren
+    this.sirenCooldown -= dt;
+    if (this.sirenCooldown <= 0) {
+      this.sirenCooldown = this.wantedLevel > 0 ? 11 + Math.random() * 8 : 26 + Math.random() * 18;
+      if (this.wantedLevel > 0 || (this.atmoMode !== 'noon' && Math.hypot(this.playerPos.x, this.playerPos.z) < 700)) {
+        soundFX.playDistantSirenEcho();
+      }
+    }
 
     if (this.composer) {
       this.composer.render();
@@ -3569,6 +3916,33 @@ export class ApexOpenWorldEngine {
         poseCalibratedBone(b.rightUpLeg, -0.44 * landComp, -0.06 * landComp);
         poseCalibratedBone(b.rightLeg, 0.82 * landComp);
       }
+
+      // Procedural Curb / Hill Foot IK when planted on uneven ground + Parkour Vault pose
+      this.vaultTimer = Math.max(0, this.vaultTimer - dt);
+      if (this.vaultTimer > 0) {
+        const vp = Math.sin((this.vaultTimer / 0.28) * Math.PI);
+        poseCalibratedBone(b.spine, 0.28 * vp, 0, 0);
+        poseCalibratedBone(b.rightArm, -1.25 * vp, 0, -0.18);
+        poseCalibratedBone(b.leftUpLeg, -0.85 * vp, 0);
+        poseCalibratedBone(b.leftLeg, 1.35 * vp);
+      } else if (this.isPlayerGrounded() && horizSpeed < 10.5) {
+        const rightX = Math.cos(this.playerYaw) * 0.22;
+        const rightZ = -Math.sin(this.playerYaw) * 0.22;
+        const lFootGround = this.getGroundSupportHeight(this.playerPos.x - rightX, this.playerPos.z - rightZ);
+        const rFootGround = this.getGroundSupportHeight(this.playerPos.x + rightX, this.playerPos.z + rightZ);
+        const footDiff = THREE.MathUtils.clamp(lFootGround - rFootGround, -0.34, 0.34);
+        if (Math.abs(footDiff) > 0.04) {
+          this.hero.modelPivot.position.y -= Math.abs(footDiff) * 0.44;
+          const ikLift = Math.min(1, Math.abs(footDiff) / 0.34);
+          if (footDiff > 0) {
+            poseCalibratedBone(b.leftUpLeg, -0.58 * ikLift, 0);
+            poseCalibratedBone(b.leftLeg, 1.05 * ikLift);
+          } else {
+            poseCalibratedBone(b.rightUpLeg, -0.58 * ikLift, 0);
+            poseCalibratedBone(b.rightLeg, 1.05 * ikLift);
+          }
+        }
+      }
     }
 
     // Realistic Single-Handed Car Lift, Overhead Balance & Overhand Hurl Biomechanics
@@ -4181,6 +4555,38 @@ export class ApexOpenWorldEngine {
           }
           if (v.frontWheelPivots) {
             for (const fp of v.frontWheelPivots) fp.rotation.y = v.steerAngle;
+          }
+
+          if (v.hp !== undefined && v.hp < 65 && v.hp > 0) {
+            v.smokeCooldown = (v.smokeCooldown ?? 0) - dt;
+            if (v.smokeCooldown <= 0) {
+              v.smokeCooldown = v.hp < 28 ? 0.14 : 0.32;
+              this.spawnSparkBurst(
+                new THREE.Vector3(vx + (Math.random() - 0.5) * 0.4, v.body.position.y + halfH + 0.2, vz),
+                v.hp < 28 ? 0xff6b00 : 0x64748b,
+                v.hp < 28 ? 2 : 1,
+              );
+              if (v.hp < 28) this.damageVehicle(v, 5.5);
+            }
+          }
+
+          const carYaw =
+            v.driveAxis === 'z'
+              ? (v.driveDir > 0 ? 0 : Math.PI)
+              : (v.driveDir > 0 ? Math.PI / 2 : -Math.PI / 2);
+          if (isBraking && curSpd > 6.5 && accel < -9) {
+            this.stampTireSkid(vx, roadFloorY, vz, carYaw);
+          } else if (
+            isBraking &&
+            curSpd < 0.4 &&
+            nearestBumperGap < 6 &&
+            !(corridor?.hasSignals && this.worldEnv.trafficSignals.shouldStop(v.driveAxis, v.driveDir, vx, vz))
+          ) {
+            v.brakeHoldTimer = (v.brakeHoldTimer ?? 0) - dt;
+            if ((v.brakeHoldTimer ?? 0) < -3.4 && distFromPlayer < 32) {
+              v.brakeHoldTimer = 0;
+              soundFX.playCarHorn(true);
+            }
           }
 
           if (curSpd > 8.5) {
@@ -4853,6 +5259,16 @@ export class ApexOpenWorldEngine {
       fadeOpacity: true,
     });
     this.spawnSparkBurst(end, 0xffb04a, 3);
+    const midX = (start.x + end.x) * 0.5;
+    const midZ = (start.z + end.z) * 0.5;
+    const wallHit = this.worldEnv.queryBuildingAt(midX, midZ, 0.3, start.y);
+    if (wallHit) {
+      this.spawnSparkBurst(
+        new THREE.Vector3(midX, Math.max(0.6, start.y - 0.1), midZ),
+        0xcbd5e1,
+        4,
+      );
+    }
     soundFX.playPoliceGunshot(
       Math.hypot(
         officer.x - this.playerPos.x,
@@ -5689,6 +6105,35 @@ export class ApexOpenWorldEngine {
         ? this.findClosestDriveableVehicle(4.6)
         : { veh: null, asset: null };
     const nearbyDriveVehicleName = driveCand.veh?.name ?? driveCand.asset?.name ?? null;
+    const interiorAction = !this.drivingVehicle ? this.findInteriorAction() : null;
+
+    const minimapBlips: MinimapBlip[] = [];
+    for (let i = 0; i < this.worldEnv.interiorZones.length && minimapBlips.length < 18; i++) {
+      const z = this.worldEnv.interiorZones[i];
+      const dx = z.cx - this.playerPos.x;
+      const dz = z.cz - this.playerPos.z;
+      if (dx * dx + dz * dz < 165 * 165) {
+        const kind: MinimapBlip['kind'] =
+          z.theme === 'bank' || z.theme === 'club' || z.theme === 'bodega' || z.theme === 'hospital'
+            ? z.theme
+            : 'lobby';
+        minimapBlips.push({ dx, dz, kind });
+      }
+    }
+    for (let i = 0; i < this.civilians.length && minimapBlips.length < 28; i++) {
+      const c = this.civilians[i];
+      if (!c.isPolice || c.deadTimer > 0) continue;
+      const dx = c.x - this.playerPos.x;
+      const dz = c.z - this.playerPos.z;
+      if (dx * dx + dz * dz < 160 * 160) minimapBlips.push({ dx, dz, kind: 'police' });
+    }
+    for (let i = 0; i < this.zombies.length && minimapBlips.length < 36; i++) {
+      const z = this.zombies[i];
+      if (z.hp <= 0) continue;
+      const dx = z.x - this.playerPos.x;
+      const dz = z.z - this.playerPos.z;
+      if (dx * dx + dz * dz < 145 * 145) minimapBlips.push({ dx, dz, kind: 'zombie' });
+    }
 
     const alt = Math.round(this.playerPos.y);
     this.callbacks.onTelemetry({
@@ -5704,8 +6149,11 @@ export class ApexOpenWorldEngine {
       drivingVehicleName: this.drivingVehicle ? this.drivingVehicle.name : null,
       nearbyDriveVehicleName,
       interiorTheme: this.currentInterior ? this.currentInterior.theme : null,
+      interiorActionPrompt: interiorAction?.prompt ?? null,
+      streetName: resolveStreetName(this.playerPos.x, this.playerPos.z),
       wantedLevel: this.wantedLevel,
       wantedEvading: this.wantedEvading,
+      minimapBlips,
       activeZombieCount: this.zombies.length,
       endangeredCivilians: endangeredCount,
       districtName: resolveDistrictName(this.playerPos.x, this.playerPos.z, alt),

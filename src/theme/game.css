@@ -127,6 +127,44 @@ ion-content {
   animation: wantedBlink 0.7s infinite alternate;
 }
 
+.leonida-minimap {
+  position: fixed;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  left: max(16px, env(safe-area-inset-left));
+  z-index: 9;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.leonida-minimap canvas {
+  width: 132px;
+  height: 132px;
+  border-radius: 14px;
+  border: 1.5px solid rgba(56, 189, 248, 0.35);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+
+.leonida-street-pill {
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(9, 12, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-family: var(--font-hud);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: #e2e8f0;
+  text-transform: uppercase;
+}
+
+@media (pointer: coarse) {
+  .leonida-minimap {
+    display: none;
+  }
+}
+
 @keyframes wantedBlink {
   from {
     opacity: 0.3;

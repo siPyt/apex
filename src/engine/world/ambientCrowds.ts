@@ -15,12 +15,15 @@ interface CrowdWalker {
   dirX: number;
   dirZ: number;
   speed: number;
+  baseSpeed: number;
+  panicTimer: number;
   scaleY: number;
   yaw: number;
 }
 
 export interface AmbientCrowdSystem {
   update(dt: number, playerX: number, playerY: number, playerZ: number): void;
+  triggerPanicPulse?: (x: number, z: number, radius?: number) => void;
 }
 
 interface CrowdSegment {
@@ -259,6 +262,8 @@ export function buildAmbientCityCrowds(
       dirX,
       dirZ,
       speed,
+      baseSpeed: speed,
+      panicTimer: 0,
       scaleY: 0.94 + rand() * 0.13,
       yaw: Math.atan2(dirX, dirZ),
     });
@@ -364,6 +369,12 @@ export function buildAmbientCityCrowds(
 
     for (let i = 0; i < walkers.length; i++) {
       const w = walkers[i];
+      if (w.panicTimer > 0) {
+        w.panicTimer = Math.max(0, w.panicTimer - dt);
+        if (w.panicTimer <= 0) {
+          w.speed = w.baseSpeed;
+        }
+      }
       w.x += w.dirX * w.speed * dt;
       w.z += w.dirZ * w.speed * dt;
 
@@ -412,9 +423,28 @@ export function buildAmbientCityCrowds(
 
   stepAndRender(0, 0, 0, 16);
 
+  const triggerPanicPulse = (cx: number, cz: number, radius = 42) => {
+    const rSq = radius * radius;
+    for (let i = 0; i < walkers.length; i++) {
+      const w = walkers[i];
+      const dx = w.x - cx;
+      const dz = w.z - cz;
+      const dSq = dx * dx + dz * dz;
+      if (dSq > 0.01 && dSq < rSq) {
+        const len = Math.sqrt(dSq);
+        w.dirX = dx / len;
+        w.dirZ = dz / len;
+        w.yaw = Math.atan2(w.dirX, w.dirZ);
+        w.speed = Math.max(w.baseSpeed * 2.4, 5.2);
+        w.panicTimer = 4.2 + (i % 4) * 0.5;
+      }
+    }
+  };
+
   return {
     update: (dt, px, py, pz) => {
       stepAndRender(dt, px, py, pz);
     },
+    triggerPanicPulse,
   };
 }

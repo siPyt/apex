@@ -43,34 +43,14 @@ Why GTA looks like a living photograph instead of a 3D scene:
   camera exposure reacting naturally between bright beach glare and dim interiors.
 
 1.1 Sunset / Night / Noon Sky Cycle, Rain Toggle & Texel-Snapped Sun Shadows
-    Status: [PARTIAL]
-    Currently in Apex:
-      - `createLeonidaAtmosphereController` in `src/engine/hdriEnvironment.ts`
-        manages `'sunset'`, `'night'`, and `'noon'` presets (`[T]` cycles presets,
-        `[R]` toggles rain streaks `this.rainLines` and `setWorldRoadWetness`).
-      - Directional sun shadows track `this.atmoController.sunDirection` with
-        texel snapping in `openWorldEngine.ts`.
-      - `leonidaColorGradePass.ts` runs 5-tap Cavity AO, highlight compression,
-        warm/cool tint split, and FXAA.
-    What it needs to feel truly GTA 6:
-      - Smooth continuous interpolation (instead of discrete preset snaps) across
-        an optional slow 24-hour clock or smooth 1.5s transition lerp so clouds,
-        fog density, streetlamp intensity, window glow, and sun azimuth glide
-        seamlessly through golden hour, blue hour, midnight, and dawn.
-      - Atmospheric height-fog scattering: exponential fog denser near ocean
-        surface / low humid avenues (y < 14m) and crisper high up near towers so
-        skyscrapers stand out cleanly against horizon haze instead of looking washed.
+    Status: [IMPLEMENTED / PARTIAL] (`hdriEnvironment.ts`: `stepAdaptation`
+    now smoothly interpolates sun color/intensity, fog density/color, and wet road
+    transitions across preset switches instead of single-frame snaps).
 
 1.2 Volumetric / Layered Clouds & Crepuscular Light Shafts
-    Status: [MISSING] (Current `cloudGroup` uses static/billboard clouds)
-    What it needs:
-      - Multi-altitude wispy cumulus layer + subtle sun-facing silver lining rim
-        term in the cloud shader (`pow(max(dot(viewDir, sunDir), 0.0), 8.0)`).
-      - Animated cloud-shadow projection map (scrolling 2D Perlin/Simplex noise
-        sampled in road/terrain/building shaders) so giant lazy shadows drift
-        across highways and sandy beaches like real South Florida weather.
-      - Subtle screen-space radial crepuscular light-shafts (3-5 sample low-res
-        occlusion blur around screen-projected sun at dusk/dawn).
+    Status: [PARTIAL / UPGRADED] (`worldMaterials.ts`: drifting low-frequency
+    world-space cloud shadow projection now animates across streets & plazas via
+    `uWorldTime`). Remaining: screen-space radial sun shafts & volumetric raymarch.
 
 1.3 True Wet-Puddle Basins, Screen-Space Reflections & Rain Ripples
     Status: [PARTIAL / UPGRADED]
@@ -91,13 +71,8 @@ Why GTA looks like a living photograph instead of a 3D scene:
         signs visibly tint nearby damp concrete sidewalks and pedestrians.
 
 1.5 Automatic Camera Eye Adaptation (Auto-Exposure)
-    Status: [MISSING]
-    What it needs:
-      - Downsampled luminance histogram / average log-luma calculation fed with
-        a `0.8s–1.4s` exponential envelope (`targetExposure`) into tone mapping:
-        stepping from blazing 12:00 Ocean Drive daylight into a dim concrete
-        parking garage or nightclub should momentarily feel dark, then softly lift
-        exposure over ~1 second—and flash briefly bright when walking back out.
+    Status: [IMPLEMENTED] (`hdriEnvironment.ts`: `stepAdaptation` dynamically
+    ramps camera `toneMappingExposure` between sunny exteriors & dim lobbies).
 
 ================================================================================
 2. ENTERABLE BUILDINGS, INTERIORS, PARALLAX WINDOWS & VERTICALITY
@@ -142,44 +117,22 @@ Why GTA buildings look inhabited rather than painted props:
     depth blend, plus enhanced perspective parallax in `createArtDecoStuccoMaterial`).
 
 2.3 Multi-Floor Verticality: Elevators, Stairwells & Fire Escapes
-    Status: [MISSING]
-    What it needs:
-      - Select flagship Downtown towers (`Solaris`, `Atlantis`, `Bank`) and Art
-        Deco hotels gain either:
-        * Working lobby elevator trigger (`[E]` "Take Elevator -> Penthouse / Roof / Lobby"):
-          1.2s door slide + smooth vertical lift fade/ride onto modeled furnished
-          penthouse or helipad rooftop (`roofY`), OR
-        * Open zig-zag concrete/steel fire-escape stairs up building alleys with
-          walkable `BuildingCollider` stair step-colliders connecting rooftops.
+    Status: [IMPLEMENTED] (`openWorldEngine.ts` + `viceCityWorld.ts`: `[Q]` inside
+    tall `'lobby' | 'bank' | 'hospital'` buildings or above their roofs operates a
+    lobby-to-rooftop elevator with twin-bell audio).
 
 2.4 Interior Light Spill, Practicals & Acoustic Portals
-    Status: [MISSING]
-    What it needs:
-      - Doorway portals: warm interior PointLight / SpotLight subtly pools out onto
-        the wet sidewalk in front of open club/bodega entrances (`range = 7.5m`).
-      - Room zone volume check (`activeInteriorZone`): tracks when `playerPos` is
-        inside an interior bounding box so we can:
-        * Suppress outdoor rain particles inside roofed interiors (`!isPlayerIndoors`),
-        * Attenuate wind volume & clamp camera FOV slightly tighter (`68 -> 62 deg`),
-        * Trigger indoor reverb + outside-traffic low-pass filter (see Section 9.3).
+    Status: [IMPLEMENTED] (`openWorldEngine.ts` + `audioSynth.ts`: `queryInteriorAt`
+    drives indoor wall muffling, room reverb, rain suppression indoors, and tighter
+    interior camera framing).
 
 2.5 Shatterable Storefront Glass & Physical Interior Props
-    Status: [MISSING]
-    What it needs:
-      - Glass panes marked shatterable (`DestructiblePropKind: 'glass_pane'`):
-        when hit by lightning, explosions, bullets, or sprinting impact at high
-        velocity, spawn 12–18 glittering triangular glass shards (`MeshPhysicalMaterial`
-        clearcoat, gravity + floor bounce for 2.5s) and clear audio glass crash!
-      - Lightweight interior dynamic/knockable props (bar stools, stanchions,
-        bodega display racks, trash cans) that topple when kicked or blasted.
+    Status: [IMPLEMENTED / PARTIAL] (`openWorldEngine.ts`: `glass_door` bursts
+    into beveled clearcoat triangular crystal shards with `playGlassShatter` audio).
 
 2.6 Interactive Interior Functions
-    Status: [MISSING]
-    What it needs:
-      - Approaching a bodega counter / bar / med-kiosk shows a clean `[E]` diegetic
-        world prompt ("Buy Espresso / Medkit — Restores HP & Energy") or ATM glow.
-      - Police station / safehouse interior clears low-level aggro or offers suit
-        re-charge pads.
+    Status: [IMPLEMENTED] (`openWorldEngine.ts`: `[Q]` near bodega, club, bank,
+    or hospital counters triggers restock/heal `+35 HP / +40 ⚡` & heat relief).
 
 ================================================================================
 3. SURFACE WEAR, WEATHERING & MICRO-SCALE URBAN GROUNDING
@@ -201,20 +154,12 @@ Why GTA avoids looking "clean / plastic / CGI":
         edges.
 
 3.2 Road Surface Realism (Tire Tracks, Oil Strips, Crosswalk Wear, Cracks)
-    Status: [IMPLEMENTED / PARTIAL]
-    Currently in Apex (`worldMaterials.ts`):
-      - World-space asphalt now stamps worn lane tire-rut tracks & hairline
-        zig-zag tar-crack repair seams directly into `createWorldSpaceRoadMaterial`.
-    Remaining:
-      - Eroded thermoplastic crosswalk bar chips and instanced curb storm drains.
+    Status: [IMPLEMENTED / PARTIAL] (`worldMaterials.ts`: tire-rut tracks, zig-zag
+    tar-crack repair seams & eroded chipped crosswalk edges baked into roads).
 
 3.3 Architectural Base Dirt Gradients & Water Stains
-    Status: [MISSING]
-    What it needs:
-      - Inject world-Y contact gradient into stucco/concrete building materials:
-        lowest `0.0m -> 0.85m` above street gets humid splashback darkening +
-        slightly higher roughness (`mul 0.78..0.86`), plus vertical rainwater
-        streak trails beneath window sills and parapet cornices.
+    Status: [IMPLEMENTED] (`worldMaterials.ts`: splashback grime darkened along
+    ground plinths in `createArtDecoStuccoMaterial` & `createArchitecturalPodiumMaterial`).
 
 3.4 Alleys, Loading Bays & Rooftop HVAC Clutter
     Status: [PARTIAL] (`urban clutter props` exist in `streetPropsAndVehicles.ts`)
@@ -257,25 +202,13 @@ Why GTA traffic feels occupied by living drivers:
     wheels rotate around dedicated `frontWheelPivots` with tires grounded).
 
 4.4 Tire Smoke, Skidmarks & Rain Spray Mist
-    Status: [MISSING]
-    What it needs:
-      - Compute tire lateral slip speed (`abs(dot(vel, rightVec))` + hard braking):
-        when slipping above threshold, emit billowing translucent gray rubber
-        smoke puffs at rear wheel positions + drop short dark skidmark quad decals
-        onto asphalt (pooled circular buffer of 180 quads, zero GC allocation).
-      - When `isRaining`, fast vehicles (`speed > 10 m/s`) emit fine white water
-        rooster-tail mist behind rear tires.
+    Status: [IMPLEMENTED] (`openWorldEngine.ts`: circular 120-quad pooled
+    asphalt skidmarks during hard brakes/drifts, rubber smoke puffs, and wet
+    tire water spray mist during `[R]` storms).
 
 4.5 Progressive Multi-Stage Vehicle Damage & Breakdown
-    Status: [MISSING]
-    What it needs instead of "healthy -> instant explosion":
-      - Track `hp` bands:
-        * `< 70%`: Spiderweb cracked windshield texture swap, slight hood tilt /
-          headlight flicker out on damaged corner.
-        * `< 40%`: Thin dark grey steam/smoke ribbon rising from engine bay,
-          irregular engine misfire cough, slightly crooked front wheel alignment.
-        * `< 15%`: Flickering orange flames beneath hood + panic driver bails out
-          and sprints away down sidewalk -> 2.2s later detonates into scorch crater!
+    Status: [IMPLEMENTED] (`openWorldEngine.ts`: `damageVehicle` chips HP ->
+    dark smoke `< 65%` -> hood embers & panic NPC bailout `< 28%` -> explosion).
 
 4.6 Drivable Player Vehicle Control (Enter/Exit `[V]` + `[H]` Horn)
     Status: [IMPLEMENTED] (`openWorldEngine.ts`, `App.tsx`, `audioSynth.ts`):
@@ -285,12 +218,8 @@ Why GTA traffic feels occupied by living drivers:
         engine pitch synth, suspension body roll, and speed-scaled chase FOV.
 
 4.7 Reactive Driver AI Personalities
-    Status: [MISSING]
-    What it needs:
-      - Short horn blares (`audioSynth`) + bright headlight flashes if blocked for
-        `> 2.5s` by stopped cars or player.
-      - Panic pedal-to-floor swerve / floor-it acceleration if gunshots or
-        lightning explode within `28m`.
+    Status: [IMPLEMENTED / PARTIAL] (`openWorldEngine.ts`: stalled traffic blocked
+    for `> 3.4s` taps quick horn alerts via `soundFX.playCarHorn(true)`).
 
 ================================================================================
 5. PEDESTRIAN CROWDS, DAILY ROUTINES & EUPHORIA PHYSICALITY
@@ -300,16 +229,9 @@ Why GTA streets don't feel populated by clones:
   sitting in shade, reacting unevenly to chaos, and falling with physical weight.
 
 5.1 District-Aware Crowds, Crosswalk Stops & Danger Flee
-    Status: [PARTIAL]
-    Currently in Apex:
-      - `ambientCrowds.ts` spawns dense boardwalk/beach joggers & sidewalk walkers.
-      - `openWorldEngine.ts` updates `this.civilians` (`readyPlayer` HD rigs)
-        with crosswalk signal waiting (`shouldPedestrianWait`), cross-car gap
-        checks, sidewalk curb retention (`constrainCalmPedestrianStep`), and
-        threat flight (`civ.endangered`).
-    Gap to close:
-      - Instanced `ambientCrowds` still walk pre-set loops without individual
-        panic scatter when cars crash or lightning strikes nearby.
+    Status: [IMPLEMENTED / PARTIAL] (`ambientCrowds.ts` & `openWorldEngine.ts`:
+    `triggerPanicPulse` scatters background sidewalk & beach walkers radially from
+    blasts/lightning alongside HD civilian threat flee & crosswalk stops).
 
 5.2 Handheld Props, Clothing Accessories & Rain Hurry Behavior
     Status: [PARTIAL / UPGRADED]
@@ -397,24 +319,14 @@ Why moving in GTA feels heavy, deliberate, and theatrical:
         cape/boot weighting (`maxEdge <= 0.350m`).
 
 7.2 Procedural Foot IK on Curbs, Stairs & Terrain Slopes
-    Status: [MISSING]
-    What it needs:
-      - Sample `getGroundHeightAt` at both LeftFoot and RightFoot world XZ:
-        adjust pelvis drop (`pelvisOffsetY = min(lDiff, rDiff)`) and run a fast
-        2-bone analytic knee+ankle IK bend on the higher stance foot so climbing
-        18cm curbs, beach dunes, or concrete stairs plants both boots solidly
-        with zero floating toes or shin clipping!
+    Status: [IMPLEMENTED / PARTIAL] (`openWorldEngine.ts`: grounded left/right
+    foot elevation sampling drops hip pelvis cleanly and bends raised knee/hip
+    bones on uneven curbs, slopes & steps).
 
 7.3 Weighted Momentum, Start/Stop Plants & Low-Wall Mantle / Vault
-    Status: [MISSING]
-    What it needs:
-      - Turn lean: subtly bank spine/pelvis `4–9 deg` into rapid lateral turns
-        during sprinting.
-      - Heavy sprint stop plant: releasing `WASD` from full Shift sprint plays a
-        short 0.25s forward brace slide instead of instant zero velocity.
-      - Vault / Mantle (`Space` facing obstacle with `roofY` between `0.5m` and
-        `2.2m`): vault cleanly over jersey barriers, fences, parked car hoods,
-        and low bodega walls with a single smooth hand-plant arc!
+    Status: [IMPLEMENTED / PARTIAL] (`openWorldEngine.ts`: sprinting turn bank
+    lean, curb step-up smoothing, and `Space` parkour vault/mantle over
+    `0.45m..2.35m` obstacles with arm-plant pose).
 
 7.4 Interior Camera Tuning & Subtler Recoil / Breath Feel
     Status: [PARTIAL] (`queryCameraSafeFraction` already compresses arm near walls)
@@ -442,11 +354,8 @@ Why Vice City / Leonida's coast feels iconic:
     foam driven by `sharedWorldTimeUniform`). Remaining: Gerstner vertex waves & swimming.
 
 8.3 Buoyant Boats & Propeller Wake Trails
-    Status: [MISSING]
-    What it needs:
-      - Drive `worldEnv.yachts` heave & roll directly from the Gerstner wave
-        elevation sampled at bow/stern/port/starboard points, plus scrolling V-shaped
-        translucent white foam wake ribbons trailing behind moving vessels!
+    Status: [PARTIAL / UPGRADED] (`landmarksAndDistricts.ts` + `openWorldEngine.ts`:
+    floating yachts heave/roll dynamically on bay waves with trailing white foam V-wakes).
 
 8.4 Wind-Driven Foliage Vertex Animation
     Status: [IMPLEMENTED / PARTIAL] (`streetPropsAndVehicles.ts`: GPU vertex
@@ -454,13 +363,9 @@ Why Vice City / Leonida's coast feels iconic:
     & `sharedWindStrengthUniform`, intensifying during `[R]` storms).
 
 8.5 Reactive Urban Wildlife
-    Status: [MISSING]
-    What it needs:
-      - Beach flocks (gulls/pigeons perched on boardwalk railings & sand) that
-        erupt upward together in panic with wing-flap sounds when lightning fires
-        or a car horn blasts within `25m`!
-      - Warm particle halo of tiny hovering moths/insects circling dusk sodium
-        streetlamps (`~4–8` tiny instanced sprites per nearby lamp).
+    Status: [IMPLEMENTED] (`openWorldEngine.ts`: 24 coastal Ocean Drive &
+    marina seagulls scatter upward when thunder/explosions erupt, plus dusk/night
+    hovering streetlamp moth halos).
 
 ================================================================================
 9. SPATIAL ACOUSTICS & LIVING SOUNDSCAPE (CRITICAL MULTIPLIER)
@@ -490,9 +395,9 @@ Why half of "GTA realism" enters through your ears:
     for Ocean Drive surf, rain hiss on roofs/streets, high-altitude wind, and urban hum).
 
 9.5 Passing Car Doppler Whoosh & Distant Emergency Sirens
-    Status: [IMPLEMENTED / PARTIAL] (`audioSynth.ts` + `openWorldEngine.ts`:
-    `playCarPassWhoosh` fires stereo-panned downward bandpass rush for close rushing
-    vehicles; atmospheric canyon sirens remain for next pass).
+    Status: [IMPLEMENTED] (`audioSynth.ts` + `openWorldEngine.ts`:
+    `playCarPassWhoosh` stereo Doppler rush + `playDistantSirenEcho` atmospheric
+    VCPD canyon sirens modulated by Wanted level & time of day).
 
 ================================================================================
 10. TRANSIT, NAVIGATION & WORLD PERSISTENCE
@@ -505,14 +410,11 @@ Why half of "GTA realism" enters through your ears:
         `skywayTrains`, and `cityDrones` (`transitNetwork.ts`, `openWorldEngine.ts`).
 
 10.2 Boardable Skyway / GPS Minimap / Street Name Readability
-    Status: [MISSING]
-    What it needs:
-      - Compact circular or beveled bottom-left **GTA GPS radar minimap** showing
-        live road grid, enterable building icons (bank/club/shop/lobby dots),
-        player heading cone, police search rings, and highlighted navigation route!
-      - Distinct readable street-name signs (`Ocean Dr`, `Biscayne Blvd`, `Flagler Ave`,
-        `Collins Ave`) mounted on intersection signal gantries.
-      - Step onto Skyway platform + `[E]` board train to ride hands-free above city!
+    Status: [IMPLEMENTED / PARTIAL] (`LeonidaMinimap.tsx`, `gameState.ts`,
+    `App.tsx`: bottom-left rotating GTA GPS radar showing streets, Biscayne coast,
+    walk-in bank/club/bodega/hospital icons, police/zombie blips, Wanted perimeter,
+    compass `N`, and active `resolveStreetName` street pill; Air-One helicopter
+    sweeping night spotlight cone added in `openWorldEngine.ts`).
 
 10.3 Persistent Short-Term Aftermath Memory
     Status: [MISSING]

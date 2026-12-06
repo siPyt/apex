@@ -488,44 +488,49 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
          float concreteGrain = clamp(0.72 + (microRoughSample - 0.50) * 0.95, 0.54, 1.32)
                              * clamp(0.76 + stoneLuma * 1.75, 0.64, 1.30);
 
-         if (inSidewalkOrPlaza) {
-           // Warm weathered Florida concrete/limestone sidewalk & plaza modulated by real 2K stone grain!
-           vec3 concreteCol = gridSample.rgb * concreteGrain;
-           // Analytical curb-edge & building-perimeter Ambient Occlusion grime
-           float distCurb = min(min(blockM.x - 12.97, 67.03 - blockM.x), min(blockM.y - 12.97, 67.03 - blockM.y));
-           float curbEdgeAO = mix(0.66, 1.0, smoothstep(0.0, 0.95, distCurb));
-           float distPlaza = min(min(abs(blockM.x - 18.75), abs(blockM.x - 61.25)), min(abs(blockM.y - 18.75), abs(blockM.y - 61.25)));
-           bool nearBuildingEdge = (blockM.x >= 17.2 && blockM.x <= 62.8 && blockM.y >= 17.2 && blockM.y <= 62.8);
-           float buildingEdgeAO = nearBuildingEdge ? mix(0.54, 1.0, smoothstep(0.0, 1.85, distPlaza)) : 1.0;
-           diffuseColor.rgb = concreteCol * curbEdgeAO * buildingEdgeAO;
-         } else {
-           // Rich dark sun-baked asphalt roadbed + weathered thermoplastic road markings with stone bleed-through
-           vec3 asphaltCol = photoStone * mix(0.68, 0.96, microRoughSample);
-           // Worn tire-rut tracks down active lanes + irregular tar-crack repair seams
-           float laneCoord = min(min(blockM.x, 80.0 - blockM.x), min(blockM.y, 80.0 - blockM.y));
-           float wheelRut = smoothstep(0.45, 0.05, abs(abs(mod(laneCoord, 3.25) - 1.625) - 0.68));
-           asphaltCol *= mix(1.0, 0.85, wheelRut);
-           float crackWave = abs(sin(vWorldRoadXZ.x * 0.39 + cos(vWorldRoadXZ.y * 0.44) * 2.4) + cos(vWorldRoadXZ.y * 0.53) * 0.45);
-           float tarCrack = 1.0 - smoothstep(0.0, 0.032, crackWave);
-           asphaltCol = mix(asphaltCol, vec3(0.03, 0.032, 0.036), tarCrack * 0.72);
+           vec2 cloudDrift = vWorldRoadXZ * 0.011 + vec2(uWorldTime * 0.18, uWorldTime * 0.07);
+           float cloudPatch = 0.5 + 0.5 * sin(cloudDrift.x + cos(cloudDrift.y * 0.8) * 1.4) * cos(cloudDrift.y);
+           float cloudShade = mix(0.84, 1.0, smoothstep(0.28, 0.72, cloudPatch));
+           if (inSidewalkOrPlaza) {
+             // Warm weathered Florida concrete/limestone sidewalk & plaza modulated by real 2K stone grain!
+             vec3 concreteCol = gridSample.rgb * concreteGrain;
+             // Analytical curb-edge & building-perimeter Ambient Occlusion grime
+             float distCurb = min(min(blockM.x - 12.97, 67.03 - blockM.x), min(blockM.y - 12.97, 67.03 - blockM.y));
+             float curbEdgeAO = mix(0.66, 1.0, smoothstep(0.0, 0.95, distCurb));
+             float distPlaza = min(min(abs(blockM.x - 18.75), abs(blockM.x - 61.25)), min(abs(blockM.y - 18.75), abs(blockM.y - 61.25)));
+             bool nearBuildingEdge = (blockM.x >= 17.2 && blockM.x <= 62.8 && blockM.y >= 17.2 && blockM.y <= 62.8);
+             float buildingEdgeAO = nearBuildingEdge ? mix(0.54, 1.0, smoothstep(0.0, 1.85, distPlaza)) : 1.0;
+             diffuseColor.rgb = concreteCol * curbEdgeAO * buildingEdgeAO * cloudShade;
+           } else {
+             // Rich dark sun-baked asphalt roadbed + weathered thermoplastic road markings with stone bleed-through
+             vec3 asphaltCol = photoStone * mix(0.68, 0.96, microRoughSample);
+             // Worn tire-rut tracks down active lanes + irregular tar-crack repair seams
+             float laneCoord = min(min(blockM.x, 80.0 - blockM.x), min(blockM.y, 80.0 - blockM.y));
+             float wheelRut = smoothstep(0.45, 0.05, abs(abs(mod(laneCoord, 3.25) - 1.625) - 0.68));
+             asphaltCol *= mix(1.0, 0.85, wheelRut);
+             float crackWave = abs(sin(vWorldRoadXZ.x * 0.39 + cos(vWorldRoadXZ.y * 0.44) * 2.4) + cos(vWorldRoadXZ.y * 0.53) * 0.45);
+             float tarCrack = 1.0 - smoothstep(0.0, 0.032, crackWave);
+             asphaltCol = mix(asphaltCol, vec3(0.03, 0.032, 0.036), tarCrack * 0.72);
 
-           float paintMask = smoothstep(0.07, 0.22, dot(gridSample.rgb, vec3(0.299, 0.587, 0.114)));
-           vec3 weatheredPaint = gridSample.rgb * mix(0.76, 1.10, microRoughSample) * clamp(0.80 + stoneLuma * 1.3, 0.72, 1.16);
-           // Dark stormwater gutter AO right beside concrete curbs
-           float dxCurb = min(abs(blockM.x - 12.97), abs(blockM.x - 67.03));
-           float dyCurb = min(abs(blockM.y - 12.97), abs(blockM.y - 67.03));
-           bool alongXCurb = (blockM.y > 12.97 && blockM.y < 67.03);
-           bool alongYCurb = (blockM.x > 12.97 && blockM.x < 67.03);
-           float dGutter = 10.0;
-           if (alongXCurb) dGutter = min(dGutter, dxCurb);
-           if (alongYCurb) dGutter = min(dGutter, dyCurb);
-           float gutterProx = 1.0 - smoothstep(0.0, 1.65, dGutter);
-           float gutterAO = mix(0.46, 1.0, smoothstep(0.0, 1.35, dGutter));
-           float wetAmt = clamp(uRoadWetness, 0.0, 1.0);
-           float puddlePool = computeRainPoolMask(vWorldRoadXZ, gutterProx) * wetAmt;
-           float wetDarken = (1.0 - 0.30 * wetAmt) * mix(1.0, 0.62, puddlePool);
-           diffuseColor.rgb = mix(asphaltCol * gutterAO * wetDarken, weatheredPaint, paintMask * (1.0 - puddlePool * 0.35));
-         }
+             float rawPaint = smoothstep(0.07, 0.22, dot(gridSample.rgb, vec3(0.299, 0.587, 0.114)));
+             float chipWear = smoothstep(0.24, 0.52, roadHash21(floor(vWorldRoadXZ * 6.5)) * 0.65 + microRoughSample * 0.45);
+             float paintMask = rawPaint * mix(0.62, 1.0, chipWear);
+             vec3 weatheredPaint = gridSample.rgb * mix(0.76, 1.10, microRoughSample) * clamp(0.80 + stoneLuma * 1.3, 0.72, 1.16);
+             // Dark stormwater gutter AO right beside concrete curbs
+             float dxCurb = min(abs(blockM.x - 12.97), abs(blockM.x - 67.03));
+             float dyCurb = min(abs(blockM.y - 12.97), abs(blockM.y - 67.03));
+             bool alongXCurb = (blockM.y > 12.97 && blockM.y < 67.03);
+             bool alongYCurb = (blockM.x > 12.97 && blockM.x < 67.03);
+             float dGutter = 10.0;
+             if (alongXCurb) dGutter = min(dGutter, dxCurb);
+             if (alongYCurb) dGutter = min(dGutter, dyCurb);
+             float gutterProx = 1.0 - smoothstep(0.0, 1.65, dGutter);
+             float gutterAO = mix(0.46, 1.0, smoothstep(0.0, 1.35, dGutter));
+             float wetAmt = clamp(uRoadWetness, 0.0, 1.0);
+             float puddlePool = computeRainPoolMask(vWorldRoadXZ, gutterProx) * wetAmt;
+             float wetDarken = (1.0 - 0.30 * wetAmt) * mix(1.0, 0.62, puddlePool);
+             diffuseColor.rgb = mix(asphaltCol * gutterAO * wetDarken, weatheredPaint, paintMask * (1.0 - puddlePool * 0.35)) * cloudShade;
+           }
         `,
       )
       .replace(
@@ -1410,7 +1415,8 @@ export function createArchitecturalPodiumMaterial(texLoader?: THREE.TextureLoade
              ? mix(vec3(0.42, 0.33, 0.22), vec3(0.05, 0.07, 0.09), clamp(lvlY / 3.7, 0.0, 1.0))
              : vec3(0.04, 0.065, 0.088);
 
-           diffuseColor.rgb = mix(honedLimestone, mix(retailGlassCol, bronzeFrameP, mullionP), openingP);
+           float podSplashGrime = mix(0.68, 1.0, smoothstep(0.0, 0.95, vWorldPosPod.y));
+           diffuseColor.rgb = mix(honedLimestone, mix(retailGlassCol, bronzeFrameP, mullionP), openingP) * podSplashGrime;
            gPodBevel.x = (exp(-pow((bayP - 0.18) * 32.0, 2.0)) - exp(-pow((bayP - 0.82) * 32.0, 2.0))) * 0.65 * inBayY;
            gPodBevel.y = -exp(-pow((lvlY - 3.68) * 28.0, 2.0)) * 0.72 * inBayX;
          }

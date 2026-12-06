@@ -54,6 +54,10 @@ export interface InteriorZone {
   maxZ: number;
   floorY: number;
   ceilY: number;
+  roofY: number;
+  cx: number;
+  cz: number;
+  rotY: number;
   theme: InteriorTheme;
 }
 

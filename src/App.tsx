@@ -12,6 +12,7 @@ import { ApexOpenWorldEngine } from './engine/openWorldEngine';
 import { createInitialTelemetry, TelemetrySnapshot } from './engine/gameState';
 import type { GameControls } from './engine/gameControls';
 import { MobileTouchDeck } from './components/MobileTouchDeck';
+import { LeonidaMinimap } from './components/LeonidaMinimap';
 
 setupIonicReact({ mode: 'md' });
 
@@ -80,13 +81,25 @@ export const App: React.FC = () => {
               {telemetry.isRaining ? ' · RAIN' : ''} · {telemetry.fps} FPS
             </span>
             <span className="hud-hints">
-              {telemetry.drivingVehicleName
-                ? '[W/A/S/D] Steer · [Space] Drift · [H] Horn · [V] Exit Car'
-                : telemetry.nearbyDriveVehicleName
-                  ? `[V] Drive ${telemetry.nearbyDriveVehicleName} · [E] Lift · [T] Time · [R] Rain`
-                  : '[T] Time · [R] Rain · [F] Fly · Walk to doors or press [V] at cars'}
+              {telemetry.interiorActionPrompt
+                ? telemetry.interiorActionPrompt
+                : telemetry.drivingVehicleName
+                  ? '[W/A/S/D] Steer · [Space] Drift · [H] Horn · [V] Exit Car'
+                  : telemetry.nearbyDriveVehicleName
+                    ? `[V] Drive ${telemetry.nearbyDriveVehicleName} · [E] Lift · [T] Time · [R] Rain`
+                    : '[T] Time · [R] Rain · [F] Fly · [Q] Kiosk/Elevator · [V] Cars'}
             </span>
           </div>
+
+          <LeonidaMinimap
+            playerX={telemetry.playerX}
+            playerZ={telemetry.playerZ}
+            playerHeading={telemetry.playerHeading}
+            wantedLevel={telemetry.wantedLevel ?? 0}
+            wantedEvading={telemetry.wantedEvading ?? false}
+            blips={telemetry.minimapBlips ?? []}
+            streetName={telemetry.streetName ?? 'Biscayne Blvd'}
+          />
 
           {/* Streamlined Touch & Action Controls */}
           <MobileTouchDeck engine={controls} telemetry={telemetry} />

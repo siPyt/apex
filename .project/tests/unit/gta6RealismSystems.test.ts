@@ -225,7 +225,30 @@ describe('GTA 6 realism upgrades — traffic signals, car suspension/lights, spa
       oceanProximity: 0.9,
       speed: 25,
     });
+    soundFX.playElevatorDing();
+    soundFX.playCounterPurchase();
+    soundFX.playDistantSirenEcho();
     expect(createdFilters.some((f) => f.freqTarget !== null && f.freqTarget >= 15000)).toBe(true);
+  });
+
+  it('resolves Leonida street names and scatters ambient crowds cleanly on explosion panic pulses', async () => {
+    const { resolveStreetName } = await import('../../../src/engine/gameState');
+    const { buildAmbientCityCrowds } = await import('../../../src/engine/world/ambientCrowds');
+
+    expect(resolveStreetName(0, 45)).toBe('Biscayne Blvd');
+    expect(resolveStreetName(320, 45)).toBe('Ocean Drive');
+
+    const scene = new THREE.Scene();
+    const crowds = buildAmbientCityCrowds(scene, 'desktop');
+    expect(crowds.triggerPanicPulse).toBeDefined();
+    crowds.triggerPanicPulse?.(342, 0, 120);
+    expect(() => crowds.update(0.1, 1000, 0, 1000)).not.toThrow();
+
+    const inst = scene.children.find((c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh);
+    expect(inst).toBeDefined();
+    const mat = new THREE.Matrix4();
+    inst!.getMatrixAt(0, mat);
+    expect(mat.elements.every((n) => Number.isFinite(n))).toBe(true);
   });
 
   it('wires continuous shader clock and storm wind strength cleanly', () => {
