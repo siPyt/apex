@@ -35,7 +35,7 @@ import {
   poseDeadHumanRagdoll,
   synthesizePBRFromImage,
 } from './imageCharacterForge';
-import { animateTripoZombie, isTripoZombieRig } from './zombieForge';
+import { animateTripoZombie, buildTripoZombie, isTripoZombieRig } from './zombieForge';
 import {
   BuildingCollider,
   DestructibleProp,
@@ -846,7 +846,7 @@ export class ApexOpenWorldEngine {
     if (document.pointerLockElement === this.renderer.domElement) {
       this.camYaw -= e.movementX * 0.0028;
       this.camPitch = THREE.MathUtils.clamp(
-        this.camPitch + e.movementY * 0.0025,
+        this.camPitch - e.movementY * 0.0025,
         -1.46,
         1.46,
       );
@@ -1683,7 +1683,17 @@ export class ApexOpenWorldEngine {
       return pooled;
     }
     const variantSeed = this.nextEntityId++;
-    const created = buildRealZombie(this.glbs!.readyPlayer, archetype, null, variantSeed);
+    let created: RealZombieRig | null = null;
+    if (archetype === 'brute' && this.glbs!.zombieBruteTripo) {
+      created = buildRealZombie(this.glbs!.readyPlayer, archetype, this.glbs!.zombieBruteTripo, variantSeed);
+    } else if (archetype === 'leaper' && this.glbs!.zombieLeaperTripo) {
+      created = buildTripoZombie(this.glbs!.zombieLeaperTripo, archetype);
+    } else if (archetype === 'sprinter' && variantSeed % 2 === 0 && this.glbs!.zombieRiggedTripo) {
+      created = buildRealZombie(this.glbs!.zombieRiggedTripo, archetype, null, variantSeed);
+    } else if (this.glbs!.zombieTripo) {
+      created = buildTripoZombie(this.glbs!.zombieTripo, archetype);
+    }
+    created ??= buildRealZombie(this.glbs!.readyPlayer, archetype, null, variantSeed);
     this.scene.add(created.root);
     return created;
   }
@@ -4307,22 +4317,6 @@ export class ApexOpenWorldEngine {
       );
     }
     const end = new THREE.Vector3(zombie.x, zombie.y + 1.12, zombie.z);
-    const muzzleFlash = new THREE.Mesh(
-      new THREE.SphereGeometry(0.085, 8, 6),
-      new THREE.MeshBasicMaterial({
-        color: 0xffe699,
-        transparent: true,
-        opacity: 0.95,
-      }),
-    );
-    muzzleFlash.position.copy(start);
-    this.scene.add(muzzleFlash);
-    this.vfxList.push({
-      mesh: muzzleFlash,
-      age: 0,
-      lifetime: 0.055,
-      fadeOpacity: true,
-    });
     const tracer = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints([start, end]),
       new THREE.LineBasicMaterial({
@@ -4338,7 +4332,6 @@ export class ApexOpenWorldEngine {
       lifetime: 0.075,
       fadeOpacity: true,
     });
-    this.spawnSparkBurst(start, 0xffe082, 2);
     this.spawnSparkBurst(end, 0xffb04a, 3);
     soundFX.playPoliceGunshot(
       Math.hypot(
@@ -4546,11 +4539,8 @@ export class ApexOpenWorldEngine {
         if (heroClose) {
           z.grappledTargetId = null;
           z.grappleTimer = 0;
-          // Orbit and weave aggressively around APEX instead of freezing in static circles
-          const orbit = Math.sin(this.elapsedTotal * 1.35 + z.id * 1.9) * 0.48;
-          const slotAngle = z.id * 2.39996 + orbit;
-          const slotRadius =
-            1.26 + (z.id % 3) * 0.34 + Math.cos(this.elapsedTotal * 2.2 + z.id) * 0.24;
+          const slotAngle = z.id * 2.39996;
+          const slotRadius = 1.35 + (z.id % 3) * 0.34;
           goalX = this.playerPos.x + Math.cos(slotAngle) * slotRadius;
           goalZ = this.playerPos.z + Math.sin(slotAngle) * slotRadius;
         } else if (chasedCiv) {
@@ -4680,7 +4670,7 @@ export class ApexOpenWorldEngine {
         z.facingYaw += yawDiff * Math.min(1, dt * 6.2);
         z.rig.root.rotation.y = z.facingYaw;
 
-        z.animPhase += dt * (1.4 + actualSpeed * 1.18);
+        z.animPhase += dt * (actualSpeed > 0.14 ? actualSpeed * 2.15 : 0.72);
 
         // Attach / grapple onto victims on contact & turn them into new horde zombies!
         if (chasedCiv && z.clawTimer <= 0 && Math.hypot(chasedCiv.x - z.x, chasedCiv.z - z.z) < 2.25) {

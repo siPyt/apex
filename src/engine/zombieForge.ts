@@ -19,6 +19,7 @@ type V3 = [number, number, number];
 
 /** The sculpt runs ~38° off +Z; this yaw makes it run straight down +Z (the engine's facing direction). */
 const MODEL_YAW = THREE.MathUtils.degToRad(-38);
+const LEAPER_YAW = THREE.MathUtils.degToRad(31);
 
 /** Joint centres in the normalised model (1 unit tall, feet at y = 0) after MODEL_YAW: +Y up, +Z forward, +X = its left. */
 export const TRIPO_ZOMBIE_JOINTS: Record<string, V3> = {
@@ -44,6 +45,32 @@ export const TRIPO_ZOMBIE_JOINTS: Record<string, V3> = {
   rKnee: [-0.085, 0.273, -0.203],
   rAnkle: [-0.06, 0.205, -0.435],
   rToe: [-0.04, 0.04, -0.45],
+};
+
+/** Joint centres in normalised `zombie_leaper_tripo.glb` (+31 deg Y aligned down +Z). */
+const TRIPO_LEAPER_JOINTS: Record<string, V3> = {
+  hips: [0.02, 0.42, -0.22],
+  spine: [0.0, 0.50, -0.09],
+  chest: [-0.02, 0.60, 0.06],
+  neck: [-0.04, 0.74, 0.10],
+  head: [-0.045, 0.84, 0.14],
+  crown: [-0.05, 0.96, 0.16],
+  lShoulder: [0.17, 0.65, 0.01],
+  lElbow: [0.20, 0.44, 0.08],
+  lWrist: [0.21, 0.23, 0.15],
+  lFingers: [0.21, 0.16, 0.21],
+  rShoulder: [-0.22, 0.68, 0.13],
+  rElbow: [-0.22, 0.66, 0.24],
+  rWrist: [-0.21, 0.65, 0.34],
+  rFingers: [-0.20, 0.64, 0.43],
+  lHip: [0.12, 0.40, -0.22],
+  lKnee: [0.17, 0.24, -0.20],
+  lAnkle: [0.20, 0.08, -0.35],
+  lToe: [0.21, 0.03, -0.43],
+  rHip: [-0.14, 0.40, -0.23],
+  rKnee: [-0.23, 0.24, -0.14],
+  rAnkle: [-0.29, 0.09, -0.20],
+  rToe: [-0.30, 0.04, -0.27],
 };
 
 export type TripoZombieBoneName =
@@ -90,11 +117,14 @@ const ARCHETYPE_TINT: Record<ZombieArchetype, number> = { sprinter: 0xffffff, le
  * nearest relative to that bone's radius, blended with a parent or child bone only, so limbs that merely touch
  * (a hand beside a thigh) never pull on each other.
  */
-export function skinTripoZombieGeometry(geometry: THREE.BufferGeometry): void {
+export function skinTripoZombieGeometry(
+  geometry: THREE.BufferGeometry,
+  joints: Record<string, V3> = TRIPO_ZOMBIE_JOINTS,
+): void {
   const pos = geometry.attributes.position;
   const bones = TRIPO_ZOMBIE_BONES;
   const segs = bones.map(
-    (b) => new THREE.Line3(new THREE.Vector3(...TRIPO_ZOMBIE_JOINTS[b.from]), new THREE.Vector3(...TRIPO_ZOMBIE_JOINTS[b.to])),
+    (b) => new THREE.Line3(new THREE.Vector3(...joints[b.from]), new THREE.Vector3(...joints[b.to])),
   );
   const adjacent = bones.map((b, i) => bones.map((c, k) => k === b.parent || c.parent === i));
   const skinIndex = new Uint16Array(pos.count * 4);
@@ -220,6 +250,8 @@ interface TripoTemplate {
   geometry: THREE.BufferGeometry;
   bounds: THREE.Sphere;
   materials: Record<ZombieArchetype, THREE.Material>;
+  joints: Record<string, V3>;
+  isLeaperSculpt: boolean;
 }
 
 const templateCache = new WeakMap<GLTF, TripoTemplate | null>();
@@ -261,11 +293,16 @@ function getTripoTemplate(gltf: GLTF): TripoTemplate | null {
     geometry.computeBoundingBox();
     const box = geometry.boundingBox!;
     const h = box.max.y - box.min.y;
+    const isLeaperSculpt =
+      src.name.includes('6093d7be') ||
+      (src.parent?.name?.includes('6093d7be') ?? false) ||
+      (h > 1e-4 && (box.max.z - box.min.z) / h > 0.92 && (box.max.x - box.min.x) / h > 0.85);
+    const joints = isLeaperSculpt ? TRIPO_LEAPER_JOINTS : TRIPO_ZOMBIE_JOINTS;
     if (h > 1e-4) {
       geometry.translate(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
       geometry.scale(1 / h, 1 / h, 1 / h);
-      geometry.rotateY(MODEL_YAW);
-      skinTripoZombieGeometry(geometry);
+      geometry.rotateY(isLeaperSculpt ? LEAPER_YAW : MODEL_YAW);
+      skinTripoZombieGeometry(geometry, joints);
       geometry.computeBoundingSphere();
       const bounds = geometry.boundingSphere!.clone();
       bounds.radius *= 1.6; // room for swinging limbs
@@ -273,6 +310,8 @@ function getTripoTemplate(gltf: GLTF): TripoTemplate | null {
       tpl = {
         geometry,
         bounds,
+        joints,
+        isLeaperSculpt,
         materials: {
           sprinter: zombieMaterial(base, ARCHETYPE_TINT.sprinter),
           leaper: zombieMaterial(base, ARCHETYPE_TINT.leaper),
@@ -290,6 +329,7 @@ export interface TripoZombieRig extends RealZombieRig {
     bones: Record<TripoZombieBoneName, THREE.Bone>;
     /** World metres per model unit. */
     scale: number;
+    isLeaperSculpt?: boolean;
   };
 }
 
@@ -352,7 +392,7 @@ export function buildTripoZombie(gltf: GLTF, archetype: ZombieArchetype): TripoZ
   model.scale.setScalar(scale);
   bodyPivot.add(model);
 
-  const J = TRIPO_ZOMBIE_JOINTS;
+  const J = tpl.joints;
   const boneList = TRIPO_ZOMBIE_BONES.map((def) => {
     const bone = new THREE.Bone();
     bone.name = def.name;
@@ -394,7 +434,7 @@ export function buildTripoZombie(gltf: GLTF, archetype: ZombieArchetype): TripoZ
     hpBarGroup,
     hpBarFill,
     shadowMeshes: [mesh],
-    tripo: { bones, scale },
+    tripo: { bones, scale, isLeaperSculpt: tpl.isLeaperSculpt },
   };
 }
 
@@ -413,9 +453,49 @@ export function animateTripoZombie(rig: TripoZombieRig, p: ZombieAnimParams): vo
   pivot.rotation.set(0, 0, 0);
 
   const seed = p.seedId;
-  const twitch = Math.sin(p.time * 6.3 + seed * 3.7) > 0.92 ? Math.sin(p.time * 48 + seed) * 0.14 : 0;
-  b.head.rotation.z = ((seed % 5) - 2) * 0.07 + twitch;
-  b.head.rotation.y = twitch * 0.5;
+  const twitch = Math.sin(p.time * 4.2 + seed * 3.7) > 0.94 ? Math.sin(p.time * 24 + seed) * 0.05 : 0;
+  b.head.rotation.z = ((seed % 5) - 2) * 0.035 + twitch;
+  b.head.rotation.y = twitch * 0.35;
+
+  if (rig.tripo.isLeaperSculpt) {
+    if (p.isLeaping) {
+      pivot.position.set(0, 0.14, 0.16);
+      pivot.rotation.x = 0.22;
+      b.spine.rotation.x = -0.18;
+      b.chest.rotation.x = -0.14;
+      b.rUpperArm.rotation.x = -0.45;
+      b.lUpperArm.rotation.x = -0.55;
+      b.lThigh.rotation.x = 0.55;
+      b.rThigh.rotation.x = 0.55;
+      return;
+    }
+    const spd = THREE.MathUtils.clamp(p.speedRatio, 0, 1);
+    const phi = p.phase;
+    const s = Math.sin(phi);
+    const c = Math.cos(phi);
+    const stride = smooth(spd, 0.01, 0.25);
+    const breath = Math.sin(p.time * 3.1 + seed);
+    pivot.position.y = Math.max(0, Math.abs(s) * 0.045 * stride);
+    b.spine.rotation.x = 0.04 * breath + 0.09 * Math.sin(phi * 2) * stride;
+    b.hips.rotation.y = s * 0.12 * stride;
+    b.chest.rotation.y = -s * 0.16 * stride;
+    b.lThigh.rotation.x = -s * 0.52 * stride;
+    b.lShin.rotation.x = Math.max(0, c) * 0.36 * stride;
+    b.rThigh.rotation.x = s * 0.52 * stride;
+    b.rShin.rotation.x = Math.max(0, -c) * 0.36 * stride;
+    b.lUpperArm.rotation.x = -0.35 * c * stride + breath * 0.05;
+    b.rUpperArm.rotation.x = 0.35 * c * stride - breath * 0.05;
+    b.head.rotation.x = -0.06 * breath - 0.08 * stride;
+    if (p.clawProgress > 0.001) {
+      const t = p.clawProgress;
+      const slash = smooth(t, 0.2, 0.45) * (1 - smooth(t, 0.65, 1));
+      pivot.position.z += 0.22 * slash;
+      b.rUpperArm.rotation.x -= 0.7 * slash;
+      b.lUpperArm.rotation.x -= 0.65 * slash;
+      b.spine.rotation.x += 0.22 * slash;
+    }
+    return;
+  }
 
   if (p.isLeaping) {
     // Pounce: body pitched at the prey, legs tucked, both claws reaching
@@ -445,7 +525,7 @@ export function animateTripoZombie(rig: TripoZombieRig, p: ZombieAnimParams): vo
   }
 
   const spd = THREE.MathUtils.clamp(p.speedRatio, 0, 1);
-  const move = smooth(spd, 0.03, 0.35);
+  const move = smooth(spd, 0.01, 0.25);
   const stride = move * THREE.MathUtils.lerp(0.55, 1, smooth(spd, 0.4, 0.9));
   const phi = p.phase;
   const s = Math.sin(phi);
@@ -471,7 +551,7 @@ export function animateTripoZombie(rig: TripoZombieRig, p: ZombieAnimParams): vo
   b.chest.rotation.y = -0.32 * mirror;
   b.spine.rotation.x = 0.05 * stride * Math.sin(2 * phi);
   const back = mirror * (0.85 + ((seed * 37) % 10) / 33);
-  const flail = Math.sin(phi * 2 + seed) * 0.08 * stride;
+  const flail = Math.sin(phi * 2 + seed) * 0.06 * stride;
   b.rUpperArm.rotation.x = back + flail;
   b.rForeArm.rotation.x = -back * 0.3;
   b.lUpperArm.rotation.x = -back * 0.35 - flail;
@@ -479,19 +559,19 @@ export function animateTripoZombie(rig: TripoZombieRig, p: ZombieAnimParams): vo
   b.head.rotation.x = -0.05 * stride * Math.sin(2 * phi);
   b.head.rotation.y -= (b.hips.rotation.y + b.chest.rotation.y) * 0.7;
 
-  // Heaving breath, nervous weight shift & hungry claw sway when standing (zero change when move == 1!)
+  // Calm ominous breath & subtle gaze scan when standing (zero change when move == 1!)
   const calm = 1 - move;
-  const heave = Math.sin(p.time * 4.2 + seed);
-  const sway = Math.sin(p.time * 1.9 + seed * 2.1);
-  b.hips.rotation.y += sway * 0.14 * calm;
-  b.hips.rotation.z += sway * 0.05 * calm;
-  b.chest.rotation.x += heave * 0.08 * calm;
-  b.chest.rotation.y -= sway * 0.12 * calm;
-  b.rUpperArm.rotation.x += heave * 0.16 * calm;
-  b.rForeArm.rotation.x -= heave * 0.14 * calm;
-  b.lUpperArm.rotation.y += heave * 0.14 * calm;
-  b.head.rotation.x -= heave * 0.09 * calm;
-  b.head.rotation.y += Math.sin(p.time * 1.4 + seed * 3.1) * 0.22 * calm;
+  const heave = Math.sin(p.time * 3.1 + seed);
+  const sway = Math.sin(p.time * 1.4 + seed * 2.1);
+  b.hips.rotation.y += sway * 0.045 * calm;
+  b.hips.rotation.z += sway * 0.02 * calm;
+  b.chest.rotation.x += heave * 0.045 * calm;
+  b.chest.rotation.y -= sway * 0.04 * calm;
+  b.rUpperArm.rotation.x += heave * 0.07 * calm;
+  b.rForeArm.rotation.x -= heave * 0.06 * calm;
+  b.lUpperArm.rotation.y += heave * 0.06 * calm;
+  b.head.rotation.x -= heave * 0.045 * calm;
+  b.head.rotation.y += Math.sin(p.time * 1.1 + seed * 3.1) * 0.1 * calm;
 
   if (p.clawProgress > 0.001) {
     // Windup -> slash -> recovery, lunging into the strike
