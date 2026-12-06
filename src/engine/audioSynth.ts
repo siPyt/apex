@@ -7,9 +7,15 @@
 
 const POLICE_SHOT_VOLUME = 0.17;
 
+function clampSample(v: number): number {
+  return Math.max(-1, Math.min(1, v));
+}
+
 class ProceduralSoundEngine {
   private ctx: AudioContext | null = null;
   private gritCurve: Float32Array<ArrayBuffer> | null = null;
+  private masterOut: AudioNode | null = null;
+  private lastZapTime = -10;
   public muted = false;
 
   private ensureContext(): AudioContext | null {
@@ -20,6 +26,8 @@ class ProceduralSoundEngine {
     if (!AudioCtx) return null;
     if (!this.ctx) {
       this.ctx = new AudioCtx();
+      this.masterOut = null;
+      this.lastZapTime = -10;
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -27,11 +35,29 @@ class ProceduralSoundEngine {
     return this.ctx;
   }
 
+  /** Shared bus with dynamics limiter so layered thunder crashes never clip output. */
+  private getOutputNode(ctx: AudioContext): AudioNode {
+    if (this.masterOut) return this.masterOut;
+    if (typeof ctx.createDynamicsCompressor === 'function') {
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -10;
+      comp.knee.value = 12;
+      comp.ratio.value = 6;
+      comp.attack.value = 0.003;
+      comp.release.value = 0.2;
+      comp.connect(ctx.destination);
+      this.masterOut = comp;
+      return comp;
+    }
+    this.masterOut = ctx.destination;
+    return ctx.destination;
+  }
+
   private getGritDistortionCurve(): Float32Array<ArrayBuffer> {
     if (this.gritCurve) return this.gritCurve;
     const samples = 1024;
     const curve = new Float32Array(new ArrayBuffer(samples * 4));
-    const drive = 9.5;
+    const drive = 7.5;
     for (let i = 0; i < samples; i++) {
       const x = (i * 2) / samples - 1;
       curve[i] = Math.tanh(x * drive) * 0.92;
@@ -40,76 +66,173 @@ class ProceduralSoundEngine {
     return curve;
   }
 
+  /**
+   * Stereo N-wave supersonic crack + jittered return-stroke discharges (broadband air rip, zero sci-fi pitch sweep).
+   */
+  private createThunderCrackBuffer(ctx: AudioContext, dur: number): AudioBuffer {
+    const len = Math.max(64, Math.floor(ctx.sampleRate * dur));
+    const buffer = ctx.createBuffer(2, len, ctx.sampleRate);
+    const L = buffer.getChannelData(0);
+    const R = buffer.getChannelData(1);
+
+    // Asymmetric return-stroke peaks mimic lightning leader branches collapsing milliseconds apart.
+    const peaks = [0.004, 0.036 + Math.random() * 0.025, 0.095 + Math.random() * 0.045];
+    const haasShift = Math.max(12, Math.floor(ctx.sampleRate * 0.0022));
+
+    let pinkL = 0;
+    let pinkR = 0;
+    for (let i = 0; i < len; i++) {
+      const t = i / ctx.sampleRate;
+      const u = i / len;
+      let env = Math.exp(-u * 6.5) * 0.42;
+      for (let p = 0; p < peaks.length; p++) {
+        const dt = t - peaks[p];
+        if (dt >= 0) {
+          env += (p === 0 ? 1.0 : 0.65 - p * 0.14) * Math.exp(-dt * (p === 0 ? 46 : 28));
+        }
+      }
+      const nL = Math.random() * 2 - 1;
+      const nR = Math.random() * 2 - 1;
+      pinkL = pinkL * 0.58 + nL * 0.42;
+      pinkR = pinkR * 0.58 + nR * 0.42;
+      // Preserve sharp pressure spikes inside dense crackle.
+      const sL = Math.abs(nL) > 0.78 ? Math.sign(nL) * 1.35 : pinkL;
+      const sR = Math.abs(nR) > 0.78 ? Math.sign(nR) * 1.35 : pinkR;
+      L[i] = clampSample(sL * env);
+      const rIdx = Math.min(len - 1, i + (i % 2 === 0 ? 0 : haasShift));
+      R[rIdx] = clampSample(sR * env * 0.96);
+    }
+    return buffer;
+  }
+
+  /**
+   * Stereo rolling sky-and-skyline thunder boom built from integrated Brownian turbulence
+   * with irregular acoustic reflection swells.
+   */
+  private createRollingThunderBuffer(ctx: AudioContext, dur: number): AudioBuffer {
+    const len = Math.max(128, Math.floor(ctx.sampleRate * dur));
+    const buffer = ctx.createBuffer(2, len, ctx.sampleRate);
+    const L = buffer.getChannelData(0);
+    const R = buffer.getChannelData(1);
+
+    const swellOffsetA = Math.random() * Math.PI * 2;
+    const swellOffsetB = Math.random() * Math.PI * 2;
+    let bL = 0;
+    let bR = 0;
+    for (let i = 0; i < len; i++) {
+      const u = i / len;
+      const attack = Math.min(1, u / 0.045);
+      const decay = Math.pow(1 - u, 1.35);
+      const reflectionSwell =
+        0.72 +
+        0.28 * Math.sin(u * Math.PI * 5.5 + swellOffsetA) * Math.cos(u * Math.PI * 3.1 + swellOffsetB);
+      bL = bL * 0.965 + (Math.random() * 2 - 1) * 0.24;
+      bR = bR * 0.965 + (Math.random() * 2 - 1) * 0.24;
+      const env = attack * decay * reflectionSwell * 1.45;
+      L[i] = clampSample(bL * env);
+      R[i] = clampSample(bR * env);
+    }
+    return buffer;
+  }
+
+  /** Multi-layer atmospheric thunder crash (air crack -> plasma tear -> chest sub-boom -> rolling echo). */
+  private triggerThunderCrashLayer(
+    ctx: AudioContext,
+    now: number,
+    intensity: number,
+    tailScale: number,
+  ): void {
+    const out = this.getOutputNode(ctx);
+
+    // 1. Instant close-range supersonic crack (broadband snap without resonant sci-fi filter sweep)
+    const crackDur = 0.28 + Math.random() * 0.08;
+    const crackSrc = ctx.createBufferSource();
+    crackSrc.buffer = this.createThunderCrackBuffer(ctx, crackDur);
+
+    const crackShaper = ctx.createWaveShaper();
+    crackShaper.curve = this.getGritDistortionCurve();
+    crackShaper.oversample = '2x';
+
+    const crackHp = ctx.createBiquadFilter();
+    crackHp.type = 'highpass';
+    crackHp.frequency.setValueAtTime(160, now);
+
+    const crackGain = ctx.createGain();
+    crackGain.gain.setValueAtTime(0.42 * intensity, now);
+    crackGain.gain.exponentialRampToValueAtTime(0.004, now + crackDur);
+
+    crackSrc.connect(crackShaper);
+    crackShaper.connect(crackHp);
+    crackHp.connect(crackGain);
+    crackGain.connect(out);
+    crackSrc.start(now);
+
+    // 2. Heavy midrange air-collapse crunch (warm descending lowpass across 1900Hz -> 240Hz)
+    const crunchDur = Math.max(0.24, 0.42 * (0.65 + tailScale * 0.35));
+    const crunchSrc = ctx.createBufferSource();
+    crunchSrc.buffer = this.createThunderCrackBuffer(ctx, crunchDur);
+    const crunchLp = ctx.createBiquadFilter();
+    crunchLp.type = 'lowpass';
+    crunchLp.frequency.setValueAtTime(1950 + Math.random() * 450, now);
+    crunchLp.frequency.exponentialRampToValueAtTime(210, now + crunchDur);
+    crunchLp.Q.value = 0.7;
+    const crunchGain = ctx.createGain();
+    crunchGain.gain.setValueAtTime(0.32 * intensity, now);
+    crunchGain.gain.exponentialRampToValueAtTime(0.004, now + crunchDur);
+    crunchSrc.connect(crunchLp);
+    crunchLp.connect(crunchGain);
+    crunchGain.connect(out);
+    crunchSrc.start(now);
+
+    // 3. Chest-thumping sub-bass shockwave displacement (pure sub-sonic thud, never a high laser pitch)
+    const sub = ctx.createOscillator();
+    sub.type = 'triangle';
+    sub.frequency.setValueAtTime(72 + Math.random() * 14, now);
+    sub.frequency.exponentialRampToValueAtTime(22, now + 0.28);
+    const subGain = ctx.createGain();
+    subGain.gain.setValueAtTime(0.46 * intensity, now);
+    subGain.gain.exponentialRampToValueAtTime(0.003, now + 0.3);
+    sub.connect(subGain);
+    subGain.connect(out);
+    sub.start(now);
+    sub.stop(now + 0.3);
+
+    // 4. Rolling atmospheric thunder boom echoing down concrete avenues
+    const rollDur = Math.max(0.45, 1.35 * tailScale);
+    const rollSrc = ctx.createBufferSource();
+    rollSrc.buffer = this.createRollingThunderBuffer(ctx, rollDur);
+
+    const rollLp = ctx.createBiquadFilter();
+    rollLp.type = 'lowpass';
+    rollLp.frequency.setValueAtTime(380, now);
+    rollLp.frequency.exponentialRampToValueAtTime(42, now + rollDur);
+    rollLp.Q.value = 0.85;
+
+    const rollGain = ctx.createGain();
+    const boomPeak = (0.38 * intensity) * Math.min(1, 0.55 + tailScale * 0.45);
+    rollGain.gain.setValueAtTime(0.01, now);
+    rollGain.gain.linearRampToValueAtTime(boomPeak, now + 0.055);
+    rollGain.gain.exponentialRampToValueAtTime(0.003, now + rollDur);
+
+    rollSrc.connect(rollLp);
+    rollLp.connect(rollGain);
+    rollGain.connect(out);
+    rollSrc.start(now);
+  }
+
   public playLightningZap(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
 
     const now = ctx.currentTime;
-    const dur = 0.26;
-    const bufferSize = Math.floor(ctx.sampleRate * dur);
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
+    const sinceLast = now - this.lastZapTime;
+    this.lastZapTime = now;
 
-    // Jagged multi-spike arc crackle (simulates violent dielectric air breakdown + re-strikes)
-    let env = 1.0;
-    for (let i = 0; i < bufferSize; i++) {
-      if (i % 680 === 0 && Math.random() < 0.68) {
-        env = 0.55 + Math.random() * 0.65;
-      }
-      env *= 0.9965;
-      const white = Math.random() * 2 - 1;
-      const snap = Math.abs(white) > 0.82 ? Math.sign(white) * 1.45 : white * 0.55;
-      data[i] = snap * env * Math.exp(-i / (bufferSize * 0.58));
-    }
-
-    const noise = ctx.createBufferSource();
-    noise.buffer = buffer;
-
-    const shaper = ctx.createWaveShaper();
-    shaper.curve = this.getGritDistortionCurve();
-    shaper.oversample = '2x';
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1450 + Math.random() * 650, now);
-    filter.frequency.exponentialRampToValueAtTime(620, now + dur);
-    filter.Q.value = 1.35;
-
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.32, now);
-    gain.gain.exponentialRampToValueAtTime(0.004, now + dur);
-
-    noise.connect(shaper);
-    shaper.connect(filter);
-    filter.connect(gain);
-    gain.connect(ctx.destination);
-    noise.start(now);
-
-    // Menacing low-end transformer arc rip + sub-bass thump
-    const saw = ctx.createOscillator();
-    saw.type = 'sawtooth';
-    saw.frequency.setValueAtTime(165 + Math.random() * 45, now);
-    saw.frequency.exponentialRampToValueAtTime(42, now + 0.21);
-    const sawGain = ctx.createGain();
-    sawGain.gain.setValueAtTime(0.18, now);
-    sawGain.gain.exponentialRampToValueAtTime(0.001, now + 0.21);
-    saw.connect(shaper);
-    saw.connect(sawGain);
-    sawGain.connect(ctx.destination);
-    saw.start(now);
-    saw.stop(now + 0.21);
-
-    const sub = ctx.createOscillator();
-    sub.type = 'sine';
-    sub.frequency.setValueAtTime(98, now);
-    sub.frequency.exponentialRampToValueAtTime(28, now + 0.19);
-    const subGain = ctx.createGain();
-    subGain.gain.setValueAtTime(0.28, now);
-    subGain.gain.exponentialRampToValueAtTime(0.002, now + 0.19);
-    sub.connect(subGain);
-    subGain.connect(ctx.destination);
-    sub.start(now);
-    sub.stop(now + 0.19);
+    // Rapid clicks stay punchy and non-muddy by shortening consecutive rolling boom tails.
+    const isRapid = sinceLast >= 0 && sinceLast < 0.45;
+    const intensity = isRapid ? 0.86 : 1.0;
+    const tailScale = isRapid ? 0.46 : 1.0;
+    this.triggerThunderCrashLayer(ctx, now, intensity, tailScale);
   }
 
   /** Metallic chassis groan + electric hum when hoisting a car overhead with one hand. */
@@ -145,58 +268,20 @@ class ProceduralSoundEngine {
     if (!ctx) return;
     const now = ctx.currentTime;
 
-    const osc = ctx.createOscillator();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(145, now);
-    osc.frequency.exponentialRampToValueAtTime(24, now + 0.5);
+    this.triggerThunderCrashLayer(ctx, now, 1.15, 1.25);
 
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.48, now);
-    gain.gain.exponentialRampToValueAtTime(0.005, now + 0.5);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.5);
-
-    // Sharp pressure-wave crack transient
-    const crackLen = Math.floor(ctx.sampleRate * 0.12);
-    const buf = ctx.createBuffer(1, crackLen, ctx.sampleRate);
-    const ch = buf.getChannelData(0);
-    for (let i = 0; i < crackLen; i++) {
-      ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (crackLen * 0.22));
-    }
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    const cg = ctx.createGain();
-    cg.gain.setValueAtTime(0.26, now);
-    cg.gain.exponentialRampToValueAtTime(0.004, now + 0.12);
-    src.connect(cg);
-    cg.connect(ctx.destination);
-    src.start(now);
-
-    // A delayed, broad-band rolling tail makes the crack feel like it traveled through the skyline.
-    const rollLen = Math.floor(ctx.sampleRate * 1.25);
-    const rollBuffer = ctx.createBuffer(1, rollLen, ctx.sampleRate);
-    const rollData = rollBuffer.getChannelData(0);
-    let rumble = 0;
-    for (let i = 0; i < rollLen; i++) {
-      rumble = rumble * 0.985 + (Math.random() * 2 - 1) * 0.12;
-      rollData[i] = rumble * Math.pow(1 - i / rollLen, 1.1);
-    }
-    const rollSource = ctx.createBufferSource();
-    rollSource.buffer = rollBuffer;
-    const rollFilter = ctx.createBiquadFilter();
-    rollFilter.type = 'lowpass';
-    rollFilter.frequency.setValueAtTime(180, now);
-    rollFilter.frequency.exponentialRampToValueAtTime(38, now + 1.2);
-    const rollGain = ctx.createGain();
-    rollGain.gain.setValueAtTime(0.12, now + 0.18);
-    rollGain.gain.exponentialRampToValueAtTime(0.002, now + 1.25);
-    rollSource.connect(rollFilter);
-    rollFilter.connect(rollGain);
-    rollGain.connect(ctx.destination);
-    rollSource.start(now + 0.18);
+    // Extra deep concussive shockwave punch for car throws & orbital shockwaves.
+    const slam = ctx.createOscillator();
+    slam.type = 'sine';
+    slam.frequency.setValueAtTime(92, now);
+    slam.frequency.exponentialRampToValueAtTime(22, now + 0.45);
+    const slamGain = ctx.createGain();
+    slamGain.gain.setValueAtTime(0.36, now);
+    slamGain.gain.exponentialRampToValueAtTime(0.004, now + 0.45);
+    slam.connect(slamGain);
+    slamGain.connect(this.getOutputNode(ctx));
+    slam.start(now);
+    slam.stop(now + 0.45);
   }
 
   public playPoliceGunshot(distanceMeters: number): void {
