@@ -32,6 +32,37 @@ export function shortestAngleDelta(current: number, target: number): number {
   return delta;
 }
 
+export type PoliceTacticalState = 'patrol' | 'advance' | 'engage' | 'reposition';
+
+/**
+ * Transitions a police officer between combat stances with wide distance hysteresis bands
+ * so oscillating/spinning never happens across range boundaries (5m break-away, 17.5..21.5m pocket).
+ */
+export function stepPoliceTacticalState(
+  prevState: PoliceTacticalState | undefined,
+  distance: number,
+): PoliceTacticalState {
+  if (distance < 5.0) {
+    return 'reposition';
+  }
+  if (prevState === 'reposition') {
+    return distance < 9.0 ? 'reposition' : 'engage';
+  }
+  if (prevState === 'engage') {
+    return distance <= 21.5 ? 'engage' : 'advance';
+  }
+  return distance <= 17.5 ? 'engage' : 'advance';
+}
+
+/**
+ * Advances biomechanical gait phase in lockstep with ground speed and halts cleanly when planted,
+ * preventing micro-shuffling or idle phase drift.
+ */
+export function humanCadenceStep(currentSpeed: number, dt: number): number {
+  if (dt <= 0 || currentSpeed <= 0.02) return 0;
+  return dt * (Math.min(1, currentSpeed / 0.85) * 2.2 + currentSpeed * 1.85);
+}
+
 export function approachAngle(
   current: number,
   target: number,

@@ -6,6 +6,10 @@ import {
   buildRealisticCivilian,
   poseDeadHumanRagdoll,
 } from '../../../src/engine/imageCharacterForge';
+import {
+  humanCadenceStep,
+  stepPoliceTacticalState,
+} from '../../../src/engine/locomotionMath';
 
 /**
  * Builds an exact ReadyPlayerMe A-pose SkinnedMesh + 20-bone hierarchy matching
@@ -208,5 +212,43 @@ describe('Police officer rigging, left-hand gun raise, and natural walk/run', ()
     officer.root.updateMatrixWorld(true);
     const headRag = officer.bones.head!.bone.getWorldPosition(new THREE.Vector3());
     expect(Number.isFinite(headRag.y)).toBe(true);
+  });
+
+  it('transitions smoothly without joint snapping across low-speed stop/start and holds tactical hysteresis', () => {
+    const rpm = makeReadyPlayerAPoseGLTF();
+    const tripo = makeTripoPoliceOfficerMockGLTF();
+    const officer = buildRealisticCivilian(rpm, 9, tripo, undefined, true);
+
+    const sampleFootAndForearm = (intensity: number) => {
+      animateHumanLocomotion(officer.bones, 1.15, intensity, false, 0, 0, 0, { leftArmAim: 0 });
+      officer.root.updateMatrixWorld(true);
+      return {
+        leftFoot: officer.bones.leftFoot!.bone.getWorldPosition(new THREE.Vector3()),
+        rightFoot: officer.bones.rightFoot!.bone.getWorldPosition(new THREE.Vector3()),
+        rightHand: officer.bones.rightHand!.bone.getWorldPosition(new THREE.Vector3()),
+      };
+    };
+
+    const atIdle = sampleFootAndForearm(0.014);
+    const justOverThreshold = sampleFootAndForearm(0.016);
+    const creep = sampleFootAndForearm(0.03);
+
+    expect(atIdle.leftFoot.distanceTo(justOverThreshold.leftFoot)).toBeLessThan(0.01);
+    expect(atIdle.rightFoot.distanceTo(justOverThreshold.rightFoot)).toBeLessThan(0.01);
+    expect(atIdle.rightHand.distanceTo(justOverThreshold.rightHand)).toBeLessThan(0.01);
+    expect(justOverThreshold.leftFoot.distanceTo(creep.leftFoot)).toBeLessThan(0.03);
+
+    // Police combat hysteresis prevents rapid flipping across 5m and 18m boundaries
+    expect(stepPoliceTacticalState('patrol', 25)).toBe('advance');
+    expect(stepPoliceTacticalState('advance', 18.2)).toBe('advance');
+    expect(stepPoliceTacticalState('advance', 17.2)).toBe('engage');
+    expect(stepPoliceTacticalState('engage', 18.5)).toBe('engage');
+    expect(stepPoliceTacticalState('engage', 22.0)).toBe('advance');
+    expect(stepPoliceTacticalState('engage', 4.6)).toBe('reposition');
+    expect(stepPoliceTacticalState('reposition', 6.5)).toBe('reposition');
+    expect(stepPoliceTacticalState('reposition', 9.2)).toBe('engage');
+
+    expect(humanCadenceStep(0.01, 0.016)).toBe(0);
+    expect(humanCadenceStep(1.5, 0.016)).toBeGreaterThan(0);
   });
 });

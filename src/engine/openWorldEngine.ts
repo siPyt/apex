@@ -69,7 +69,14 @@ import {
   ImportedDistrictAsset,
   getImportedDistrictsForTier,
 } from './world/importedDistricts';
-import { approachAngle, approachPlanarVelocity } from './locomotionMath';
+import {
+  type PoliceTacticalState,
+  approachAngle,
+  approachPlanarVelocity,
+  humanCadenceStep,
+  shortestAngleDelta,
+  stepPoliceTacticalState,
+} from './locomotionMath';
 import { getCityDensityBudget } from './cityDensity';
 import {
   findCorridorAt,
@@ -184,6 +191,10 @@ interface ActiveCivilian {
   aimHoldTimer: number;
   recoilTimer: number;
   aimPitch: number;
+  policeState?: PoliceTacticalState;
+  wallSteerTimer?: number;
+  wallSteerX?: number;
+  wallSteerZ?: number;
   grappleSlowTimer?: number;
   endangered: boolean;
   rescuedTimer: number;
@@ -4873,13 +4884,27 @@ export class ApexOpenWorldEngine {
         civ.panicTimer = Math.max(0, civ.panicTimer - dt);
         civ.aimHoldTimer = Math.max(0, civ.aimHoldTimer - dt);
         civ.recoilTimer = Math.max(0, civ.recoilTimer - dt);
+        civ.wallSteerTimer = Math.max(0, (civ.wallSteerTimer ?? 0) - dt);
         civ.grappleSlowTimer = Math.max(0, (civ.grappleSlowTimer ?? 0) - dt);
+
+        // Keep sticky target lock on current live zombie unless another is clearly closer (prevents rapid head snapping)
         let nearestZ: ActiveZombie | null = null;
         let nearestDist = civ.isPolice ? 36 : 28;
+        if (civ.isPolice && civ.shotTargetId !== null) {
+          const currentTarget = this.zombies.find((z) => z.id === civ.shotTargetId && z.hp > 0);
+          if (currentTarget) {
+            const curDist = Math.hypot(currentTarget.x - civ.x, currentTarget.z - civ.z);
+            if (curDist < 38) {
+              nearestZ = currentTarget;
+              nearestDist = curDist;
+            }
+          }
+        }
         for (const z of this.zombies) {
-          if (z.hp <= 0) continue;
+          if (z.hp <= 0 || z === nearestZ) continue;
           const dz = Math.hypot(z.x - civ.x, z.z - civ.z);
-          if (dz < nearestDist) {
+          const switchMargin = nearestZ ? (dz < 6.2 ? 0.6 : 2.4) : 0;
+          if (dz < nearestDist - switchMargin) {
             nearestDist = dz;
             nearestZ = z;
           }
@@ -4911,30 +4936,50 @@ export class ApexOpenWorldEngine {
             0.45,
           );
 
-          if (distance < 5.5) {
-            // Break away smoothly when swarmed inside 5.5m without moonwalking
-            civ.targetDirX = -dirToX;
-            civ.targetDirZ = -dirToZ;
-            policeTargetSpeed = 4.4;
-            policeAimWanted = distance >= 4.2;
+          const state = stepPoliceTacticalState(civ.policeState, distance);
+          civ.policeState = state;
+          const wallSteering = (civ.wallSteerTimer ?? 0) > 0 && state !== 'engage';
+
+          if (state === 'reposition') {
+            // Break away smoothly facing velocity with wide 5..9m hysteresis to avoid spin-jitter
+            if (!wallSteering) {
+              civ.targetDirX = -dirToX;
+              civ.targetDirZ = -dirToZ;
+            }
+            policeTargetSpeed = 4.35;
+            policeAimWanted = false;
             policeFaceVelocity = true;
-          } else if (distance > 18) {
-            // Sprint/jog briskly into crisp firing range while raising gun as range closes
-            civ.targetDirX = dirToX;
-            civ.targetDirZ = dirToZ;
-            policeTargetSpeed = distance > 25 ? 4.35 : 3.2;
-            policeAimWanted = distance <= 24;
-            policeFaceVelocity = distance > 23;
+            civ.aimHoldTimer = Math.min(civ.aimHoldTimer, 0.14);
+          } else if (state === 'advance') {
+            // Jog/sprint into 17.5m engagement pocket while facing travel path around obstacles
+            if (!wallSteering) {
+              civ.targetDirX = dirToX;
+              civ.targetDirZ = dirToZ;
+            }
+            policeTargetSpeed = distance > 24.5 ? 4.35 : 3.25;
+            policeAimWanted = distance <= 22.0;
+            policeFaceVelocity = true;
           } else {
-            // Planted tactical shooting pocket (5.5..18m): raise left gun arm & fire!
+            // Planted tactical shooting pocket (up to 21.5m hysteresis): face target & fire steadily
             civ.targetDirX = dirToX;
             civ.targetDirZ = dirToZ;
             policeTargetSpeed = 0;
             policeAimWanted = true;
-            civ.aimHoldTimer = Math.max(civ.aimHoldTimer, 0.45);
+            civ.aimHoldTimer = Math.max(civ.aimHoldTimer, 0.35);
+            const movingOpposite =
+              civ.currentSpeed > 1.35 && civ.dirX * dirToX + civ.dirZ * dirToZ < 0.25;
+            policeFaceVelocity = movingOpposite;
           }
 
-          if (civ.shootCooldown <= 0 && distance <= 23 && civ.aimBlend >= 0.88) {
+          const targetYaw = Math.atan2(dirToX, dirToZ);
+          const facingError = Math.abs(shortestAngleDelta(civ.heading, targetYaw));
+          if (
+            civ.shootCooldown <= 0 &&
+            state === 'engage' &&
+            distance <= 21.5 &&
+            civ.aimBlend >= 0.88 &&
+            facingError < 0.42
+          ) {
             civ.shootCooldown = 0.92 + Math.random() * 0.28;
             civ.recoilTimer = 0.22;
             civ.aimHoldTimer = 1.05;
@@ -5007,6 +5052,14 @@ export class ApexOpenWorldEngine {
             }
           }
           civ.shotTargetId = null;
+          if (civ.isPolice) civ.policeState = 'patrol';
+        }
+
+        let desiredX = civ.targetDirX;
+        let desiredZ = civ.targetDirZ;
+        if (civ.isPolice && (civ.wallSteerTimer ?? 0) > 0 && civ.policeState !== 'engage') {
+          desiredX = civ.wallSteerX ?? civ.targetDirX;
+          desiredZ = civ.wallSteerZ ?? civ.targetDirZ;
         }
 
         const wantAim = civ.isPolice && (policeAimWanted || civ.aimHoldTimer > 0) ? 1 : 0;
@@ -5017,8 +5070,6 @@ export class ApexOpenWorldEngine {
           1,
         );
 
-        let desiredX = civ.targetDirX;
-        let desiredZ = civ.targetDirZ;
         const inCombatPolice = civ.isPolice && civ.shotTargetId !== null;
         let targetSpeed =
           civ.rescuedTimer > 0 || civ.pauseTimer > 0
@@ -5095,11 +5146,13 @@ export class ApexOpenWorldEngine {
           }
         }
 
+        const accelRate = civ.endangered || inCombatPolice ? 8.4 : 2.8;
+        const decelRate = inCombatPolice && civ.policeState === 'engage' ? 9.5 : 5.8;
         const velocity = approachPlanarVelocity(
           { x: civ.dirX * civ.currentSpeed, z: civ.dirZ * civ.currentSpeed },
           { x: desiredX * targetSpeed, z: desiredZ * targetSpeed },
-          civ.endangered || inCombatPolice ? 8.2 : 2.8,
-          5.8,
+          accelRate,
+          decelRate,
           dt,
         );
         civ.currentSpeed = Math.hypot(velocity.x, velocity.z);
@@ -5122,31 +5175,64 @@ export class ApexOpenWorldEngine {
             civ.targetDirZ = oldX;
           }
         }
-        const civGround = this.worldEnv.getGroundHeightAt(nx, nz, prevGround);
-        if (
-          !this.worldEnv.queryBuildingAt(nx, nz, 0.75, civGround) &&
-          civGround >= -0.04 &&
-          Math.abs(civGround - prevGround) <= 1.8
-        ) {
+        const canStepTo = (tx: number, tz: number): boolean => {
+          const g = this.worldEnv.getGroundHeightAt(tx, tz, prevGround);
+          return (
+            !this.worldEnv.queryBuildingAt(tx, tz, 0.75, g) &&
+            g >= -0.04 &&
+            Math.abs(g - prevGround) <= 1.8
+          );
+        };
+        if (canStepTo(nx, nz)) {
           civ.x = nx;
           civ.z = nz;
         } else {
-          const oldX = civ.targetDirX;
-          civ.targetDirX = -civ.targetDirZ;
-          civ.targetDirZ = oldX;
-          civ.currentSpeed *= 0.2;
+          // Axis-separated wall sliding + brief tangent memory so police don't vibrate headfirst into buildings
+          const sxOk = canStepTo(nx, civ.z);
+          const szOk = canStepTo(civ.x, nz);
+          const stepX = nx - civ.x;
+          const stepZ = nz - civ.z;
+          const dxSlide = sxOk ? Math.abs(stepX) : 0;
+          const dzSlide = szOk ? Math.abs(stepZ) : 0;
+          if (dxSlide > 0.0005 || dzSlide > 0.0005) {
+            if (dxSlide >= dzSlide) {
+              civ.x = nx;
+              if (inCombatPolice && dxSlide < Math.hypot(velocity.x, velocity.z) * dt * 0.45) {
+                civ.wallSteerTimer = 0.45;
+                civ.wallSteerX = Math.sign(stepX) || 1;
+                civ.wallSteerZ = 0;
+              }
+            } else {
+              civ.z = nz;
+              if (inCombatPolice && dzSlide < Math.hypot(velocity.x, velocity.z) * dt * 0.45) {
+                civ.wallSteerTimer = 0.45;
+                civ.wallSteerX = 0;
+                civ.wallSteerZ = Math.sign(stepZ) || 1;
+              }
+            }
+          } else {
+            const side = civ.id % 2 === 0 ? 1 : -1;
+            const perpX = -civ.targetDirZ * side;
+            const perpZ = civ.targetDirX * side;
+            const plen = Math.hypot(perpX, perpZ) || 1;
+            civ.targetDirX = perpX / plen;
+            civ.targetDirZ = perpZ / plen;
+            civ.wallSteerX = civ.targetDirX;
+            civ.wallSteerZ = civ.targetDirZ;
+            civ.wallSteerTimer = 0.65;
+            civ.currentSpeed *= 0.45;
+          }
         }
 
-        // Biomechanical gait cadence (smooth natural walk -> athletic run cycle)
-        if (civ.currentSpeed > 0.05) {
-          civ.rig.animPhase += dt * (2.6 + civ.currentSpeed * 1.75);
-        } else {
-          civ.rig.animPhase += dt * 0.4;
-        }
+        // Biomechanical gait cadence locked cleanly to speed so standing still stays rock-steady
+        civ.rig.animPhase += humanCadenceStep(civ.currentSpeed, dt);
 
         const standY = Math.max(0, this.worldEnv.getGroundHeightAt(civ.x, civ.z, 0));
         civ.rig.root.position.set(civ.x, standY, civ.z);
-        let desiredHeading = Math.atan2(civ.dirX, civ.dirZ);
+        let desiredHeading = civ.heading;
+        if (civ.currentSpeed > 0.15) {
+          desiredHeading = Math.atan2(civ.dirX, civ.dirZ);
+        }
         if (civ.isPolice && civ.shotTargetId !== null && !policeFaceVelocity) {
           const target = this.zombies.find((candidate) => candidate.id === civ.shotTargetId);
           if (target) desiredHeading = Math.atan2(target.x - civ.x, target.z - civ.z);
@@ -5154,7 +5240,7 @@ export class ApexOpenWorldEngine {
         civ.heading = approachAngle(
           civ.heading,
           desiredHeading,
-          civ.endangered || civ.isPolice ? 6.2 : 2.6,
+          civ.endangered || civ.isPolice ? 7.2 : 2.8,
           dt,
         );
         civ.rig.root.rotation.y = civ.heading;
@@ -5196,7 +5282,7 @@ export class ApexOpenWorldEngine {
       civ.currentSpeed = Math.hypot(velocity.x, velocity.z);
       civ.x += velocity.x * dt;
       civ.z += velocity.z * dt;
-      civ.rig.animPhase += dt * (2.6 + civ.currentSpeed * 1.75);
+      civ.rig.animPhase += humanCadenceStep(civ.currentSpeed, dt);
       if (distPlayer < 72 || (this.animTick + civ.id) % 2 === 0) {
         animateHumanLocomotion(
           civ.rig.bones,

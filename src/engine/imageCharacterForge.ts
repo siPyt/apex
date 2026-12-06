@@ -349,7 +349,7 @@ export function animateHumanLocomotion(
   const aimPitch = THREE.MathUtils.clamp(options?.leftArmPitch ?? 0, -0.55, 0.55);
   const recoil = THREE.MathUtils.clamp(options?.leftArmRecoil ?? 0, 0, 1);
 
-  if (intensity < 0.02 && !feralZombie) {
+  if (intensity < 0.015 && !feralZombie) {
     // Natural grounded athletic idle: subtle chest breathing, relaxed elbows clear of belt/holster
     const breath = Math.sin(idleTime * 2.2);
     const sway = Math.sin(idleTime * 1.1);
@@ -409,32 +409,49 @@ export function animateHumanLocomotion(
   } else {
     const s = Math.sin(phase);
     const c = Math.cos(phase);
-    // Natural human gait that blends from a walk into a true run: forward-biased thigh drive, high heel
-    // recovery in swing (knee folds after toe-off and extends just before strike), a cushioned stance
-    // knee, natural ankle articulation, and relaxed ~90° elbows pumping opposite the legs.
+    // Natural human gait that blends smoothly from idle -> walk -> run so stopping or stepping never snaps
+    const walkBlend = THREE.MathUtils.smoothstep(intensity, 0.015, 0.16);
+    const breath = Math.sin(idleTime * 2.2) * (1 - walkBlend);
+    const sway = Math.sin(idleTime * 1.1) * (1 - walkBlend);
     const run = THREE.MathUtils.smoothstep(intensity, 0.36, 0.70);
     const sprint = THREE.MathUtils.clamp((intensity - 0.72) / 0.28, 0, 1);
-    const stride = THREE.MathUtils.clamp(intensity / 0.45, 0.45, 1);
+    const stride = Math.min(1, intensity / 0.45) * walkBlend;
 
     poseCalibratedBone(
       bones.hips,
-      0.02 * run,
-      s * 0.024 * intensity,
-      s * 0.065 * intensity - 0.10 * aim,
+      THREE.MathUtils.lerp(0.01 * aim, 0.02 * run, walkBlend),
+      THREE.MathUtils.lerp(sway * 0.008 * (1 - aim * 0.6), s * 0.024 * intensity, walkBlend),
+      THREE.MathUtils.lerp(-0.14 * aim, s * 0.065 * intensity - 0.10 * aim, walkBlend),
     );
 
     const spineBounce = Math.abs(s) * 0.035 * intensity;
     poseCalibratedBone(
       bones.spine,
-      0.09 * intensity + spineBounce + 0.06 * run,
-      s * 0.026 * intensity,
-      -s * 0.15 * intensity * (1 - aim * 0.45) - 0.12 * aim,
+      THREE.MathUtils.lerp(
+        0.03 + breath * 0.018 + 0.04 * aim,
+        0.09 * intensity + spineBounce + 0.06 * run,
+        walkBlend,
+      ),
+      THREE.MathUtils.lerp(sway * 0.012 * (1 - aim * 0.5), s * 0.026 * intensity, walkBlend),
+      THREE.MathUtils.lerp(
+        sway * 0.025 * (1 - aim) - 0.14 * aim,
+        -s * 0.15 * intensity * (1 - aim * 0.45) - 0.12 * aim,
+        walkBlend,
+      ),
     );
     poseCalibratedBone(
       bones.head,
-      headPitch - 0.06 * intensity - 0.04 * run - aimPitch * 0.5 * aim,
-      -s * 0.018 * intensity,
-      headYaw + s * 0.10 * intensity * (1 - aim * 0.7) + 0.18 * aim,
+      THREE.MathUtils.lerp(
+        headPitch - breath * 0.016 - aimPitch * 0.55 * aim - 0.04 * aim,
+        headPitch - 0.06 * intensity - 0.04 * run - aimPitch * 0.5 * aim,
+        walkBlend,
+      ),
+      THREE.MathUtils.lerp(-sway * 0.01 * (1 - aim), -s * 0.018 * intensity, walkBlend),
+      THREE.MathUtils.lerp(
+        headYaw - sway * 0.02 * (1 - aim) + 0.24 * aim,
+        headYaw + s * 0.10 * intensity * (1 - aim * 0.7) + 0.18 * aim,
+        walkBlend,
+      ),
     );
 
     // Exact Character-Space Runner Arm Mechanics keeping elbows/pistol clear of belt & hips
@@ -445,24 +462,43 @@ export function animateHumanLocomotion(
       const fwdDrive = Math.max(0, armSwing);
       const backDrive = Math.max(0, -armSwing);
 
-      const uX = sgn * THREE.MathUtils.lerp(0.16, 0.13, run);
-      const uY = -THREE.MathUtils.lerp(0.95, 0.85, run);
-      const uZ =
+      const walkUx = sgn * THREE.MathUtils.lerp(0.16, 0.13, run);
+      const walkUy = -THREE.MathUtils.lerp(0.95, 0.85, run);
+      const walkUz =
         armSwing * THREE.MathUtils.lerp(0.32 * stride, 0.58 + 0.10 * sprint, run) -
         0.05 * run;
 
-      const fX = sgn * THREE.MathUtils.lerp(0.02, -0.09 * fwdDrive, run);
-      const fY = THREE.MathUtils.lerp(
+      const walkFx = sgn * THREE.MathUtils.lerp(0.02, -0.09 * fwdDrive, run);
+      const walkFy = THREE.MathUtils.lerp(
         -0.88 + 0.22 * fwdDrive - 0.10 * backDrive,
         0.08 + (0.42 + 0.08 * sprint) * fwdDrive - 0.45 * backDrive,
         run,
       );
-      const fZ = THREE.MathUtils.lerp(0.42, 0.86 - 0.20 * backDrive, run);
+      const walkFz = THREE.MathUtils.lerp(0.42, 0.86 - 0.20 * backDrive, run);
+
+      const uX = THREE.MathUtils.lerp(sgn * 0.14, walkUx, walkBlend);
+      const uY = THREE.MathUtils.lerp(-0.98, walkUy, walkBlend);
+      const uZ = THREE.MathUtils.lerp((isLeft ? 0.01 : 0.02) + sgn * breath * 0.015, walkUz, walkBlend);
+      const fX = THREE.MathUtils.lerp(sgn * 0.03, walkFx, walkBlend);
+      const fY = THREE.MathUtils.lerp(-0.96, walkFy, walkBlend);
+      const fZ = THREE.MathUtils.lerp((isLeft ? 0.24 : 0.22) + breath * 0.015, walkFz, walkBlend);
 
       const upperBone = isLeft ? bones.leftArm : bones.rightArm;
       const foreBone = isLeft ? bones.leftForeArm : bones.rightForeArm;
       const handBone = isLeft ? bones.leftHand : bones.rightHand;
-      aimCalibratedLimb(upperBone, bones.modelRoot, uX, uY, uZ, 0, 0.4, 1, 0, 0, 1);
+      aimCalibratedLimb(
+        upperBone,
+        bones.modelRoot,
+        uX,
+        uY,
+        uZ,
+        0,
+        THREE.MathUtils.lerp(0.3, 0.4, walkBlend),
+        1,
+        0,
+        0,
+        1,
+      );
       aimCalibratedLimb(
         foreBone,
         bones.modelRoot,
@@ -470,7 +506,7 @@ export function animateHumanLocomotion(
         fY,
         fZ,
         0,
-        0.35,
+        THREE.MathUtils.lerp(0.3, 0.35, walkBlend),
         1,
         0,
         0,
@@ -479,10 +515,10 @@ export function animateHumanLocomotion(
       if (handBone) handBone.bone.quaternion.copy(handBone.restQuat);
     }
 
-    const thighCenter = THREE.MathUtils.lerp(0.04, 0.20 + 0.06 * sprint, run);
-    const thighAmp = THREE.MathUtils.lerp(0.35 * stride, 0.56 + 0.08 * sprint, run);
-    const kneeSwing = THREE.MathUtils.lerp(0.92 * stride, 1.75 + 0.2 * sprint, run);
-    const kneeStance = THREE.MathUtils.lerp(0.14, 0.38, run);
+    const thighCenter = THREE.MathUtils.lerp(0.04, 0.20 + 0.06 * sprint, run) * walkBlend;
+    const thighAmp = THREE.MathUtils.lerp(0.35 * stride, 0.56 + 0.08 * sprint, run) * walkBlend;
+    const kneeSwing = THREE.MathUtils.lerp(0.92 * stride, 1.75 + 0.2 * sprint, run) * walkBlend;
+    const kneeStance = THREE.MathUtils.lerp(0.14, 0.38, run) * walkBlend;
     const toeOff = -Math.PI / 2;
     const strike = THREE.MathUtils.lerp(Math.PI / 2 + 0.1, 2.35, run);
     const swingLen = strike - toeOff;
@@ -504,9 +540,19 @@ export function animateHumanLocomotion(
         knee += kneeStance * Math.sin(Math.PI * stNorm);
         ankle = stNorm > 0.6 ? ((stNorm - 0.6) / 0.4) * 0.32 * intensity : 0;
       }
-      poseCalibratedBone(left ? bones.leftUpLeg : bones.rightUpLeg, -thigh);
-      poseCalibratedBone(left ? bones.leftLeg : bones.rightLeg, knee);
-      poseCalibratedBone(left ? bones.leftFoot : bones.rightFoot, ankle);
+      poseCalibratedBone(
+        left ? bones.leftUpLeg : bones.rightUpLeg,
+        THREE.MathUtils.lerp(left ? -0.05 : 0.04, -thigh, walkBlend),
+        (left ? 0.02 : -0.02) * (1 - walkBlend),
+      );
+      poseCalibratedBone(
+        left ? bones.leftLeg : bones.rightLeg,
+        THREE.MathUtils.lerp(left ? 0.09 : 0.07, knee, walkBlend),
+      );
+      poseCalibratedBone(
+        left ? bones.leftFoot : bones.rightFoot,
+        THREE.MathUtils.lerp(left ? -0.03 : -0.02, ankle, walkBlend),
+      );
     }
   }
 
