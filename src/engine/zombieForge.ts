@@ -479,13 +479,19 @@ export function animateTripoZombie(rig: TripoZombieRig, p: ZombieAnimParams): vo
   b.head.rotation.x = -0.05 * stride * Math.sin(2 * phi);
   b.head.rotation.y -= (b.hips.rotation.y + b.chest.rotation.y) * 0.7;
 
-  // Heaving breath & sway when standing
+  // Heaving breath, nervous weight shift & hungry claw sway when standing (zero change when move == 1!)
   const calm = 1 - move;
   const heave = Math.sin(p.time * 4.2 + seed);
-  b.chest.rotation.x += heave * 0.035 * calm;
-  b.rUpperArm.rotation.x += heave * 0.06 * calm;
-  b.lUpperArm.rotation.y += heave * 0.05 * calm;
-  b.head.rotation.x -= heave * 0.03 * calm;
+  const sway = Math.sin(p.time * 1.9 + seed * 2.1);
+  b.hips.rotation.y += sway * 0.14 * calm;
+  b.hips.rotation.z += sway * 0.05 * calm;
+  b.chest.rotation.x += heave * 0.08 * calm;
+  b.chest.rotation.y -= sway * 0.12 * calm;
+  b.rUpperArm.rotation.x += heave * 0.16 * calm;
+  b.rForeArm.rotation.x -= heave * 0.14 * calm;
+  b.lUpperArm.rotation.y += heave * 0.14 * calm;
+  b.head.rotation.x -= heave * 0.09 * calm;
+  b.head.rotation.y += Math.sin(p.time * 1.4 + seed * 3.1) * 0.22 * calm;
 
   if (p.clawProgress > 0.001) {
     // Windup -> slash -> recovery, lunging into the strike

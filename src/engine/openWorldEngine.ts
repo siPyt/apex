@@ -34,7 +34,7 @@ import {
   poseCalibratedBone,
   synthesizePBRFromImage,
 } from './imageCharacterForge';
-import { animateTripoZombie, buildTripoZombie, isTripoZombieRig } from './zombieForge';
+import { animateTripoZombie, isTripoZombieRig } from './zombieForge';
 import {
   BuildingCollider,
   DestructibleProp,
@@ -1634,19 +1634,8 @@ export class ApexOpenWorldEngine {
       this.setZombieBurn(pooled, 0);
       return pooled;
     }
-    // Distinct Tripo zombie bodies: 80003 sprinting infected, running ghoul, and broad infected brute.
-    const roll = Math.random();
-    let created: RealZombieRig | null = null;
-    if (archetype === 'sprinter' && roll < 0.45 && this.glbs!.zombieRiggedTripo) {
-      created = buildRealZombie(this.glbs!.zombieRiggedTripo, archetype);
-    } else if (archetype === 'leaper' && this.glbs!.zombieLeaperTripo) {
-      created = buildRealZombie(this.glbs!.readyPlayer, archetype, this.glbs!.zombieLeaperTripo);
-    } else if (archetype === 'brute' && this.glbs!.zombieBruteTripo) {
-      created = buildRealZombie(this.glbs!.readyPlayer, archetype, this.glbs!.zombieBruteTripo);
-    } else if (this.glbs!.zombieTripo) {
-      created = buildTripoZombie(this.glbs!.zombieTripo, archetype);
-    }
-    created ??= buildRealZombie(this.glbs!.readyPlayer, archetype);
+    const variantSeed = this.nextEntityId++;
+    const created = buildRealZombie(this.glbs!.readyPlayer, archetype, null, variantSeed);
     this.scene.add(created.root);
     return created;
   }
@@ -4023,9 +4012,11 @@ export class ApexOpenWorldEngine {
           }
         }
         if (heroClose) {
-          // Pack tightly within arm's reach (1.3m–2.1m) so zombies actively surround & claw APEX!
-          const slotAngle = z.id * 2.39996;
-          const slotRadius = 1.32 + (z.id % 3) * 0.36;
+          // Orbit and weave aggressively around APEX instead of freezing in static circles
+          const orbit = Math.sin(this.elapsedTotal * 1.35 + z.id * 1.9) * 0.48;
+          const slotAngle = z.id * 2.39996 + orbit;
+          const slotRadius =
+            1.26 + (z.id % 3) * 0.34 + Math.cos(this.elapsedTotal * 2.2 + z.id) * 0.24;
           goalX = this.playerPos.x + Math.cos(slotAngle) * slotRadius;
           goalZ = this.playerPos.z + Math.sin(slotAngle) * slotRadius;
         } else if (chasedCiv) {
@@ -4209,7 +4200,7 @@ export class ApexOpenWorldEngine {
         }
       }
 
-      if (distToHero2D < 56 || z.clawTimer > 0 || (this.animTick + z.id) % 2 === 0) {
+      if (distToHero2D < 86 || z.clawTimer > 0 || (this.animTick + z.id) % 2 === 0) {
         const animParams = {
           phase: z.animPhase,
           speedRatio: z.currentMoveRatio,
