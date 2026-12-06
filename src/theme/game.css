@@ -86,6 +86,41 @@ ion-content {
   transform: translate(-50%, -50%);
 }
 
+.hud-corner-strip {
+  position: fixed;
+  top: max(12px, env(safe-area-inset-top));
+  left: max(14px, env(safe-area-inset-left));
+  z-index: 9;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  background: rgba(9, 12, 22, 0.56);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(0, 229, 255, 0.24);
+  font-family: var(--font-hud);
+}
+
+.hud-district {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #38bdf8;
+}
+
+.hud-meta {
+  font-size: 11px;
+  color: #e2e8f0;
+  letter-spacing: 0.04em;
+}
+
+.hud-hints {
+  font-size: 10px;
+  color: rgba(226, 232, 240, 0.72);
+}
+
 /* Lower-Left Pop-Up Stack (event banners) */
 .hud-lower-left {
   position: fixed;

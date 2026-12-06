@@ -13,6 +13,7 @@ import {
 import {
   createLandmarkAndInteriorBuilder,
   type AerialDroneActor,
+  type EnterableShellOptions,
   type SkywayTrainActor,
 } from './uniqueLandmarksAndInteriors';
 
@@ -677,6 +678,7 @@ export function buildDiverseBuildingsAndNeighborhoods(
   registerCollider: (b: BuildingCollider) => void,
   destructibles: DestructibleProp[],
   rand: () => number,
+  extraEnterables: EnterableShellOptions[] = [],
 ): DiverseWorldAdditions {
   const dummy = new THREE.Object3D();
   const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
@@ -692,6 +694,9 @@ export function buildDiverseBuildingsAndNeighborhoods(
     rand,
   );
   landmarkBuilder.buildSignatureLandmarksAndStreetDetails();
+  for (const opt of extraEnterables) {
+    landmarkBuilder.addEnterableBuilding(opt);
+  }
 
   const brickBoxes: BoxItem[] = [];
   const blightBoxes: BoxItem[] = [];
@@ -975,7 +980,7 @@ export function buildDiverseBuildingsAndNeighborhoods(
     hvacBoxes.push({ x: x + 2.8, y: height + 1.1, z: z - 2.0, w: 3.2, h: 2.2, d: 2.8 });
     aoFootprints.push([x, z, podW + 4.2, podW + 4.2]);
     registerCollider({ minX: x - podW * 0.5, maxX: x + podW * 0.5, minZ: z - podW * 0.5, maxZ: z + podW * 0.5, minY: 9.2, roofY: height });
-    addStaticPhysBox(x, height * 0.5, z, podW, height, podW, addPhys);
+    addStaticPhysBox(x, 4.65 + (height - 4.65) * 0.5, z, podW, Math.max(2, height - 4.65), podW, addPhys);
   };
 
   // 2. Historic Red/Brown Brick Twin Loft / Apartment Buildings with Rooftop Water Tower, Enterable Ground Bodega & Locked Iron Alley Gate!

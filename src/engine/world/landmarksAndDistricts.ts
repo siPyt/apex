@@ -27,7 +27,12 @@ import {
   buildDiverseBuildingsAndNeighborhoods,
   getCustomNeighborhoodBlockInfo,
 } from './neighborhoodsAndGates';
-import type { AerialDroneActor, SkywayTrainActor } from './uniqueLandmarksAndInteriors';
+import type {
+  AerialDroneActor,
+  EnterableShellOptions,
+  InteriorTheme,
+  SkywayTrainActor,
+} from './uniqueLandmarksAndInteriors';
 
 export interface DistrictBuildOutput {
   yachts: THREE.Group[];
@@ -1396,13 +1401,37 @@ export function buildLandmarksAndDistricts(
   let spireIdx = 0;
   let heliIdx = 0;
 
+  const coreEnterableShells: EnterableShellOptions[] = [];
+  const coreThemes: InteriorTheme[] = ['lobby', 'bodega', 'club', 'bank'];
+
   glassTowers.forEach((t, i) => {
-    const podH = Math.max(4, t.podiumH - 0.04);
-    dummy.position.set(t.x, 0.04 + podH * 0.5, t.z);
+    const hasWalkInLobby = Math.hypot(t.x, t.z) < 260 && t.podiumH >= 9.0;
+    const podBaseY = hasWalkInLobby ? 4.55 : 0.04;
+    const podH = Math.max(2.0, t.podiumH - podBaseY);
+    dummy.position.set(t.x, podBaseY + podH * 0.5, t.z);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(t.podiumW, podH, t.podiumD);
     dummy.updateMatrix();
     podiumInst.setMatrixAt(i, dummy.matrix);
+    if (hasWalkInLobby) {
+      const theme = coreThemes[Math.abs(Math.round((t.x + t.z) / 80) + i) % coreThemes.length];
+      coreEnterableShells.push({
+        x: t.x,
+        z: t.z,
+        w: t.podiumW,
+        d: t.podiumD,
+        totalH: 4.6,
+        facing: t.x >= 0 ? '-x' : '+x',
+        doorW: 3.8,
+        doorH: 3.4,
+        doorKind: 'glass_door',
+        wallColor: new THREE.Color(0xdad5ca),
+        trimColor: new THREE.Color(0xf0ece2),
+        awningColor: new THREE.Color(theme === 'club' ? 0x9f1239 : 0x0f172a),
+        theme,
+        skipOuterRoofVisual: true,
+      });
+    }
 
     // Building footprint Ground-Contact AO shadow skirt
     dummy.position.set(t.x, 0.088, t.z);
@@ -1547,14 +1576,17 @@ export function buildLandmarksAndDistricts(
       maxX: t.x + t.podiumW * 0.5,
       minZ: t.z - t.podiumD * 0.5,
       maxZ: t.z + t.podiumD * 0.5,
+      ...(Math.hypot(t.x, t.z) < 260 && t.podiumH >= 9.0 ? { minY: 4.55 } : {}),
       roofY: actualRoofY,
     });
 
     if (t.addPhysics) {
+      const minPhysY = Math.hypot(t.x, t.z) < 260 && t.podiumH >= 9.0 ? 4.65 : 0;
+      const physH = Math.max(2, actualRoofY - minPhysY);
       const bBody = new CANNON.Body({
         mass: 0,
-        shape: new CANNON.Box(new CANNON.Vec3(t.podiumW * 0.5, actualRoofY * 0.5, t.podiumD * 0.5)),
-        position: new CANNON.Vec3(t.x, actualRoofY * 0.5, t.z),
+        shape: new CANNON.Box(new CANNON.Vec3(t.podiumW * 0.5, physH * 0.5, t.podiumD * 0.5)),
+        position: new CANNON.Vec3(t.x, minPhysY + physH * 0.5, t.z),
       });
       physicsWorld.addBody(bBody);
     }
@@ -1725,13 +1757,36 @@ export function buildLandmarksAndDistricts(
   let rotIdx = 0;
   let poolIdx = 0;
   for (const d of decoBlocks) {
-    dummy.position.set(d.x, d.h * 0.5, d.z);
+    const hasWalkInDeco = Math.hypot(d.x, d.z) <= 340 && d.h >= 10.5;
+    const decoBaseY = hasWalkInDeco ? 4.55 : 0;
+    const decoH = Math.max(2.0, d.h - decoBaseY);
+    dummy.position.set(d.x, decoBaseY + decoH * 0.5, d.z);
     dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(d.w, d.h, d.d);
+    dummy.scale.set(d.w, decoH, d.d);
     dummy.updateMatrix();
     decoInst.setMatrixAt(decoIdx, dummy.matrix);
     decoInst.setColorAt(decoIdx, d.color);
     decoIdx++;
+    if (hasWalkInDeco) {
+      const decoThemes: InteriorTheme[] = ['club', 'bodega', 'lobby'];
+      const theme = decoThemes[Math.abs(Math.round((d.x + d.z) / 80)) % decoThemes.length];
+      coreEnterableShells.push({
+        x: d.x,
+        z: d.z,
+        w: d.w,
+        d: d.d,
+        totalH: 4.6,
+        facing: d.x >= 0 ? '-x' : '+x',
+        doorW: 3.6,
+        doorH: 3.4,
+        doorKind: 'glass_door',
+        wallColor: d.color.clone(),
+        trimColor: new THREE.Color(0xf3eee4),
+        awningColor: d.neonColor.clone(),
+        theme,
+        skipOuterRoofVisual: true,
+      });
+    }
 
     dummy.position.set(d.x, 0.092, d.z);
     dummy.rotation.set(0, 0, 0);
@@ -1785,14 +1840,17 @@ export function buildLandmarksAndDistricts(
       maxX: d.x + d.w * 0.5,
       minZ: d.z - d.d * 0.5,
       maxZ: d.z + d.d * 0.5,
+      ...(Math.hypot(d.x, d.z) <= 340 && d.h >= 10.5 ? { minY: 4.55 } : {}),
       roofY: d.h,
     });
 
     if (d.addPhysics) {
+      const minDecoPhysY = Math.hypot(d.x, d.z) <= 340 && d.h >= 10.5 ? 4.65 : 0;
+      const decoPhysH = Math.max(2, d.h - minDecoPhysY);
       const bBody = new CANNON.Body({
         mass: 0,
-        shape: new CANNON.Box(new CANNON.Vec3(d.w * 0.5, d.h * 0.5, d.d * 0.5)),
-        position: new CANNON.Vec3(d.x, d.h * 0.5, d.z),
+        shape: new CANNON.Box(new CANNON.Vec3(d.w * 0.5, decoPhysH * 0.5, d.d * 0.5)),
+        position: new CANNON.Vec3(d.x, minDecoPhysY + decoPhysH * 0.5, d.z),
       });
       physicsWorld.addBody(bBody);
     }
@@ -2234,6 +2292,7 @@ export function buildLandmarksAndDistricts(
     registerCollider,
     destructibles,
     rand,
+    coreEnterableShells,
   );
   suburbanDriveways.push(...diverseWorld.extraDriveways);
 

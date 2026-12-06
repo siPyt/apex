@@ -1,45 +1,48 @@
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { setWorldRoadWetness } from './world/worldMaterials';
 
-export const LEONIDA_SUN_ELEVATION_DEG = 34.0;
-export const LEONIDA_SUN_AZIMUTH_DEG = 132;
+export const LEONIDA_SUN_ELEVATION_DEG = 21.0;
+export const LEONIDA_SUN_AZIMUTH_DEG = 136;
 
-/**
- * Computes the shared normalized Leonida daytime sun direction vector
- * so Sky scattering, directional sunlight, and shadows align identically.
- */
-export function getLeonidaSunDirection(target = new THREE.Vector3()): THREE.Vector3 {
-  const phi = THREE.MathUtils.degToRad(90 - LEONIDA_SUN_ELEVATION_DEG);
-  const theta = THREE.MathUtils.degToRad(LEONIDA_SUN_AZIMUTH_DEG);
-  return target.setFromSphericalCoords(1, phi, theta);
+export type LeonidaAtmosphereMode = 'sunset' | 'night' | 'noon';
+
+export interface LeonidaAtmosphereController {
+  mode: LeonidaAtmosphereMode;
+  raining: boolean;
+  sunDirection: THREE.Vector3;
+  apply: (
+    mode: LeonidaAtmosphereMode,
+    raining: boolean,
+    sunLight: THREE.DirectionalLight,
+    hemiLight: THREE.HemisphereLight,
+    scene: THREE.Scene,
+    renderer: THREE.WebGLRenderer,
+  ) => THREE.Vector3;
 }
 
 /**
- * Sets up:
- * 1) Crisp, natural daytime Preetham `Sky` (rich blue sky, clear visibility, zero white-out glare).
- * 2) Calibrated Daytime Urban PMREM Environment (`scene.environmentIntensity = 0.86`)
- *    so characters, armor, vehicles, and gritty building textures are 100% clear and readable!
+ * Computes normalized sun direction vector for a given elevation/azimuth in degrees.
  */
-export function applyPhotorealisticHDRI(
-  renderer: THREE.WebGLRenderer,
-  scene: THREE.Scene,
+export function getLeonidaSunDirection(
+  target = new THREE.Vector3(),
+  elevationDeg = LEONIDA_SUN_ELEVATION_DEG,
+  azimuthDeg = LEONIDA_SUN_AZIMUTH_DEG,
 ): THREE.Vector3 {
-  const sky = new Sky();
-  sky.scale.setScalar(52000);
-  sky.frustumCulled = false;
-  scene.add(sky);
+  const phi = THREE.MathUtils.degToRad(90 - elevationDeg);
+  const theta = THREE.MathUtils.degToRad(azimuthDeg);
+  return target.setFromSphericalCoords(1, phi, theta);
+}
 
-  const sunDirection = getLeonidaSunDirection();
-
-  const skyUniforms = sky.material.uniforms;
-  skyUniforms['turbidity'].value = 3.2;
-  skyUniforms['rayleigh'].value = 1.65;
-  skyUniforms['mieCoefficient'].value = 0.0028;
-  skyUniforms['mieDirectionalG'].value = 0.80;
-  skyUniforms['sunPosition'].value.copy(sunDirection);
-
-  // Calibrated bounded PBR environment dome: crisp sky reflections & clear character fill without 10x HDR whitewash!
+function buildSkyProbeTexture(
+  renderer: THREE.WebGLRenderer,
+  zenithHex: number,
+  horizonHex: number,
+  groundHex: number,
+  sunDirection: THREE.Vector3,
+  sunScale: number,
+): THREE.Texture {
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
 
@@ -47,15 +50,15 @@ export function applyPhotorealisticHDRI(
   const skyDomeGeo = new THREE.SphereGeometry(480, 24, 16);
   const pos = skyDomeGeo.attributes.position;
   const cols = new Float32Array(pos.count * 3);
-  const zenithCol = new THREE.Color(0x4a74a8);
-  const horizonCol = new THREE.Color(0x9bb0c4);
-  const groundCol = new THREE.Color(0x343840);
+  const zenithCol = new THREE.Color(zenithHex);
+  const horizonCol = new THREE.Color(horizonHex);
+  const groundCol = new THREE.Color(groundHex);
   const tmp = new THREE.Color();
 
   for (let i = 0; i < pos.count; i++) {
     const ny = pos.getY(i) / 480;
     if (ny >= 0) {
-      tmp.copy(horizonCol).lerp(zenithCol, Math.pow(ny, 0.65));
+      tmp.copy(horizonCol).lerp(zenithCol, Math.pow(ny, 0.62));
     } else {
       tmp.copy(horizonCol).lerp(groundCol, Math.min(1, -ny * 3.0));
     }
@@ -71,19 +74,147 @@ export function applyPhotorealisticHDRI(
     ),
   );
 
-  const sunDisc = new THREE.Mesh(
-    new THREE.SphereGeometry(28, 12, 10),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 2.45, 2.2) }),
-  );
-  sunDisc.position.copy(sunDirection).multiplyScalar(440);
-  envProbeScene.add(sunDisc);
+  if (sunScale > 0.05) {
+    const sunDisc = new THREE.Mesh(
+      new THREE.SphereGeometry(28, 12, 10),
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6 * sunScale, 2.35 * sunScale, 2.0 * sunScale) }),
+    );
+    sunDisc.position.copy(sunDirection).multiplyScalar(440);
+    envProbeScene.add(sunDisc);
+  }
 
-  scene.environment = pmrem.fromScene(envProbeScene, 0.02).texture;
+  const tex = pmrem.fromScene(envProbeScene, 0.02).texture;
   skyDomeGeo.dispose();
   pmrem.dispose();
-  scene.environmentIntensity = 0.86;
+  return tex;
+}
 
-  return sunDirection;
+/**
+ * Sets up Preetham atmospheric Sky, dynamic PMREM reflections, and switchable GTA 6
+ * time-of-day + tropical rain lighting presets (`sunset` default, `night`, `noon`).
+ */
+export function createLeonidaAtmosphereController(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+): LeonidaAtmosphereController {
+  const sky = new Sky();
+  sky.scale.setScalar(52000);
+  sky.frustumCulled = false;
+  scene.add(sky);
+
+  const sunDirection = getLeonidaSunDirection();
+  let envTexCache: THREE.Texture | null = null;
+  let lastEnvKey = '';
+
+  const apply = (
+    mode: LeonidaAtmosphereMode,
+    raining: boolean,
+    sunLight: THREE.DirectionalLight,
+    hemiLight: THREE.HemisphereLight,
+    targetScene: THREE.Scene,
+    targetRenderer: THREE.WebGLRenderer,
+  ): THREE.Vector3 => {
+    const elev = mode === 'noon' ? 36.0 : mode === 'night' ? 9.0 : 21.0;
+    const azim = mode === 'night' ? 155 : LEONIDA_SUN_AZIMUTH_DEG;
+    getLeonidaSunDirection(sunDirection, elev, azim);
+
+    const skyUniforms = sky.material.uniforms;
+    skyUniforms['turbidity'].value = raining ? 9.5 : mode === 'sunset' ? 4.8 : mode === 'night' ? 2.2 : 3.2;
+    skyUniforms['rayleigh'].value = mode === 'night' ? 0.35 : mode === 'sunset' ? 2.15 : 1.65;
+    skyUniforms['mieCoefficient'].value = raining ? 0.012 : mode === 'sunset' ? 0.0046 : 0.0028;
+    skyUniforms['mieDirectionalG'].value = mode === 'sunset' ? 0.84 : 0.78;
+    skyUniforms['sunPosition'].value.copy(
+      mode === 'night'
+        ? getLeonidaSunDirection(new THREE.Vector3(), -2.5, azim)
+        : sunDirection,
+    );
+
+    if (mode === 'night') {
+      sunLight.color.setHex(raining ? 0x6b87b8 : 0x94bfff);
+      sunLight.intensity = raining ? 0.52 : 0.78;
+      hemiLight.color.setHex(0x3a5482);
+      hemiLight.groundColor.setHex(0x161a24);
+      hemiLight.intensity = raining ? 0.58 : 0.64;
+      targetScene.environmentIntensity = raining ? 0.45 : 0.58;
+      targetRenderer.toneMappingExposure = 1.14;
+      if (targetScene.fog instanceof THREE.FogExp2) {
+        targetScene.fog.color.setHex(raining ? 0x0b1220 : 0x0f182a);
+        targetScene.fog.density = raining ? 0.00115 : 0.00072;
+      }
+    } else if (mode === 'noon') {
+      sunLight.color.setHex(raining ? 0xd2dce8 : 0xfff5e6);
+      sunLight.intensity = raining ? 1.25 : 2.12;
+      hemiLight.color.setHex(raining ? 0x8ea4bd : 0xcbe2fa);
+      hemiLight.groundColor.setHex(0x464e5a);
+      hemiLight.intensity = raining ? 0.72 : 0.86;
+      targetScene.environmentIntensity = raining ? 0.65 : 0.88;
+      targetRenderer.toneMappingExposure = 1.02;
+      if (targetScene.fog instanceof THREE.FogExp2) {
+        targetScene.fog.color.setHex(raining ? 0x6f7d8f : 0x9eb8cc);
+        targetScene.fog.density = raining ? 0.00088 : 0.00042;
+      }
+    } else {
+      // Rich Vice City Golden Dusk / Sunset (deep warm highlights + cool shadows matching dark armor & horror hordes)
+      sunLight.color.setHex(raining ? 0xc2c8d8 : 0xffcfa0);
+      sunLight.intensity = raining ? 1.18 : 2.02;
+      hemiLight.color.setHex(raining ? 0x6f86a8 : 0x86aad8);
+      hemiLight.groundColor.setHex(0x303848);
+      hemiLight.intensity = raining ? 0.72 : 0.82;
+      targetScene.environmentIntensity = raining ? 0.62 : 0.82;
+      targetRenderer.toneMappingExposure = raining ? 1.06 : 1.04;
+      if (targetScene.fog instanceof THREE.FogExp2) {
+        targetScene.fog.color.setHex(raining ? 0x5c6678 : 0x8d7b7e);
+        targetScene.fog.density = raining ? 0.00095 : 0.00054;
+      }
+    }
+
+    setWorldRoadWetness(raining ? 0.96 : mode === 'night' ? 0.42 : mode === 'sunset' ? 0.28 : 0.14);
+
+    const envKey = `${mode}:${raining ? 1 : 0}`;
+    if (envKey !== lastEnvKey) {
+      lastEnvKey = envKey;
+      const old = envTexCache;
+      const zenith = mode === 'night' ? 0x0b1630 : raining ? 0x455870 : mode === 'sunset' ? 0x3b6399 : 0x4a74a8;
+      const horizon = mode === 'night' ? 0x1d2e4c : raining ? 0x6c7c8e : mode === 'sunset' ? 0xc79276 : 0x9bb0c4;
+      const ground = mode === 'night' ? 0x141820 : 0x2f343e;
+      envTexCache = buildSkyProbeTexture(
+        targetRenderer,
+        zenith,
+        horizon,
+        ground,
+        sunDirection,
+        mode === 'night' || raining ? 0.18 : 1.0,
+      );
+      targetScene.environment = envTexCache;
+      old?.dispose();
+    }
+
+    controller.mode = mode;
+    controller.raining = raining;
+    return sunDirection;
+  };
+
+  const controller: LeonidaAtmosphereController = {
+    mode: 'sunset',
+    raining: false,
+    sunDirection,
+    apply,
+  };
+
+  return controller;
+}
+
+/**
+ * Legacy helper preserving existing calls while initializing the default golden-hour PBR environment.
+ */
+export function applyPhotorealisticHDRI(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+): THREE.Vector3 {
+  const ctrl = createLeonidaAtmosphereController(renderer, scene);
+  const dummySun = new THREE.DirectionalLight();
+  const dummyHemi = new THREE.HemisphereLight();
+  return ctrl.apply('sunset', false, dummySun, dummyHemi, scene, renderer);
 }
 
 /**

@@ -3106,7 +3106,11 @@ function mountTripoGlbOnApexSkeleton(
       const uz = pos.getZ(i);
       uyCache[i] = uy;
       wp.set(ux * cloned.scale.x, uy * cloned.scale.y, uz * cloned.scale.z);
-      const isCapeBack = options.apexCleanup && uz < -0.095 && uy < 1.46;
+      const isCapeBack =
+        options.apexCleanup &&
+        uy < 1.46 &&
+        (uz < -0.068 || (uy < 0.45 && Math.abs(ux) > 0.20 && uz < -0.03)) &&
+        !(uy < 0.22 && Math.abs(ux) < 0.17 && uz > -0.082);
 
       // Partition outer arms/hands cleanly from torso/hips/thighs on arms-down & broad Tripo sculpts
       const inLeftArm =
@@ -3191,19 +3195,88 @@ function mountTripoGlbOnApexSkeleton(
       pos.setXYZ(i, wp.x, wp.y, wp.z);
     }
 
-    // 2-pass neighbor Laplacian skin-weight relaxation along bone seams (preserves 100% of mesh triangles — zero holes!)
-    if ((isArmsDown || isBroadBrute) && g.index) {
+    // 2-pass anatomically-guarded Laplacian skin-weight relaxation (zero torso/armpit holes, zero arm-to-leg/cape web spikes!)
+    if ((isArmsDown || isBroadBrute || options.apexCleanup) && g.index) {
+      const nBones = activeSkeleton.bones.length;
+      const boneGroup = new Uint8Array(nBones);
+      for (let bi = 0; bi < nBones; bi++) {
+        const bName = activeSkeleton.bones[bi].name;
+        if (bName === 'LeftArm' || bName === 'LeftForeArm' || bName === 'LeftHand') {
+          boneGroup[bi] = 1;
+        } else if (bName === 'RightArm' || bName === 'RightForeArm' || bName === 'RightHand') {
+          boneGroup[bi] = 2;
+        } else if (
+          bName === 'LeftUpLeg' ||
+          bName === 'LeftLeg' ||
+          bName === 'LeftFoot' ||
+          bName === 'RightUpLeg' ||
+          bName === 'RightLeg' ||
+          bName === 'RightFoot'
+        ) {
+          boneGroup[bi] = 3;
+        }
+      }
+
       const idxAttr = g.index;
-      const adj: number[][] = Array.from({ length: vCount }, () => []);
+      // Separate only marching-cubes bridge triangles where hanging arms/hands fuse to waist/hips/thighs below the armpit,
+      // or where a ground-length cape hem fuses onto boots/calves well below the pelvis.
+      let maxModelY = 1.75;
+      for (let i = 0; i < vCount; i++) {
+        const py = pos.getY(i);
+        if (py > maxModelY) maxModelY = py;
+      }
+      const lowTorsoY = maxModelY * 0.705; // ~1.26m on 1.8m human (well below shoulder/armpit at ~1.36m)
+      const belowPelvisY = maxModelY * 0.45; // ~0.81m on 1.8m human (leaves groin/hip 100% welded)
+      const cleanIdx: number[] = [];
+      let strippedArmLegTris = 0;
       for (let f = 0; f < idxAttr.count; f += 3) {
         const a = idxAttr.getX(f);
         const b = idxAttr.getX(f + 1);
         const c = idxAttr.getX(f + 2);
-        adj[a].push(b, c);
-        adj[b].push(a, c);
-        adj[c].push(a, b);
+        const ga = boneGroup[skinIndices[a * 4]];
+        const gb = boneGroup[skinIndices[b * 4]];
+        const gc = boneGroup[skinIndices[c * 4]];
+        const hasArm = ga === 1 || gb === 1 || gc === 1 || ga === 2 || gb === 2 || gc === 2;
+        const hasLeg = ga === 3 || gb === 3 || gc === 3;
+        const maxTriY = Math.max(pos.getY(a), pos.getY(b), pos.getY(c));
+        const hasLowTorso = (ga === 0 || gb === 0 || gc === 0) && maxTriY < lowTorsoY;
+        const hasCapeLegBridge =
+          options.apexCleanup &&
+          (ga === 0 || gb === 0 || gc === 0) &&
+          hasLeg &&
+          maxTriY < belowPelvisY;
+        if ((hasArm && (hasLeg || hasLowTorso)) || hasCapeLegBridge) {
+          strippedArmLegTris++;
+          continue;
+        }
+        cleanIdx.push(a, b, c);
       }
-      const nBones = activeSkeleton.bones.length;
+      if (strippedArmLegTris > 0 && cleanIdx.length >= 3) {
+        g.setIndex(cleanIdx);
+      }
+
+      const activeIdx = g.index;
+      const adj: number[][] = Array.from({ length: vCount }, () => []);
+      const canBlendVerts = (u: number, v: number): boolean => {
+        const gu = boneGroup[skinIndices[u * 4]];
+        const gv = boneGroup[skinIndices[v * 4]];
+        if (gu === gv) return true;
+        if ((gu === 0 && gv === 3) || (gu === 3 && gv === 0)) {
+          return Math.min(pos.getY(u), pos.getY(v)) >= belowPelvisY;
+        }
+        if ((gu === 0 && (gv === 1 || gv === 2)) || (gv === 0 && (gu === 1 || gu === 2))) {
+          return Math.min(pos.getY(u), pos.getY(v)) >= lowTorsoY;
+        }
+        return false;
+      };
+      for (let f = 0; f < activeIdx.count; f += 3) {
+        const a = activeIdx.getX(f);
+        const b = activeIdx.getX(f + 1);
+        const c = activeIdx.getX(f + 2);
+        if (canBlendVerts(a, b)) { adj[a].push(b); adj[b].push(a); }
+        if (canBlendVerts(b, c)) { adj[b].push(c); adj[c].push(b); }
+        if (canBlendVerts(c, a)) { adj[c].push(a); adj[a].push(c); }
+      }
       const dense = new Float32Array(vCount * nBones);
       for (let i = 0; i < vCount; i++) {
         for (let k = 0; k < 4; k++) {

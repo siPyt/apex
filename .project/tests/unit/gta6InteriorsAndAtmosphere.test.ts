@@ -1,0 +1,144 @@
+import * as THREE from 'three';
+import * as CANNON from 'cannon-es';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { getLeonidaSunDirection } from '../../../src/engine/hdriEnvironment';
+import { setWorldRoadWetness } from '../../../src/engine/world/worldMaterials';
+import { buildDiverseBuildingsAndNeighborhoods } from '../../../src/engine/world/neighborhoodsAndGates';
+import type { BuildingCollider, DestructibleProp } from '../../../src/engine/viceCityWorld';
+
+function createMock2dContext(): CanvasRenderingContext2D {
+  const noop = () => {};
+  const gradientStub = { addColorStop: noop };
+  const base: Record<string, unknown> = {
+    fillStyle: '#000000',
+    strokeStyle: '#000000',
+    lineWidth: 1,
+    font: '16px sans-serif',
+    textAlign: 'left',
+    textBaseline: 'alphabetic',
+    globalAlpha: 1,
+    globalCompositeOperation: 'source-over',
+    shadowColor: 'transparent',
+    shadowBlur: 0,
+    shadowOffsetX: 0,
+    shadowOffsetY: 0,
+    createLinearGradient: () => gradientStub,
+    createRadialGradient: () => gradientStub,
+    createPattern: () => null,
+    createImageData: (w: number, h: number) => ({
+      width: w,
+      height: h,
+      data: new Uint8ClampedArray(Math.max(1, w) * Math.max(1, h) * 4),
+    }),
+    getImageData: (_x: number, _y: number, w: number, h: number) => ({
+      width: w,
+      height: h,
+      data: new Uint8ClampedArray(Math.max(1, w) * Math.max(1, h) * 4),
+    }),
+    measureText: (text: string) => ({ width: text.length * 8 }),
+  };
+
+  return new Proxy(base, {
+    get(target, prop) {
+      if (prop in target) return target[prop as string];
+      return noop;
+    },
+  }) as unknown as CanvasRenderingContext2D;
+}
+
+describe('GTA 6 walk-in interiors, doors, and Leonida atmosphere', () => {
+  beforeAll(() => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(((contextId: string) => {
+      if (contextId === '2d') return createMock2dContext();
+      return null;
+    }) as typeof HTMLCanvasElement.prototype.getContext);
+  });
+
+  afterAll(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('registers walk-in landmark & core downtown interiors with unobstructed ground doorways and raised upper physics boxes', () => {
+    const scene = new THREE.Scene();
+    const physicsWorld = new CANNON.World();
+    const texLoader = new THREE.TextureLoader();
+    const colliders: BuildingCollider[] = [];
+    const destructibles: DestructibleProp[] = [];
+    let seed = 42;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+
+    buildDiverseBuildingsAndNeighborhoods(
+      scene,
+      physicsWorld,
+      texLoader,
+      (b) => colliders.push(b),
+      destructibles,
+      rand,
+      [
+        {
+          x: 40,
+          z: -120,
+          w: 38,
+          d: 38,
+          totalH: 4.6,
+          facing: '-x',
+          doorW: 3.8,
+          doorH: 3.4,
+          doorKind: 'glass_door',
+          wallColor: new THREE.Color(0xdad5ca),
+          theme: 'lobby',
+          skipOuterRoofVisual: true,
+        },
+      ],
+    );
+
+    const openableDoors = destructibles.filter(
+      (d) => d.kind === 'glass_door' || d.kind === 'door',
+    );
+    expect(openableDoors.length).toBeGreaterThan(10);
+
+    // Bank (40, 40) front door at ~x = 26, z = 40: walking at foot level y = 0 hits zero non-door blocking colliders once door opens.
+    const bankUpper = colliders.find(
+      (c) =>
+        c.minX <= 40 &&
+        c.maxX >= 40 &&
+        c.minZ <= 40 &&
+        c.maxZ >= 40 &&
+        (c.minY ?? 0) >= 4.4,
+    );
+    expect(bankUpper).toBeDefined();
+
+    // Custom core lobby at (40, -120) must have an automatic glass entrance door facing x = 21.
+    const coreLobbyDoor = destructibles.find(
+      (d) => d.kind === 'glass_door' && Math.abs(d.z - -120) < 1.5 && d.x > 18 && d.x < 25,
+    );
+    expect(coreLobbyDoor).toBeDefined();
+
+    // Bank Cannon physics tower clearance stays above walk-in doorway height (minY >= 4.65m).
+    const lowBankPhysicsBlock = physicsWorld.bodies.find((b) => {
+      const shape = b.shapes[0];
+      if (!(shape instanceof CANNON.Box)) return false;
+      const inBankFootprint = Math.abs(b.position.x - 42) < 2 && Math.abs(b.position.z - 40) < 2;
+      const bottomY = b.position.y - shape.halfExtents.y;
+      return inBankFootprint && bottomY < 4.0;
+    });
+    expect(lowBankPhysicsBlock).toBeUndefined();
+  });
+
+  it('keeps sun direction vectors normalized across elevations and clamps road wetness cleanly', () => {
+    for (const elev of [9, 21, 36]) {
+      const v = getLeonidaSunDirection(new THREE.Vector3(), elev, 136);
+      expect(v.length()).toBeCloseTo(1, 5);
+      expect(v.y).toBeGreaterThan(0);
+    }
+
+    expect(() => {
+      setWorldRoadWetness(-0.5);
+      setWorldRoadWetness(0.28);
+      setWorldRoadWetness(1.4);
+    }).not.toThrow();
+  });
+});

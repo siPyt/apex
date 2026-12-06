@@ -54,8 +54,10 @@ import {
   spawnSouthBeachFlamingos,
 } from './viceCityWorld';
 import {
-  applyPhotorealisticHDRI,
+  createLeonidaAtmosphereController,
   createUltraHDSharpenPass,
+  type LeonidaAtmosphereController,
+  type LeonidaAtmosphereMode,
 } from './hdriEnvironment';
 import { createLeonidaColorGradePass } from './leonidaColorGradePass';
 import { loadCoreGLBAssets, LoadedGameGLBs } from './glbAssetLoader';
@@ -221,7 +223,12 @@ export class ApexOpenWorldEngine {
   private frameCapMs = 0;
   private lastFrameAt = 0;
   private sunLight!: THREE.DirectionalLight;
+  private hemiLight!: THREE.HemisphereLight;
   private heroKeyLight!: THREE.PointLight;
+  private atmoController!: LeonidaAtmosphereController;
+  private atmoMode: LeonidaAtmosphereMode = 'sunset';
+  private isRaining = false;
+  private rainLines: THREE.LineSegments | null = null;
   private maxDeviceDpr = 1.35;
 
   private physicsWorld!: CANNON.World;
@@ -260,6 +267,8 @@ export class ApexOpenWorldEngine {
   private castHandSide = 1;
   private adaptiveDprScale = 1.0;
   private lowFpsStreak = 0;
+  private highFpsStreak = 0;
+  private telemetryWarmupTicks = 0;
   private camOcclusionFrac = 1.0;
   // Start grounded right on Downtown Leonida / Neon Palm Boulevard surrounded by bustling city life.
   private playerPos = new THREE.Vector3(DOWNTOWN_LEONIDA_SPAWN.x, 0, DOWNTOWN_LEONIDA_SPAWN.z);
@@ -277,6 +286,8 @@ export class ApexOpenWorldEngine {
   private isBoosting = false;
   private isSlamming = false;
   private spaceHoldTime = 0;
+  private airTimeSec = 0;
+  private shoulderOffset = 0.46;
 
   private heldVehicle: WorldVehicle | null = null;
   private liftPhase: CarLiftPhase = 'none';
@@ -354,7 +365,7 @@ export class ApexOpenWorldEngine {
     this.isPhoneDevice = isTouchDevice && isPhoneScreen;
     this.deviceTier = !isTouchDevice ? 'desktop' : isPhoneScreen ? 'phone' : 'tablet';
     // Phones & tablets use true 32-bit RGBA8 direct rendering at native 1.0–1.2x CSS resolution for locked 60 FPS!
-    this.maxDeviceDpr = isPhoneScreen ? 1.0 : isTouchDevice ? 1.2 : 1.5;
+    this.maxDeviceDpr = isPhoneScreen ? 1.0 : isTouchDevice ? 1.2 : 1.85;
     const dpr = Math.min(window.devicePixelRatio || 1, this.maxDeviceDpr);
     this.frameCapMs = isTouchDevice ? 1000 / 60 : 0;
 
@@ -381,7 +392,7 @@ export class ApexOpenWorldEngine {
     this.container.innerHTML = '';
     this.container.appendChild(this.renderer.domElement);
 
-    applyPhotorealisticHDRI(this.renderer, this.scene);
+    this.atmoController = createLeonidaAtmosphereController(this.renderer, this.scene);
 
     // DESKTOP ONLY: 64-bit HalfFloat multi-pass HDR EffectComposer.
     // PHONES & TABLETS: Direct 32-bit RGBA8 hardware backbuffer rendering (eliminates 5-pass tile-GPU memory thrashing!).
@@ -409,32 +420,75 @@ export class ApexOpenWorldEngine {
       this.composer.addPass(new OutputPass());
       this.colorGradePass = createLeonidaColorGradePass(width, height, dpr, false);
       this.composer.addPass(this.colorGradePass);
+      this.fxaaPass = new ShaderPass(FXAAShader);
+      const pxW = 1 / Math.max(1, width * dpr);
+      const pxH = 1 / Math.max(1, height * dpr);
+      if (this.fxaaPass.uniforms?.resolution?.value?.set) {
+        this.fxaaPass.uniforms.resolution.value.set(pxW, pxH);
+      }
+      this.composer.addPass(this.fxaaPass);
       this.sharpenPass = createUltraHDSharpenPass(width, height, dpr);
       this.composer.addPass(this.sharpenPass);
     }
-    void FXAAShader;
 
-    const hemiLight = new THREE.HemisphereLight(0xcbe2fa, 0x48505c, 0.78);
-    this.scene.add(hemiLight);
+    this.hemiLight = new THREE.HemisphereLight(0x86aad8, 0x303848, 0.82);
+    this.scene.add(this.hemiLight);
 
     const shadowRes = 2048;
-    this.sunLight = new THREE.DirectionalLight(0xfff5e6, 1.88);
-    this.sunLight.position.set(88, 128, -72);
+    const d = 68;
+    this.sunLight = new THREE.DirectionalLight(0xffcfa0, 2.02);
+    const sunDir = this.atmoController.apply(
+      this.atmoMode,
+      this.isRaining,
+      this.sunLight,
+      this.hemiLight,
+      this.scene,
+      this.renderer,
+    );
+    this.sunLight.position.copy(sunDir).multiplyScalar(185);
     this.sunLight.castShadow = !isTouchDevice;
     this.sunLight.shadow.mapSize.width = shadowRes;
     this.sunLight.shadow.mapSize.height = shadowRes;
-    this.sunLight.shadow.camera.near = 4;
-    this.sunLight.shadow.camera.far = 260;
-    const d = 58;
+    this.sunLight.shadow.camera.near = 6;
+    this.sunLight.shadow.camera.far = 360;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0004;
-    // Normal offset of roughly one shadow texel (116 m / map size): removes striped shadow acne.
-    this.sunLight.shadow.normalBias = ((2 * d) / shadowRes) * 0.6;
+    this.sunLight.shadow.bias = -0.00028;
+    // Normal offset scaled to ~0.52 shadow texels (136 m / 2048): removes shadow acne without peter-panning.
+    this.sunLight.shadow.normalBias = ((2 * d) / shadowRes) * 0.52;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
+
+    // Lightweight GPU rain streaks centered around the camera when Rain [R] is active.
+    const dropCount = isTouchDevice ? 320 : 680;
+    const rainPos = new Float32Array(dropCount * 6);
+    for (let i = 0; i < dropCount; i++) {
+      const rx = (Math.random() - 0.5) * 30;
+      const ry = Math.random() * 20;
+      const rz = (Math.random() - 0.5) * 30;
+      rainPos[i * 6] = rx;
+      rainPos[i * 6 + 1] = ry;
+      rainPos[i * 6 + 2] = rz;
+      rainPos[i * 6 + 3] = rx - 0.14;
+      rainPos[i * 6 + 4] = ry - 0.85;
+      rainPos[i * 6 + 5] = rz - 0.08;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
+    this.rainLines = new THREE.LineSegments(
+      rainGeo,
+      new THREE.LineBasicMaterial({
+        color: 0xcbe2ff,
+        transparent: true,
+        opacity: 0.34,
+        depthWrite: false,
+      }),
+    );
+    this.rainLines.frustumCulled = false;
+    this.rainLines.visible = this.isRaining;
+    this.scene.add(this.rainLines);
 
     // Close-range character key/rim fill light so dark-armored APEX, zombies & civilians are ALWAYS easy to see, even in alleys or indoors!
     this.heroKeyLight = new THREE.PointLight(0xf0f6ff, 1.45, 14, 1.4);
@@ -788,13 +842,41 @@ export class ApexOpenWorldEngine {
     if (code === 'KeyF') {
       this.toggleFlight();
     } else if (code === 'Space') {
-      if (!this.isFlying && !this.isPlayerGrounded()) {
+      // Deliberate double-tap in mid-air triggers flight without turning normal street jumps into accidental takeoff.
+      if (!this.isFlying && !this.isPlayerGrounded() && this.airTimeSec > 0.16) {
         this.isFlying = true;
+        this.playerVel.y = Math.max(this.playerVel.y, 16);
       }
     } else if (code === 'KeyE') {
       this.triggerCarGrabOrThrow();
     } else if (code === 'KeyG') {
       this.triggerMeteorSlam();
+    } else if (code === 'KeyT') {
+      const next: Record<LeonidaAtmosphereMode, LeonidaAtmosphereMode> = {
+        sunset: 'night',
+        night: 'noon',
+        noon: 'sunset',
+      };
+      this.atmoMode = next[this.atmoMode];
+      this.atmoController.apply(
+        this.atmoMode,
+        this.isRaining,
+        this.sunLight,
+        this.hemiLight,
+        this.scene,
+        this.renderer,
+      );
+    } else if (code === 'KeyR') {
+      this.isRaining = !this.isRaining;
+      this.atmoController.apply(
+        this.atmoMode,
+        this.isRaining,
+        this.sunLight,
+        this.hemiLight,
+        this.scene,
+        this.renderer,
+      );
+      if (this.rainLines) this.rainLines.visible = this.isRaining;
     }
   };
 
@@ -858,7 +940,7 @@ export class ApexOpenWorldEngine {
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
     this.camYaw -= dx * 0.0052;
-    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0045, -1.46, 1.46);
+    this.camPitch = THREE.MathUtils.clamp(this.camPitch - dy * 0.0042, -1.46, 1.46);
   };
 
   private handleMouseUp = (): void => {
@@ -1103,33 +1185,36 @@ export class ApexOpenWorldEngine {
 
     const origin = this.getCastingFistPosition();
     const aimDir = this.getAimDirection();
+    const camOffset = this.camera.position.distanceTo(origin);
 
     // Check if aiming at a destructible door, roll-up garage bay, security gate, fence, or wall!
-    const barrierHit = this.raycastDestructibleProp(this.camera.position, aimDir, 54);
+    const barrierHit = this.raycastDestructibleProp(this.camera.position, aimDir, 54 + camOffset);
 
     let firstTarget: ActiveZombie | null = null;
     let bestScore = Infinity;
-    let firstTargetDist = Infinity;
+    let firstTargetCamDist = Infinity;
 
+    // Score targets along the camera's crosshair ray so 3rd-person bolts converge on what is under the reticle.
     for (const z of this.zombies) {
       if (z.hp <= 0) continue;
       const zPos = new THREE.Vector3(z.x, z.y + 1.1, z.z);
-      const toZ = zPos.clone().sub(origin);
-      const dist = toZ.length();
-      if (dist > 52) continue;
-      const align = aimDir.dot(toZ.normalize());
-      if (align > 0.3 || dist < 9) {
-        const score = dist * (1.35 - Math.max(0, align));
+      const fromCam = zPos.clone().sub(this.camera.position);
+      const camDist = fromCam.length();
+      if (camDist < 1.2 || camDist > 52 + camOffset) continue;
+      const align = aimDir.dot(fromCam.divideScalar(camDist));
+      const worldDist = zPos.distanceTo(origin);
+      if (align > 0.88 || (align > 0.4 && worldDist < 8.5)) {
+        const score = camDist * (1.25 - align);
         if (score < bestScore) {
           bestScore = score;
           firstTarget = z;
-          firstTargetDist = dist;
+          firstTargetCamDist = camDist;
         }
       }
     }
 
-    const barrierDistFromOrigin = barrierHit ? barrierHit.hitPoint.distanceTo(origin) : Infinity;
-    if (barrierHit && (!firstTarget || barrierDistFromOrigin < firstTargetDist + 1.5)) {
+    const barrierCamDist = barrierHit ? barrierHit.dist : Infinity;
+    if (barrierHit && (!firstTarget || barrierCamDist < firstTargetCamDist + 1.2)) {
       this.lightning.strike(origin, barrierHit.hitPoint, {
         thickness: 1.3,
         lifetime: 0.34,
@@ -1142,16 +1227,16 @@ export class ApexOpenWorldEngine {
     }
 
     if (!firstTarget) {
-      let reach = 44;
+      let camReach = 46 + camOffset;
       let hitGround = false;
       if (aimDir.y < -0.02) {
-        const groundT = (origin.y - 0.05) / -aimDir.y;
-        if (groundT < reach) {
-          reach = groundT;
+        const groundT = (this.camera.position.y - 0.05) / -aimDir.y;
+        if (groundT > 1 && groundT < camReach) {
+          camReach = groundT;
           hitGround = true;
         }
       }
-      const endPt = origin.clone().addScaledVector(aimDir, reach);
+      const endPt = this.camera.position.clone().addScaledVector(aimDir, camReach);
       if (endPt.y < 0.05) endPt.y = 0.05;
       this.lightning.strike(origin, endPt, {
         thickness: 1.0,
@@ -1588,12 +1673,12 @@ export class ApexOpenWorldEngine {
     }
 
     const police = isPolice ? this.glbs!.policeOfficerTripo : null;
-    const customNpc = police ? null : this.glbs!.npcLineupTripo;
+    // Use 35k-triangle studio ReadyPlayer humans for non-police street civilians instead of 1k-tri low-poly cutouts.
     const created = buildRealisticCivilian(
       this.glbs!.readyPlayer,
       seed,
-      police ?? customNpc,
-      police ? undefined : `NPC_${seed % 20}`,
+      police ?? null,
+      undefined,
       isPolice,
     );
     this.scene.add(created.root);
@@ -2531,13 +2616,25 @@ export class ApexOpenWorldEngine {
       this.fireChainLightning();
     }
 
+    const groundedNow = this.isPlayerGrounded();
+    this.airTimeSec = groundedNow ? 0 : this.airTimeSec + dt;
     if (this.keys.has('Space') || this.mobileAscend > 0) {
       this.spaceHoldTime += dt;
-      if (!this.isFlying && this.spaceHoldTime > 0.14) {
-        this.isFlying = true;
-      }
     } else {
       this.spaceHoldTime = 0;
+    }
+
+    // Automatically swing open walk-in doors (storefronts, hotel lobbies, clubs, banks, hospitals) on approach.
+    for (const prop of this.worldEnv.destructibles) {
+      if (prop.broken || (prop.kind !== 'glass_door' && prop.kind !== 'door')) continue;
+      if (this.playerPos.y > prop.collider.roofY + 0.6) continue;
+      const dx = prop.x - this.playerPos.x;
+      const dz = prop.z - this.playerPos.z;
+      if (dx * dx + dz * dz < 11.5) {
+        prop.broken = true;
+        prop.collider.disabled = true;
+        prop.hideInstance();
+      }
     }
 
     let moveForward = -this.mobileMove.y;
@@ -2584,7 +2681,7 @@ export class ApexOpenWorldEngine {
         const camFwdZ = -Math.cos(this.camYaw);
         const camRightX = Math.cos(this.camYaw);
         const camRightZ = -Math.sin(this.camYaw);
-        const runSpeed = boostRequested ? 28 : 16;
+        const runSpeed = boostRequested ? 19.0 : 8.2;
 
         this.playerVel.x = THREE.MathUtils.lerp(
           this.playerVel.x,
@@ -2597,8 +2694,8 @@ export class ApexOpenWorldEngine {
           dt * 10,
         );
 
-        if (this.keys.has('Space') && this.isPlayerGrounded()) {
-          this.playerVel.y = 16;
+        if (this.keys.has('Space') && groundedNow) {
+          this.playerVel.y = 14.2;
         }
         this.playerVel.y -= 34 * dt;
       }
@@ -2702,12 +2799,28 @@ export class ApexOpenWorldEngine {
 
     this.animateApexRig(dt, isMoving, boostRequested);
 
-    this.sunLight.position.set(
-      this.playerPos.x + 75,
-      this.playerPos.y + 128,
-      this.playerPos.z - 60,
-    );
-    this.sunLight.target.position.copy(this.playerPos);
+    // Texel-snap the shadow target along the active sun ortho basis so shadows never crawl when moving.
+    const sunDir = this.atmoController.sunDirection;
+    const zx = sunDir.x;
+    const zy = sunDir.y;
+    const zz = sunDir.z;
+    const rLen = Math.hypot(zz, zx) || 1;
+    const rx = zz / rLen;
+    const rz = -zx / rLen;
+    const ux = zy * rz;
+    const uy = zz * rx - zx * rz;
+    const uz = -zy * rx;
+    const shadowTexel = (2 * 68) / 2048;
+    const qx = Math.round((this.playerPos.x * rx + this.playerPos.z * rz) / shadowTexel) * shadowTexel;
+    const qy =
+      Math.round((this.playerPos.x * ux + this.playerPos.y * uy + this.playerPos.z * uz) / shadowTexel) *
+      shadowTexel;
+    const qz = this.playerPos.x * zx + this.playerPos.y * zy + this.playerPos.z * zz;
+    const snapX = rx * qx + ux * qy + zx * qz;
+    const snapY = uy * qy + zy * qz;
+    const snapZ = rz * qx + uz * qy + zz * qz;
+    this.sunLight.target.position.set(snapX, snapY, snapZ);
+    this.sunLight.position.set(snapX + zx * 185, snapY + zy * 185, snapZ + zz * 185);
     // Position character fill light between camera and APEX so hero & nearby enemies stay 100% clear from every angle!
     this.heroKeyLight.position.set(
       this.playerPos.x + Math.sin(this.camYaw) * 2.4,
@@ -4672,15 +4785,20 @@ export class ApexOpenWorldEngine {
 
         z.animPhase += dt * (actualSpeed > 0.14 ? actualSpeed * 2.15 : 0.72);
 
-        // Attach / grapple onto victims on contact & turn them into new horde zombies!
+        // Attach / grapple onto victims on contact with spread offsets & collision checks (zero teleport stacking!)
         if (chasedCiv && z.clawTimer <= 0 && Math.hypot(chasedCiv.x - z.x, chasedCiv.z - z.z) < 2.25) {
           const dxC = chasedCiv.x - z.x;
           const dzC = chasedCiv.z - z.z;
-          const dC = Math.hypot(dxC, dzC) || 1;
-          z.facingYaw = Math.atan2(dxC, dzC);
+          const baseAng = Math.atan2(dzC, dxC);
+          const spreadAng = baseAng + ((z.id % 5) - 2) * 0.42;
+          const slotX = chasedCiv.x - Math.cos(spreadAng) * 0.84;
+          const slotZ = chasedCiv.z - Math.sin(spreadAng) * 0.84;
+          if (!this.worldEnv.queryBuildingAt(slotX, slotZ, 0.45, z.y)) {
+            z.x = THREE.MathUtils.lerp(z.x, slotX, Math.min(1, dt * 16));
+            z.z = THREE.MathUtils.lerp(z.z, slotZ, Math.min(1, dt * 16));
+          }
+          z.facingYaw = Math.atan2(chasedCiv.x - z.x, chasedCiv.z - z.z);
           z.rig.root.rotation.y = z.facingYaw;
-          z.x = chasedCiv.x - (dxC / dC) * 0.74;
-          z.z = chasedCiv.z - (dzC / dC) * 0.74;
           z.grappledTargetId = chasedCiv.id;
           z.grappleTimer = 0.68;
           z.clawVariant = (z.clawVariant + 1) % 3;
@@ -4717,8 +4835,14 @@ export class ApexOpenWorldEngine {
           z.facingYaw = Math.atan2(dxC, dzC);
           z.rig.root.rotation.y = z.facingYaw;
           if (dC < 2.8) {
-            z.x = chasedCiv.x - (dxC / dC) * 0.74;
-            z.z = chasedCiv.z - (dzC / dC) * 0.74;
+            const baseAng = Math.atan2(dzC, dxC);
+            const spreadAng = baseAng + ((z.id % 5) - 2) * 0.42;
+            const slotX = chasedCiv.x - Math.cos(spreadAng) * 0.84;
+            const slotZ = chasedCiv.z - Math.sin(spreadAng) * 0.84;
+            if (!this.worldEnv.queryBuildingAt(slotX, slotZ, 0.45, z.y)) {
+              z.x = THREE.MathUtils.lerp(z.x, slotX, Math.min(1, dt * 16));
+              z.z = THREE.MathUtils.lerp(z.z, slotZ, Math.min(1, dt * 16));
+            }
           }
         } else {
           z.grappledTargetId = null;
@@ -4795,6 +4919,34 @@ export class ApexOpenWorldEngine {
   }
 
   private updateVFX(dt: number): void {
+    if (this.isRaining && this.rainLines) {
+      const posAttr = this.rainLines.geometry.attributes.position as THREE.BufferAttribute;
+      const arr = posAttr.array as Float32Array;
+      const cx = this.camera.position.x;
+      const cy = this.camera.position.y;
+      const cz = this.camera.position.z;
+      const fallY = 26 * dt;
+      const windX = -3.8 * dt;
+      for (let i = 0; i < arr.length; i += 6) {
+        arr[i] += windX;
+        arr[i + 1] -= fallY;
+        arr[i + 3] += windX;
+        arr[i + 4] -= fallY;
+        if (arr[i + 1] < cy - 8 || Math.abs(arr[i] - cx) > 16 || Math.abs(arr[i + 2] - cz) > 16) {
+          const rx = cx + (Math.random() - 0.5) * 30;
+          const ry = cy + 6 + Math.random() * 14;
+          const rz = cz + (Math.random() - 0.5) * 30;
+          arr[i] = rx;
+          arr[i + 1] = ry;
+          arr[i + 2] = rz;
+          arr[i + 3] = rx - 0.14;
+          arr[i + 4] = ry - 0.85;
+          arr[i + 5] = rz - 0.08;
+        }
+      }
+      posAttr.needsUpdate = true;
+    }
+
     for (let i = this.vfxList.length - 1; i >= 0; i--) {
       const fx = this.vfxList[i];
       fx.age += dt;
@@ -4864,11 +5016,17 @@ export class ApexOpenWorldEngine {
   private updateCamera(dt: number): void {
     const boosting =
       this.isBoosting || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    const targetFov = boosting && this.isFlying ? 84 : 60;
+    const targetFov = boosting && this.isFlying ? 82 : boosting && !this.isFlying ? 67 : 60;
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, dt * 6);
       this.camera.updateProjectionMatrix();
     }
+
+    // Subtle over-the-right-shoulder framing on foot so HERO doesn't block center crosshair!
+    const targetShoulder = !this.isFlying && !this.heldVehicle ? 0.46 : 0.0;
+    this.shoulderOffset = THREE.MathUtils.lerp(this.shoulderOffset, targetShoulder, Math.min(1, dt * 8));
+    const rightX = Math.cos(this.camYaw) * this.shoulderOffset;
+    const rightZ = -Math.sin(this.camYaw) * this.shoulderOffset;
 
     // True GTA6-style human eye-level 3rd-person framing for 6'2" (1.88 m) APEX (scales cleanly when hoisting buses/trucks/boats!)
     const heldHalfL =
@@ -4886,19 +5044,21 @@ export class ApexOpenWorldEngine {
       ? 1.88
       : THREE.MathUtils.lerp(1.46, 1.66, closeBlend);
 
+    const anchorX = this.playerPos.x + rightX;
     const anchorY = this.playerPos.y + heightOffset;
-    const rawCamX = this.playerPos.x + Math.sin(this.camYaw) * Math.cos(this.camPitch) * followDist;
+    const anchorZ = this.playerPos.z + rightZ;
+    const rawCamX = anchorX + Math.sin(this.camYaw) * Math.cos(this.camPitch) * followDist;
     const rawCamY = Math.max(
       this.getGroundSupportHeight(this.playerPos.x, this.playerPos.z) + 0.55,
       anchorY + Math.sin(this.camPitch) * followDist,
     );
-    const rawCamZ = this.playerPos.z + Math.cos(this.camYaw) * Math.cos(this.camPitch) * followDist;
+    const rawCamZ = anchorZ + Math.cos(this.camYaw) * Math.cos(this.camPitch) * followDist;
 
-    // Spring-arm camera obstruction check so walking through narrow alleys & industrial plants never clips inside walls!
+    // Spring-arm camera obstruction check so walking through narrow alleys & interiors never clips inside walls!
     const safeFrac = this.worldEnv.queryCameraSafeFraction(
-      this.playerPos.x,
+      anchorX,
       anchorY,
-      this.playerPos.z,
+      anchorZ,
       rawCamX,
       rawCamY,
       rawCamZ,
@@ -4909,9 +5069,9 @@ export class ApexOpenWorldEngine {
         : THREE.MathUtils.lerp(this.camOcclusionFrac, safeFrac, Math.min(1, dt * 8));
 
     const desiredCamPos = new THREE.Vector3(
-      this.playerPos.x + (rawCamX - this.playerPos.x) * this.camOcclusionFrac,
+      anchorX + (rawCamX - anchorX) * this.camOcclusionFrac,
       anchorY + (rawCamY - anchorY) * this.camOcclusionFrac,
-      this.playerPos.z + (rawCamZ - this.playerPos.z) * this.camOcclusionFrac,
+      anchorZ + (rawCamZ - anchorZ) * this.camOcclusionFrac,
     );
 
     if (this.cameraShake > 0.01) {
@@ -4934,9 +5094,9 @@ export class ApexOpenWorldEngine {
       this.camera.updateProjectionMatrix();
     }
     const lookTarget = new THREE.Vector3(
-      this.playerPos.x - Math.sin(this.camYaw) * Math.cos(this.camPitch) * 12,
+      anchorX - Math.sin(this.camYaw) * Math.cos(this.camPitch) * 12,
       this.playerPos.y + lookAnchorY - Math.sin(this.camPitch) * 12,
-      this.playerPos.z - Math.cos(this.camYaw) * Math.cos(this.camPitch) * 12,
+      anchorZ - Math.cos(this.camYaw) * Math.cos(this.camPitch) * 12,
     );
     this.camera.lookAt(lookTarget);
   }
@@ -4949,17 +5109,30 @@ export class ApexOpenWorldEngine {
       this.frameCounter = 0;
       this.fpsAccum = 0;
 
-      // Non-oscillating resolution safeguard: NEVER thrash HalfFloat MSAA framebuffers back and forth!
+      // Non-oscillating resolution safeguard with wide hysteresis: ignore initial shader-compile ticks,
+      // step down if sustained <36 FPS, and smoothly recover to 1.0x crisp DPR once >=54 FPS holds.
       if (this.glbs && this.pendingSpawnQueue.length === 0) {
-        if (this.currentFps < 36 && this.adaptiveDprScale > 0.72) {
+        if (this.telemetryWarmupTicks < 6) {
+          this.telemetryWarmupTicks++;
+        } else if (this.currentFps < 36 && this.adaptiveDprScale > 0.72) {
           this.lowFpsStreak++;
+          this.highFpsStreak = 0;
           if (this.lowFpsStreak >= 5) {
             this.lowFpsStreak = 0;
             this.adaptiveDprScale = Math.max(0.72, this.adaptiveDprScale - 0.14);
             this.handleResize();
           }
+        } else if (this.currentFps >= 54 && this.adaptiveDprScale < 1.0) {
+          this.lowFpsStreak = 0;
+          this.highFpsStreak++;
+          if (this.highFpsStreak >= 10) {
+            this.highFpsStreak = 0;
+            this.adaptiveDprScale = Math.min(1.0, this.adaptiveDprScale + 0.14);
+            this.handleResize();
+          }
         } else {
           this.lowFpsStreak = 0;
+          this.highFpsStreak = 0;
         }
       }
     }
@@ -5023,6 +5196,8 @@ export class ApexOpenWorldEngine {
       playerX: this.playerPos.x,
       playerZ: this.playerPos.z,
       playerHeading: this.camYaw,
+      atmosphereMode: this.atmoMode,
+      isRaining: this.isRaining,
     });
   }
 

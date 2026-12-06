@@ -38,12 +38,35 @@ export const App: React.FC = () => {
     };
   }, []);
 
+  const damageRatio = Math.max(
+    0,
+    Math.min(1, 1 - telemetry.vitals.hp / Math.max(1, telemetry.vitals.maxHp)),
+  );
+  const dmgOpacity = damageRatio > 0.04 ? Math.min(0.85, damageRatio * 1.15) : 0;
+
   return (
     <IonApp>
       <IonPage>
         <IonContent fullscreen scrollY={false}>
           {/* Pure Three.js Full-Screen 3D Open-World Viewport (32-bit direct on Mobile/Tablet, 64-bit HDR on PC) */}
           <div ref={viewportRef} className="world-viewport" />
+
+          {/* Damage Feedback Vignette + Crisp Aim Crosshair + Compact Corner Telemetry */}
+          {dmgOpacity > 0 && (
+            <div className="damage-vignette" style={{ opacity: dmgOpacity }} />
+          )}
+          <div className="aim-reticle" aria-hidden="true" />
+          <div className="hud-corner-strip">
+            <span className="hud-district">{telemetry.districtName}</span>
+            <span className="hud-meta">
+              {Math.round(telemetry.vitals.hp)} HP · {Math.round(telemetry.vitals.energy)}⚡ ·{' '}
+              {telemetry.speedKmh} km/h · {(telemetry.atmosphereMode ?? 'sunset').toUpperCase()}
+              {telemetry.isRaining ? ' · RAIN' : ''} · {telemetry.fps} FPS
+            </span>
+            <span className="hud-hints">
+              [T] Time · [R] Rain · [F] Fly · Walk into glowing doors to enter
+            </span>
+          </div>
 
           {/* Streamlined Touch & Action Controls */}
           <MobileTouchDeck engine={controls} telemetry={telemetry} />

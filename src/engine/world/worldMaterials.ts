@@ -389,6 +389,13 @@ export function createUltraHDCityGridPBR(): {
   return { albedo, roughness };
 }
 
+const sharedRoadWetnessUniform = { value: 0.28 };
+
+/** Adjusts global street wetness (0 = dry afternoon, 0.28 = coastal dusk, 0.96 = rain-slick storm mirror). */
+export function setWorldRoadWetness(wetness: number): void {
+  sharedRoadWetnessUniform.value = THREE.MathUtils.clamp(wetness, 0, 1);
+}
+
 /**
  * World-Space 80m City Grid + Dual-Scale Photographic 2K PolyHaven PBR Material.
  * Preserves crisp photographic stone/concrete grain AND world-space normal bump across ALL roads,
@@ -413,6 +420,7 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uGridOverlay = { value: roadOverlay };
     shader.uniforms.uPuddleRoughness = { value: puddleRoughness };
+    shader.uniforms.uRoadWetness = sharedRoadWetnessUniform;
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vWorldRoadXZ;')
@@ -434,6 +442,7 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
         `#include <common>
          uniform sampler2D uGridOverlay;
          uniform sampler2D uPuddleRoughness;
+         uniform float uRoadWetness;
          varying vec2 vWorldRoadXZ;
         `,
       )
@@ -479,7 +488,8 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
            if (alongXCurb) dGutter = min(dGutter, dxCurb);
            if (alongYCurb) dGutter = min(dGutter, dyCurb);
            float gutterAO = mix(0.46, 1.0, smoothstep(0.0, 1.35, dGutter));
-           diffuseColor.rgb = mix(asphaltCol * gutterAO, weatheredPaint, paintMask);
+           float wetDarken = 1.0 - 0.34 * clamp(uRoadWetness, 0.0, 1.0);
+           diffuseColor.rgb = mix(asphaltCol * gutterAO * wetDarken, weatheredPaint, paintMask);
          }
         `,
       )
@@ -489,12 +499,15 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
          float microR = texture2D(roughnessMap, vWorldRoadXZ / 2.6).g;
          vec2 rBlockM = fract(vWorldRoadXZ / 80.0) * 80.0;
          bool rInSidewalk = (rBlockM.x > 12.97 && rBlockM.x < 67.03 && rBlockM.y > 12.97 && rBlockM.y < 67.03);
+         float wetAmt = clamp(uRoadWetness, 0.0, 1.0);
          if (rInSidewalk) {
-           // Rough matte poured concrete & limestone pavers (no plastic glare)
-           roughnessFactor = clamp(0.82 + (microR - 0.5) * 0.22, 0.74, 0.96);
+           float baseConcR = clamp(0.82 + (microR - 0.5) * 0.22, 0.74, 0.96);
+           roughnessFactor = mix(baseConcR, 0.42, wetAmt * 0.55);
          } else {
            float puddleR = texture2D(uPuddleRoughness, vWorldRoadXZ / 80.0).g;
-           roughnessFactor = clamp(mix(puddleR, max(0.74, microR), 0.42), 0.22, 0.94);
+           float dryAsphaltR = clamp(mix(puddleR, max(0.74, microR), 0.42), 0.24, 0.94);
+           float rainPuddleR = clamp(mix(0.04, 0.22, puddleR * microR), 0.04, 0.26);
+           roughnessFactor = mix(dryAsphaltR, rainPuddleR, wetAmt);
          }
         `,
       )

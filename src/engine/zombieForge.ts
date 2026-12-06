@@ -140,6 +140,14 @@ export function skinTripoZombieGeometry(
       const bName = bones[b].name;
       if (isLeaper && p.y < 0.34 && (bName === 'spine' || bName === 'chest')) {
         dist[b] = 1e6;
+      } else if (
+        isLeaper &&
+        p.x > -0.135 &&
+        (bName === 'rUpperArm' || bName === 'rForeArm' || bName === 'rHand')
+      ) {
+        dist[b] = 1e6;
+      } else if (isLeaper && p.x < -0.145 && p.z > 0.25 && (bName === 'head' || bName === 'chest')) {
+        dist[b] = 1e6;
       } else {
         dist[b] = segs[b].closestPointToPoint(p, true, q).distanceTo(p) / bones[b].radius;
       }

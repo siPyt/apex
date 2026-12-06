@@ -636,15 +636,27 @@ export function createLandmarkAndInteriorBuilder(
         { x: x + doorOffset, y: 0.06, z: frontZ + sign * 0.42, w: doorW + 0.9, h: 0.12, d: 1.1, color: trimColor },
         { x: x + doorOffset, y: doorH + 0.48, z: frontZ + sign * 0.95, w: doorW + 1.4, h: 0.26, d: 1.65, color: awningColor },
       );
-      emissiveBoxes.push({
-        x: x + doorOffset,
-        y: doorH + 0.32,
-        z: frontZ + sign * 0.72,
-        w: doorW * 0.65,
-        h: 0.12,
-        d: 0.28,
-        color: new THREE.Color(0xffdca8),
-      });
+      // Storefront doorway threshold glow & upper facade transom light so walk-in entrances stand out cleanly
+      emissiveBoxes.push(
+        {
+          x: x + doorOffset,
+          y: doorH + 0.32,
+          z: frontZ + sign * 0.72,
+          w: doorW * 0.65,
+          h: 0.12,
+          d: 0.28,
+          color: new THREE.Color(0xffdca8),
+        },
+        {
+          x: x + doorOffset,
+          y: 0.08,
+          z: frontZ + sign * 0.55,
+          w: doorW * 0.85,
+          h: 0.04,
+          d: 0.14,
+          color: new THREE.Color(theme === 'club' ? 0xf43f5e : 0x38bdf8),
+        },
+      );
 
       // Solid Destructible Door across the doorway!
       const batchKind =
@@ -727,15 +739,26 @@ export function createLandmarkAndInteriorBuilder(
         { x: frontX + sign * 0.42, y: 0.06, z: z + doorOffset, w: 1.1, h: 0.12, d: doorW + 0.9, color: trimColor },
         { x: frontX + sign * 0.95, y: doorH + 0.48, z: z + doorOffset, w: 1.65, h: 0.26, d: doorW + 1.4, color: awningColor },
       );
-      emissiveBoxes.push({
-        x: frontX + sign * 0.72,
-        y: doorH + 0.32,
-        z: z + doorOffset,
-        w: 0.28,
-        h: 0.12,
-        d: doorW * 0.65,
-        color: new THREE.Color(0xffdca8),
-      });
+      emissiveBoxes.push(
+        {
+          x: frontX + sign * 0.72,
+          y: doorH + 0.32,
+          z: z + doorOffset,
+          w: 0.28,
+          h: 0.12,
+          d: doorW * 0.65,
+          color: new THREE.Color(0xffdca8),
+        },
+        {
+          x: frontX + sign * 0.55,
+          y: 0.08,
+          z: z + doorOffset,
+          w: 0.14,
+          h: 0.04,
+          d: doorW * 0.85,
+          color: new THREE.Color(theme === 'club' ? 0xf43f5e : 0x38bdf8),
+        },
+      );
 
       const batchKind =
         doorKind === 'glass_door' ? 'glassDoor' : doorKind === 'rollup_door' ? 'rollupDoor' : 'woodDoor';
@@ -893,12 +916,14 @@ export function createLandmarkAndInteriorBuilder(
     }
   };
 
-  const addPhysicsTowerBox = (x: number, y: number, z: number, w: number, h: number, d: number) => {
+  const addUpperPhysicsTowerBox = (x: number, minY: number, topY: number, z: number, w: number, d: number) => {
+    const h = topY - minY;
+    if (h <= 0.5) return;
     physicsWorld.addBody(
       new CANNON.Body({
         mass: 0,
         shape: new CANNON.Box(new CANNON.Vec3(w * 0.5, h * 0.5, d * 0.5)),
-        position: new CANNON.Vec3(x, y, z),
+        position: new CANNON.Vec3(x, minY + h * 0.5, z),
       }),
     );
   };
@@ -949,7 +974,7 @@ export function createLandmarkAndInteriorBuilder(
       );
       cylColumns.push({ x: bx + 2, y: 22.5, z: bz, rTop: 8.5, rBot: 9.2, h: 8.0, color: new THREE.Color(0xd9ccb4) });
       emissiveBoxes.push({ x: bx - 19.2, y: 14.2, z: bz, w: 0.24, h: 0.75, d: 18, color: new THREE.Color(0xfbbf24) });
-      addPhysicsTowerBox(bx + 2, 9.2, bz, 32, 18.5, 36);
+      addUpperPhysicsTowerBox(bx + 2, 4.65, 18.5, bz, 32, 36);
     }
 
     // ==========================================================================
@@ -1014,7 +1039,7 @@ export function createLandmarkAndInteriorBuilder(
       );
       emissiveBoxes.push({ x: bx, y: roofY + 0.6, z: bz, w: 15, h: 0.6, d: 15, color: new THREE.Color(0x38bdf8) });
       registerCollider({ minX: bx - 13, maxX: bx + 13, minZ: bz - 13, maxZ: bz + 13, minY: 9.2, roofY });
-      addPhysicsTowerBox(bx, roofY * 0.5, bz, 26, roofY, 26);
+      addUpperPhysicsTowerBox(bx, 9.2, roofY, bz, 26, 26);
     }
 
     // ==========================================================================
@@ -1061,7 +1086,7 @@ export function createLandmarkAndInteriorBuilder(
       }
       emissiveBoxes.push({ x: bx, y: 126.5, z: bz, w: 36.8, h: 0.65, d: 22.8, color: new THREE.Color(0x00e5ff) });
       registerCollider({ minX: bx - 18, maxX: bx + 18, minZ: bz - 11, maxZ: bz + 11, minY: 10.5, roofY: 126.5 });
-      addPhysicsTowerBox(bx, 63, bz, 36, 126, 22);
+      addUpperPhysicsTowerBox(bx, 10.5, 126.5, bz, 36, 22);
     }
 
     // ==========================================================================
@@ -1261,7 +1286,7 @@ export function createLandmarkAndInteriorBuilder(
         { x: bx - 18.2, y: 21, z: bz, w: 0.3, h: 5.4, d: 1.6, color: new THREE.Color(0xef4444) },
         { x: bx - 18.2, y: 21, z: bz, w: 0.3, h: 1.6, d: 5.4, color: new THREE.Color(0xef4444) },
       );
-      addPhysicsTowerBox(bx, 14, bz, 36, 28, 32);
+      addUpperPhysicsTowerBox(bx, 4.65, 28, bz, 36, 32);
     }
 
     // ==========================================================================
