@@ -287,7 +287,7 @@ export function buildAmbientCityTraffic(
     }
 
     // Match active physics car culling bubble (185 / 205 / 228m) with headroom so ambient & physics cars NEVER overlap
-    const hideRadiusSq = playerY < 320 ? hideRadius * hideRadius : 0;
+    const hideRadiusSq = playerY < 360 ? hideRadius * hideRadius : 0;
 
     // Spatial grid across ALL overlapping & crossing arterial loops so ambient cars never ghost through each other
     cellIndex.clear();

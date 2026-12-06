@@ -123,6 +123,7 @@ export function skinTripoZombieGeometry(
 ): void {
   const pos = geometry.attributes.position;
   const bones = TRIPO_ZOMBIE_BONES;
+  const isLeaper = joints === TRIPO_LEAPER_JOINTS;
   const segs = bones.map(
     (b) => new THREE.Line3(new THREE.Vector3(...joints[b.from]), new THREE.Vector3(...joints[b.to])),
   );
@@ -136,7 +137,12 @@ export function skinTripoZombieGeometry(
     p.fromBufferAttribute(pos, i);
     let best = 0;
     for (let b = 0; b < bones.length; b++) {
-      dist[b] = segs[b].closestPointToPoint(p, true, q).distanceTo(p) / bones[b].radius;
+      const bName = bones[b].name;
+      if (isLeaper && p.y < 0.34 && (bName === 'spine' || bName === 'chest')) {
+        dist[b] = 1e6;
+      } else {
+        dist[b] = segs[b].closestPointToPoint(p, true, q).distanceTo(p) / bones[b].radius;
+      }
       if (dist[b] < dist[best]) best = b;
     }
     let second = -1;

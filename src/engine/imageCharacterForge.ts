@@ -629,10 +629,10 @@ export function animateZombieBiomechanics(
     poseCalibratedBone(b.head, -0.34, neckCant, -flail * 0.28);
     poseCalibratedBone(b.leftShoulder, 0, 0.22);
     poseCalibratedBone(b.rightShoulder, 0, -0.22);
-    poseCalibratedBone(b.leftArm, -1.9 + flail * 0.45, -0.52);
-    poseCalibratedBone(b.rightArm, -1.9 - flail * 0.45, 0.52);
-    poseCalibratedBone(b.leftForeArm, -0.35 + flail * 0.25);
-    poseCalibratedBone(b.rightForeArm, -0.35 - flail * 0.25);
+    aimCalibratedLimb(b.leftArm, b.modelRoot, 0.32, 0.65 - flail * 0.25, 0.55, 0, 0.3, 1, 0, 0, 1);
+    aimCalibratedLimb(b.rightArm, b.modelRoot, -0.32, 0.65 + flail * 0.25, 0.55, 0, 0.3, 1, 0, 0, 1);
+    aimCalibratedLimb(b.leftForeArm, b.modelRoot, 0.22, 0.78 - flail * 0.15, 0.45, 0, 0.3, 1, 0, 0, 1);
+    aimCalibratedLimb(b.rightForeArm, b.modelRoot, -0.22, 0.78 + flail * 0.15, 0.45, 0, 0.3, 1, 0, 0, 1);
     poseCalibratedBone(b.leftHand, flail * 0.35);
     poseCalibratedBone(b.rightHand, -flail * 0.35);
     poseCalibratedBone(b.leftUpLeg, -0.48 + flail * 0.35);
@@ -656,10 +656,10 @@ export function animateZombieBiomechanics(
     poseCalibratedBone(b.head, -0.38, neckCant * 0.45, 0);
     poseCalibratedBone(b.leftShoulder, -0.22, -0.18);
     poseCalibratedBone(b.rightShoulder, -0.22, 0.18);
-    poseCalibratedBone(b.leftArm, -2.25, -0.26, 0.22);
-    poseCalibratedBone(b.rightArm, -2.25, 0.26, -0.22);
-    poseCalibratedBone(b.leftForeArm, -0.36);
-    poseCalibratedBone(b.rightForeArm, -0.36);
+    aimCalibratedLimb(b.leftArm, b.modelRoot, 0.18, 0.22, 0.94, 0, 0.3, 1, 0, 0, 1);
+    aimCalibratedLimb(b.rightArm, b.modelRoot, -0.18, 0.22, 0.94, 0, 0.3, 1, 0, 0, 1);
+    aimCalibratedLimb(b.leftForeArm, b.modelRoot, 0.12, 0.34, 0.92, 0, 0.3, 1, 0, 0, 1);
+    aimCalibratedLimb(b.rightForeArm, b.modelRoot, -0.12, 0.34, 0.92, 0, 0.3, 1, 0, 0, 1);
     poseCalibratedBone(b.leftHand, -0.22, 0, 0.18);
     poseCalibratedBone(b.rightHand, -0.22, 0, -0.18);
     poseCalibratedBone(b.leftUpLeg, -0.92);
@@ -672,119 +672,121 @@ export function animateZombieBiomechanics(
     return;
   }
 
-  const crouchBase = arch === 'leaper' ? 0.14 : arch === 'brute' ? 0.06 : 0.09;
+  const crouchBase = arch === 'leaper' ? 0.08 : arch === 'brute' ? 0.03 : 0.05;
   const sprintBlend = THREE.MathUtils.smoothstep(spd, 0.36, 0.78);
   const wristTremor = Math.sin(p.time * 4.5 + seed) * 0.06;
 
   if (spd < 0.08) {
-    // Grounded, menacing infected stalker stance (calm weight shift & breathing, zero cartoon wobbling)
-    const crouchDrop = -0.025 - Math.abs(weightSway) * 0.012;
-    rig.bodyPivot.position.set(weightSway * 0.02, crouchDrop, 0);
-    rig.bodyPivot.rotation.set(crouchBase + breath * 0.015, weightSway * 0.03, 0);
+    // Grounded, menacing infected stalker stance (calm weight shift & breathing, arms relaxed cleanly outside ribs)
+    const crouchDrop = -0.015 - Math.abs(weightSway) * 0.008;
+    rig.bodyPivot.position.set(weightSway * 0.018, crouchDrop, 0);
+    rig.bodyPivot.rotation.set(crouchBase + breath * 0.012, weightSway * 0.03, 0);
 
-    poseCalibratedBone(b.hips, 0.04, weightSway * 0.035, -weightSway * 0.06);
-    poseCalibratedBone(b.spineLower, 0.12 + breath * 0.03, limpSide * 0.03, weightSway * 0.04);
-    poseCalibratedBone(b.spine, 0.18 + breath * 0.04, limpSide * 0.04, breath * 0.03);
-    poseCalibratedBone(b.chest, 0.10 + breath * 0.03, -weightSway * 0.03, 0);
-    poseCalibratedBone(b.neck, -0.08 + breath * 0.02, neckCant * 0.3, weightSway * 0.08);
+    poseCalibratedBone(b.hips, 0.02, weightSway * 0.035, -weightSway * 0.055);
+    poseCalibratedBone(b.spineLower, 0.08 + breath * 0.03, limpSide * 0.03, weightSway * 0.04);
+    poseCalibratedBone(b.spine, 0.14 + breath * 0.04, limpSide * 0.04, breath * 0.03);
+    poseCalibratedBone(b.chest, 0.08 + breath * 0.03, -weightSway * 0.03, 0);
+    poseCalibratedBone(b.neck, -0.06 + breath * 0.02, neckCant * 0.3, weightSway * 0.08);
     poseCalibratedBone(
       b.head,
-      -0.14 + twitch * 0.45 - breath * 0.03,
+      -0.12 + twitch * 0.45 - breath * 0.03,
       neckCant * 0.8 + twitch * 0.35,
       Math.sin(p.time * 0.95 + seed * 4.1) * 0.16 + twitch * 0.25,
     );
 
-    if (variant === 0) {
-      poseCalibratedBone(b.leftShoulder, 0.08, 0.06);
-      poseCalibratedBone(b.rightShoulder, -0.10, -0.06);
-      poseCalibratedBone(b.leftArm, -0.18 + weightSway * 0.09, -0.12, 0.10 + breath * 0.05);
-      poseCalibratedBone(b.leftForeArm, -0.34 + breath * 0.06);
-      poseCalibratedBone(b.rightArm, -0.68 + breath * 0.09, 0.16, -0.12);
-      poseCalibratedBone(b.rightForeArm, -0.72 - breath * 0.07);
-    } else if (variant === 1) {
-      poseCalibratedBone(b.leftShoulder, -0.08, -0.06);
-      poseCalibratedBone(b.rightShoulder, -0.08, 0.06);
-      poseCalibratedBone(b.leftArm, -0.74 + breath * 0.09, -0.18 + weightSway * 0.05, 0.12);
-      poseCalibratedBone(b.rightArm, -0.68 - breath * 0.09, 0.18 + weightSway * 0.05, -0.12);
-      poseCalibratedBone(b.leftForeArm, -0.68 + wristTremor * 0.5);
-      poseCalibratedBone(b.rightForeArm, -0.64 - wristTremor * 0.5);
-    } else {
-      poseCalibratedBone(b.leftShoulder, -0.06, -0.08);
-      poseCalibratedBone(b.rightShoulder, 0.08, 0.06);
-      poseCalibratedBone(b.leftArm, -0.58 + weightSway * 0.11, -0.16, 0.10);
-      poseCalibratedBone(b.rightArm, -0.34 - weightSway * 0.09, 0.18, -0.08);
-      poseCalibratedBone(b.leftForeArm, -0.72 + breath * 0.07);
-      poseCalibratedBone(b.rightForeArm, -0.44 + wristTremor * 0.5);
-    }
-    poseCalibratedBone(b.leftHand, -0.14 + wristTremor, 0, 0.10);
-    poseCalibratedBone(b.rightHand, -0.14 - wristTremor, 0, -0.10);
+    const idleSwL = weightSway * 0.08;
+    const idleSwR = breath * 0.09;
+    aimCalibratedLimb(b.leftArm, b.modelRoot, 0.18, -0.92 + idleSwL * 0.25, 0.28 + idleSwL, 0, 0.3, 1, 0, 0, 1);
+    aimCalibratedLimb(b.leftForeArm, b.modelRoot, 0.04, -0.78 + idleSwL * 0.2, 0.58 + idleSwL, 0, 0.35, 1, 0, 0, 1);
+    aimCalibratedLimb(
+      b.rightArm,
+      b.modelRoot,
+      -0.18,
+      variant === 0 ? -0.72 + idleSwR * 0.35 : -0.84 + idleSwR * 0.3,
+      variant === 0 ? 0.62 + idleSwR : 0.48 + idleSwR,
+      0,
+      0.3,
+      1,
+      0,
+      0,
+      1,
+    );
+    aimCalibratedLimb(
+      b.rightForeArm,
+      b.modelRoot,
+      -0.04,
+      variant === 0 ? -0.35 + idleSwR * 0.25 : -0.58 + idleSwR * 0.25,
+      variant === 0 ? 0.88 + idleSwR * 0.2 : 0.76 + idleSwR * 0.2,
+      0,
+      0.35,
+      1,
+      0,
+      0,
+      1,
+    );
+    poseCalibratedBone(b.leftHand, -0.14 + wristTremor, 0, 0.08);
+    poseCalibratedBone(b.rightHand, -0.14 - wristTremor, 0, -0.08);
 
-    const legShift = weightSway * 0.035;
-    poseCalibratedBone(b.leftUpLeg, -0.18 + legShift, 0.05, 0.04);
-    poseCalibratedBone(b.leftLeg, 0.28 - legShift * 0.5);
-    poseCalibratedBone(b.leftFoot, -0.08 + legShift * 0.3);
-    poseCalibratedBone(b.rightUpLeg, -0.08 - legShift, -0.05, -0.04);
-    poseCalibratedBone(b.rightLeg, 0.20 + legShift * 0.5);
-    poseCalibratedBone(b.rightFoot, -0.06 - legShift * 0.3);
+    const legShift = weightSway * 0.03;
+    poseCalibratedBone(b.leftUpLeg, -0.12 + legShift, 0.04, 0.03);
+    poseCalibratedBone(b.leftLeg, 0.20 - legShift * 0.5);
+    poseCalibratedBone(b.leftFoot, -0.06 + legShift * 0.3);
+    poseCalibratedBone(b.rightUpLeg, -0.06 - legShift, -0.04, -0.03);
+    poseCalibratedBone(b.rightLeg, 0.14 + legShift * 0.5);
+    poseCalibratedBone(b.rightFoot, -0.04 - legShift * 0.3);
     setJawOpen(0.22 + 0.12 * Math.max(0, breath) + (twitchGate > 0.72 ? 0.28 : 0));
   } else {
-    // True grounded biomechanical predator gait (toe-off, high heel swing, cushioned heel strike)
+    // True grounded biomechanical predator gait (toe-off, high heel fold, cushioned heel strike + tucked arms)
     const stride = THREE.MathUtils.clamp(spd / 0.45, 0.48, 1);
     const leftLimbScale = limpSide < 0 ? 1 - 0.14 * (1 - sprintBlend) : 1.0;
     const rightLimbScale = limpSide > 0 ? 1 - 0.14 * (1 - sprintBlend) : 1.0;
 
-    const pelvisBob = -Math.abs(s) * (0.018 + 0.022 * sprintBlend);
-    rig.bodyPivot.position.set(0, pelvisBob, 0);
-    rig.bodyPivot.rotation.set(THREE.MathUtils.lerp(0.05, 0.13, sprintBlend), 0, 0);
+    // Anchor pelvis cleanly so weighted stance foot stays solidly planted on asphalt without floating
+    const pelvisDrop = -0.025 - 0.035 * sprintBlend - Math.abs(s) * 0.014;
+    rig.bodyPivot.position.set(0, pelvisDrop, 0);
+    rig.bodyPivot.rotation.set(THREE.MathUtils.lerp(0.025, 0.065, sprintBlend), 0, 0);
 
-    poseCalibratedBone(b.hips, 0.04 * sprintBlend, s * 0.032, s * THREE.MathUtils.lerp(0.07, 0.12, sprintBlend));
+    poseCalibratedBone(b.hips, 0.02 * sprintBlend, s * 0.028, s * THREE.MathUtils.lerp(0.06, 0.11, sprintBlend));
 
-    const spinePitch = THREE.MathUtils.lerp(0.14, 0.24, sprintBlend) + Math.abs(s) * 0.025;
-    const spineTwist = -s * THREE.MathUtils.lerp(0.12, 0.20, sprintBlend);
+    const spinePitch = THREE.MathUtils.lerp(0.11, 0.20, sprintBlend) + Math.abs(s) * 0.02;
+    const spineTwist = -s * THREE.MathUtils.lerp(0.11, 0.18, sprintBlend);
     poseCalibratedBone(b.spineLower, spinePitch * 0.45, limpSide * 0.025, spineTwist * 0.4);
     poseCalibratedBone(b.spine, spinePitch * 0.70, s * 0.025, spineTwist * 0.75);
-    poseCalibratedBone(b.chest, 0.08 + breath * 0.02, -s * 0.02, -spineTwist * 0.3);
-    poseCalibratedBone(b.neck, -0.12 * sprintBlend, neckCant * 0.2, s * 0.05);
+    poseCalibratedBone(b.chest, 0.06 + breath * 0.02, -s * 0.02, -spineTwist * 0.3);
+    poseCalibratedBone(b.neck, -0.10 * sprintBlend, neckCant * 0.2, s * 0.05);
     poseCalibratedBone(
       b.head,
-      THREE.MathUtils.lerp(-0.12, -0.22, sprintBlend) + twitch * 0.35,
+      THREE.MathUtils.lerp(-0.10, -0.18, sprintBlend) + twitch * 0.35,
       neckCant * 0.6 + c * 0.04,
-      s * 0.08 + twitch * 0.2,
+      s * 0.07 + twitch * 0.2,
     );
 
-    poseCalibratedBone(b.leftShoulder, s * 0.06, -0.05, -s * 0.08);
-    poseCalibratedBone(b.rightShoulder, -s * 0.06, 0.05, -s * 0.08);
+    // Character-space tucked predator arms swinging cleanly opposite the legs (fixes A-pose airplane wings on all rigs!)
+    for (let armIdx = 0; armIdx < 2; armIdx++) {
+      const isLeft = armIdx === 0;
+      const sgn = isLeft ? 1 : -1;
+      const armSwing = isLeft ? -s : s;
+      const fwdDrive = Math.max(0, armSwing);
+      const backDrive = Math.max(0, -armSwing);
 
-    const reachBaseL = variant === 0 ? -0.32 : THREE.MathUtils.lerp(-0.52, -0.96, sprintBlend);
-    const reachBaseR = THREE.MathUtils.lerp(-0.44, -1.02, sprintBlend);
-    const armAmp = THREE.MathUtils.lerp(0.24, 0.52, sprintBlend);
-    poseCalibratedBone(
-      b.leftArm,
-      reachBaseL + c * armAmp,
-      -0.16 + Math.max(0, c) * 0.12 * sprintBlend,
-      0.12,
-    );
-    poseCalibratedBone(
-      b.rightArm,
-      reachBaseR - c * armAmp,
-      0.16 - Math.max(0, -c) * 0.12 * sprintBlend,
-      -0.12,
-    );
-    poseCalibratedBone(
-      b.leftForeArm,
-      THREE.MathUtils.lerp(-0.46, -0.78, sprintBlend) - Math.max(0, -c) * 0.22 * sprintBlend,
-    );
-    poseCalibratedBone(
-      b.rightForeArm,
-      THREE.MathUtils.lerp(-0.42, -0.74, sprintBlend) - Math.max(0, c) * 0.22 * sprintBlend,
-    );
-    poseCalibratedBone(b.leftHand, -0.18 + wristTremor * 0.4, 0, 0.10);
-    poseCalibratedBone(b.rightHand, -0.18 - wristTremor * 0.4, 0, -0.10);
+      const uX = sgn * THREE.MathUtils.lerp(0.16, 0.13, sprintBlend);
+      const uY = -THREE.MathUtils.lerp(0.84, 0.56, sprintBlend) + fwdDrive * 0.18 * sprintBlend;
+      const uZ = THREE.MathUtils.lerp(0.28, 0.48, sprintBlend) + armSwing * THREE.MathUtils.lerp(0.32 * stride, 0.46, sprintBlend);
 
-    const thighCenter = THREE.MathUtils.lerp(0.06, 0.18, sprintBlend);
-    const thighAmp = THREE.MathUtils.lerp(0.36 * stride, 0.56, sprintBlend);
-    const kneeSwing = THREE.MathUtils.lerp(0.86 * stride, 1.48, sprintBlend);
-    const kneeStance = THREE.MathUtils.lerp(0.14, 0.30, sprintBlend);
+      const fX = sgn * THREE.MathUtils.lerp(0.04, -0.05 * fwdDrive, sprintBlend);
+      const fY = THREE.MathUtils.lerp(-0.46, 0.12 + 0.28 * fwdDrive - 0.36 * backDrive, sprintBlend);
+      const fZ = THREE.MathUtils.lerp(0.68, 0.92 - 0.18 * backDrive, sprintBlend);
+
+      aimCalibratedLimb(isLeft ? b.leftArm : b.rightArm, b.modelRoot, uX, uY, uZ, 0, 0.35, 1, 0, 0, 1);
+      aimCalibratedLimb(isLeft ? b.leftForeArm : b.rightForeArm, b.modelRoot, fX, fY, fZ, 0, 0.35, 1, 0, 0, 1);
+    }
+    poseCalibratedBone(b.leftHand, -0.16 + wristTremor * 0.4, 0, 0.08);
+    poseCalibratedBone(b.rightHand, -0.16 - wristTremor * 0.4, 0, -0.08);
+
+    const thighCenter = THREE.MathUtils.lerp(0.04, 0.14, sprintBlend);
+    const thighAmp = THREE.MathUtils.lerp(0.34 * stride, 0.52, sprintBlend);
+    const kneeSwing = THREE.MathUtils.lerp(0.82 * stride, 1.38, sprintBlend);
+    const kneeStance = THREE.MathUtils.lerp(0.10, 0.22, sprintBlend);
     const toeOff = -Math.PI / 2;
     const strike = THREE.MathUtils.lerp(Math.PI / 2 + 0.1, 2.25, sprintBlend);
     const swingLen = strike - toeOff;
@@ -796,17 +798,17 @@ export function animateZombieBiomechanics(
       const legPhase = left ? p.phase : p.phase + Math.PI;
       const u = Math.atan2(Math.sin(legPhase), Math.cos(legPhase));
       const thigh = (thighCenter + thighAmp * Math.sin(legPhase)) * limbScale;
-      let knee = 0.08 + 0.06 * sprintBlend;
+      let knee = 0.05 + 0.04 * sprintBlend;
       let ankle = 0;
       const t = (u - toeOff) / swingLen;
       if (t >= 0 && t <= 1) {
         knee += kneeSwing * Math.pow(Math.sin(Math.PI * t), 1.2) * limbScale;
-        ankle = t < 0.4 ? (1 - t / 0.4) * 0.24 * spd : -Math.sin(((t - 0.4) / 0.6) * Math.PI) * 0.2 * spd;
+        ankle = t < 0.4 ? (1 - t / 0.4) * 0.22 * spd : -Math.sin(((t - 0.4) / 0.6) * Math.PI) * 0.18 * spd;
       } else {
         const sinceStrike = u > strike ? u - strike : u - strike + Math.PI * 2;
         const stNorm = Math.min(1, sinceStrike / stanceLen);
         knee += kneeStance * Math.sin(Math.PI * stNorm);
-        ankle = stNorm > 0.6 ? ((stNorm - 0.6) / 0.4) * 0.28 * spd : 0;
+        ankle = stNorm > 0.6 ? ((stNorm - 0.6) / 0.4) * 0.24 * spd : 0;
       }
       poseCalibratedBone(left ? b.leftUpLeg : b.rightUpLeg, -thigh, left ? 0.03 : -0.03);
       poseCalibratedBone(left ? b.leftLeg : b.rightLeg, knee);
@@ -832,52 +834,42 @@ export function animateZombieBiomechanics(
     setJawOpen(THREE.MathUtils.lerp(0.38, 0.96, slash) * fade + 0.25 * (1 - fade));
 
     if (p.clawVariant === 0) {
-      const spPitch = THREE.MathUtils.lerp(0.18, 0.58, slash) - windup * 0.2;
-      const spYaw = THREE.MathUtils.lerp(-0.46 * windup, 0.52, slash);
-      poseCalibratedBone(b.spine, spPitch * fade + 0.28 * (1 - fade), -0.08 * slash * fade, spYaw * fade);
-      poseCalibratedBone(b.chest, 0.15 * slash * fade, 0, spYaw * 0.4 * fade);
-      poseCalibratedBone(b.head, (-0.36 + 0.2 * slash) * fade, neckCant, -spYaw * 0.35 * fade);
-      poseCalibratedBone(b.rightShoulder, (-0.3 * windup + 0.2 * slash) * fade, 0, -spYaw * 0.3 * fade);
-      poseCalibratedBone(
-        b.rightArm,
-        THREE.MathUtils.lerp(-2.35, -0.48, slash) * fade + -1.1 * (1 - fade),
-        THREE.MathUtils.lerp(0.48, -0.36, slash) * fade,
-        -0.28 * fade,
-      );
-      poseCalibratedBone(b.rightForeArm, THREE.MathUtils.lerp(-0.38, -0.72, slash) * fade - 0.5 * (1 - fade));
-      poseCalibratedBone(b.rightHand, -0.35 * slash * fade);
-      poseCalibratedBone(b.leftArm, (-0.65 + 0.35 * slash) * fade - 0.9 * (1 - fade), -0.36 * fade);
-      poseCalibratedBone(b.leftForeArm, -0.78 * fade - 0.5 * (1 - fade));
+      const spPitch = THREE.MathUtils.lerp(0.14, 0.44, slash) - windup * 0.16;
+      const spYaw = THREE.MathUtils.lerp(-0.38 * windup, 0.42, slash);
+      poseCalibratedBone(b.spine, spPitch * fade + 0.18 * (1 - fade), -0.06 * slash * fade, spYaw * fade);
+      poseCalibratedBone(b.chest, 0.12 * slash * fade, 0, spYaw * 0.35 * fade);
+      poseCalibratedBone(b.head, (-0.28 + 0.16 * slash) * fade, neckCant, -spYaw * 0.3 * fade);
+      poseCalibratedBone(b.rightShoulder, (-0.2 * windup + 0.14 * slash) * fade, 0, -spYaw * 0.25 * fade);
+      slerpCalibratedLimb(b.rightArm, b.modelRoot, -0.14 - 0.12 * windup, THREE.MathUtils.lerp(0.65, -0.45, slash), THREE.MathUtils.lerp(0.45, 0.85, slash), 0, 0.4, 1, 0, 0, 1, fade);
+      slerpCalibratedLimb(b.rightForeArm, b.modelRoot, -0.05, THREE.MathUtils.lerp(0.55, -0.28, slash), THREE.MathUtils.lerp(0.65, 0.92, slash), 0, 0.4, 1, 0, 0, 1, fade);
+      poseCalibratedBone(b.rightHand, -0.28 * slash * fade);
+      slerpCalibratedLimb(b.leftArm, b.modelRoot, 0.20, -0.65, 0.55, 0, 0.3, 1, 0, 0, 1, fade * 0.65);
+      slerpCalibratedLimb(b.leftForeArm, b.modelRoot, 0.08, -0.25, 0.88, 0, 0.3, 1, 0, 0, 1, fade * 0.65);
     } else if (p.clawVariant === 1) {
-      const spPitch = THREE.MathUtils.lerp(0.22, 0.54, slash);
-      const spYaw = THREE.MathUtils.lerp(0.46 * windup, -0.54, slash);
-      poseCalibratedBone(b.spine, spPitch * fade + 0.28 * (1 - fade), 0.08 * slash * fade, spYaw * fade);
-      poseCalibratedBone(b.chest, 0.15 * slash * fade, 0, spYaw * 0.4 * fade);
-      poseCalibratedBone(b.head, -0.32 * fade, -neckCant, -spYaw * 0.35 * fade);
-      poseCalibratedBone(b.leftShoulder, (-0.3 * windup + 0.2 * slash) * fade, 0, -spYaw * 0.3 * fade);
-      poseCalibratedBone(
-        b.leftArm,
-        THREE.MathUtils.lerp(-1.85, -0.72, slash) * fade + -1.1 * (1 - fade),
-        THREE.MathUtils.lerp(-0.62, 0.38, slash) * fade,
-        0.34 * fade,
-      );
-      poseCalibratedBone(b.leftForeArm, THREE.MathUtils.lerp(-0.34, -0.76, slash) * fade - 0.5 * (1 - fade));
-      poseCalibratedBone(b.leftHand, -0.35 * slash * fade);
-      poseCalibratedBone(b.rightArm, (-0.62 + 0.32 * slash) * fade - 0.9 * (1 - fade), 0.36 * fade);
-      poseCalibratedBone(b.rightForeArm, -0.76 * fade - 0.5 * (1 - fade));
+      const spPitch = THREE.MathUtils.lerp(0.16, 0.42, slash);
+      const spYaw = THREE.MathUtils.lerp(0.38 * windup, -0.44, slash);
+      poseCalibratedBone(b.spine, spPitch * fade + 0.18 * (1 - fade), 0.06 * slash * fade, spYaw * fade);
+      poseCalibratedBone(b.chest, 0.12 * slash * fade, 0, spYaw * 0.35 * fade);
+      poseCalibratedBone(b.head, -0.26 * fade, -neckCant, -spYaw * 0.3 * fade);
+      poseCalibratedBone(b.leftShoulder, (-0.2 * windup + 0.14 * slash) * fade, 0, -spYaw * 0.25 * fade);
+      slerpCalibratedLimb(b.leftArm, b.modelRoot, 0.14 + 0.12 * windup, THREE.MathUtils.lerp(0.55, -0.40, slash), THREE.MathUtils.lerp(0.50, 0.88, slash), 0, 0.4, 1, 0, 0, 1, fade);
+      slerpCalibratedLimb(b.leftForeArm, b.modelRoot, 0.05, THREE.MathUtils.lerp(0.45, -0.25, slash), THREE.MathUtils.lerp(0.68, 0.94, slash), 0, 0.4, 1, 0, 0, 1, fade);
+      poseCalibratedBone(b.leftHand, -0.28 * slash * fade);
+      slerpCalibratedLimb(b.rightArm, b.modelRoot, -0.20, -0.65, 0.55, 0, 0.3, 1, 0, 0, 1, fade * 0.65);
+      slerpCalibratedLimb(b.rightForeArm, b.modelRoot, -0.08, -0.25, 0.88, 0, 0.3, 1, 0, 0, 1, fade * 0.65);
     } else {
-      const spPitch = THREE.MathUtils.lerp(-0.1 * windup, 0.64, slash);
-      poseCalibratedBone(b.spine, spPitch * fade + 0.3 * (1 - fade), 0, 0);
-      poseCalibratedBone(b.chest, 0.18 * slash * fade, 0, 0);
-      poseCalibratedBone(b.head, (-0.45 + 0.26 * slash) * fade, neckCant * 0.5, 0);
-      const armP = THREE.MathUtils.lerp(-2.36, -0.54, slash) * fade + -1.1 * (1 - fade);
-      const armAdd = THREE.MathUtils.lerp(0.42, 0.04, slash) * fade;
-      poseCalibratedBone(b.leftArm, armP, -armAdd, 0.24 * fade);
-      poseCalibratedBone(b.rightArm, armP, armAdd, -0.24 * fade);
-      poseCalibratedBone(b.leftForeArm, -0.56);
-      poseCalibratedBone(b.rightForeArm, -0.56);
-      poseCalibratedBone(b.leftHand, -0.32 * slash * fade);
-      poseCalibratedBone(b.rightHand, -0.32 * slash * fade);
+      const spPitch = THREE.MathUtils.lerp(-0.08 * windup, 0.48, slash);
+      poseCalibratedBone(b.spine, spPitch * fade + 0.20 * (1 - fade), 0, 0);
+      poseCalibratedBone(b.chest, 0.14 * slash * fade, 0, 0);
+      poseCalibratedBone(b.head, (-0.34 + 0.2 * slash) * fade, neckCant * 0.45, 0);
+      const armY = THREE.MathUtils.lerp(0.62, -0.42, slash);
+      const armZ = THREE.MathUtils.lerp(0.52, 0.86, slash);
+      slerpCalibratedLimb(b.leftArm, b.modelRoot, 0.16, armY, armZ, 0, 0.4, 1, 0, 0, 1, fade);
+      slerpCalibratedLimb(b.rightArm, b.modelRoot, -0.16, armY, armZ, 0, 0.4, 1, 0, 0, 1, fade);
+      slerpCalibratedLimb(b.leftForeArm, b.modelRoot, 0.06, armY * 0.6, 0.92, 0, 0.4, 1, 0, 0, 1, fade);
+      slerpCalibratedLimb(b.rightForeArm, b.modelRoot, -0.06, armY * 0.6, 0.92, 0, 0.4, 1, 0, 0, 1, fade);
+      poseCalibratedBone(b.leftHand, -0.26 * slash * fade);
+      poseCalibratedBone(b.rightHand, -0.26 * slash * fade);
     }
   }
 }
@@ -3102,30 +3094,38 @@ function mountTripoGlbOnApexSkeleton(
     const vCount = pos.count;
     const skinIndices = new Uint16Array(vCount * 4);
     const skinWeights = new Float32Array(vCount * 4);
+    const uyCache = new Float32Array(vCount);
     const wp = new THREE.Vector3();
+    const isBroadBrute = !options.apexCleanup && !isPolice && normWidth >= 0.78;
+    const boneByIdx = new Map<number, string>();
+    for (const s of segs) boneByIdx.set(s.boneIdx, s.name);
 
     for (let i = 0; i < vCount; i++) {
       const ux = pos.getX(i);
       const uy = pos.getY(i);
       const uz = pos.getZ(i);
+      uyCache[i] = uy;
       wp.set(ux * cloned.scale.x, uy * cloned.scale.y, uz * cloned.scale.z);
       const isCapeBack = options.apexCleanup && uz < -0.095 && uy < 1.46;
 
-      // Partition outer arms/hands cleanly from torso/hips on arms-down Tripo sculpts (including inner police sleeve crease!)
+      // Partition outer arms/hands cleanly from torso/hips/thighs on arms-down & broad Tripo sculpts
       const inLeftArm =
-        isArmsDown &&
-        uy <= 1.46 &&
-        uy >= (isPolice ? 0.54 : 0.64) &&
-        ((uy >= 1.24 && ux >= (isPolice ? 0.162 : 0.18)) ||
-          (uy >= 0.86 && uy < 1.24 && ux >= (isPolice ? 0.172 : 0.198)) ||
-          (uy < 0.86 && ux >= (isPolice ? 0.176 : 0.184)));
+        (isArmsDown &&
+          uy <= 1.46 &&
+          uy >= (isPolice ? 0.54 : 0.64) &&
+          ((uy >= 1.24 && ux >= (isPolice ? 0.162 : 0.18)) ||
+            (uy >= 0.86 && uy < 1.24 && ux >= (isPolice ? 0.172 : 0.198)) ||
+            (uy >= 0.56 && uy < 0.86 && ux >= (isPolice ? 0.178 : 0.184)) ||
+            (isPolice && uy < 0.56 && ux >= 0.196))) ||
+        (isBroadBrute && uy >= 0.63 && uy <= 1.42 && ux >= 0.27);
       const inRightArm =
-        isArmsDown &&
-        uy <= 1.46 &&
-        uy >= 0.64 &&
-        ((uy >= 1.24 && ux <= (isPolice ? -0.162 : -0.18)) ||
-          (uy >= 0.86 && uy < 1.24 && ux <= (isPolice ? -0.172 : -0.198)) ||
-          (uy < 0.86 && ux <= -0.184));
+        (isArmsDown &&
+          uy <= 1.46 &&
+          uy >= (isPolice ? 0.675 : 0.64) &&
+          ((uy >= 1.24 && ux <= (isPolice ? -0.162 : -0.18)) ||
+            (uy >= 0.86 && uy < 1.24 && ux <= (isPolice ? -0.172 : -0.198)) ||
+            (uy < 0.86 && ux <= -0.184))) ||
+        (isBroadBrute && uy >= 0.63 && uy <= 1.42 && ux <= -0.27);
 
       let best1 = segs[0].boneIdx;
       let best2 = segs[0].boneIdx;
@@ -3136,19 +3136,28 @@ function mountTripoGlbOnApexSkeleton(
         if (isCapeBack && (s.name.includes('Leg') || s.name.includes('Foot') || s.name.includes('Arm') || s.name.includes('Hand'))) {
           continue;
         }
+        // Upper torso/arms above hip joint never pull on leg/foot bones
+        if (uy > 1.01 && (s.name.includes('Leg') || s.name.includes('Foot'))) {
+          continue;
+        }
+        // Keep central broad neck/traps & head purely on Head/Neck/Spine2 so brute shoulder swings don't shear the neck
+        if (isBroadBrute && uy > 1.36 && Math.abs(ux) < 0.24 && (s.name.includes('Shoulder') || s.name.includes('Arm') || s.name.includes('Hand'))) {
+          continue;
+        }
         if (inLeftArm) {
-          if (s.name !== 'LeftArm' && s.name !== 'LeftForeArm' && s.name !== 'LeftHand' && !(uy > 1.26 && s.name === 'LeftShoulder')) {
+          if (s.name !== 'LeftArm' && s.name !== 'LeftForeArm' && s.name !== 'LeftHand' && !(uy > (isBroadBrute ? 1.22 : 1.26) && s.name === 'LeftShoulder')) {
             continue;
           }
         } else if (inRightArm) {
-          if (s.name !== 'RightArm' && s.name !== 'RightForeArm' && s.name !== 'RightHand' && !(uy > 1.26 && s.name === 'RightShoulder')) {
+          if (s.name !== 'RightArm' && s.name !== 'RightForeArm' && s.name !== 'RightHand' && !(uy > (isBroadBrute ? 1.22 : 1.26) && s.name === 'RightShoulder')) {
             continue;
           }
-        } else if (isArmsDown) {
+        } else if (isArmsDown || isBroadBrute) {
           if (uy < (isPolice ? 1.22 : 1.32) && (s.name.includes('Arm') || s.name.includes('Hand'))) {
             continue;
           }
           if (uy < 0.96) {
+            if (isPolice && uy >= 0.86 && Math.abs(ux) < 0.04 && s.name !== 'Hips' && s.name !== 'Spine') continue;
             if (ux > 0.025 && (s.name === 'RightUpLeg' || s.name === 'RightLeg' || s.name === 'RightFoot')) continue;
             if (ux < -0.025 && (s.name === 'LeftUpLeg' || s.name === 'LeftLeg' || s.name === 'LeftFoot')) continue;
           }
@@ -3180,6 +3189,46 @@ function mountTripoGlbOnApexSkeleton(
       // Convert vertex into `cloned` local space so it matches `skeleton.boneInverses`!
       wp.applyMatrix4(invCloneMat);
       pos.setXYZ(i, wp.x, wp.y, wp.z);
+    }
+
+    // Remove the fused watertight-scan kiss triangles bridging hanging arms/hands into trousers or lower torso, or inner-knee leg welds
+    if ((isArmsDown || isBroadBrute) && g.index) {
+      const srcIdx = g.index;
+      const cleanIdx: number[] = [];
+      const boneNameOf = (vi: number) => boneByIdx.get(skinIndices[vi * 4]) ?? '';
+      const isDistalArm = (vi: number) => {
+        const bn = boneNameOf(vi);
+        return bn.includes('Arm') || bn.includes('Hand');
+      };
+      const isTorsoOrLeg = (vi: number) => {
+        const bn = boneNameOf(vi);
+        return bn.includes('Leg') || bn.includes('Foot') || bn === 'Hips' || bn === 'Spine' || bn === 'Spine1' || bn === 'Spine2';
+      };
+      const isLeftLegBone = (vi: number) => {
+        const bn = boneNameOf(vi);
+        return bn.startsWith('Left') && (bn.includes('Leg') || bn.includes('Foot'));
+      };
+      const isRightLegBone = (vi: number) => {
+        const bn = boneNameOf(vi);
+        return bn.startsWith('Right') && (bn.includes('Leg') || bn.includes('Foot'));
+      };
+      for (let f = 0; f < srcIdx.count; f += 3) {
+        const i0 = srcIdx.getX(f);
+        const i1 = srcIdx.getX(f + 1);
+        const i2 = srcIdx.getX(f + 2);
+        const hasArm = isDistalArm(i0) || isDistalArm(i1) || isDistalArm(i2);
+        const hasBody = isTorsoOrLeg(i0) || isTorsoOrLeg(i1) || isTorsoOrLeg(i2);
+        if (hasArm && hasBody) {
+          const minTriY = Math.min(uyCache[i0], uyCache[i1], uyCache[i2]);
+          const bHasLeg = boneNameOf(i0).includes('Leg') || boneNameOf(i1).includes('Leg') || boneNameOf(i2).includes('Leg');
+          if (bHasLeg || minTriY < (isBroadBrute ? 1.36 : 1.31)) continue;
+        }
+        if ((isLeftLegBone(i0) || isLeftLegBone(i1) || isLeftLegBone(i2)) && (isRightLegBone(i0) || isRightLegBone(i1) || isRightLegBone(i2))) {
+          if (Math.min(uyCache[i0], uyCache[i1], uyCache[i2]) < 0.78) continue;
+        }
+        cleanIdx.push(i0, i1, i2);
+      }
+      g.setIndex(cleanIdx);
     }
 
     g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
