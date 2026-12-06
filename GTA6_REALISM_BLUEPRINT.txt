@@ -413,8 +413,7 @@ Why half of "GTA realism" enters through your ears:
     Status: [IMPLEMENTED / PARTIAL] (`LeonidaMinimap.tsx`, `gameState.ts`,
     `App.tsx`: bottom-left rotating GTA GPS radar showing streets, Biscayne coast,
     walk-in bank/club/bodega/hospital icons, police/zombie blips, Wanted perimeter,
-    compass `N`, and active `resolveStreetName` street pill; Air-One helicopter
-    sweeping night spotlight cone added in `openWorldEngine.ts`).
+    compass `N`, and active `resolveStreetName` street pill).
 
 10.3 Persistent Short-Term Aftermath Memory
     Status: [MISSING]

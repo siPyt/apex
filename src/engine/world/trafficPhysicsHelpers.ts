@@ -443,3 +443,30 @@ export function constrainCalmPedestrianStep(
 
   return { x: outX, z: outZ, hitCurb };
 }
+
+/**
+ * Computes lateral-deflected ragdoll knockback impulse when a moving vehicle strikes a zombie
+ * without fatally crushing or slicing through its torso.
+ */
+export function computeVehicleKnockbackImpulse(
+  v: WorldVehicle,
+  px: number,
+  pz: number,
+): { x: number; y: number; z: number } {
+  const vx = v.body.velocity.x;
+  const vz = v.body.velocity.z;
+  const speed = Math.hypot(vx, vz);
+  const { fx, fz } = getVehicleForwardXZ(v);
+  const rx = -fz;
+  const rz = fx;
+  const dx = px - v.body.position.x;
+  const dz = pz - v.body.position.z;
+  const sideOffset = dx * rx + dz * rz;
+  const sideSign = sideOffset >= 0 ? 1 : -1;
+  const sidePush = sideSign * (4.5 + Math.min(6.5, speed * 0.25));
+  return {
+    x: vx * 1.1 + rx * sidePush,
+    y: Math.min(16, 7.8 + speed * 0.24),
+    z: vz * 1.1 + rz * sidePush,
+  };
+}

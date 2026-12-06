@@ -79,6 +79,7 @@ import {
   pickSidewalkWalkSpots,
 } from './world/roadNetwork';
 import {
+  computeVehicleKnockbackImpulse,
   constrainCalmPedestrianStep,
   createBridgeSafeTurnArc,
   evaluateBezierTurn,
@@ -279,7 +280,6 @@ export class ApexOpenWorldEngine {
   private skidHead = 0;
   private seagullInst: THREE.InstancedMesh | null = null;
   private mothPoints: THREE.Points | null = null;
-  private chopperSpotCone: THREE.Mesh | null = null;
   private seagulls: Array<{
     cx: number;
     cz: number;
@@ -596,23 +596,6 @@ export class ApexOpenWorldEngine {
     );
     this.mothPoints.frustumCulled = false;
     this.scene.add(this.mothPoints);
-
-    // Sweeping Air-One VCPD Police Helicopter searchlight beam cone during Wanted Heat
-    const coneGeo = new THREE.ConeGeometry(8.5, 48, 16, 1, true);
-    coneGeo.translate(0, -24, 0);
-    this.chopperSpotCone = new THREE.Mesh(
-      coneGeo,
-      new THREE.MeshBasicMaterial({
-        color: 0xdbeafe,
-        transparent: true,
-        opacity: 0.14,
-        side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }),
-    );
-    this.chopperSpotCone.visible = false;
-    this.scene.add(this.chopperSpotCone);
   }
 
   private initWorldAndEntities(): void {
@@ -2642,6 +2625,29 @@ export class ApexOpenWorldEngine {
     }
   }
 
+  private applyZombieKnockback(
+    z: ActiveZombie,
+    knockback: { x: number; y: number; z: number },
+    ragdollSeconds = 0.52,
+  ): void {
+    z.vx = knockback.x;
+    z.vy = knockback.y;
+    z.vz = knockback.z;
+    z.ragdollTimer = Math.max(z.ragdollTimer, ragdollSeconds);
+    z.clawTimer = 0;
+    z.clawStrikePending = false;
+    z.isLeapingAirborne = false;
+  }
+
+  private knockZombieBack(
+    z: ActiveZombie,
+    knockback: { x: number; y: number; z: number },
+    ragdollSeconds = 0.85,
+  ): void {
+    if (z.hp <= 0) return;
+    this.applyZombieKnockback(z, knockback, ragdollSeconds);
+  }
+
   private damageZombie(
     z: ActiveZombie,
     amount: number,
@@ -2651,13 +2657,7 @@ export class ApexOpenWorldEngine {
     if (z.hp <= 0) return;
     z.hp -= amount;
     if (Math.abs(z.hp) < z.maxHp * 0.000001) z.hp = 0;
-    z.vx = knockback.x;
-    z.vy = knockback.y;
-    z.vz = knockback.z;
-    z.ragdollTimer = 0.52;
-    z.clawTimer = 0;
-    z.clawStrikePending = false;
-    z.isLeapingAirborne = false;
+    this.applyZombieKnockback(z, knockback, 0.52);
     if (lightning) {
       z.burnTimer = Math.max(z.burnTimer, z.hp <= 0 ? 1.15 : 0.85);
       this.spawnZombieFire(z);
@@ -3173,26 +3173,12 @@ export class ApexOpenWorldEngine {
       this.seagullInst.instanceMatrix.needsUpdate = true;
     }
 
-    // Dusk/Night sodium moth halos near player + Air-One sweeping spotlight cone during Wanted Heat
+    // Dusk/Night sodium moth halos near player
     if (this.mothPoints) {
       this.mothPoints.visible = !this.isRaining && this.atmoMode !== 'noon' && !this.currentInterior;
       if (this.mothPoints.visible) {
         this.mothPoints.position.set(this.playerPos.x, this.playerPos.y, this.playerPos.z);
         this.mothPoints.rotation.y += dt * 0.45;
-      }
-    }
-    if (this.chopperSpotCone) {
-      const activeSearch = this.wantedLevel >= 1 && (this.atmoMode !== 'noon' || this.wantedLevel >= 2);
-      this.chopperSpotCone.visible = activeSearch;
-      if (activeSearch) {
-        const sweepX = this.playerPos.x + Math.sin(this.elapsedTotal * 0.85) * (this.wantedEvading ? 26 : 12);
-        const sweepZ = this.playerPos.z + Math.cos(this.elapsedTotal * 0.65) * (this.wantedEvading ? 26 : 12);
-        this.chopperSpotCone.position.set(sweepX, Math.max(46, this.playerPos.y + 42), sweepZ);
-        this.chopperSpotCone.rotation.set(
-          Math.sin(this.elapsedTotal * 1.1) * 0.18,
-          0,
-          Math.cos(this.elapsedTotal * 0.9) * 0.18,
-        );
       }
     }
 
@@ -4626,10 +4612,10 @@ export class ApexOpenWorldEngine {
               this.detonateVehicle(v);
               break;
             } else {
-              this.damageZombie(
+              this.knockZombieBack(
                 z,
-                420,
-                new THREE.Vector3(v.body.velocity.x * 0.65, 18, v.body.velocity.z * 0.65),
+                { x: v.body.velocity.x * 0.72, y: 18, z: v.body.velocity.z * 0.72 },
+                1.05,
               );
             }
           }
@@ -5439,27 +5425,25 @@ export class ApexOpenWorldEngine {
           this.playerPos.y < groundFloor + 12 &&
           (z.role === 'roving_horde' ? distToHero2D < 40 : distToHero2D < 24);
 
-        // Moving cars plowing at high speed hit & crush zombies!
+        // Moving cars knock zombies back cleanly without killing them!
         for (const v of this.vehicles) {
           if (v.exploded || v.isHeld) continue;
           const vSpeed = Math.hypot(v.body.velocity.x, v.body.velocity.z);
           if (
-            vSpeed > 6.5 &&
+            vSpeed > 3.8 &&
             Math.abs(v.body.position.x - z.x) < 7 &&
             Math.abs(v.body.position.z - z.z) < 7 &&
             testVehicleHitCharacter(v, z.x, groundFloor, z.z)
           ) {
-            const impactDmg = Math.round(vSpeed * 16);
-            this.spawnBloodBurst(new THREE.Vector3(z.x, groundFloor + 1.0, z.z), 18);
-            this.damageZombie(
-              z,
-              impactDmg,
-              new THREE.Vector3(v.body.velocity.x * 0.9, 9.5, v.body.velocity.z * 0.9),
-            );
+            this.spawnSparkBurst(new THREE.Vector3(z.x, groundFloor + 1.0, z.z), 0xcbd5e1, 5);
+            this.knockZombieBack(z, computeVehicleKnockbackImpulse(v, z.x, z.z), 0.85);
+            z.y += 0.09;
             break;
           }
         }
-        if (z.hp <= 0 || z.ragdollTimer > 0) continue;
+        if (z.hp <= 0 || z.ragdollTimer > 0) {
+          // Immediately animate knockback pose & elevation on hit frame
+        } else {
 
         let chasedCiv: ActiveCivilian | null = null;
         let closestCivDist = 38;
@@ -5670,6 +5654,7 @@ export class ApexOpenWorldEngine {
         } else {
           z.grappledTargetId = null;
           z.grappleTimer = 0;
+        }
         }
       }
 

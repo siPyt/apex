@@ -251,6 +251,20 @@ describe('GTA 6 realism upgrades — traffic signals, car suspension/lights, spa
     expect(mat.elements.every((n) => Number.isFinite(n))).toBe(true);
   });
 
+  it('computes lateral knockback impulses cleanly so vehicle impacts deflect zombies without zero/NaN vectors', async () => {
+    const { computeVehicleKnockbackImpulse } = await import('../../../src/engine/world/trafficPhysicsHelpers');
+    const scene = new THREE.Scene();
+    const world = new CANNON.World();
+    const emptyGltf = { scene: new THREE.Group(), animations: [] } as unknown as GLTF;
+    const car = spawnSculptedDrivingVehicle(9, 'suv', emptyGltf, 0, 0, 'z', 0, -3.4, 0, 1, scene, world, true);
+    car.body.velocity.set(0, 0, 22);
+
+    const imp = computeVehicleKnockbackImpulse(car, 0.4, 1.2);
+    expect(Math.hypot(imp.x, imp.z)).toBeGreaterThan(20);
+    expect(imp.y).toBeGreaterThan(7);
+    expect(Number.isFinite(imp.x) && Number.isFinite(imp.y) && Number.isFinite(imp.z)).toBe(true);
+  });
+
   it('wires continuous shader clock and storm wind strength cleanly', () => {
     const loader = new THREE.TextureLoader();
     const mat = createWorldSpaceRoadMaterial(loader);
