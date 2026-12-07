@@ -69,6 +69,38 @@ class ProceduralSoundEngine {
     return this.ctx;
   }
 
+  /** Synchronously unlocks WebAudio inside direct touch/pointer handlers (required by iOS WKWebView). */
+  public unlock(): void {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (ctx && ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+  }
+
+  /** Suspends WebAudio cleanly when app moves to background so ambient loops do not drain battery. */
+  public suspend(): void {
+    if (this.ctx && this.ctx.state === 'running') {
+      this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  public resumeIfUnmuted(): void {
+    if (!this.muted && this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+  }
+
+  public setMuted(muted: boolean): boolean {
+    this.muted = muted;
+    if (muted) {
+      this.suspend();
+    } else {
+      this.unlock();
+    }
+    return this.muted;
+  }
+
   /** Shared bus with dynamics limiter so layered thunder crashes never clip output. */
   private getOutputNode(ctx: AudioContext): AudioNode {
     if (this.masterOut) return this.masterOut;

@@ -366,9 +366,11 @@ export class ApexOpenWorldEngine {
   private mobileMove = { x: 0, y: 0 };
   private mobileAscend = 0;
   private mobileFiring = false;
+  private mobileBrake = false;
 
   private rafId = 0;
   private disposed = false;
+  private webglContextLost = false;
   private clock = new THREE.Clock();
   private telemetryTimer = 0;
   private frameCounter = 0;
@@ -858,6 +860,8 @@ export class ApexOpenWorldEngine {
     window.addEventListener('mousemove', this.handleMouseMove);
     dom.addEventListener('contextmenu', this.preventContext);
     dom.addEventListener('wheel', this.handleWheel, { passive: true });
+    dom.addEventListener('webglcontextlost', this.handleContextLost);
+    dom.addEventListener('webglcontextrestored', this.handleContextRestored);
   }
 
   private preventContext = (e: MouseEvent) => e.preventDefault();
@@ -870,6 +874,7 @@ export class ApexOpenWorldEngine {
     this.mobileMove.y = 0;
     this.mobileAscend = 0;
     this.mobileFiring = false;
+    this.mobileBrake = false;
     this.isBoosting = false;
     this.spaceHoldTime = 0;
   }
@@ -889,9 +894,27 @@ export class ApexOpenWorldEngine {
     if (document.hidden) {
       this.clearTransientInputs();
       this.releasePointerLock();
+      soundFX.updateVehicleEngine(false, 0);
+      soundFX.suspend();
       return;
     }
     this.clock.getDelta();
+    soundFX.resumeIfUnmuted();
+  };
+
+  private handleContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.webglContextLost = true;
+    this.clearTransientInputs();
+    soundFX.updateVehicleEngine(false, 0);
+    soundFX.suspend();
+  };
+
+  private handleContextRestored = (): void => {
+    this.webglContextLost = false;
+    this.clock.getDelta();
+    this.handleResize();
+    soundFX.resumeIfUnmuted();
   };
 
   private handlePointerLockChange = (): void => {
@@ -927,7 +950,30 @@ export class ApexOpenWorldEngine {
     }
   };
 
+  private tryVaultObstacle(): boolean {
+    if (this.isFlying || !this.isPlayerGrounded() || this.drivingVehicle) return false;
+    const fX = Math.sin(this.playerYaw);
+    const fZ = Math.cos(this.playerYaw);
+    const frontHit = this.worldEnv.queryBuildingAt(
+      this.playerPos.x + fX * 0.95,
+      this.playerPos.z + fZ * 0.95,
+      0.42,
+      this.playerPos.y,
+    );
+    const climbDelta = frontHit ? frontHit.roofY - this.playerPos.y : 0;
+    if (climbDelta >= 0.45 && climbDelta <= 2.35) {
+      this.vaultTimer = 0.28;
+      this.playerVel.y = Math.max(10.5, climbDelta * 6.5);
+      this.playerVel.x = fX * 7.2;
+      this.playerVel.z = fZ * 7.2;
+      soundFX.playFootstep(this.getGroundSurfaceAt(this.playerPos.x, this.playerPos.z), true, false);
+      return true;
+    }
+    return false;
+  }
+
   private handleKeyDown = (e: KeyboardEvent): void => {
+    soundFX.unlock();
     if (e.code === 'Escape') {
       e.preventDefault();
       this.clearTransientInputs();
@@ -955,24 +1001,8 @@ export class ApexOpenWorldEngine {
       if (!this.isFlying && !this.isPlayerGrounded() && this.airTimeSec > 0.16) {
         this.isFlying = true;
         this.playerVel.y = Math.max(this.playerVel.y, 16);
-      } else if (!this.isFlying && this.isPlayerGrounded() && !this.drivingVehicle) {
-        // Low obstacle mantle/vault (`0.45m..2.35m` fences, jersey barriers, hoods, low walls)
-        const fX = Math.sin(this.playerYaw);
-        const fZ = Math.cos(this.playerYaw);
-        const frontHit = this.worldEnv.queryBuildingAt(
-          this.playerPos.x + fX * 0.95,
-          this.playerPos.z + fZ * 0.95,
-          0.42,
-          this.playerPos.y,
-        );
-        const climbDelta = frontHit ? frontHit.roofY - this.playerPos.y : 0;
-        if (climbDelta >= 0.45 && climbDelta <= 2.35) {
-          this.vaultTimer = 0.28;
-          this.playerVel.y = Math.max(10.5, climbDelta * 6.5);
-          this.playerVel.x = fX * 7.2;
-          this.playerVel.z = fZ * 7.2;
-          soundFX.playFootstep(this.getGroundSurfaceAt(this.playerPos.x, this.playerPos.z), true, false);
-        }
+      } else {
+        this.tryVaultObstacle();
       }
     } else if (code === 'KeyE') {
       this.triggerCarGrabOrThrow();
@@ -981,38 +1011,13 @@ export class ApexOpenWorldEngine {
     } else if (code === 'KeyQ') {
       this.triggerInteriorInteraction();
     } else if (code === 'KeyH') {
-      if (this.drivingVehicle && !this.drivingVehicle.exploded) {
-        soundFX.playCarHorn();
-        this.hornFlashTimer = 0.45;
-      }
+      this.triggerCarHorn();
     } else if (code === 'KeyG') {
       this.triggerMeteorSlam();
     } else if (code === 'KeyT') {
-      const next: Record<LeonidaAtmosphereMode, LeonidaAtmosphereMode> = {
-        sunset: 'night',
-        night: 'noon',
-        noon: 'sunset',
-      };
-      this.atmoMode = next[this.atmoMode];
-      this.atmoController.apply(
-        this.atmoMode,
-        this.isRaining,
-        this.sunLight,
-        this.hemiLight,
-        this.scene,
-        this.renderer,
-      );
+      this.cycleAtmosphereMode();
     } else if (code === 'KeyR') {
-      this.isRaining = !this.isRaining;
-      this.atmoController.apply(
-        this.atmoMode,
-        this.isRaining,
-        this.sunLight,
-        this.hemiLight,
-        this.scene,
-        this.renderer,
-      );
-      if (this.rainLines) this.rainLines.visible = this.isRaining;
+      this.toggleRain();
     }
   };
 
@@ -1023,6 +1028,7 @@ export class ApexOpenWorldEngine {
   private handleMouseDown = (e: MouseEvent): void => {
     // Ignore synthetic touch->mouse compatibility events on phones & tablets (MobileTouchDeck handles touch!)
     if (this.isMobileDevice) return;
+    soundFX.unlock();
     const dom = this.renderer.domElement;
     if (
       document.pointerLockElement !== dom &&
@@ -1139,6 +1145,65 @@ export class ApexOpenWorldEngine {
 
   public setBoost(active: boolean): void {
     this.isBoosting = active;
+  }
+
+  public setMobileBrake(active: boolean): void {
+    this.mobileBrake = active;
+  }
+
+  public triggerCarHorn(): void {
+    if (this.drivingVehicle && !this.drivingVehicle.exploded) {
+      soundFX.playCarHorn();
+      this.hornFlashTimer = 0.45;
+    }
+  }
+
+  public triggerJumpOrVault(): void {
+    if (this.drivingVehicle) return;
+    if (!this.isFlying && !this.isPlayerGrounded() && this.airTimeSec > 0.16) {
+      this.isFlying = true;
+      this.playerVel.y = Math.max(this.playerVel.y, 16);
+      return;
+    }
+    if (!this.isFlying && this.isPlayerGrounded()) {
+      if (!this.tryVaultObstacle()) {
+        this.playerVel.y = 14.2;
+      }
+    }
+  }
+
+  public cycleAtmosphereMode(): void {
+    const next: Record<LeonidaAtmosphereMode, LeonidaAtmosphereMode> = {
+      sunset: 'night',
+      night: 'noon',
+      noon: 'sunset',
+    };
+    this.atmoMode = next[this.atmoMode];
+    this.atmoController.apply(
+      this.atmoMode,
+      this.isRaining,
+      this.sunLight,
+      this.hemiLight,
+      this.scene,
+      this.renderer,
+    );
+  }
+
+  public toggleRain(): void {
+    this.isRaining = !this.isRaining;
+    this.atmoController.apply(
+      this.atmoMode,
+      this.isRaining,
+      this.sunLight,
+      this.hemiLight,
+      this.scene,
+      this.renderer,
+    );
+    if (this.rainLines) this.rainLines.visible = this.isRaining;
+  }
+
+  public toggleAudioMute(): boolean {
+    return soundFX.setMuted(!soundFX.muted);
   }
 
   public async applyCustomTexture(
@@ -1563,7 +1628,7 @@ export class ApexOpenWorldEngine {
     }
 
     this.hornFlashTimer = Math.max(0, this.hornFlashTimer - dt);
-    const handbrake = this.keys.has('Space');
+    const handbrake = this.keys.has('Space') || this.mobileBrake;
     const maxFwd = boostRequested ? 40 : 28;
     const maxRev = -12;
 
@@ -3070,7 +3135,7 @@ export class ApexOpenWorldEngine {
   private animate = (): void => {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.animate);
-    if (document.hidden) {
+    if (document.hidden || this.webglContextLost) {
       this.clock.getDelta();
       return;
     }
@@ -6260,6 +6325,8 @@ export class ApexOpenWorldEngine {
     dom.removeEventListener('mousedown', this.handleMouseDown);
     dom.removeEventListener('contextmenu', this.preventContext);
     dom.removeEventListener('wheel', this.handleWheel);
+    dom.removeEventListener('webglcontextlost', this.handleContextLost);
+    dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.lightning?.dispose();
     this.composer?.dispose();
     this.flameTexture?.dispose();

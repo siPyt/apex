@@ -16,5 +16,13 @@ export interface GameControls {
   /** -1 descend, 0 hold, 1 climb. */
   setMobileAscend(dir: number): void;
   setBoost(active: boolean): void;
+  toggleEnterExitVehicle?(): void;
+  setMobileBrake?(active: boolean): void;
+  triggerCarHorn?(): void;
+  triggerInteriorInteraction?(): void;
+  triggerJumpOrVault?(): void;
+  cycleAtmosphereMode?(): void;
+  toggleRain?(): void;
+  toggleAudioMute?(): boolean;
   dispose(): void;
 }

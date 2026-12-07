@@ -1,5 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { App as CapacitorApp } from '@capacitor/app';
+import { Capacitor } from '@capacitor/core';
+import { StatusBar, Style } from '@capacitor/status-bar';
 import { IonApp, IonPage, IonContent, setupIonicReact } from '@ionic/react';
+import { soundFX } from './engine/audioSynth';
 
 /* Core Ionic CSS */
 import '@ionic/react/css/core.css';
@@ -20,6 +24,53 @@ export const App: React.FC = () => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [controls, setControls] = useState<GameControls | null>(null);
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(createInitialTelemetry);
+  const [pauseMenuOpen, setPauseMenuOpen] = useState(false);
+  const telemetryRef = useRef(telemetry);
+  const controlsRef = useRef<GameControls | null>(controls);
+  telemetryRef.current = telemetry;
+  controlsRef.current = controls;
+  const [isTouchUi, setIsTouchUi] = useState(() =>
+    Capacitor.isNativePlatform() ||
+    (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)')?.matches),
+  );
+
+  useEffect(() => {
+    const cleanups: Array<() => void> = [];
+    if (Capacitor.isNativePlatform()) {
+      StatusBar.setOverlaysWebView({ overlay: true }).catch(() => {});
+      StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
+      StatusBar.hide().catch(() => {});
+
+      const stateSub = CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+        if (!isActive) {
+          soundFX.suspend();
+        } else {
+          soundFX.resumeIfUnmuted();
+        }
+      });
+      const backSub = CapacitorApp.addListener('backButton', () => {
+        if (telemetryRef.current.drivingVehicleName) {
+          controlsRef.current?.toggleEnterExitVehicle?.();
+          return;
+        }
+        setPauseMenuOpen((prev) => !prev);
+      });
+      cleanups.push(() => {
+        stateSub.then((h) => h.remove()).catch(() => {});
+        backSub.then((h) => h.remove()).catch(() => {});
+      });
+    }
+    const mq = typeof window !== 'undefined' ? window.matchMedia?.('(pointer: coarse)') : null;
+    if (mq) {
+      const syncTouch = () => setIsTouchUi(Capacitor.isNativePlatform() || mq.matches);
+      syncTouch();
+      mq.addEventListener?.('change', syncTouch);
+      cleanups.push(() => mq.removeEventListener?.('change', syncTouch));
+    }
+    return () => {
+      for (const cleanup of cleanups) cleanup();
+    };
+  }, []);
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -81,13 +132,21 @@ export const App: React.FC = () => {
               {telemetry.isRaining ? ' · RAIN' : ''} · {telemetry.fps} FPS
             </span>
             <span className="hud-hints">
-              {telemetry.interiorActionPrompt
+              {isTouchUi
                 ? telemetry.interiorActionPrompt
-                : telemetry.drivingVehicleName
-                  ? '[W/A/S/D] Steer · [Space] Drift · [H] Horn · [V] Exit Car'
-                  : telemetry.nearbyDriveVehicleName
-                    ? `[V] Drive ${telemetry.nearbyDriveVehicleName} · [E] Lift · [T] Time · [R] Rain`
-                    : '[T] Time · [R] Rain · [F] Fly · [Q] Kiosk/Elevator · [V] Cars'}
+                  ? telemetry.interiorActionPrompt.replace(/^\[Q\]\s*/i, 'Tap USE: ')
+                  : telemetry.drivingVehicleName
+                    ? 'Left Stick Drive · Swipe Look · Right Dock Brake / Horn / Exit'
+                    : telemetry.nearbyDriveVehicleName
+                      ? `Tap DRIVE for ${telemetry.nearbyDriveVehicleName} · Hold BOLT`
+                      : 'Left Stick Move · Swipe Screen Look · Right Dock Powers'
+                : telemetry.interiorActionPrompt
+                  ? telemetry.interiorActionPrompt
+                  : telemetry.drivingVehicleName
+                    ? '[W/A/S/D] Steer · [Space] Drift · [H] Horn · [V] Exit Car'
+                    : telemetry.nearbyDriveVehicleName
+                      ? `[V] Drive ${telemetry.nearbyDriveVehicleName} · [E] Lift · [T] Time · [R] Rain`
+                      : '[T] Time · [R] Rain · [F] Fly · [Q] Kiosk/Elevator · [V] Cars'}
             </span>
           </div>
 
@@ -103,6 +162,40 @@ export const App: React.FC = () => {
 
           {/* Streamlined Touch & Action Controls */}
           <MobileTouchDeck engine={controls} telemetry={telemetry} />
+
+          {pauseMenuOpen && (
+            <div className="pause-overlay" role="dialog" aria-modal="true" aria-label="Game Paused">
+              <div className="pause-card">
+                <h2>APEX SOVEREIGN</h2>
+                <p>{telemetry.districtName}</p>
+                <div className="pause-actions">
+                  <button
+                    type="button"
+                    className="reawaken-btn"
+                    onClick={() => setPauseMenuOpen(false)}
+                  >
+                    RESUME
+                  </button>
+                  <button
+                    type="button"
+                    className="pause-secondary-btn"
+                    onClick={() => controls?.toggleAudioMute?.()}
+                  >
+                    TOGGLE AUDIO
+                  </button>
+                  {Capacitor.isNativePlatform() && (
+                    <button
+                      type="button"
+                      className="pause-secondary-btn"
+                      onClick={() => CapacitorApp.exitApp().catch(() => {})}
+                    >
+                      EXIT APP
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </IonContent>
       </IonPage>
     </IonApp>

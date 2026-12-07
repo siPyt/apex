@@ -50,6 +50,14 @@ ios/App/App/public/
 ios/App/Pods/
 ios/DerivedData/
 
+# Mobile store signing secrets (Android keystores & Apple certificates)
+*.jks
+*.keystore
+keystore.properties
+*.p12
+*.mobileprovision
+AuthKey_*.p8
+
 # Unity generated folders
 unity-project/[Ll]ibrary/
 unity-project/[Tt]emp/

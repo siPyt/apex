@@ -310,6 +310,10 @@ export class UnityHost implements GameControls {
     this.input[INPUT.Jump] += 1;
   }
 
+  triggerJumpOrVault(): void {
+    this.jump();
+  }
+
   setMobileAscend(dir: number): void {
     this.input[INPUT.Ascend] = clamp1(dir);
   }
