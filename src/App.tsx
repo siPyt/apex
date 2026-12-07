@@ -119,7 +119,7 @@ export const App: React.FC = () => {
     <IonApp>
       <IonPage>
         <IonContent fullscreen scrollY={false}>
-          {/* Pure Three.js Full-Screen 3D Open-World Viewport (32-bit direct on Mobile/Tablet, 64-bit HDR on PC) */}
+          {/* Unified 64-bit HDR & Real-Time Shadow Pipeline across Desktop & Mobile */}
           <div ref={viewportRef} className="world-viewport" />
 
           {/* Damage Feedback Vignette + Crisp Aim Crosshair + Compact Corner Telemetry */}

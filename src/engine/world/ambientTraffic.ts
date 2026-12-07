@@ -255,7 +255,7 @@ export function buildAmbientCityTraffic(
   const lightOffset = new THREE.Vector3();
   const queues = new Map<string, AmbientCar[]>();
   const leadGaps = new Map<AmbientCar, number>();
-  const hideRadius = deviceTier === 'phone' ? 190 : deviceTier === 'tablet' ? 210 : 234;
+  const hideRadius = 234;
   const carCount = cars.length;
   const carX = new Float32Array(carCount);
   const carY = new Float32Array(carCount);

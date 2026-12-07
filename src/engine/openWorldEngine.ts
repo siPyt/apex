@@ -67,7 +67,6 @@ import { loadCoreGLBAssets, LoadedGameGLBs } from './glbAssetLoader';
 import { type FootstepSurface, soundFX } from './audioSynth';
 import { GrittyLightningSystem } from './lightningFX';
 import {
-  DeviceTier,
   ImportedDistrictAsset,
   getImportedDistrictsForTier,
 } from './world/importedDistricts';
@@ -234,8 +233,6 @@ export class ApexOpenWorldEngine {
   private sharpenPass: ShaderPass | null = null;
   private fxaaPass: ShaderPass | null = null;
   private isMobileDevice = false;
-  private isPhoneDevice = false;
-  private deviceTier: DeviceTier = 'desktop';
   private frameCapMs = 0;
   private lastFrameAt = 0;
   private sunLight!: THREE.DirectionalLight;
@@ -403,12 +400,8 @@ export class ApexOpenWorldEngine {
         (typeof navigator !== 'undefined' &&
           navigator.maxTouchPoints > 0 &&
           !window.matchMedia('(any-pointer: fine)').matches));
-    const isPhoneScreen = Math.min(width, height) < 580;
     this.isMobileDevice = isTouchDevice;
-    this.isPhoneDevice = isTouchDevice && isPhoneScreen;
-    this.deviceTier = !isTouchDevice ? 'desktop' : isPhoneScreen ? 'phone' : 'tablet';
-    // Phones & tablets use true 32-bit RGBA8 direct rendering at native 1.0–1.2x CSS resolution for locked 60 FPS!
-    this.maxDeviceDpr = isPhoneScreen ? 1.0 : isTouchDevice ? 1.2 : 1.85;
+    this.maxDeviceDpr = 1.85;
     const dpr = Math.min(window.devicePixelRatio || 1, this.maxDeviceDpr);
     this.frameCapMs = isTouchDevice ? 1000 / 60 : 0;
 
@@ -418,7 +411,7 @@ export class ApexOpenWorldEngine {
     this.camera = new THREE.PerspectiveCamera(60, width / height, 0.45, 38000);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !isTouchDevice,
+      antialias: true,
       precision: 'highp',
       logarithmicDepthBuffer: false,
       powerPreference: 'high-performance',
@@ -428,8 +421,7 @@ export class ApexOpenWorldEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.90;
-    // Phones/tablets rely on baked Ground-Contact AO decals instead of costly shadow-map depth passes!
-    this.renderer.shadowMap.enabled = !isTouchDevice;
+    this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.container.innerHTML = '';
@@ -437,42 +429,39 @@ export class ApexOpenWorldEngine {
 
     this.atmoController = createLeonidaAtmosphereController(this.renderer, this.scene);
 
-    // DESKTOP ONLY: 64-bit HalfFloat multi-pass HDR EffectComposer.
-    // PHONES & TABLETS: Direct 32-bit RGBA8 hardware backbuffer rendering (eliminates 5-pass tile-GPU memory thrashing!).
-    if (!isTouchDevice) {
-      const targetSamples = Math.min(2, this.renderer.capabilities.maxSamples || 0);
-      const hdrRenderTarget = new THREE.WebGLRenderTarget(width, height, {
-        type: THREE.HalfFloatType,
-        format: THREE.RGBAFormat,
-        colorSpace: THREE.LinearSRGBColorSpace,
-        samples: targetSamples,
-      });
+    // Unified 64-bit HalfFloat multi-pass HDR EffectComposer across Desktop & Mobile so visuals match!
+    const targetSamples = Math.min(2, this.renderer.capabilities.maxSamples || 0);
+    const hdrRenderTarget = new THREE.WebGLRenderTarget(width, height, {
+      type: THREE.HalfFloatType,
+      format: THREE.RGBAFormat,
+      colorSpace: THREE.LinearSRGBColorSpace,
+      samples: targetSamples,
+    });
 
-      this.composer = new EffectComposer(this.renderer, hdrRenderTarget);
-      this.composer.setPixelRatio(dpr);
-      this.composer.setSize(width, height);
-      this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.composer = new EffectComposer(this.renderer, hdrRenderTarget);
+    this.composer.setPixelRatio(dpr);
+    this.composer.setSize(width, height);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
 
-      const bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(Math.floor(width * dpr), Math.floor(height * dpr)),
-        0.26,
-        0.24,
-        1.18,
-      );
-      this.composer.addPass(bloomPass);
-      this.composer.addPass(new OutputPass());
-      this.colorGradePass = createLeonidaColorGradePass(width, height, dpr, false);
-      this.composer.addPass(this.colorGradePass);
-      this.fxaaPass = new ShaderPass(FXAAShader);
-      const pxW = 1 / Math.max(1, width * dpr);
-      const pxH = 1 / Math.max(1, height * dpr);
-      if (this.fxaaPass.uniforms?.resolution?.value?.set) {
-        this.fxaaPass.uniforms.resolution.value.set(pxW, pxH);
-      }
-      this.composer.addPass(this.fxaaPass);
-      this.sharpenPass = createUltraHDSharpenPass(width, height, dpr);
-      this.composer.addPass(this.sharpenPass);
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.floor(width * dpr), Math.floor(height * dpr)),
+      0.26,
+      0.24,
+      1.18,
+    );
+    this.composer.addPass(bloomPass);
+    this.composer.addPass(new OutputPass());
+    this.colorGradePass = createLeonidaColorGradePass(width, height, dpr, false);
+    this.composer.addPass(this.colorGradePass);
+    this.fxaaPass = new ShaderPass(FXAAShader);
+    const pxW = 1 / Math.max(1, width * dpr);
+    const pxH = 1 / Math.max(1, height * dpr);
+    if (this.fxaaPass.uniforms?.resolution?.value?.set) {
+      this.fxaaPass.uniforms.resolution.value.set(pxW, pxH);
     }
+    this.composer.addPass(this.fxaaPass);
+    this.sharpenPass = createUltraHDSharpenPass(width, height, dpr);
+    this.composer.addPass(this.sharpenPass);
 
     this.hemiLight = new THREE.HemisphereLight(0x86aad8, 0x303848, 0.82);
     this.scene.add(this.hemiLight);
@@ -489,7 +478,7 @@ export class ApexOpenWorldEngine {
       this.renderer,
     );
     this.sunLight.position.copy(sunDir).multiplyScalar(185);
-    this.sunLight.castShadow = !isTouchDevice;
+    this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.width = shadowRes;
     this.sunLight.shadow.mapSize.height = shadowRes;
     this.sunLight.shadow.camera.near = 6;
@@ -505,7 +494,7 @@ export class ApexOpenWorldEngine {
     this.scene.add(this.sunLight.target);
 
     // Lightweight GPU rain streaks centered around the camera when Rain [R] is active.
-    const dropCount = isTouchDevice ? 320 : 680;
+    const dropCount = 680;
     const rainPos = new Float32Array(dropCount * 6);
     for (let i = 0; i < dropCount; i++) {
       const rx = (Math.random() - 0.5) * 30;
@@ -590,7 +579,7 @@ export class ApexOpenWorldEngine {
 
     // Dusk/Night warm hovering insect/moth particles catching streetlamp haze (soft radial dot texture, never raw squares!)
     const mothTex = this.ensureSparkTexture();
-    const mothCount = isTouchDevice ? 24 : 52;
+    const mothCount = 52;
     const mothArr = new Float32Array(mothCount * 3);
     for (let m = 0; m < mothCount; m++) {
       const ang = (m / mothCount) * Math.PI * 2 + Math.random() * 0.4;
@@ -619,7 +608,7 @@ export class ApexOpenWorldEngine {
   }
 
   private initWorldAndEntities(): void {
-    this.worldEnv = buildViceCityWorld(this.scene, this.physicsWorld, this.deviceTier);
+    this.worldEnv = buildViceCityWorld(this.scene, this.physicsWorld, 'desktop');
     this.lightning = new GrittyLightningSystem(this.scene);
     const spawnGround = this.worldEnv.getGroundHeightAt(
       DOWNTOWN_LEONIDA_SPAWN.x,
@@ -703,8 +692,8 @@ export class ApexOpenWorldEngine {
         this.spawnImportedDistricts(glbs);
 
         // 2. Fill the avenues with a diverse, fast-flowing GTA 6 vehicle fleet across multi-lane roads.
-        const densityBudget = getCityDensityBudget(this.deviceTier);
-        const maxSpawnRadius = this.isPhoneDevice ? 160 : this.isMobileDevice ? 172 : 188;
+        const densityBudget = getCityDensityBudget('desktop');
+        const maxSpawnRadius = 188;
         const spawnCandidates = pickNearestRoadSpawns(
           this.playerPos.x,
           this.playerPos.z,
@@ -751,7 +740,7 @@ export class ApexOpenWorldEngine {
                     dir,
                     this.scene,
                     this.physicsWorld,
-                    this.isMobileDevice,
+                    false,
                     roadCoord,
                     laneIndex,
                   )
@@ -768,7 +757,7 @@ export class ApexOpenWorldEngine {
                     dir,
                     this.scene,
                     this.physicsWorld,
-                    this.isMobileDevice,
+                    false,
                   );
             this.vehicles.push(car);
           };
@@ -787,7 +776,7 @@ export class ApexOpenWorldEngine {
           (h) => Math.hypot(h.x - this.playerPos.x, h.z - this.playerPos.z) <= 380,
         );
         const hordeSeeds = localHordes.length > 0 ? localHordes : this.rovingHordes.slice(0, 6);
-        const initPerHorde = this.isPhoneDevice ? 3 : this.isMobileDevice ? 4 : 6;
+        const initPerHorde = 6;
         for (const h of hordeSeeds) {
           for (let m = 0; m < initPerHorde; m++) {
             this.spawnZombie('roving_horde', h.id);
@@ -804,7 +793,7 @@ export class ApexOpenWorldEngine {
           [42, 30, 2],
           [-44, -20, 3],
         ];
-        const closeCount = this.isPhoneDevice ? 4 : this.isMobileDevice ? 6 : closeOutbreakOffsets.length;
+        const closeCount = closeOutbreakOffsets.length;
         for (let oz = 0; oz < closeCount; oz++) {
           const [ox, ozOff, hId] = closeOutbreakOffsets[oz];
           const sx = this.playerPos.x + ox;
@@ -814,7 +803,7 @@ export class ApexOpenWorldEngine {
             this.spawnZombie('roving_horde', hId, { x: sx, y: sy, z: sz });
           }
         }
-        const initProwlers = this.isPhoneDevice ? 5 : this.isMobileDevice ? 8 : 12;
+        const initProwlers = 12;
         for (let s = 0; s < initProwlers; s++) {
           this.spawnZombie('lone_prowler', 0);
         }
@@ -824,14 +813,14 @@ export class ApexOpenWorldEngine {
           this.pendingSpawnQueue.push(() => this.spawnSidewalkCivilian());
         }
 
-        const queuedPerHorde = this.isPhoneDevice ? 2 : this.isMobileDevice ? 4 : 6;
+        const queuedPerHorde = 6;
         for (let m = 0; m < queuedPerHorde; m++) {
           for (const h of hordeSeeds) {
             const hordeId = h.id;
             this.pendingSpawnQueue.push(() => this.spawnZombie('roving_horde', hordeId));
           }
         }
-        const queuedProwlers = this.isPhoneDevice ? 10 : this.isMobileDevice ? 18 : 28;
+        const queuedProwlers = 28;
         for (let s = 0; s < queuedProwlers; s++) {
           this.pendingSpawnQueue.push(() => this.spawnZombie('lone_prowler', 0));
         }
@@ -2348,7 +2337,7 @@ export class ApexOpenWorldEngine {
       energyPlant: glbs.districtEnergyPlant,
     };
 
-    for (const spec of getImportedDistrictsForTier(this.deviceTier)) {
+    for (const spec of getImportedDistrictsForTier('desktop')) {
       const gltf = models[spec.asset];
       if (!gltf) continue;
       const model = gltf.scene.clone(true);
@@ -2394,7 +2383,7 @@ export class ApexOpenWorldEngine {
     if (this.districtVisibilityTimer < 0.4) return;
     this.districtVisibilityTimer = 0;
 
-    const baseRange = this.isPhoneDevice ? 3600 : this.isMobileDevice ? 7200 : 15000;
+    const baseRange = 15000;
     const altitudeRange = Math.min(4500, Math.max(0, this.playerPos.y) * 1.5);
     const visibleRangeSq = (baseRange + altitudeRange) ** 2;
     for (const district of this.importedDistrictRoots) {
@@ -2448,7 +2437,7 @@ export class ApexOpenWorldEngine {
     exactZ?: number,
     panicked = false,
   ): void {
-    const maxCivs = getCityDensityBudget(this.deviceTier).pedestrians;
+    const maxCivs = getCityDensityBudget('desktop').pedestrians;
     if (!this.glbs || this.civilians.length >= maxCivs) return;
 
     let cx = exactX ?? 0;
@@ -2515,7 +2504,7 @@ export class ApexOpenWorldEngine {
     }
 
     const id = this.nextEntityId++;
-    const maxPolice = getCityDensityBudget(this.deviceTier).policeOfficers;
+    const maxPolice = getCityDensityBudget('desktop').policeOfficers;
     const activePolice = this.civilians.filter(
       (civilian) => civilian.isPolice && civilian.deadTimer <= 0,
     ).length;
@@ -2567,7 +2556,7 @@ export class ApexOpenWorldEngine {
     exactPos?: { x: number; y: number; z: number; yaw?: number },
     allowConversionOverflow = false,
   ): void {
-    const baseMax = this.isPhoneDevice ? 48 : this.isMobileDevice ? 88 : 150;
+    const baseMax = 150;
     const maxZombies = allowConversionOverflow ? baseMax + 65 : baseMax;
     if (!this.glbs || this.zombies.length >= maxZombies) return;
 
@@ -4365,7 +4354,7 @@ export class ApexOpenWorldEngine {
 
   private updateVehicles(dt: number): void {
     const strobeOn = Math.floor(this.elapsedTotal * 10) % 2 === 0;
-    const maxCarRadius = this.isPhoneDevice ? 185 : this.isMobileDevice ? 205 : 228;
+    const maxCarRadius = 228;
     const targetQuat = new THREE.Quaternion();
     const targetEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
@@ -4858,7 +4847,7 @@ export class ApexOpenWorldEngine {
     v.lastSpeed = v.baseSpeed;
     if (v.taillightMat) v.taillightMat.color.setHex(0x680b18);
     if (v.chassisGroup) v.chassisGroup.rotation.set(0, 0, 0);
-    const maxSpawnRadius = this.isPhoneDevice ? 165 : this.isMobileDevice ? 182 : 198;
+    const maxSpawnRadius = 198;
     const candidates = pickNearestRoadSpawns(
       this.playerPos.x,
       this.playerPos.z,
@@ -4951,7 +4940,7 @@ export class ApexOpenWorldEngine {
     this.civilianSpawnTimer -= dt;
     if (this.civilianSpawnTimer <= 0) {
       this.civilianSpawnTimer = 0.25;
-      const spawnBurst = this.isPhoneDevice ? 3 : this.isMobileDevice ? 6 : 12;
+      const spawnBurst = 12;
       for (let i = 0; i < spawnBurst; i++) {
         this.spawnSidewalkCivilian();
       }
@@ -5588,7 +5577,7 @@ export class ApexOpenWorldEngine {
       const nearbyHordes = this.rovingHordes.filter(
         (horde) => Math.hypot(horde.x - this.playerPos.x, horde.z - this.playerPos.z) < 250,
       );
-      const maxHordeZombies = this.isPhoneDevice ? 36 : this.isMobileDevice ? 68 : 122;
+      const maxHordeZombies = 122;
       if (closeVisibleZombies >= 8 && hordeCount < maxHordeZombies && nearbyHordes.length > 0) {
         const chosen = nearbyHordes[Math.floor(Math.random() * nearbyHordes.length)];
         this.spawnZombie('roving_horde', chosen.id);
