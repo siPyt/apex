@@ -4,6 +4,7 @@ import {
   TRAFFIC_AVENUES_X,
   TRAFFIC_AVENUES_Z,
   getGroundHeightAt,
+  isCityParkBlock,
   isReservedCorridorBlock,
 } from './worldLayout';
 import type { DistrictBuildOutput } from './landmarksAndDistricts';
@@ -19,9 +20,10 @@ import {
 import {
   type ParkedVehicleKind,
   getVehicleMetricSpec,
-  buildSculptedVehicleGeometry,
-  buildSculptedCabinGlassGeometry,
-  buildSculptedWheelGeometry,
+  getSharedVehicleGeometries,
+  getSharedAutomotiveMaterials,
+  getVehicleBodyDetailMaps,
+  buildVehicleDetailLayout,
 } from './vehicleModels';
 
 
@@ -248,35 +250,35 @@ export function buildStreetPropsAndAtmosphere(
   // ============================================================================
   // Photorealistic GTA 6 metallic clearcoat automotive paint finishes (zero cartoon toy colors!)
   const carPaintPalette = [
-    new THREE.Color(0x111317), // Obsidian Black Metallic
-    new THREE.Color(0x2c3138), // Grigio Gunmetal Metallic
-    new THREE.Color(0x9097a0), // Liquid Iridium Silver
-    new THREE.Color(0xe6e8ec), // Pearl Bianco White
-    new THREE.Color(0x12233d), // Midnight Sapphire Metallic
-    new THREE.Color(0x5e121a), // Dark Crimson Rubino Metallic
-    new THREE.Color(0x7c756b), // Champagne Pewter Metallic
-    new THREE.Color(0x142c23), // Deep Forest Racing Metallic
-    new THREE.Color(0x3a4754), // Coastal Slate Metallic
+    new THREE.Color(0x242a34), // Anthracite Slate Metallic
+    new THREE.Color(0x464e5a), // Grigio Gunmetal Metallic
+    new THREE.Color(0xa4acb6), // Liquid Iridium Silver
+    new THREE.Color(0xeef1f5), // Pearl Bianco White
+    new THREE.Color(0x1d4078), // Miami Sapphire Metallic
+    new THREE.Color(0x991b28), // Corsa Crimson Metallic
+    new THREE.Color(0x90887d), // Champagne Pewter Metallic
+    new THREE.Color(0x1f5240), // Coastal Emerald Metallic
+    new THREE.Color(0x4b6378), // Ocean Slate Metallic
   ];
 
   const vehiclePlacements: ParkedVehiclePlacement[] = [];
 
   // Hero-scale sculpted showcase vehicles & heavy trucks framed neatly along spawn curbs
   const heroScaleShowcase: Array<[number, number, number, ParkedVehicleKind, number]> = [
-    [11.35, 32, 0, 'suv', 0x111317],            // Obsidian Black Luxury SUV on East curb
-    [-11.35, 38, Math.PI, 'bus', 0xdde2e8],     // Metro Transit Coach across the street
-    [-11.35, 56, Math.PI, 'pickup', 0x12233d],  // Midnight Sapphire 4x4 Crew-Cab Pickup Truck
-    [11.35, 48, 0, 'police', 0x12161f],         // Leonida PD Interceptor Cruiser
-    [-11.35, -34, Math.PI, 'van', 0xe6e8ec],    // Commercial Sprinter Van
-    [11.35, -32, 0, 'muscle', 0x5e121a],        // Widebody Fastback Muscle Car
-    [11.35, -48, 0, 'sedan', 0x9097a0],         // Executive Sport Sedan
-    [32, 11.35, Math.PI / 2, 'pickup', 0x5e121a],
-    [-34, 11.35, -Math.PI / 2, 'boxtruck', 0xe6e8ec], // Commercial Box Freight Truck
-    [-32, -11.35, -Math.PI / 2, 'sedan', 0x2c3138],
-    [112, 134, 0.25, 'pickup', 0x142c23],
-    [126, 134, -0.2, 'boxtruck', 0xd8dee6],
-    [-195, -92, Math.PI / 2, 'boxtruck', 0xe6e8ec],
-    [-275, -92, Math.PI / 2, 'boxtruck', 0x9097a0],
+    [11.35, 32, 0, 'suv', 0x242a34],            // Anthracite Luxury SUV on East curb
+    [-11.35, 38, Math.PI, 'bus', 0xe2e8f0],     // Metro Transit Coach across the street
+    [-11.35, 56, Math.PI, 'pickup', 0x1d4078],  // Miami Sapphire 4x4 Crew-Cab Pickup Truck
+    [11.35, 48, 0, 'police', 0x222834],         // Leonida PD Interceptor Cruiser
+    [-11.35, -34, Math.PI, 'van', 0xeef1f5],    // Commercial Sprinter Van
+    [11.35, -32, 0, 'muscle', 0x991b28],        // Corsa Crimson Widebody Muscle Car
+    [11.35, -48, 0, 'sedan', 0xa4acb6],         // Executive Sport Sedan
+    [32, 11.35, Math.PI / 2, 'pickup', 0x991b28],
+    [-34, 11.35, -Math.PI / 2, 'boxtruck', 0xeef1f5], // Commercial Box Freight Truck
+    [-32, -11.35, -Math.PI / 2, 'sedan', 0x464e5a],
+    [112, 134, 0.25, 'pickup', 0x1f5240],
+    [126, 134, -0.2, 'boxtruck', 0xe2e8f0],
+    [-195, -92, Math.PI / 2, 'boxtruck', 0xeef1f5],
+    [-275, -92, Math.PI / 2, 'boxtruck', 0xa4acb6],
   ];
   for (const [vx, vz, rot, kind, hex] of heroScaleShowcase) {
     vehiclePlacements.push({ x: vx, y: 0, z: vz, rotY: rot, kind, color: new THREE.Color(hex) });
@@ -324,9 +326,9 @@ export function buildStreetPropsAndAtmosphere(
         kind,
         color:
           kind === 'police'
-            ? new THREE.Color(0x11151e)
+            ? new THREE.Color(0x222834)
             : kind === 'bus'
-              ? new THREE.Color(0xd8dee6)
+              ? new THREE.Color(0xe2e8f0)
               : carPaintPalette[Math.floor(rand() * carPaintPalette.length)],
       });
     }
@@ -417,24 +419,10 @@ export function buildStreetPropsAndAtmosphere(
     byKind[vp.kind].push(vp);
   }
 
-  // Shared automotive clearcoat paint & mirror-crisp raked dark-tinted windshield glass materials!
-  const automotivePaintMat = new THREE.MeshPhysicalMaterial({
-    color: 0xffffff,
-    metalness: 0.80,
-    roughness: 0.13,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.035,
-    envMapIntensity: 1.25,
-  });
-
-  const automotiveGlassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x090f16,
-    metalness: 0.15,
-    roughness: 0.04,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.02,
-    envMapIntensity: 1.38,
-  });
+  // Shared automotive panel-seamed clearcoat paint & A/B/C pillar framed glass materials!
+  const sharedAutoMats = getSharedAutomotiveMaterials();
+  const automotivePaintMat = sharedAutoMats.paintMat;
+  const automotiveGlassMat = sharedAutoMats.glassMat;
 
   const bodyGeoByKind = {} as Record<ParkedVehicleKind, THREE.BufferGeometry>;
   const glassGeoByKind = {} as Record<ParkedVehicleKind, THREE.BufferGeometry>;
@@ -446,8 +434,7 @@ export function buildStreetPropsAndAtmosphere(
     const list = byKind[kind];
     if (list.length === 0) continue;
 
-    const bodyGeo = buildSculptedVehicleGeometry(kind);
-    const glassGeo = buildSculptedCabinGlassGeometry(kind);
+    const { bodyGeo, glassGeo } = getSharedVehicleGeometries(kind);
     bodyGeoByKind[kind] = bodyGeo;
     glassGeoByKind[kind] = glassGeo;
 
@@ -485,16 +472,21 @@ export function buildStreetPropsAndAtmosphere(
     localY: number;
     localZ: number;
   }> = [];
-  const trimBoxes: BoxEntry[] = []; // Grilles, side mirrors, underbody wheel-well shadow blocks, VCPD white doors, bus stripe
+  const trimBoxes: BoxEntry[] = []; // Splitters, honeycomb grilles, chrome exhausts, mirrors, handles, pushbars
+  const policeDoorBoxes: BoxEntry[] = [];
+  const cargoBoxes: BoxEntry[] = [];
   const lightBoxes: BoxEntry[] = [];
   const contactShadows: ContactShadowEntry[] = [];
 
   const whiteCol = new THREE.Color(0xebedf0);
-  const darkGrilleCol = new THREE.Color(0x0c0d10);
-  const busStripeCol = new THREE.Color(0x1d4e78);
-  const headCol = new THREE.Color(0xfff5d6);
+  const chromeCol = new THREE.Color(0xcfd6df);
+  const darkGrilleCol = new THREE.Color(0x0c0e12);
+  const busStripeCol = new THREE.Color(0x164e78);
+  const headCol = new THREE.Color(0xeef6ff);
+  const drlCol = new THREE.Color(0xdff6ff);
   const tailCol = new THREE.Color(0xd9142b);
-  const policeBlue = new THREE.Color(0x0088ff);
+  const reverseCol = new THREE.Color(0xf8fafc);
+  const policeBlue = new THREE.Color(0x0090ff);
   const busAmber = new THREE.Color(0xf5a623);
 
   const localOffset = (vx: number, vz: number, rotY: number, ox: number, oz: number): [number, number] => {
@@ -510,10 +502,13 @@ export function buildStreetPropsAndAtmosphere(
     wheelCount: number;
     trimStart: number;
     trimCount: number;
+    policeDoorIdx: number;
+    cargoBoxIdx: number;
     lightStart: number;
     lightCount: number;
   }
   const recordedVehicles: RecordedVehicleParts[] = [];
+  const detailLayoutCache = new Map<ParkedVehicleKind, ReturnType<typeof buildVehicleDetailLayout>>();
 
   for (const vp of vehiclePlacements) {
     const spec = getVehicleMetricSpec(vp.kind);
@@ -525,6 +520,8 @@ export function buildStreetPropsAndAtmosphere(
     const wheelStart = wheelEntries.length;
     const trimStart = trimBoxes.length;
     const lightStart = lightBoxes.length;
+    let policeDoorIdx = -1;
+    let cargoBoxIdx = -1;
 
     const pushVehTrim = (ox: number, oy: number, oz: number, w: number, h: number, d: number, color: THREE.Color) => {
       const [wx, wz] = localOffset(vp.x, vp.z, vp.rotY, ox, oz);
@@ -545,50 +542,79 @@ export function buildStreetPropsAndAtmosphere(
       rotY: vp.rotY,
     });
 
-    // Dark matte wheel-well inner liner / chassis block so zero bright gaps appear behind tires
-    pushVehTrim(0, wheelR * 0.92, 0, width * 0.78, wheelR * 1.05, length * 0.80, darkGrilleCol);
-
-    // Recessed dark front radiator grille
-    pushVehTrim(
-      0,
-      spec.groundClear + 0.24,
-      length * 0.492,
-      width * 0.56,
-      vp.kind === 'suv' || vp.kind === 'pickup' || vp.kind === 'boxtruck' ? 0.38 : 0.22,
-      0.06,
-      darkGrilleCol,
-    );
-
-    // Pickup Truck Open Cargo Bed Liner & Chrome Roll-Bar OR Heavy Commercial Box-Truck Cargo Container!
-    if (vp.kind === 'pickup') {
-      pushVehTrim(0, spec.beltY - 0.12, -length * 0.29, width * 0.84, 0.08, length * 0.36, darkGrilleCol);
-      pushVehTrim(0, spec.beltY + 0.28, -length * 0.12, width * 0.82, 0.52, 0.10, darkGrilleCol);
-    } else if (vp.kind === 'boxtruck') {
-      // Massive 5.2m Commercial Box Cargo Body + Rear Roll-Up Freight Door + Amber Roof Clearance Lights!
-      pushVehTrim(0, 2.12, -length * 0.18, width * 1.02, 2.38, length * 0.62, whiteCol);
-      pushVehTrim(0, 2.12, -length * 0.492, width * 0.88, 2.08, 0.06, new THREE.Color(0xcbd5e1));
-      pushVehLight(-width * 0.42, 3.25, length * 0.12, 0.16, 0.09, 0.08, busAmber);
-      pushVehLight(width * 0.42, 3.25, length * 0.12, 0.16, 0.09, 0.08, busAmber);
+    let layout = detailLayoutCache.get(vp.kind);
+    if (!layout) {
+      layout = buildVehicleDetailLayout(vp.kind);
+      detailLayoutCache.set(vp.kind, layout);
     }
 
-    // Sculpted Left & Right Aerodynamic Side Mirrors at A-pillar base
-    if (vp.kind !== 'bus') {
-      const mirrorZ = spec.cowlZ * length - 0.12;
-      for (const side of [-1, 1]) {
-        pushVehTrim(side * (width * 0.50), spec.beltY + 0.06, mirrorZ, 0.16, 0.10, 0.18, vp.color);
+    for (const part of layout.trim) {
+      if (part.role === 'police_door') {
+        const [wx, wz] = localOffset(vp.x, vp.z, vp.rotY, part.x, part.z);
+        policeDoorIdx = policeDoorBoxes.length;
+        policeDoorBoxes.push({
+          x: wx,
+          y: vp.y + part.y,
+          z: wz,
+          w: part.w,
+          h: part.h,
+          d: part.d,
+          rotY: vp.rotY,
+          localX: part.x,
+          localY: part.y,
+          localZ: part.z,
+        });
+        continue;
       }
+      if (part.role === 'cargo_box') {
+        const [wx, wz] = localOffset(vp.x, vp.z, vp.rotY, part.x, part.z);
+        cargoBoxIdx = cargoBoxes.length;
+        cargoBoxes.push({
+          x: wx,
+          y: vp.y + part.y,
+          z: wz,
+          w: part.w,
+          h: part.h,
+          d: part.d,
+          rotY: vp.rotY,
+          localX: part.x,
+          localY: part.y,
+          localZ: part.z,
+        });
+        continue;
+      }
+      const col =
+        part.role === 'chrome'
+          ? chromeCol
+          : part.role === 'body_paint'
+            ? vp.color
+            : part.role === 'bus_stripe'
+              ? busStripeCol
+              : darkGrilleCol;
+      pushVehTrim(part.x, part.y, part.z, part.w, part.h, part.d, col);
     }
 
-    // Authentic VCPD White Contrast Doors / Push-Bar or Transit Coach Slate Belt Stripe
-    if (vp.kind === 'police') {
-      pushVehTrim(0, spec.beltY * 0.68, -0.08, width * 0.985, 0.44, 1.85, whiteCol);
-    } else if (vp.kind === 'bus') {
-      pushVehTrim(0, 1.18, 0, width * 0.995, 0.42, length * 0.94, busStripeCol);
+    for (const lPart of layout.lights) {
+      const col =
+        lPart.role === 'headlight'
+          ? headCol
+          : lPart.role === 'drl'
+            ? drlCol
+            : lPart.role === 'taillight'
+              ? tailCol
+              : lPart.role === 'reverse'
+                ? reverseCol
+                : lPart.role === 'strobe_red'
+                  ? tailCol
+                  : lPart.role === 'strobe_blue'
+                    ? policeBlue
+                    : busAmber;
+      pushVehLight(lPart.x, lPart.y, lPart.z, lPart.w, lPart.h, lPart.d, col);
     }
 
-    // 4 Sculpted 5-Spoke Alloy Wheels tucked cleanly into the flared wheel-well arches
+    // 4 Sculpted 24-Seg Y-Spoke Alloy Wheels with brake rotors & calipers sitting flush inside wheel arches
     const wheelBaseZ = length * spec.wheelBaseFrac;
-    const trackX = width * 0.445;
+    const trackX = width * 0.468;
     for (const sx of [-trackX, trackX]) {
       for (const sz of [-wheelBaseZ, wheelBaseZ]) {
         const [wx, wz] = localOffset(vp.x, vp.z, vp.rotY, sx, sz);
@@ -606,33 +632,6 @@ export function buildStreetPropsAndAtmosphere(
       }
     }
 
-    // Wrap-Around Projector Headlights & Sleek Crimson LED Taillights
-    const headY =
-      vp.kind === 'suv' || vp.kind === 'van' || vp.kind === 'pickup' || vp.kind === 'boxtruck'
-        ? 0.90
-        : vp.kind === 'bus'
-          ? 0.92
-          : 0.68;
-    const tailY =
-      vp.kind === 'suv' || vp.kind === 'van' || vp.kind === 'pickup' || vp.kind === 'boxtruck'
-        ? 1.02
-        : vp.kind === 'bus'
-          ? 1.05
-          : 0.82;
-    for (const lxOff of [-width * 0.34, width * 0.34]) {
-      pushVehLight(lxOff, headY, length * 0.488, 0.34, 0.11, 0.08, headCol);
-      pushVehLight(lxOff, tailY, -length * 0.49, 0.38, 0.11, 0.08, tailCol);
-    }
-
-    // Low-Profile Aerodynamic Police LED Lightbar or Transit Coach Route Matrix
-    if (vp.kind === 'police') {
-      const barZ = (spec.roofFrontZ + spec.roofRearZ) * 0.5 * length;
-      pushVehLight(-0.30, spec.height + 0.06, barZ, 0.48, 0.08, 0.22, tailCol);
-      pushVehLight(0.30, spec.height + 0.06, barZ, 0.48, 0.08, 0.22, policeBlue);
-    } else if (vp.kind === 'bus') {
-      pushVehLight(0, spec.height - 0.28, length * 0.49, 1.45, 0.22, 0.06, busAmber);
-    }
-
     recordedVehicles.push({
       vp,
       aoIdx,
@@ -640,18 +639,15 @@ export function buildStreetPropsAndAtmosphere(
       wheelCount: wheelEntries.length - wheelStart,
       trimStart,
       trimCount: trimBoxes.length - trimStart,
+      policeDoorIdx,
+      cargoBoxIdx,
       lightStart,
       lightCount: lightBoxes.length - lightStart,
     });
   }
 
-  const sharedWheelGeo = buildSculptedWheelGeometry();
-  const sharedWheelMat = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    vertexColors: true,
-    roughness: 0.52,
-    metalness: 0.48,
-  });
+  const sharedWheelGeo = getSharedVehicleGeometries('sedan').wheelGeo;
+  const sharedWheelMat = sharedAutoMats.wheelMat;
 
   const vehicleWheelInst = new THREE.InstancedMesh(
     sharedWheelGeo,
@@ -681,6 +677,33 @@ export function buildStreetPropsAndAtmosphere(
     if (tb.color) vehicleTrimInst.setColorAt(idx, tb.color);
   });
   if (vehicleTrimInst.instanceColor) vehicleTrimInst.instanceColor.needsUpdate = true;
+
+  let policeDoorInst: THREE.InstancedMesh | null = null;
+  if (policeDoorBoxes.length > 0) {
+    policeDoorInst = new THREE.InstancedMesh(unitBox, sharedAutoMats.policeDoorMat, policeDoorBoxes.length);
+    policeDoorBoxes.forEach((pb, idx) => {
+      dummy.position.set(pb.x, pb.y, pb.z);
+      dummy.rotation.set(0, pb.rotY, 0);
+      dummy.scale.set(pb.w, pb.h, pb.d);
+      dummy.updateMatrix();
+      policeDoorInst!.setMatrixAt(idx, dummy.matrix);
+    });
+    scene.add(policeDoorInst);
+  }
+
+  let cargoBoxInst: THREE.InstancedMesh | null = null;
+  if (cargoBoxes.length > 0) {
+    cargoBoxInst = new THREE.InstancedMesh(unitBox, sharedAutoMats.cargoBoxMat, cargoBoxes.length);
+    cargoBoxInst.castShadow = true;
+    cargoBoxes.forEach((cb, idx) => {
+      dummy.position.set(cb.x, cb.y, cb.z);
+      dummy.rotation.set(0, cb.rotY, 0);
+      dummy.scale.set(cb.w, cb.h, cb.d);
+      dummy.updateMatrix();
+      cargoBoxInst!.setMatrixAt(idx, dummy.matrix);
+    });
+    scene.add(cargoBoxInst);
+  }
 
   const vehicleLightInst = new THREE.InstancedMesh(
     unitBox,
@@ -716,8 +739,32 @@ export function buildStreetPropsAndAtmosphere(
   ];
   const benchWoodCol = new THREE.Color(0x6e4a32);
   const binTealCol = new THREE.Color(0x243b38);
-  const hydrantYellowCol = new THREE.Color(0xc9971c);
+  const hydrantRedCol = new THREE.Color(0xb82424);
+  const hydrantChromeCol = new THREE.Color(0xcad1db);
+  const meterDarkCol = new THREE.Color(0x24282e);
   const shelterDarkCol = new THREE.Color(0x1f2328);
+  const curbConcreteCol = new THREE.Color(0xa29d93);
+  const curbSafetyYellowCol = new THREE.Color(0xc99622);
+
+  // Raised 3D Concrete Sidewalk Curbs & Yellow Corner No-Parking Ends on Downtown / Midtown / Beach blocks (1 batched draw call!)
+  for (let bx = -280; bx <= 280; bx += 80) {
+    for (let bz = -680; bz <= 680; bz += 80) {
+      if (isCityParkBlock(bx, bz) || isReservedCorridorBlock(bx, bz)) continue;
+      const gH = getGroundHeightAt(bx, bz, 0);
+      if (gH < -0.02 || gH > 0.08) continue;
+
+      for (const side of [-1, 1]) {
+        const cx = bx + side * 26.88;
+        const cz = bz + side * 26.88;
+        solidProps.push({ x: cx, y: 0.07, z: bz, w: 0.28, h: 0.14, d: 44.2, rotY: 0, color: curbConcreteCol });
+        solidProps.push({ x: bx, y: 0.07, z: cz, w: 44.2, h: 0.14, d: 0.28, rotY: 0, color: curbConcreteCol });
+        for (const endSide of [-1, 1]) {
+          solidProps.push({ x: cx, y: 0.075, z: bz + endSide * 24.1, w: 0.30, h: 0.15, d: 4.0, rotY: 0, color: curbSafetyYellowCol });
+          solidProps.push({ x: bx + endSide * 24.1, y: 0.075, z: cz, w: 4.0, h: 0.15, d: 0.30, rotY: 0, color: curbSafetyYellowCol });
+        }
+      }
+    }
+  }
 
   for (const sb of districtOut.storefrontAnchorBlocks) {
     const awCol = awningPalette[Math.floor(rand() * awningPalette.length)];
@@ -747,17 +794,23 @@ export function buildStreetPropsAndAtmosphere(
     for (let bz = -840; bz <= 840; bz += 80) {
       if (isReservedCorridorBlock(ax, bz)) continue;
 
-      // Fire hydrant + ground AO
-      solidProps.push({
-        x: ax + 13.8,
-        y: 0.41,
-        z: bz + 21,
-        w: 0.32,
-        h: 0.82,
-        d: 0.32,
-        rotY: 0,
-        color: hydrantYellowCol,
-      });
+      // 3-Piece Sculpted Street Fire Hydrant (Base Flange + Octagonal Barrel + Side Hose Nozzles & Dome Cap)
+      const hx = ax + 13.8;
+      const hz = bz + 21;
+      solidProps.push({ x: hx, y: 0.08, z: hz, w: 0.40, h: 0.16, d: 0.40, rotY: 0, color: meterDarkCol });
+      solidProps.push({ x: hx, y: 0.42, z: hz, w: 0.28, h: 0.64, d: 0.28, rotY: 0, color: hydrantRedCol });
+      solidProps.push({ x: hx, y: 0.56, z: hz, w: 0.44, h: 0.14, d: 0.14, rotY: 0, color: hydrantChromeCol });
+      solidProps.push({ x: hx, y: 0.79, z: hz, w: 0.22, h: 0.14, d: 0.22, rotY: 0, color: hydrantChromeCol });
+
+      // Sidewalk Parking Meters beside Downtown Curb Parking Bays
+      if (Math.abs(ax) <= 240 && Math.abs(bz) <= 520) {
+        for (const pzOff of [-22, 6]) {
+          const pmx = ax - 13.55;
+          const pmz = bz + pzOff;
+          solidProps.push({ x: pmx, y: 0.58, z: pmz, w: 0.08, h: 1.16, d: 0.08, rotY: 0, color: meterDarkCol });
+          solidProps.push({ x: pmx, y: 1.24, z: pmz, w: 0.18, h: 0.28, d: 0.15, rotY: 0, color: hydrantChromeCol });
+        }
+      }
 
       // Municipal trash bin + sidewalk bench + ground contact shadows
       solidProps.push({
@@ -1006,17 +1059,31 @@ export function buildStreetPropsAndAtmosphere(
         }
         if (rec.trimCount > 0) vehicleTrimInst.instanceMatrix.needsUpdate = true;
 
+        if (rec.policeDoorIdx >= 0 && policeDoorInst) {
+          policeDoorInst.setMatrixAt(rec.policeDoorIdx, zeroMat);
+          policeDoorInst.instanceMatrix.needsUpdate = true;
+        }
+        if (rec.cargoBoxIdx >= 0 && cargoBoxInst) {
+          cargoBoxInst.setMatrixAt(rec.cargoBoxIdx, zeroMat);
+          cargoBoxInst.instanceMatrix.needsUpdate = true;
+        }
+
         for (let l = rec.lightStart; l < rec.lightStart + rec.lightCount; l++) {
           vehicleLightInst.setMatrixAt(l, zeroMat);
         }
         if (rec.lightCount > 0) vehicleLightInst.instanceMatrix.needsUpdate = true;
 
-        // Build live throwable THREE.Group with exact sculpted body, glass, wheels, cargo box & lights!
+        // Build live throwable THREE.Group with panel-seamed body, A/B/C framed glass, detailed wheels, cargo & lights!
         const group = new THREE.Group();
+        const bodyMaps = getVehicleBodyDetailMaps();
         const clonedPaint = new THREE.MeshPhysicalMaterial({
           color: vp.color.getHex(),
-          metalness: 0.80,
-          roughness: 0.13,
+          vertexColors: true,
+          normalMap: bodyMaps.normalMap,
+          normalScale: new THREE.Vector2(1.15, 1.15),
+          roughnessMap: bodyMaps.roughnessMap,
+          metalness: 0.34,
+          roughness: 0.21,
           clearcoat: 1.0,
           clearcoatRoughness: 0.035,
           envMapIntensity: 1.25,
@@ -1053,6 +1120,21 @@ export function buildStreetPropsAndAtmosphere(
           tm.scale.set(tb.w, tb.h, tb.d);
           tm.castShadow = true;
           group.add(tm);
+        }
+        if (rec.policeDoorIdx >= 0) {
+          const pb = policeDoorBoxes[rec.policeDoorIdx];
+          const pm = new THREE.Mesh(unitBox, sharedAutoMats.policeDoorMat);
+          pm.position.set(pb.localX ?? 0, pb.localY ?? 0.6, pb.localZ ?? 0);
+          pm.scale.set(pb.w, pb.h, pb.d);
+          group.add(pm);
+        }
+        if (rec.cargoBoxIdx >= 0) {
+          const cb = cargoBoxes[rec.cargoBoxIdx];
+          const cm = new THREE.Mesh(unitBox, sharedAutoMats.cargoBoxMat);
+          cm.position.set(cb.localX ?? 0, cb.localY ?? 2.1, cb.localZ ?? -1.5);
+          cm.scale.set(cb.w, cb.h, cb.d);
+          cm.castShadow = true;
+          group.add(cm);
         }
 
         for (let l = rec.lightStart; l < rec.lightStart + rec.lightCount; l++) {
@@ -1390,6 +1472,9 @@ export function buildStreetPropsAndAtmosphere(
     y: number;
     z: number;
     dir: number;
+    armDirX?: number;
+    armDirZ?: number;
+    armYaw?: number;
     hasTrafficSignal: boolean;
     signalAxis?: TrafficAxis;
     intersectionX?: number;
@@ -1439,6 +1524,9 @@ export function buildStreetPropsAndAtmosphere(
       y: getGroundHeightAt(hx, 360, 50),
       z: 360 + 12.6,
       dir: -1,
+      armDirX: 0,
+      armDirZ: -1,
+      armYaw: Math.PI / 2,
       hasTrafficSignal: false,
       poolColor: warmSodium,
     });
@@ -1447,6 +1535,9 @@ export function buildStreetPropsAndAtmosphere(
       y: getGroundHeightAt(hx, 0, 50),
       z: 14.0,
       dir: -1,
+      armDirX: 0,
+      armDirZ: -1,
+      armYaw: Math.PI / 2,
       hasTrafficSignal: false,
       poolColor: warmAmber,
     });
@@ -1463,35 +1554,50 @@ export function buildStreetPropsAndAtmosphere(
   }
 
   const poleMat = new THREE.MeshStandardMaterial({
-    color: 0x35393e,
+    color: 0x32373e,
     metalness: 0.78,
     roughness: 0.32,
   });
   const poleInst = new THREE.InstancedMesh(
-    new THREE.CylinderGeometry(0.1, 0.15, 7.6, 8),
+    new THREE.CylinderGeometry(0.10, 0.16, 7.6, 10),
+    poleMat,
+    lamps.length,
+  );
+  const poleBaseInst = new THREE.InstancedMesh(
+    new THREE.CylinderGeometry(0.22, 0.30, 0.82, 8),
     poleMat,
     lamps.length,
   );
   const armInst = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(4.4, 0.14, 0.14),
+    unitBox,
     poleMat,
     lamps.length,
   );
 
   const sigCount = lamps.filter((l) => l.hasTrafficSignal).length;
+  // Each signal gantry mounts 2 overhead multi-lens signal housings (front + back faces visible) + 1 street-name blade + pedestrian head
   const emissiveBulbInst = new THREE.InstancedMesh(
     unitBox,
     new THREE.MeshBasicMaterial({ color: 0xffffff }),
-    lamps.length + sigCount * 3,
+    lamps.length + sigCount * 13,
   );
   const signalHousingInst = new THREE.InstancedMesh(
     unitBox,
     new THREE.MeshStandardMaterial({
       color: 0x10151a,
-      roughness: 0.7,
+      roughness: 0.65,
       metalness: 0.35,
     }),
-    sigCount,
+    sigCount * 3,
+  );
+  const streetBladeInst = new THREE.InstancedMesh(
+    unitBox,
+    new THREE.MeshStandardMaterial({
+      color: 0x0b5e42,
+      roughness: 0.38,
+      metalness: 0.18,
+    }),
+    Math.max(1, sigCount),
   );
 
   const poolGeo = new THREE.PlaneGeometry(11, 11);
@@ -1504,35 +1610,51 @@ export function buildStreetPropsAndAtmosphere(
 
   let bulbIdx = 0;
   let signalHousingIdx = 0;
+  let bladeIdx = 0;
   const bulbWarm = new THREE.Color(0xfff0d4);
-  const sigRed = new THREE.Color(0xe52535);
-  const sigAmb = new THREE.Color(0xf5a623);
-  const sigGrn = new THREE.Color(0x16b868);
+  const sigRed = new THREE.Color(0xff2238);
+  const sigAmb = new THREE.Color(0xffad1f);
+  const sigGrn = new THREE.Color(0x16db78);
   const darkRed = new THREE.Color(0x28070b);
   const darkAmber = new THREE.Color(0x2b1b05);
   const darkGreen = new THREE.Color(0x052313);
+  const pedWalkCol = new THREE.Color(0xe2f5ff);
   const signalBulbs: Array<{
     axis: TrafficAxis;
     intersectionX: number;
     intersectionZ: number;
-    redIndex: number;
-    amberIndex: number;
-    greenIndex: number;
+    redIndices: number[];
+    amberIndices: number[];
+    greenIndices: number[];
   }> = [];
 
   lamps.forEach((lp, i) => {
+    const isXArm = lp.hasTrafficSignal && lp.signalAxis === 'x';
+    const armLen = lp.hasTrafficSignal ? 9.4 : 4.4;
+    const dirX = lp.armDirX ?? (isXArm ? 0 : lp.dir);
+    const dirZ = lp.armDirZ ?? (isXArm ? 1 : 0);
+    const yaw = lp.armYaw ?? (isXArm ? Math.PI / 2 : 0);
+
     dummy.position.set(lp.x, lp.y + 3.8, lp.z);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     poleInst.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(lp.x + lp.dir * 2.1, lp.y + 7.45, lp.z);
-    dummy.scale.set(1, 1, 1);
+    dummy.position.set(lp.x, lp.y + 0.41, lp.z);
+    dummy.updateMatrix();
+    poleBaseInst.setMatrixAt(i, dummy.matrix);
+
+    const armCenterDist = lp.hasTrafficSignal ? 4.4 : 2.1;
+    dummy.position.set(lp.x + dirX * armCenterDist, lp.y + 7.45, lp.z + dirZ * armCenterDist);
+    dummy.rotation.set(0, yaw, 0);
+    dummy.scale.set(armLen, 0.16, 0.16);
     dummy.updateMatrix();
     armInst.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(lp.x + lp.dir * 3.8, lp.y + 7.34, lp.z);
+    const lampDist = lp.hasTrafficSignal ? 8.6 : 3.8;
+    dummy.position.set(lp.x + dirX * lampDist, lp.y + 7.34, lp.z + dirZ * lampDist);
+    dummy.rotation.set(0, yaw, 0);
     dummy.scale.set(0.92, 0.12, 0.34);
     dummy.updateMatrix();
     emissiveBulbInst.setMatrixAt(bulbIdx, dummy.matrix);
@@ -1540,33 +1662,69 @@ export function buildStreetPropsAndAtmosphere(
     bulbIdx++;
 
     if (lp.hasTrafficSignal) {
-      dummy.position.set(lp.x + lp.dir * 2.7, lp.y + 6.82, lp.z);
-      dummy.scale.set(0.42, 1.1, 0.3);
-      dummy.updateMatrix();
-      signalHousingInst.setMatrixAt(signalHousingIdx, dummy.matrix);
-      signalHousingIdx++;
+      const redIndices: number[] = [];
+      const amberIndices: number[] = [];
+      const greenIndices: number[] = [];
 
-      dummy.position.set(lp.x + lp.dir * 2.7, lp.y + 7.12, lp.z);
-      dummy.scale.set(0.22, 0.22, 0.22);
+      // Green reflective FDOT intersection street-name blade mounted neatly on the mast arm
+      dummy.position.set(lp.x + dirX * 2.1, lp.y + 7.48, lp.z + dirZ * 2.1);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.set(2.15, 0.44, 0.12);
+      dummy.updateMatrix();
+      streetBladeInst.setMatrixAt(bladeIdx++, dummy.matrix);
+
+      // Pedestrian Crosswalk Wait/Walk housing on vertical pole
+      dummy.position.set(lp.x + dirX * 0.24, lp.y + 2.65, lp.z + dirZ * 0.24);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.set(0.32, 0.44, 0.32);
+      dummy.updateMatrix();
+      signalHousingInst.setMatrixAt(signalHousingIdx++, dummy.matrix);
+
+      dummy.position.set(lp.x + dirX * 0.42, lp.y + 2.65, lp.z + dirZ * 0.42);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.scale.set(0.06, 0.22, 0.22);
       dummy.updateMatrix();
       emissiveBulbInst.setMatrixAt(bulbIdx, dummy.matrix);
-      emissiveBulbInst.setColorAt(bulbIdx, darkRed);
-      const redIndex = bulbIdx;
+      emissiveBulbInst.setColorAt(bulbIdx, pedWalkCol);
       bulbIdx++;
 
-      dummy.position.set(lp.x + lp.dir * 2.7, lp.y + 6.82, lp.z);
-      dummy.updateMatrix();
-      emissiveBulbInst.setMatrixAt(bulbIdx, dummy.matrix);
-      emissiveBulbInst.setColorAt(bulbIdx, darkAmber);
-      const amberIndex = bulbIdx;
-      bulbIdx++;
+      // Twin overhanging 3-lens traffic signal heads with PROUD front + back LED lenses!
+      const lensPerpX = isXArm ? 1 : 0;
+      const lensPerpZ = isXArm ? 0 : 1;
+      for (const headDist of [3.8, 7.2]) {
+        const hx = lp.x + dirX * headDist;
+        const hz = lp.z + dirZ * headDist;
+        dummy.position.set(hx, lp.y + 6.80, hz);
+        dummy.rotation.set(0, yaw, 0);
+        dummy.scale.set(0.42, 1.18, 0.26);
+        dummy.updateMatrix();
+        signalHousingInst.setMatrixAt(signalHousingIdx++, dummy.matrix);
 
-      dummy.position.set(lp.x + lp.dir * 2.7, lp.y + 6.52, lp.z);
-      dummy.updateMatrix();
-      emissiveBulbInst.setMatrixAt(bulbIdx, dummy.matrix);
-      emissiveBulbInst.setColorAt(bulbIdx, darkGreen);
-      const greenIndex = bulbIdx;
-      bulbIdx++;
+        for (const faceSign of [-1, 1]) {
+          const lx = hx + lensPerpX * faceSign * 0.145;
+          const lz = hz + lensPerpZ * faceSign * 0.145;
+          dummy.rotation.set(0, yaw, 0);
+          dummy.scale.set(0.22, 0.22, 0.08);
+
+          dummy.position.set(lx, lp.y + 7.12, lz);
+          dummy.updateMatrix();
+          emissiveBulbInst.setMatrixAt(bulbIdx, dummy.matrix);
+          emissiveBulbInst.setColorAt(bulbIdx, darkRed);
+          redIndices.push(bulbIdx++);
+
+          dummy.position.set(lx, lp.y + 6.80, lz);
+          dummy.updateMatrix();
+          emissiveBulbInst.setMatrixAt(bulbIdx, dummy.matrix);
+          emissiveBulbInst.setColorAt(bulbIdx, darkAmber);
+          amberIndices.push(bulbIdx++);
+
+          dummy.position.set(lx, lp.y + 6.48, lz);
+          dummy.updateMatrix();
+          emissiveBulbInst.setMatrixAt(bulbIdx, dummy.matrix);
+          emissiveBulbInst.setColorAt(bulbIdx, darkGreen);
+          greenIndices.push(bulbIdx++);
+        }
+      }
       if (
         lp.signalAxis &&
         lp.intersectionX !== undefined &&
@@ -1576,14 +1734,14 @@ export function buildStreetPropsAndAtmosphere(
           axis: lp.signalAxis,
           intersectionX: lp.intersectionX,
           intersectionZ: lp.intersectionZ,
-          redIndex,
-          amberIndex,
-          greenIndex,
+          redIndices,
+          amberIndices,
+          greenIndices,
         });
       }
     }
 
-    dummy.position.set(lp.x + lp.dir * 3.2, lp.y + 0.082, lp.z);
+    dummy.position.set(lp.x + dirX * 3.2, lp.y + 0.082, lp.z + dirZ * 3.2);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
@@ -1592,7 +1750,8 @@ export function buildStreetPropsAndAtmosphere(
   });
   if (emissiveBulbInst.instanceColor) emissiveBulbInst.instanceColor.needsUpdate = true;
   if (lightPoolInst.instanceColor) lightPoolInst.instanceColor.needsUpdate = true;
-  scene.add(poleInst, armInst, signalHousingInst, emissiveBulbInst, lightPoolInst);
+  scene.add(poleInst, poleBaseInst, armInst, signalHousingInst, emissiveBulbInst, lightPoolInst);
+  if (sigCount > 0) scene.add(streetBladeInst);
 
   let signalElapsed = 16.5;
   let lastSignalWindow = -1;
@@ -1604,18 +1763,12 @@ export function buildStreetPropsAndAtmosphere(
         signal.intersectionZ,
         signalElapsed,
       );
-      emissiveBulbInst.setColorAt(
-        signal.redIndex,
-        state === 'red' ? sigRed : darkRed,
-      );
-      emissiveBulbInst.setColorAt(
-        signal.amberIndex,
-        state === 'yellow' ? sigAmb : darkAmber,
-      );
-      emissiveBulbInst.setColorAt(
-        signal.greenIndex,
-        state === 'green' ? sigGrn : darkGreen,
-      );
+      const rCol = state === 'red' ? sigRed : darkRed;
+      const aCol = state === 'yellow' ? sigAmb : darkAmber;
+      const gCol = state === 'green' ? sigGrn : darkGreen;
+      for (const idx of signal.redIndices) emissiveBulbInst.setColorAt(idx, rCol);
+      for (const idx of signal.amberIndices) emissiveBulbInst.setColorAt(idx, aCol);
+      for (const idx of signal.greenIndices) emissiveBulbInst.setColorAt(idx, gCol);
     }
     if (emissiveBulbInst.instanceColor) {
       emissiveBulbInst.instanceColor.needsUpdate = true;

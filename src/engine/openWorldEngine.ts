@@ -588,13 +588,16 @@ export class ApexOpenWorldEngine {
     }
     this.scene.add(this.seagullInst);
 
-    // Dusk/Night warm hovering insect/moth particles catching streetlamp haze
-    const mothCount = isTouchDevice ? 36 : 84;
+    // Dusk/Night warm hovering insect/moth particles catching streetlamp haze (soft radial dot texture, never raw squares!)
+    const mothTex = this.ensureSparkTexture();
+    const mothCount = isTouchDevice ? 24 : 52;
     const mothArr = new Float32Array(mothCount * 3);
     for (let m = 0; m < mothCount; m++) {
-      mothArr[m * 3] = (Math.random() - 0.5) * 28;
-      mothArr[m * 3 + 1] = 1.6 + Math.random() * 6.5;
-      mothArr[m * 3 + 2] = (Math.random() - 0.5) * 28;
+      const ang = (m / mothCount) * Math.PI * 2 + Math.random() * 0.4;
+      const rad = 4.2 + Math.random() * 10.5;
+      mothArr[m * 3] = Math.cos(ang) * rad;
+      mothArr[m * 3 + 1] = 2.4 + Math.random() * 6.2;
+      mothArr[m * 3 + 2] = Math.sin(ang) * rad;
     }
     const mothGeo = new THREE.BufferGeometry();
     mothGeo.setAttribute('position', new THREE.BufferAttribute(mothArr, 3));
@@ -602,9 +605,12 @@ export class ApexOpenWorldEngine {
       mothGeo,
       new THREE.PointsMaterial({
         color: 0xffe49e,
-        size: 0.08,
+        map: mothTex,
+        alphaTest: 0.02,
+        blending: THREE.AdditiveBlending,
+        size: 0.045,
         transparent: true,
-        opacity: 0.45,
+        opacity: 0.26,
         depthWrite: false,
       }),
     );
@@ -2952,22 +2958,28 @@ export class ApexOpenWorldEngine {
     });
   }
 
+  private ensureSparkTexture(): THREE.CanvasTexture | null {
+    if (this.sparkTexture) return this.sparkTexture;
+    if (typeof document === 'undefined') return null;
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext?.('2d');
+    if (!ctx) return null;
+    const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 30);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.14, 'rgba(255,255,255,1)');
+    g.addColorStop(0.4, 'rgba(255,255,255,0.82)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+    this.sparkTexture = new THREE.CanvasTexture(c);
+    this.sparkTexture.colorSpace = THREE.SRGBColorSpace;
+    return this.sparkTexture;
+  }
+
   private spawnSparkBurst(center: THREE.Vector3, colorHex: number, count: number): void {
-    if (!this.sparkTexture) {
-      const c = document.createElement('canvas');
-      c.width = 64;
-      c.height = 64;
-      const ctx = c.getContext('2d')!;
-      const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 30);
-      g.addColorStop(0, 'rgba(255,255,255,1)');
-      g.addColorStop(0.14, 'rgba(255,255,255,1)');
-      g.addColorStop(0.4, 'rgba(255,255,255,0.82)');
-      g.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, 64, 64);
-      this.sparkTexture = new THREE.CanvasTexture(c);
-      this.sparkTexture.colorSpace = THREE.SRGBColorSpace;
-    }
+    this.ensureSparkTexture();
     const positions = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
       positions[i * 3] = center.x + (Math.random() - 0.5) * 1.6;
@@ -4829,8 +4841,8 @@ export class ApexOpenWorldEngine {
     v.hasDriver = true;
     v.driverMesh.visible = true;
     v.paintMat.color.setHex(v.originalColor);
-    v.paintMat.roughness = 0.12;
-    v.paintMat.metalness = 0.82;
+    v.paintMat.roughness = 0.20;
+    v.paintMat.metalness = 0.34;
     v.paintMat.clearcoat = 1.0;
     v.body.collisionResponse = true;
     v.body.collisionFilterGroup = 2;

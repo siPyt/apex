@@ -17,12 +17,15 @@ import {
   createArtDecoStuccoMaterial,
   createCorrugatedContainerMaterial,
   createGroundContactShadowMaterial,
+  createHighwayDeckMaterial,
   createHighwaySignMaterial,
+  createLightPoolDecalMaterial,
   createSuburbanHouseMaterial,
   createUltraHDGlassTowerMaterial,
   createWeatheredConcreteMaterial,
   createWorldSpaceRoadMaterial,
 } from './worldMaterials';
+import { getSharedJerseyBarrierGeometry } from './transitNetwork';
 import {
   buildDiverseBuildingsAndNeighborhoods,
   getCustomNeighborhoodBlockInfo,
@@ -247,7 +250,9 @@ export function buildLandmarksAndDistricts(
     w: number;
     h: number;
     d: number;
-    rotX: number;
+    alongLen: number;
+    acrossW: number;
+    rotY: number;
     rotZ: number;
     addPhysics: boolean;
   }
@@ -259,9 +264,27 @@ export function buildLandmarksAndDistricts(
     h: number;
     d: number;
   }
+  interface JerseyBarrierPiece {
+    x: number;
+    y: number;
+    z: number;
+    len: number;
+    h: number;
+    w: number;
+    rotY: number;
+    rotZ: number;
+  }
+  interface HighwayLampSpec {
+    x: number;
+    y: number;
+    z: number;
+    rotY: number;
+  }
 
   const deckSegments: DeckSegment[] = [];
   const concretePieces: ConcretePiece[] = [];
+  const jerseyBarriers: JerseyBarrierPiece[] = [];
+  const highwayLamps: HighwayLampSpec[] = [];
 
   const addSampledSpanX = (
     startX: number,
@@ -290,32 +313,41 @@ export function buildLandmarksAndDistricts(
         w: chord,
         h: 1.1,
         d: widthZ,
-        rotX: 0,
+        alongLen: chord,
+        acrossW: widthZ,
+        rotY: 0,
         rotZ: slopeAngle,
         addPhysics,
       });
 
-      // Left & right Jersey concrete guardrails (1.05m high above deck)
+      // Left & right tapered concrete New Jersey guardrails (1.08m high above deck)
       for (const side of [-1, 1]) {
-        concretePieces.push({
+        jerseyBarriers.push({
           x: xm,
           y: ym + 0.52,
-          z: centerZ + side * (widthZ * 0.5 - 0.45),
-          w: stepLen + 0.2,
-          h: 1.05,
-          d: 0.75,
+          z: centerZ + side * (widthZ * 0.5 - 0.42),
+          len: chord,
+          h: 1.08,
+          w: 1.12,
+          rotY: 0,
+          rotZ: slopeAngle,
         });
       }
-      // Center concrete highway divider on wide 6-lane spans
+      // Center concrete New Jersey divider on wide 6-lane spans
       if (widthZ >= 24) {
-        concretePieces.push({
+        jerseyBarriers.push({
           x: xm,
-          y: ym + 0.45,
+          y: ym + 0.46,
           z: centerZ,
-          w: stepLen + 0.2,
-          h: 0.9,
-          d: 0.65,
+          len: chord,
+          h: 0.96,
+          w: 1.0,
+          rotY: 0,
+          rotZ: slopeAngle,
         });
+        if (i % 2 === 1 && ym > 1.2) {
+          highwayLamps.push({ x: xm, y: ym + 0.92, z: centerZ, rotY: Math.PI / 2 });
+        }
       }
 
       if (ym > 1.8 && i % pillarEvery === 0) {
@@ -370,30 +402,39 @@ export function buildLandmarksAndDistricts(
         w: widthX,
         h: 1.1,
         d: chord,
-        rotX: -slopeAngle,
-        rotZ: 0,
+        alongLen: chord,
+        acrossW: widthX,
+        rotY: -Math.PI / 2,
+        rotZ: slopeAngle,
         addPhysics,
       });
 
       for (const side of [-1, 1]) {
-        concretePieces.push({
-          x: centerX + side * (widthX * 0.5 - 0.45),
+        jerseyBarriers.push({
+          x: centerX + side * (widthX * 0.5 - 0.42),
           y: ym + 0.52,
           z: zm,
-          w: 0.75,
-          h: 1.05,
-          d: stepLen + 0.2,
+          len: chord,
+          h: 1.08,
+          w: 1.12,
+          rotY: -Math.PI / 2,
+          rotZ: slopeAngle,
         });
       }
       if (widthX >= 24) {
-        concretePieces.push({
+        jerseyBarriers.push({
           x: centerX,
-          y: ym + 0.45,
+          y: ym + 0.46,
           z: zm,
-          w: 0.65,
-          h: 0.9,
-          d: stepLen + 0.2,
+          len: chord,
+          h: 0.96,
+          w: 1.0,
+          rotY: -Math.PI / 2,
+          rotZ: slopeAngle,
         });
+        if (i % 2 === 1 && ym > 1.2) {
+          highwayLamps.push({ x: centerX, y: ym + 0.92, z: zm, rotY: 0 });
+        }
       }
 
       if (ym > 1.8 && i % pillarEvery === 0) {
@@ -470,26 +511,41 @@ export function buildLandmarksAndDistricts(
       w: 50,
       h: 0.7,
       d: 28,
-      rotX: 0,
+      alongLen: 50,
+      acrossW: 28,
+      rotY: 0,
       rotZ: 0,
       addPhysics: false,
     });
+    for (const side of [-13.6, 13.6]) {
+      jerseyBarriers.push({
+        x: -1080,
+        y: 0.9,
+        z: cbz + side,
+        len: 48,
+        h: 1.0,
+        w: 1.0,
+        rotY: 0,
+        rotZ: 0,
+      });
+    }
   }
 
-  const highwayDeckMat = createWeatheredConcreteMaterial(texLoader, 0x35363a);
+  const highwayDeckMat = createHighwayDeckMaterial(texLoader);
   const deckInst = new THREE.InstancedMesh(unitBox, highwayDeckMat, deckSegments.length);
   deckInst.receiveShadow = true;
-  deckInst.castShadow = true;
+  deckInst.castShadow = false;
 
+  dummy.rotation.order = 'YXZ';
   deckSegments.forEach((seg, idx) => {
     dummy.position.set(seg.x, seg.y, seg.z);
-    dummy.rotation.set(seg.rotX, 0, seg.rotZ);
-    dummy.scale.set(seg.w, seg.h, seg.d);
+    dummy.rotation.set(0, seg.rotY, seg.rotZ);
+    dummy.scale.set(seg.alongLen, seg.h, seg.acrossW);
     dummy.updateMatrix();
     deckInst.setMatrixAt(idx, dummy.matrix);
 
     // Add coarse physics bodies on flat elevated spans so hurled cars bounce on highways & bridges!
-    if (seg.addPhysics && Math.abs(seg.rotX) < 0.02 && Math.abs(seg.rotZ) < 0.02 && idx % 2 === 0) {
+    if (seg.addPhysics && Math.abs(seg.rotZ) < 0.02 && idx % 2 === 0) {
       const pBody = new CANNON.Body({
         mass: 0,
         shape: new CANNON.Box(new CANNON.Vec3(seg.w * 0.5, seg.h * 0.5, seg.d * 0.5)),
@@ -512,6 +568,74 @@ export function buildLandmarksAndDistricts(
     concreteInst.setMatrixAt(idx, dummy.matrix);
   });
   scene.add(concreteInst);
+
+  const jerseyInst = new THREE.InstancedMesh(
+    getSharedJerseyBarrierGeometry(),
+    concreteMat,
+    jerseyBarriers.length,
+  );
+  jerseyInst.castShadow = true;
+  jerseyInst.receiveShadow = true;
+  jerseyBarriers.forEach((jb, idx) => {
+    dummy.position.set(jb.x, jb.y, jb.z);
+    dummy.rotation.set(0, jb.rotY, jb.rotZ);
+    dummy.scale.set(jb.len, jb.h, jb.w);
+    dummy.updateMatrix();
+    jerseyInst.setMatrixAt(idx, dummy.matrix);
+  });
+  scene.add(jerseyInst);
+
+  if (highwayLamps.length > 0) {
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0xaab4c0, metalness: 0.78, roughness: 0.32 });
+    const hwyPostInst = new THREE.InstancedMesh(unitBox, poleMat, highwayLamps.length);
+    const hwyArmInst = new THREE.InstancedMesh(unitBox, poleMat, highwayLamps.length);
+    const hwyHeadInst = new THREE.InstancedMesh(
+      unitBox,
+      new THREE.MeshBasicMaterial({ color: 0xffe4b8 }),
+      highwayLamps.length * 2,
+    );
+    const bridgePoolGeo = new THREE.PlaneGeometry(11.5, 11.5);
+    bridgePoolGeo.rotateX(-Math.PI / 2);
+    const bridgePoolInst = new THREE.InstancedMesh(
+      bridgePoolGeo,
+      createLightPoolDecalMaterial(),
+      highwayLamps.length * 2,
+    );
+    const bridgePoolCol = new THREE.Color(0xffdca8);
+    const lampH = 8.2;
+    highwayLamps.forEach((hl, idx) => {
+      dummy.position.set(hl.x, hl.y + lampH * 0.5, hl.z);
+      dummy.rotation.set(0, hl.rotY, 0);
+      dummy.scale.set(0.24, lampH, 0.24);
+      dummy.updateMatrix();
+      hwyPostInst.setMatrixAt(idx, dummy.matrix);
+
+      dummy.position.set(hl.x, hl.y + lampH, hl.z);
+      dummy.scale.set(6.4, 0.16, 0.18);
+      dummy.updateMatrix();
+      hwyArmInst.setMatrixAt(idx, dummy.matrix);
+
+      const cosY = Math.cos(hl.rotY);
+      const sinY = Math.sin(hl.rotY);
+      [-2.9, 2.9].forEach((side, sIdx) => {
+        dummy.position.set(hl.x + cosY * side, hl.y + lampH - 0.12, hl.z - sinY * side);
+        dummy.rotation.set(0, hl.rotY, 0);
+        dummy.scale.set(0.66, 0.12, 0.34);
+        dummy.updateMatrix();
+        hwyHeadInst.setMatrixAt(idx * 2 + sIdx, dummy.matrix);
+
+        dummy.position.set(hl.x + cosY * (side * 1.9), hl.y - 0.88, hl.z - sinY * (side * 1.9));
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1.25, 1, 1.25);
+        dummy.updateMatrix();
+        bridgePoolInst.setMatrixAt(idx * 2 + sIdx, dummy.matrix);
+        bridgePoolInst.setColorAt(idx * 2 + sIdx, bridgePoolCol);
+      });
+    });
+    if (bridgePoolInst.instanceColor) bridgePoolInst.instanceColor.needsUpdate = true;
+    scene.add(hwyPostInst, hwyArmInst, hwyHeadInst, bridgePoolInst);
+  }
+  dummy.rotation.order = 'XYZ';
 
   // Signature Cable-Stayed Causeway Pylons + Tensioned Architectural Steel Stay-Cables
   const pylonCoords: Array<[number, number, number, number]> = [
@@ -685,37 +809,66 @@ export function buildLandmarksAndDistricts(
     roughness: 0.35,
     metalness: 0.82,
   });
-  const gantryPartsInst = new THREE.InstancedMesh(unitBox, gantrySteelMat, hwySigns.length * 3);
+  const gantryPartsInst = new THREE.InstancedMesh(unitBox, gantrySteelMat, hwySigns.length * 7);
   let gpIdx = 0;
   for (const hs of hwySigns) {
+    const alongX = Math.abs(Math.sin(hs.rotY)) > 0.5;
+    const faceSignX = Math.sin(hs.rotY);
+    const faceSignZ = Math.cos(hs.rotY);
+
+    // Offset reflective FDOT face cleanly forward of structural backing box & horizontal truss rail (zero Z-fighting!)
     const sm = new THREE.Mesh(signBoardGeo, hs.mat);
-    sm.position.set(hs.x, hs.y, hs.z);
+    sm.position.set(hs.x + faceSignX * 0.42, hs.y, hs.z + faceSignZ * 0.42);
     sm.rotation.y = hs.rotY;
     scene.add(sm);
 
-    const alongX = Math.abs(Math.sin(hs.rotY)) > 0.5;
-    const baseDeck = hs.y > 15 ? hs.y - 7.1 : Math.max(0, getGroundHeightAt(hs.x, hs.z, 50));
-    const postH = hs.y - baseDeck + 0.8;
-    const halfSpan = hs.spanW * 0.5;
-
-    // Horizontal steel truss crossbar
-    dummy.position.set(hs.x, hs.y + 0.15, hs.z);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(alongX ? 0.65 : hs.spanW + 1.2, 0.75, alongX ? hs.spanW + 1.2 : 0.65);
+    // Solid brushed aluminum sign backing cabinet + rear stiffening channel + gooseneck luminaire hood
+    dummy.position.set(hs.x + faceSignX * 0.24, hs.y, hs.z + faceSignZ * 0.24);
+    dummy.rotation.set(0, hs.rotY, 0);
+    dummy.scale.set(15.05, 4.48, 0.22);
     dummy.updateMatrix();
     gantryPartsInst.setMatrixAt(gpIdx++, dummy.matrix);
 
-    // Left & right steel gantry upright posts
-    for (const side of [-halfSpan, halfSpan]) {
-      dummy.position.set(
-        hs.x + (alongX ? 0 : side),
-        baseDeck + postH * 0.5,
-        hs.z + (alongX ? side : 0),
-      );
-      dummy.scale.set(0.55, postH, 0.55);
+    dummy.position.set(hs.x + faceSignX * 1.15, hs.y + 2.38, hs.z + faceSignZ * 1.15);
+    dummy.rotation.set(0, hs.rotY, 0);
+    dummy.scale.set(11.6, 0.14, 1.35);
+    dummy.updateMatrix();
+    gantryPartsInst.setMatrixAt(gpIdx++, dummy.matrix);
+
+    const baseDeck = hs.y > 15 ? hs.y - 7.1 : Math.max(0, getGroundHeightAt(hs.x, hs.z, 50));
+    const postH = hs.y - baseDeck + 1.15;
+    const halfSpan = hs.spanW * 0.5;
+
+    // Upper & lower horizontal steel truss chord rails strictly behind the sign cabinet
+    for (const railY of [hs.y - 1.1, hs.y + 1.1]) {
+      dummy.position.set(hs.x - faceSignX * 0.12, railY, hs.z - faceSignZ * 0.12);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(alongX ? 0.52 : hs.spanW + 1.2, 0.36, alongX ? hs.spanW + 1.2 : 0.52);
       dummy.updateMatrix();
       gantryPartsInst.setMatrixAt(gpIdx++, dummy.matrix);
     }
+
+    // Left & right steel gantry upright H-posts with flared base footings
+    for (const side of [-halfSpan, halfSpan]) {
+      const px = hs.x + (alongX ? 0 : side);
+      const pz = hs.z + (alongX ? side : 0);
+      dummy.position.set(px, baseDeck + postH * 0.5, pz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(0.58, postH, 0.58);
+      dummy.updateMatrix();
+      gantryPartsInst.setMatrixAt(gpIdx++, dummy.matrix);
+
+      dummy.position.set(px, baseDeck + 0.32, pz);
+      dummy.scale.set(1.25, 0.65, 1.25);
+      dummy.updateMatrix();
+      gantryPartsInst.setMatrixAt(gpIdx++, dummy.matrix);
+    }
+  }
+  // Fill unused tail slots if any
+  while (gpIdx < gantryPartsInst.count) {
+    dummy.scale.set(0, 0, 0);
+    dummy.updateMatrix();
+    gantryPartsInst.setMatrixAt(gpIdx++, dummy.matrix);
   }
   scene.add(gantryPartsInst);
 

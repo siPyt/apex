@@ -6,6 +6,11 @@ import { buildAmbientCityCrowds } from '../../../src/engine/world/ambientCrowds'
 import { buildTransitNetwork } from '../../../src/engine/world/transitNetwork';
 import { getGroundHeightAt } from '../../../src/engine/world/worldLayout';
 import {
+  buildPairedAxleWheelGeometry,
+  buildSculptedCabinGlassGeometry,
+  buildSculptedVehicleGeometry,
+  buildVehicleDetailLayout,
+  getSharedAutomotiveMaterials,
   pickTrafficVehicleKind,
   spawnSculptedDrivingVehicle,
   type ParkedVehicleKind,
@@ -119,5 +124,71 @@ describe('Ambient traffic, crowds, and sculpted driving vehicles', () => {
     for (let i = 0; i < arr.length; i++) {
       expect(Number.isFinite(arr[i])).toBe(true);
     }
+
+    expect(scene.getObjectByName('Greater Leonida Highway Lights')).toBeInstanceOf(THREE.InstancedMesh);
+    expect(scene.getObjectByName('Highway Roadway Light Pools')).toBeInstanceOf(THREE.InstancedMesh);
+    expect(scene.getObjectByName('Highway Hammerhead Pier Caps')).toBeInstanceOf(THREE.InstancedMesh);
+    expect(scene.getObjectByName('Highway Luminaire Heads')).toBeInstanceOf(THREE.InstancedMesh);
+    const guardRails = scene.getObjectByName('Highway Guard Rails') as THREE.InstancedMesh;
+    expect(guardRails).toBeInstanceOf(THREE.InstancedMesh);
+    expect(guardRails.geometry.attributes.position.count).toBeGreaterThan(24);
+
+    // Ensure highway cars & tires sit ON TOP of the 1.35m deck surface (+0.675m above routeY), never sunk inside it
+    const carMat4 = new THREE.Matrix4();
+    const carPos = new THREE.Vector3();
+    hwMesh.getMatrixAt(0, carMat4);
+    carPos.setFromMatrixPosition(carMat4);
+    const deckFloorY = transit.getHighwayHeightAt(carPos.x, carPos.z, carPos.y + 2);
+    expect(deckFloorY).not.toBeNull();
+    expect(carPos.y).toBeGreaterThanOrEqual(deckFloorY!);
+  });
+
+  it('provides UV-mapped panel-seamed car bodies, pillar-framed glass, and 24-segment paired wheels', () => {
+    const body = buildSculptedVehicleGeometry('muscle');
+    const glass = buildSculptedCabinGlassGeometry('sedan');
+    const axle = buildPairedAxleWheelGeometry();
+
+    expect(body.getAttribute('uv')).toBeDefined();
+    expect(body.getAttribute('color')).toBeDefined();
+    expect(glass.getAttribute('uv')).toBeDefined();
+    expect(glass.getAttribute('color')).toBeDefined();
+    expect(axle.getAttribute('color')).toBeDefined();
+    expect(axle.getAttribute('position').count).toBeGreaterThan(200);
+
+    // Verify recessed wheel-well geometry narrows lower rocker sill near axles relative to mid-door sill
+    const pos = body.getAttribute('position') as THREE.BufferAttribute;
+    let midSillMaxX = 0;
+    let frontAxleSillMaxX = 0;
+    for (let i = 0; i < pos.count; i++) {
+      const x = Math.abs(pos.getX(i));
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      if (y < 0.25) {
+        if (Math.abs(z) < 0.35 && x > midSillMaxX) midSillMaxX = x;
+        if (Math.abs(z - 1.48) < 0.28 && x > frontAxleSillMaxX) frontAxleSillMaxX = x;
+      }
+    }
+    expect(midSillMaxX).toBeGreaterThan(frontAxleSillMaxX);
+
+    const policeLayout = buildVehicleDetailLayout('police');
+    expect(policeLayout.trim.some((p) => p.role === 'police_door')).toBe(true);
+    expect(policeLayout.lights.some((p) => p.role === 'strobe_red')).toBe(true);
+    expect(policeLayout.lights.some((p) => p.role === 'strobe_blue')).toBe(true);
+    expect(policeLayout.lights.some((p) => p.role === 'drl')).toBe(true);
+
+    const boxLayout = buildVehicleDetailLayout('boxtruck');
+    expect(boxLayout.trim.some((p) => p.role === 'cargo_box')).toBe(true);
+    expect(boxLayout.lights.some((p) => p.role === 'amber')).toBe(true);
+
+    const busLayout = buildVehicleDetailLayout('bus');
+    expect(busLayout.lights.some((p) => p.role === 'bus_route')).toBe(true);
+
+    const mats = getSharedAutomotiveMaterials();
+    expect(mats.paintMat).toBeInstanceOf(THREE.MeshPhysicalMaterial);
+    expect(mats.paintMat.metalness).toBeLessThan(0.5);
+    expect(mats.wheelMat.metalness).toBeLessThan(0.3);
+    expect(mats.glassMat).toBeInstanceOf(THREE.MeshPhysicalMaterial);
+    expect(mats.policeDoorMat).toBeInstanceOf(THREE.MeshStandardMaterial);
+    expect(mats.cargoBoxMat).toBeInstanceOf(THREE.MeshStandardMaterial);
   });
 });

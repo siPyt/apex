@@ -83,9 +83,9 @@ function buildCoreCorridors(): RoadCorridor[] {
     });
   }
 
-  // 2. East Vice Peninsula E-W Streets (North Beach, Downtown, Midtown, Vice Port)
+  // 2. East Vice Peninsula E-W Streets (North Beach, Downtown, Midtown, Vice Port & Canal/Trans-Bay Bridges)
   for (const az of [
-    -2080, -1760, -1440, -1120, -800, -640, -480, -320, -240, -160, -80,
+    -2080, -1760, -1600, -1440, -1280, -1120, -960, -800, -640, -480, -320, -240, -160, -80,
     0, 80, 160, 240, 320, 480, 640, 800, 960, 1280, 1600, 1760,
   ]) {
     const isCanalBridge =

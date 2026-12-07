@@ -2,7 +2,17 @@ import * as THREE from 'three';
 import type { DeviceTier } from './importedDistricts';
 import type { BuildingCollider } from '../viceCityWorld';
 import { getCityDensityBudget } from '../cityDensity';
-import { getSharedVehicleGeometries } from './vehicleModels';
+import {
+  buildPairedAxleWheelGeometry,
+  getSharedAutomotiveMaterials,
+  getSharedVehicleGeometries,
+  getVehicleMetricSpec,
+} from './vehicleModels';
+import {
+  createHighwayDeckMaterial,
+  createLightPoolDecalMaterial,
+  createWeatheredConcreteMaterial,
+} from './worldMaterials';
 import { roundPolylineCorners } from './roadNetwork';
 
 type RoutePoint = readonly [number, number];
@@ -199,6 +209,34 @@ const transitSide = new THREE.Vector3();
 const SUBWAY_DEPTH = 13.5;
 const SUBWAY_RAMP_LENGTH = 44;
 
+let cachedJerseyBarrierGeo: THREE.BufferGeometry | null = null;
+
+/**
+ * Shared tapered concrete New Jersey barrier geometry (local X = length, Y = [-0.5..0.5], Z = cross-section).
+ */
+export function getSharedJerseyBarrierGeometry(): THREE.BufferGeometry {
+  if (cachedJerseyBarrierGeo) return cachedJerseyBarrierGeo;
+  const shape = new THREE.Shape();
+  // Cross-section in (Z, Y): bottom kick -> deflecting sloped waist -> narrow top coping
+  shape.moveTo(-0.32, -0.5);
+  shape.lineTo(0.32, -0.5);
+  shape.lineTo(0.30, -0.26);
+  shape.lineTo(0.14, 0.04);
+  shape.lineTo(0.11, 0.5);
+  shape.lineTo(-0.11, 0.5);
+  shape.lineTo(-0.14, 0.04);
+  shape.lineTo(-0.30, -0.26);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: 1.0, bevelEnabled: false, steps: 1 });
+  geo.translate(0, 0, -0.5);
+  // Rotate so extrusion depth lies along +X (length axis matching makeBoxInstance)
+  geo.rotateY(Math.PI / 2);
+  geo.computeVertexNormals();
+  cachedJerseyBarrierGeo = geo;
+  return geo;
+}
+
 export function projectMetroRampHeight(
   x: number,
   z: number,
@@ -374,8 +412,10 @@ function addInstancedBatch(
   material: THREE.Material,
   name: string,
   receiveShadow = true,
+  geometry: THREE.BufferGeometry = unitBox,
 ): void {
-  const mesh = new THREE.InstancedMesh(unitBox, material, batches.length);
+  if (batches.length === 0) return;
+  const mesh = new THREE.InstancedMesh(geometry, material, batches.length);
   mesh.name = name;
   mesh.receiveShadow = receiveShadow;
   mesh.castShadow = false;
@@ -393,36 +433,27 @@ function buildBoxNetwork(
   registerCollider: (collider: BuildingCollider) => void,
 ): void {
   const decks: MatrixBatch[] = [];
-  const markings: MatrixBatch[] = [];
   const barriers: MatrixBatch[] = [];
   const columns: MatrixBatch[] = [];
+  const pierCaps: MatrixBatch[] = [];
+  const lightPosts: MatrixBatch[] = [];
+  const lightArms: MatrixBatch[] = [];
+  const lightGlows: MatrixBatch[] = [];
+  const deckLightPools: MatrixBatch[] = [];
   const metroBeds: MatrixBatch[] = [];
   const metroRails: MatrixBatch[] = [];
   const metroWalls: MatrixBatch[] = [];
   const metroCeilings: MatrixBatch[] = [];
+  const texLoader = new THREE.TextureLoader();
 
   for (const route of highwayRoutes) {
     for (let i = 1; i < route.samples.length; i++) {
       const a = route.samples[i - 1];
       const b = route.samples[i];
-      makeBoxInstance(decks, a.x, a.y, a.z, b.x, b.y, b.z, 32, 1.25);
-      for (const offset of [-12, -4, 4, 12]) {
-        makeBoxInstance(
-          markings,
-          a.x,
-          a.y,
-          a.z,
-          b.x,
-          b.y,
-          b.z,
-          0.22,
-          0.08,
-          offset,
-          0.67,
-          -9,
-        );
-      }
-      for (const side of [-16.15, 16.15]) {
+      makeBoxInstance(decks, a.x, a.y, a.z, b.x, b.y, b.z, 32, 1.35);
+
+      // Tapered NJ Concrete outer guardrails + raised highway center median barrier
+      for (const side of [-15.85, 0, 15.85]) {
         makeBoxInstance(
           barriers,
           a.x,
@@ -431,26 +462,84 @@ function buildBoxNetwork(
           b.x,
           b.y,
           b.z,
-          0.32,
-          1.05,
+          1.0,
+          side === 0 ? 0.96 : 1.08,
           side,
-          1.1,
+          side === 0 ? 1.10 : 1.15,
         );
       }
+
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const segLen = Math.hypot(dx, dz) || 1;
+      const hwyYaw = Math.atan2(dx, dz);
+      const qYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), hwyYaw);
+
       if (i % 3 === 0) {
         const ground = groundHeight(b.x, b.z);
-        const height = Math.max(2, b.y - ground - 0.6);
-        const matrix = new THREE.Matrix4().compose(
-          new THREE.Vector3(b.x, ground + height * 0.5, b.z),
-          new THREE.Quaternion(),
-          new THREE.Vector3(3.6, height, 6.8),
-        );
-        columns.push({ matrix });
+        const height = Math.max(2, b.y - ground - 1.5);
+        // Twin concrete pier columns + flared precast hammerhead pier cap supporting deck girder cleanly
+        for (const pOff of [-8.8, 8.8]) {
+          const px = b.x - (dz / segLen) * pOff;
+          const pz = b.z + (dx / segLen) * pOff;
+          columns.push({
+            matrix: new THREE.Matrix4().compose(
+              new THREE.Vector3(px, ground + height * 0.5, pz),
+              qYaw,
+              new THREE.Vector3(2.8, height, 2.8),
+            ),
+          });
+        }
+        pierCaps.push({
+          matrix: new THREE.Matrix4().compose(
+            new THREE.Vector3(b.x, b.y - 1.42, b.z),
+            qYaw,
+            new THREE.Vector3(24.5, 1.55, 3.6),
+          ),
+        });
+        // Twin-arm brushed aluminum highway light standard on center median barrier
+        const postBaseY = b.y + 1.58;
+        const postH = 8.4;
+        lightPosts.push({
+          matrix: new THREE.Matrix4().compose(
+            new THREE.Vector3(b.x, postBaseY + postH * 0.5, b.z),
+            qYaw,
+            new THREE.Vector3(0.24, postH, 0.24),
+          ),
+        });
+        lightArms.push({
+          matrix: new THREE.Matrix4().compose(
+            new THREE.Vector3(b.x, postBaseY + postH, b.z),
+            qYaw,
+            new THREE.Vector3(6.8, 0.16, 0.18),
+          ),
+        });
+        for (const lSide of [-3.1, 3.1]) {
+          const lx = b.x + Math.cos(hwyYaw) * lSide;
+          const lz = b.z - Math.sin(hwyYaw) * lSide;
+          lightGlows.push({
+            matrix: new THREE.Matrix4().compose(
+              new THREE.Vector3(lx, postBaseY + postH - 0.12, lz),
+              qYaw,
+              new THREE.Vector3(0.68, 0.12, 0.34),
+            ),
+          });
+          // Warm roadway light-pool wash directly onto the highway lanes below each cobra-head fixture
+          const poolX = b.x + Math.cos(hwyYaw) * (lSide * 1.9);
+          const poolZ = b.z - Math.sin(hwyYaw) * (lSide * 1.9);
+          deckLightPools.push({
+            matrix: new THREE.Matrix4().compose(
+              new THREE.Vector3(poolX, b.y + 0.71, poolZ),
+              new THREE.Quaternion(),
+              new THREE.Vector3(1.4, 1, 1.4),
+            ),
+          });
+        }
         registerCollider({
-          minX: b.x - 2.1,
-          maxX: b.x + 2.1,
-          minZ: b.z - 3.6,
-          maxZ: b.z + 3.6,
+          minX: b.x - 2.4,
+          maxX: b.x + 2.4,
+          minZ: b.z - 2.4,
+          maxZ: b.z + 2.4,
           roofY: b.y - 0.4,
         });
       }
@@ -522,28 +611,62 @@ function buildBoxNetwork(
   addInstancedBatch(
     scene,
     decks,
-    new THREE.MeshStandardMaterial({ color: 0x242a32, roughness: 0.86, metalness: 0.08 }),
+    createHighwayDeckMaterial(texLoader),
     'Greater Leonida Elevated Highway Decks',
   );
   addInstancedBatch(
     scene,
-    markings,
-    new THREE.MeshBasicMaterial({ color: 0xf5d96b }),
-    'Highway Lane Markings',
-    false,
-  );
-  addInstancedBatch(
-    scene,
     barriers,
-    new THREE.MeshStandardMaterial({ color: 0x9aa6ae, roughness: 0.52, metalness: 0.74 }),
+    createWeatheredConcreteMaterial(texLoader, 0xa8a39b),
     'Highway Guard Rails',
+    true,
+    getSharedJerseyBarrierGeometry(),
   );
   addInstancedBatch(
     scene,
     columns,
-    new THREE.MeshStandardMaterial({ color: 0x7d8790, roughness: 0.9 }),
+    createWeatheredConcreteMaterial(texLoader, 0x898d93),
     'Highway Support Pylons',
   );
+  addInstancedBatch(
+    scene,
+    pierCaps,
+    createWeatheredConcreteMaterial(texLoader, 0x999da3),
+    'Highway Hammerhead Pier Caps',
+  );
+  addInstancedBatch(
+    scene,
+    lightPosts,
+    new THREE.MeshStandardMaterial({ color: 0xaab4c0, metalness: 0.78, roughness: 0.32 }),
+    'Highway Light Standards',
+  );
+  addInstancedBatch(
+    scene,
+    lightArms,
+    new THREE.MeshStandardMaterial({ color: 0xb5bec8, metalness: 0.80, roughness: 0.30 }),
+    'Highway Light Arms',
+  );
+  addInstancedBatch(
+    scene,
+    lightGlows,
+    new THREE.MeshBasicMaterial({ color: 0xffe4b8 }),
+    'Highway Luminaire Heads',
+    false,
+  );
+  if (deckLightPools.length > 0) {
+    const hwyPoolGeo = new THREE.PlaneGeometry(12, 12);
+    hwyPoolGeo.rotateX(-Math.PI / 2);
+    const hwyPoolInst = new THREE.InstancedMesh(hwyPoolGeo, createLightPoolDecalMaterial(), deckLightPools.length);
+    hwyPoolInst.name = 'Highway Roadway Light Pools';
+    hwyPoolInst.frustumCulled = false;
+    const warmPoolCol = new THREE.Color(0xffdca8);
+    for (let pi = 0; pi < deckLightPools.length; pi++) {
+      hwyPoolInst.setMatrixAt(pi, deckLightPools[pi].matrix);
+      hwyPoolInst.setColorAt(pi, warmPoolCol);
+    }
+    if (hwyPoolInst.instanceColor) hwyPoolInst.instanceColor.needsUpdate = true;
+    scene.add(hwyPoolInst);
+  }
   addInstancedBatch(
     scene,
     metroBeds,
@@ -750,19 +873,23 @@ function makeMovingVehicles(
   mesh: THREE.InstancedMesh;
   glassMesh?: THREE.InstancedMesh;
   wheelMesh?: THREE.InstancedMesh;
+  lightMesh?: THREE.InstancedMesh;
   vehicles: MovingTransitVehicle[];
 } {
   const muscleGeos = train ? null : getSharedVehicleGeometries('muscle');
+  const sharedAuto = train ? null : getSharedAutomotiveMaterials();
   const geometry = train
     ? new THREE.BoxGeometry(3.2, 3.6, 18)
     : muscleGeos!.bodyGeo;
-  const material = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    emissive: train ? 0x173d52 : 0x0c0c0c,
-    emissiveIntensity: train ? 0.7 : 0.2,
-    metalness: train ? 0.68 : 0.78,
-    roughness: train ? 0.3 : 0.16,
-  });
+  const material = train
+    ? new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0x173d52,
+        emissiveIntensity: 0.7,
+        metalness: 0.68,
+        roughness: 0.3,
+      })
+    : sharedAuto!.paintMat;
   const mesh = new THREE.InstancedMesh(geometry, material, count);
   mesh.name = train ? 'Leonida Metro Trains' : 'Greater Leonida Highway Traffic';
   mesh.frustumCulled = false;
@@ -771,15 +898,11 @@ function makeMovingVehicles(
 
   let glassMesh: THREE.InstancedMesh | undefined;
   let wheelMesh: THREE.InstancedMesh | undefined;
-  if (!train && muscleGeos) {
+  let lightMesh: THREE.InstancedMesh | undefined;
+  if (!train && muscleGeos && sharedAuto) {
     glassMesh = new THREE.InstancedMesh(
       muscleGeos.glassGeo,
-      new THREE.MeshPhysicalMaterial({
-        color: 0x091018,
-        metalness: 0.15,
-        roughness: 0.05,
-        clearcoat: 1.0,
-      }),
+      sharedAuto.glassMat,
       count,
     );
     glassMesh.name = 'Greater Leonida Highway Traffic Glass';
@@ -787,17 +910,36 @@ function makeMovingVehicles(
     glassMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     scene.add(glassMesh);
 
-    const axleGeo = new THREE.CylinderGeometry(0.35, 0.35, 1.92, 10);
-    axleGeo.rotateZ(Math.PI / 2);
+    const spec = getVehicleMetricSpec('muscle');
+    const pairedWheelGeo = buildPairedAxleWheelGeometry(spec.width * 0.468, spec.wheelW, spec.wheelR);
     wheelMesh = new THREE.InstancedMesh(
-      axleGeo,
-      new THREE.MeshStandardMaterial({ color: 0x16191e, roughness: 0.72, metalness: 0.18 }),
+      pairedWheelGeo,
+      sharedAuto.wheelMat,
       count * 2,
     );
     wheelMesh.name = 'Greater Leonida Highway Wheels';
     wheelMesh.frustumCulled = false;
     wheelMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     scene.add(wheelMesh);
+
+    lightMesh = new THREE.InstancedMesh(
+      unitBox,
+      new THREE.MeshBasicMaterial({ color: 0xffffff }),
+      count * 4,
+    );
+    lightMesh.name = 'Greater Leonida Highway Lights';
+    lightMesh.frustumCulled = false;
+    lightMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    const headCol = new THREE.Color(0xeef6ff);
+    const tailCol = new THREE.Color(0xff1e3a);
+    for (let i = 0; i < count; i++) {
+      lightMesh.setColorAt(i * 4, headCol);
+      lightMesh.setColorAt(i * 4 + 1, headCol);
+      lightMesh.setColorAt(i * 4 + 2, tailCol);
+      lightMesh.setColorAt(i * 4 + 3, tailCol);
+    }
+    if (lightMesh.instanceColor) lightMesh.instanceColor.needsUpdate = true;
+    scene.add(lightMesh);
   }
 
   const vehicles: MovingTransitVehicle[] = [];
@@ -811,7 +953,7 @@ function makeMovingVehicles(
     // Right-hand highway traffic relative to transitSide = (-dir.z, 0, dir.x): sign matches travel direction
     const lane = train
       ? (laneIndex % 2 === 0 ? -1.35 : 1.35)
-      : direction * (laneIndex % 2 === 0 ? 6.8 : 11.2);
+      : direction * (laneIndex % 2 === 0 ? 4.2 : 9.0);
     vehicles.push({
       routeIndex,
       distance: ((routeOrdinal / vehiclesPerRoute) * route.totalLength) % route.totalLength,
@@ -819,7 +961,7 @@ function makeMovingVehicles(
       lane,
       direction,
     });
-    const highwayColors = [0xf0f2f4, 0x1c2f48, 0x9d1d2c, 0xd8a72f, 0x4b5563, 0x168a8a, 0x111317];
+    const highwayColors = [0xf1f5f9, 0x2563eb, 0xb91c1c, 0xf59e0b, 0x64748b, 0x0d9488, 0x334155];
     mesh.setColorAt(
       i,
       new THREE.Color(train ? route.route.color : highwayColors[i % highwayColors.length]),
@@ -827,10 +969,11 @@ function makeMovingVehicles(
   }
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   scene.add(mesh);
-  return { mesh, glassMesh, wheelMesh, vehicles };
+  return { mesh, glassMesh, wheelMesh, lightMesh, vehicles };
 }
 
 const wheelDummy = new THREE.Object3D();
+const lightOffsetTmp = new THREE.Vector3();
 
 function updateMovingVehicles(
   mesh: THREE.InstancedMesh,
@@ -840,6 +983,7 @@ function updateMovingVehicles(
   verticalOffset: number,
   glassMesh?: THREE.InstancedMesh,
   wheelMesh?: THREE.InstancedMesh,
+  lightMesh?: THREE.InstancedMesh,
 ): void {
   const queues = new Map<string, MovingTransitVehicle[]>();
   for (const vehicle of vehicles) {
@@ -862,6 +1006,11 @@ function updateMovingVehicles(
       leadGaps.set(vehicle, gap);
     }
   }
+
+  const muscleSpec = getVehicleMetricSpec('muscle');
+  const axleZ = muscleSpec.length * muscleSpec.wheelBaseFrac;
+  const hwHalfW = muscleSpec.width * 0.34;
+  const hwHalfL = muscleSpec.length * 0.49;
 
   for (let i = 0; i < vehicles.length; i++) {
     const vehicle = vehicles[i];
@@ -889,24 +1038,37 @@ function updateMovingVehicles(
     mesh.setMatrixAt(i, dummy.matrix);
     if (glassMesh) glassMesh.setMatrixAt(i, dummy.matrix);
     if (wheelMesh) {
-      const cosY = Math.cos(yaw);
-      const sinY = Math.sin(yaw);
       for (let wi = 0; wi < 2; wi++) {
-        const zOff = wi === 0 ? 1.44 : -1.44;
-        wheelDummy.position.set(
-          sampled.position.x + sinY * zOff,
-          sampled.position.y + 0.35,
-          sampled.position.z + cosY * zOff,
-        );
-        wheelDummy.rotation.set(pitch, yaw, 0);
+        const zOff = wi === 0 ? axleZ : -axleZ;
+        lightOffsetTmp.set(0, muscleSpec.wheelR, zOff).applyEuler(dummy.rotation).add(sampled.position);
+        wheelDummy.position.copy(lightOffsetTmp);
+        wheelDummy.rotation.copy(dummy.rotation);
+        wheelDummy.scale.set(1, 1, 1);
         wheelDummy.updateMatrix();
         wheelMesh.setMatrixAt(i * 2 + wi, wheelDummy.matrix);
+      }
+    }
+    if (lightMesh) {
+      const lights: Array<[number, number, number]> = [
+        [-hwHalfW, 0.68, hwHalfL],
+        [hwHalfW, 0.68, hwHalfL],
+        [-hwHalfW, 0.82, -hwHalfL],
+        [hwHalfW, 0.82, -hwHalfL],
+      ];
+      for (let li = 0; li < 4; li++) {
+        lightOffsetTmp.set(lights[li][0], lights[li][1], lights[li][2]).applyEuler(dummy.rotation).add(sampled.position);
+        wheelDummy.position.copy(lightOffsetTmp);
+        wheelDummy.rotation.copy(dummy.rotation);
+        wheelDummy.scale.set(0.28, 0.085, 0.06);
+        wheelDummy.updateMatrix();
+        lightMesh.setMatrixAt(i * 4 + li, wheelDummy.matrix);
       }
     }
   }
   mesh.instanceMatrix.needsUpdate = true;
   if (glassMesh) glassMesh.instanceMatrix.needsUpdate = true;
   if (wheelMesh) wheelMesh.instanceMatrix.needsUpdate = true;
+  if (lightMesh) lightMesh.instanceMatrix.needsUpdate = true;
 }
 
 export function buildTransitNetwork(
@@ -935,14 +1097,16 @@ export function buildTransitNetwork(
   );
   const metroTrains = makeMovingVehicles(scene, subwayRoutes, densityBudget.metroTrains, true);
 
+  // Highway deck thickness is 1.35m centered on routeY (top road surface = routeY + 0.675m)
   updateMovingVehicles(
     highwayTraffic.mesh,
     highwayRoutes,
     highwayTraffic.vehicles,
     0,
-    0.04,
+    0.68,
     highwayTraffic.glassMesh,
     highwayTraffic.wheelMesh,
+    highwayTraffic.lightMesh,
   );
   updateMovingVehicles(metroTrains.mesh, subwayRoutes, metroTrains.vehicles, 0, 1.9);
 
@@ -953,9 +1117,10 @@ export function buildTransitNetwork(
         highwayRoutes,
         highwayTraffic.vehicles,
         dt,
-        0.04,
+        0.68,
         highwayTraffic.glassMesh,
         highwayTraffic.wheelMesh,
+        highwayTraffic.lightMesh,
       );
       updateMovingVehicles(metroTrains.mesh, subwayRoutes, metroTrains.vehicles, dt, 1.9);
     },

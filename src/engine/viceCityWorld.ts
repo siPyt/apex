@@ -591,8 +591,8 @@ export function spawnFerrariVehicle(
 
   const paintMat = new THREE.MeshPhysicalMaterial({
     color: preset.color,
-    metalness: 0.82,
-    roughness: 0.11,
+    metalness: 0.32,
+    roughness: 0.16,
     clearcoat: 1.0,
     clearcoatRoughness: 0.03,
     envMapIntensity: 1.25,
@@ -610,7 +610,7 @@ export function spawnFerrariVehicle(
   });
 
   const taillightGlow = new THREE.MeshBasicMaterial({ color: 0xff1a38 });
-  const headlightGlow = new THREE.MeshBasicMaterial({ color: 0xfff6d6 });
+  const headlightGlow = new THREE.MeshBasicMaterial({ color: 0xeef6ff });
 
   const wheels: THREE.Object3D[] = [];
   carClone.traverse((obj) => {
@@ -642,17 +642,22 @@ export function spawnFerrariVehicle(
 
   let policeStrobe: { left: THREE.Mesh; right: THREE.Mesh } | undefined;
   if (preset.police) {
+    const bracket = new THREE.Mesh(
+      new THREE.BoxGeometry(1.08, 0.045, 0.25),
+      new THREE.MeshStandardMaterial({ color: 0x101318, roughness: 0.45, metalness: 0.5 }),
+    );
+    bracket.position.set(0, 1.26, -0.1);
     const left = new THREE.Mesh(
-      new THREE.BoxGeometry(0.48, 0.11, 0.2),
+      new THREE.BoxGeometry(0.46, 0.09, 0.2),
       new THREE.MeshBasicMaterial({ color: 0xff1744 }),
     );
-    left.position.set(-0.32, 1.32, -0.1);
+    left.position.set(-0.30, 1.32, -0.1);
     const right = new THREE.Mesh(
-      new THREE.BoxGeometry(0.48, 0.11, 0.2),
+      new THREE.BoxGeometry(0.46, 0.09, 0.2),
       new THREE.MeshBasicMaterial({ color: 0x00b0ff }),
     );
-    right.position.set(0.32, 1.32, -0.1);
-    mesh.add(left, right);
+    right.position.set(0.30, 1.32, -0.1);
+    mesh.add(bracket, left, right);
     policeStrobe = { left, right };
   }
 
@@ -704,6 +709,7 @@ export function spawnFerrariVehicle(
     vehicleKind: 'ferrari',
     turnGraceTimer: 0,
     policeStrobe,
+    taillightMat: taillightGlow,
   };
 }
 

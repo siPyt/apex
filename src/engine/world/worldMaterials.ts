@@ -270,24 +270,9 @@ export function createUltraHDCityGridPBR(): {
     ctx.stroke();
   }
 
-  // Cast-iron manhole covers & curbside storm drain grates
-  for (const [mx, my] of [
-    [160, 520],
-    [1024, 160],
-    [size - 160, 1420],
-    [1420, size - 160],
-  ]) {
-    ctx.fillStyle = '#2d2c2a';
-    ctx.beginPath();
-    ctx.arc(mx, my, 18, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#4a4742';
-    ctx.lineWidth = 3;
-    ctx.stroke();
-  }
-
-  // Authentic Dual FDOT Yellow Center Lines (weathered highway ochre-amber, not neon)
-  ctx.strokeStyle = '#d9a528';
+  // Crisp dual-frequency dark charcoal asphalt + analytical markings in createWorldSpaceRoadMaterial
+  // (keep fallback baked overlay subtle & clean for distant mipmaps without washing out asphalt!)
+  ctx.fillStyle = '#d9a528';
   ctx.lineWidth = 4;
   for (const off of [5, 12]) {
     ctx.beginPath();
@@ -302,43 +287,20 @@ export function createUltraHDCityGridPBR(): {
     ctx.stroke();
   }
 
-  // Weathered White Dashed Lane Dividers
-  ctx.strokeStyle = 'rgba(226, 229, 233, 0.78)';
-  ctx.setLineDash([42, 38]);
-  ctx.lineWidth = 4.5;
-  const laneMid = Math.round(halfRoadPx * 0.52);
-  ctx.beginPath();
-  ctx.moveTo(halfRoadPx, laneMid);
-  ctx.lineTo(size - halfRoadPx, laneMid);
-  ctx.moveTo(halfRoadPx, size - laneMid);
-  ctx.lineTo(size - halfRoadPx, size - laneMid);
-  ctx.moveTo(laneMid, halfRoadPx);
-  ctx.lineTo(laneMid, size - halfRoadPx);
-  ctx.moveTo(size - laneMid, halfRoadPx);
-  ctx.lineTo(size - laneMid, size - halfRoadPx);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Continental Zebra Crosswalks + Stop Bars with realistic tire-scuff wear
-  ctx.fillStyle = 'rgba(228, 230, 232, 0.80)';
-  for (let s = 32; s < halfRoadPx - 26; s += 42) {
-    ctx.fillRect(halfRoadPx + 14, s, 54, 22);
-    ctx.fillRect(halfRoadPx + 14, size - s - 22, 54, 22);
-    ctx.fillRect(size - halfRoadPx - 68, s, 54, 22);
-    ctx.fillRect(size - halfRoadPx - 68, size - s - 22, 54, 22);
-
-    ctx.fillRect(s, halfRoadPx + 14, 22, 54);
-    ctx.fillRect(size - s - 22, halfRoadPx + 14, 22, 54);
-    ctx.fillRect(s, size - halfRoadPx - 68, 22, 54);
-    ctx.fillRect(size - s - 22, size - halfRoadPx - 68, 22, 54);
-  }
-  // Subtle dark tire wear scuffing across crosswalks
-  ctx.fillStyle = 'rgba(24, 25, 28, 0.34)';
-  for (const laneCenter of [84, 232, size - 232, size - 84]) {
-    ctx.fillRect(halfRoadPx, laneCenter - 22, 86, 44);
-    ctx.fillRect(size - halfRoadPx - 86, laneCenter - 22, 86, 44);
-    ctx.fillRect(laneCenter - 22, halfRoadPx, 44, 86);
-    ctx.fillRect(laneCenter - 22, size - halfRoadPx - 86, 44, 86);
+  // Subtle manhole & storm grate shadows (sharp vector detail added per-pixel in shader)
+  for (const [mx, my] of [
+    [160, 520],
+    [1024, 160],
+    [size - 160, 1420],
+    [1420, size - 160],
+  ]) {
+    ctx.fillStyle = '#252628';
+    ctx.beginPath();
+    ctx.arc(mx, my, 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#484a4e';
+    ctx.lineWidth = 3;
+    ctx.stroke();
   }
 
   // 2048x2048 Dielectric Asphalt & Concrete Roughness Map
@@ -420,13 +382,13 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
   const mat = new THREE.MeshPhysicalMaterial({
     map: asphaltDiff,
     normalMap: asphaltNor,
-    normalScale: new THREE.Vector2(1.38, 1.38),
+    normalScale: new THREE.Vector2(1.42, 1.42),
     roughnessMap: asphaltRough,
     roughness: 0.88,
     metalness: 0.0,
-    clearcoat: 0.05,
-    clearcoatRoughness: 0.45,
-    envMapIntensity: 0.55,
+    clearcoat: 0.06,
+    clearcoatRoughness: 0.42,
+    envMapIntensity: 0.62,
   });
 
   mat.onBeforeCompile = (shader) => {
@@ -463,94 +425,237 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
            p += dot(p, p + 34.23);
            return fract(p.x * p.y);
          }
+         float roadNoise(vec2 p) {
+           vec2 i = floor(p);
+           vec2 f = fract(p);
+           f = f * f * (3.0 - 2.0 * f);
+           return mix(
+             mix(roadHash21(i), roadHash21(i + vec2(1.0, 0.0)), f.x),
+             mix(roadHash21(i + vec2(0.0, 1.0)), roadHash21(i + vec2(1.0, 1.0)), f.x),
+             f.y
+           );
+         }
          float computeRainPoolMask(vec2 wp, float gutterProx) {
            float w = sin(wp.x * 0.13 + cos(wp.y * 0.11) * 1.6) * cos(wp.y * 0.15 - sin(wp.x * 0.09) * 1.4);
            float w2 = sin(wp.x * 0.37 - wp.y * 0.31) * 0.35;
            return smoothstep(0.28, 0.68, w * 0.5 + 0.5 + w2 + gutterProx * 0.28);
          }
+         float aaBoxMask(vec2 p, vec2 c, vec2 halfSize) {
+           vec2 d = abs(p - c) - halfSize;
+           float dist = max(d.x, d.y);
+           float aa = clamp(fwidth(dist) * 1.15, 0.012, 0.16);
+           return 1.0 - smoothstep(-aa, aa, dist);
+         }
+         float aaStripeMask(float dist, float halfW) {
+           float aa = clamp(fwidth(dist) * 1.15, 0.010, 0.14);
+           return 1.0 - smoothstep(halfW - aa, halfW + aa, dist);
+         }
+         float laneArrowMask(vec2 localCoord) {
+           // Straight + slight curve-ready crisp white arrow silhouette (total ~3.6m tall)
+           float stem = aaBoxMask(localCoord, vec2(0.0, -0.35), vec2(0.11, 1.15));
+           float headY = clamp((1.65 - localCoord.y) / 1.05, 0.0, 1.0);
+           float headIn = step(0.58, localCoord.y) * step(localCoord.y, 1.65) * aaStripeMask(abs(localCoord.x), headY * 0.44);
+           return max(stem, headIn);
+         }
+         // Returns vec3(whitePaint, yellowPaint, catEyeBumpMask) in millimeter-crisp world space
+         vec3 evalRoadMarkings(vec2 wp) {
+           vec2 s = mod(wp + 40.0, 80.0) - 40.0;
+           float ax = abs(s.x);
+           float az = abs(s.y);
+           float yellow = 0.0;
+           float white = 0.0;
+           float studs = 0.0;
+
+           // 1. Dual FDOT Yellow Centerlines (outside intersections az > 15.6 / ax > 15.6)
+           float nsStem = smoothstep(15.3, 15.65, az);
+           float ewStem = smoothstep(15.3, 15.65, ax);
+           yellow = max(yellow, aaStripeMask(abs(ax - 0.16), 0.075) * nsStem);
+           yellow = max(yellow, aaStripeMask(abs(az - 0.16), 0.075) * ewStem);
+
+           // Corner yellow No-Parking curb zone paint near intersections (12.97..13.28m strip)
+           float cornerBandX = aaStripeMask(abs(ax - 13.06), 0.11) * step(12.97, az) * (1.0 - smoothstep(19.5, 20.5, az));
+           float cornerBandZ = aaStripeMask(abs(az - 13.06), 0.11) * step(12.97, ax) * (1.0 - smoothstep(19.5, 20.5, ax));
+           yellow = max(yellow, max(cornerBandX, cornerBandZ) * 0.85);
+
+           // 2. Dashed White Lane Dividers at ±5.60m + Solid White Parking/Edge Line at ±9.95m
+           float nsDash = smoothstep(0.04, 0.18, fract(wp.y / 9.0) - 0.62) * (1.0 - smoothstep(0.88, 0.98, fract(wp.y / 9.0)));
+           float ewDash = smoothstep(0.04, 0.18, fract(wp.x / 9.0) - 0.62) * (1.0 - smoothstep(0.88, 0.98, fract(wp.x / 9.0)));
+           float nsLaneValid = smoothstep(17.2, 17.6, az);
+           float ewLaneValid = smoothstep(17.2, 17.6, ax);
+           white = max(white, aaStripeMask(abs(ax - 5.60), 0.075) * nsDash * nsLaneValid);
+           white = max(white, aaStripeMask(abs(az - 5.60), 0.075) * ewDash * ewLaneValid);
+           white = max(white, aaStripeMask(abs(ax - 9.95), 0.07) * nsLaneValid * 0.78);
+           white = max(white, aaStripeMask(abs(az - 9.95), 0.07) * ewLaneValid * 0.78);
+
+           // 3. Bold White Stop Bars behind crosswalks (right-hand approach sides)
+           float nsStopNorth = aaBoxMask(s, vec2(-5.2, -16.25), vec2(4.7, 0.28));
+           float nsStopSouth = aaBoxMask(s, vec2(5.2, 16.25), vec2(4.7, 0.28));
+           float ewStopWest = aaBoxMask(s, vec2(-16.25, 5.2), vec2(0.28, 4.7));
+           float ewStopEast = aaBoxMask(s, vec2(16.25, -5.2), vec2(0.28, 4.7));
+           white = max(white, max(max(nsStopNorth, nsStopSouth), max(ewStopWest, ewStopEast)));
+
+           // 4. High-Contrast Continental Zebra Crosswalk Bars (every 1.48m across pedestrian crossing)
+           float barRepX = abs(fract((s.x + 0.74) / 1.48) - 0.5) * 1.48;
+           float barRepZ = abs(fract((s.y + 0.74) / 1.48) - 0.5) * 1.48;
+           float cwNS = step(abs(ax), 11.4) * aaStripeMask(abs(az - 13.8), 1.25) * aaStripeMask(barRepX, 0.32);
+           float cwEW = step(abs(az), 11.4) * aaStripeMask(abs(ax - 13.8), 1.25) * aaStripeMask(barRepZ, 0.32);
+           white = max(white, max(cwNS, cwEW));
+
+           // 5. Crisp White Directional Lane Arrows at 22m before intersections (both N-S & E-W right-hand lanes)
+           for (int li = 0; li < 2; li++) {
+             float loff = li == 0 ? 3.4 : 7.8;
+             // Northbound (+Z wait: +X right-hand moving -Z -> s.y > 0) & Southbound (s.x < 0, s.y < 0)
+             white = max(white, laneArrowMask(vec2(s.x - loff, -(s.y - 22.0))));
+             white = max(white, laneArrowMask(vec2(-(s.x + loff), s.y + 22.0)));
+             white = max(white, laneArrowMask(vec2(-(s.y - loff), s.x - 22.0)));
+             white = max(white, laneArrowMask(vec2(s.y + loff, -(s.x + 22.0))));
+           }
+
+           // 6. Raised Reflective Pavement Markers (Botts' Dots / Cat's Eyes every 9m along center & lane line)
+           float studAlongZ = abs(fract((wp.y + 4.5) / 9.0) - 0.5) * 9.0;
+           float studAlongX = abs(fract((wp.x + 4.5) / 9.0) - 0.5) * 9.0;
+           float nsCenterStud = (1.0 - smoothstep(0.06, 0.11, length(vec2(ax, studAlongZ)))) * nsStem;
+           float ewCenterStud = (1.0 - smoothstep(0.06, 0.11, length(vec2(az, studAlongX)))) * ewStem;
+           float nsLaneStud = (1.0 - smoothstep(0.055, 0.10, length(vec2(ax - 5.60, abs(fract((wp.y + 0.8) / 9.0) - 0.5) * 9.0)))) * nsLaneValid;
+           float ewLaneStud = (1.0 - smoothstep(0.055, 0.10, length(vec2(az - 5.60, abs(fract((wp.x + 0.8) / 9.0) - 0.5) * 9.0)))) * ewLaneValid;
+           studs = max(max(nsCenterStud, ewCenterStud), max(nsLaneStud, ewLaneStud));
+
+           return vec3(white, yellow, studs);
+         }
         `,
       )
       .replace(
         '#include <map_fragment>',
-        `// Dual-scale world-space photographic stone/concrete aggregate sampling (crisp at 0.5m AND 100m!)
-         vec3 stoneMacro = texture2D(map, vWorldRoadXZ / 11.0).rgb;
-         vec3 stoneMicro = texture2D(map, vWorldRoadXZ / 2.15).rgb;
-         vec3 photoStone = mix(stoneMacro, stoneMicro, 0.52);
-         float microRoughSample = texture2D(roughnessMap, vWorldRoadXZ / 2.6).g;
+        `// Non-repeating dual-rotated photographic stone/concrete aggregate sampling (crisp from 0.4m to 200m)
+         vec2 rotXZ = vec2(vWorldRoadXZ.x * 0.8 - vWorldRoadXZ.y * 0.6, vWorldRoadXZ.x * 0.6 + vWorldRoadXZ.y * 0.8);
+         vec3 stoneMacro = texture2D(map, vWorldRoadXZ / 13.5).rgb;
+         vec3 stoneRot = texture2D(map, rotXZ / 4.8).rgb;
+         vec3 stoneMicro = texture2D(map, vWorldRoadXZ / 1.35).rgb;
+         vec3 photoStone = stoneMacro * 0.34 + stoneRot * 0.36 + stoneMicro * 0.30;
+         float microRoughSample = texture2D(roughnessMap, vWorldRoadXZ / 2.2).g * 0.65
+                                + texture2D(roughnessMap, rotXZ / 5.4).g * 0.35;
 
          vec2 gridUv = vWorldRoadXZ / 80.0;
          vec4 gridSample = texture2D(uGridOverlay, gridUv);
-         vec2 blockM = fract(gridUv) * 80.0;
-         bool inSidewalkOrPlaza = (blockM.x > 12.97 && blockM.x < 67.03 && blockM.y > 12.97 && blockM.y < 67.03);
+         vec2 sRoad = mod(vWorldRoadXZ + 40.0, 80.0) - 40.0;
+         float ax = abs(sRoad.x);
+         float az = abs(sRoad.y);
+         bool inSidewalkOrPlaza = (ax > 12.97 && az > 12.97);
 
-         // High-frequency photographic mineral & concrete pore modulator (centered around 1.0)
          float stoneLuma = dot(photoStone, vec3(0.3333));
-         float concreteGrain = clamp(0.72 + (microRoughSample - 0.50) * 0.95, 0.54, 1.32)
-                             * clamp(0.76 + stoneLuma * 1.75, 0.64, 1.30);
+         float concreteGrain = clamp(0.76 + (microRoughSample - 0.50) * 0.88, 0.58, 1.28)
+                             * clamp(0.80 + stoneLuma * 1.45, 0.68, 1.26);
 
-           vec2 cloudDrift = vWorldRoadXZ * 0.011 + vec2(uWorldTime * 0.18, uWorldTime * 0.07);
-           float cloudPatch = 0.5 + 0.5 * sin(cloudDrift.x + cos(cloudDrift.y * 0.8) * 1.4) * cos(cloudDrift.y);
-           float cloudShade = mix(0.84, 1.0, smoothstep(0.28, 0.72, cloudPatch));
-           if (inSidewalkOrPlaza) {
-             // Warm weathered Florida concrete/limestone sidewalk & plaza modulated by real 2K stone grain!
-             vec3 concreteCol = gridSample.rgb * concreteGrain;
-             // Analytical curb-edge & building-perimeter Ambient Occlusion grime
-             float distCurb = min(min(blockM.x - 12.97, 67.03 - blockM.x), min(blockM.y - 12.97, 67.03 - blockM.y));
-             float curbEdgeAO = mix(0.66, 1.0, smoothstep(0.0, 0.95, distCurb));
-             float distPlaza = min(min(abs(blockM.x - 18.75), abs(blockM.x - 61.25)), min(abs(blockM.y - 18.75), abs(blockM.y - 61.25)));
-             bool nearBuildingEdge = (blockM.x >= 17.2 && blockM.x <= 62.8 && blockM.y >= 17.2 && blockM.y <= 62.8);
-             float buildingEdgeAO = nearBuildingEdge ? mix(0.54, 1.0, smoothstep(0.0, 1.85, distPlaza)) : 1.0;
-             diffuseColor.rgb = concreteCol * curbEdgeAO * buildingEdgeAO * cloudShade;
-           } else {
-             // Rich dark sun-baked asphalt roadbed + weathered thermoplastic road markings with stone bleed-through
-             vec3 asphaltCol = photoStone * mix(0.68, 0.96, microRoughSample);
-             // Worn tire-rut tracks down active lanes + irregular tar-crack repair seams
-             float laneCoord = min(min(blockM.x, 80.0 - blockM.x), min(blockM.y, 80.0 - blockM.y));
-             float wheelRut = smoothstep(0.45, 0.05, abs(abs(mod(laneCoord, 3.25) - 1.625) - 0.68));
-             asphaltCol *= mix(1.0, 0.85, wheelRut);
-             float crackWave = abs(sin(vWorldRoadXZ.x * 0.39 + cos(vWorldRoadXZ.y * 0.44) * 2.4) + cos(vWorldRoadXZ.y * 0.53) * 0.45);
-             float tarCrack = 1.0 - smoothstep(0.0, 0.032, crackWave);
-             asphaltCol = mix(asphaltCol, vec3(0.03, 0.032, 0.036), tarCrack * 0.72);
+         vec2 cloudDrift = vWorldRoadXZ * 0.011 + vec2(uWorldTime * 0.18, uWorldTime * 0.07);
+         float cloudPatch = 0.5 + 0.5 * sin(cloudDrift.x + cos(cloudDrift.y * 0.8) * 1.4) * cos(cloudDrift.y);
+         float cloudShade = mix(0.86, 1.0, smoothstep(0.28, 0.72, cloudPatch));
 
-             float rawPaint = smoothstep(0.07, 0.22, dot(gridSample.rgb, vec3(0.299, 0.587, 0.114)));
-             float chipWear = smoothstep(0.24, 0.52, roadHash21(floor(vWorldRoadXZ * 6.5)) * 0.65 + microRoughSample * 0.45);
-             float paintMask = rawPaint * mix(0.62, 1.0, chipWear);
-             vec3 weatheredPaint = gridSample.rgb * mix(0.76, 1.10, microRoughSample) * clamp(0.80 + stoneLuma * 1.3, 0.72, 1.16);
-             // Dark stormwater gutter AO right beside concrete curbs
-             float dxCurb = min(abs(blockM.x - 12.97), abs(blockM.x - 67.03));
-             float dyCurb = min(abs(blockM.y - 12.97), abs(blockM.y - 67.03));
-             bool alongXCurb = (blockM.y > 12.97 && blockM.y < 67.03);
-             bool alongYCurb = (blockM.x > 12.97 && blockM.x < 67.03);
-             float dGutter = 10.0;
-             if (alongXCurb) dGutter = min(dGutter, dxCurb);
-             if (alongYCurb) dGutter = min(dGutter, dyCurb);
-             float gutterProx = 1.0 - smoothstep(0.0, 1.65, dGutter);
-             float gutterAO = mix(0.46, 1.0, smoothstep(0.0, 1.35, dGutter));
-             float wetAmt = clamp(uRoadWetness, 0.0, 1.0);
-             float puddlePool = computeRainPoolMask(vWorldRoadXZ, gutterProx) * wetAmt;
-             float wetDarken = (1.0 - 0.30 * wetAmt) * mix(1.0, 0.62, puddlePool);
-             diffuseColor.rgb = mix(asphaltCol * gutterAO * wetDarken, weatheredPaint, paintMask * (1.0 - puddlePool * 0.35)) * cloudShade;
+         if (inSidewalkOrPlaza) {
+           // Crisp poured-concrete 1.25m sidewalk tiles & subtle limestone variation (sharp at street height!)
+           bool inPlaza = (ax > 18.75 && az > 18.75);
+           float tileScale = inPlaza ? 2.25 : 1.25;
+           vec2 slabId = floor(vWorldRoadXZ / tileScale);
+           vec2 slabF = fract(vWorldRoadXZ / tileScale);
+           float slabTone = 0.94 + (roadHash21(slabId) - 0.5) * 0.11;
+           float jointLine = 1.0 - 0.38 * max(
+             1.0 - smoothstep(0.0, 0.028, min(slabF.x, 1.0 - slabF.x)),
+             1.0 - smoothstep(0.0, 0.028, min(slabF.y, 1.0 - slabF.y))
+           );
+           vec3 concreteCol = gridSample.rgb * concreteGrain * slabTone * jointLine;
+           // Tactile ADA corner curb ramp detectable warning mat at crosswalk approaches
+           bool inCornerApron = (ax > 13.2 && ax < 14.3 && az > 13.2 && az < 14.3);
+           if (inCornerApron) {
+             concreteCol = mix(concreteCol, vec3(0.56, 0.44, 0.16), 0.72);
            }
+           // Analytical curb-edge & building-perimeter Ambient Occlusion grime
+           float distCurb = min(ax - 12.97, az - 12.97);
+           float curbEdgeAO = mix(0.64, 1.0, smoothstep(0.0, 0.95, distCurb));
+           float distPlaza = min(abs(ax - 18.75), abs(az - 18.75));
+           bool nearBuildingEdge = (ax >= 17.6 && az >= 17.6);
+           float buildingEdgeAO = nearBuildingEdge ? mix(0.56, 1.0, smoothstep(0.0, 1.8, distPlaza)) : 1.0;
+           diffuseColor.rgb = concreteCol * curbEdgeAO * buildingEdgeAO * cloudShade;
+         } else {
+           // Deep sun-baked Florida asphalt with mineral aggregate sparkle & zero hash checker noise
+           float fineTooth = roadHash21(floor(vWorldRoadXZ * 22.0));
+           vec3 rawAsphalt = mix(vec3(0.125, 0.131, 0.140), vec3(0.215, 0.222, 0.234), clamp(stoneLuma * 2.1, 0.0, 1.0));
+           rawAsphalt *= mix(0.90, 1.12, microRoughSample) * (0.94 + fineTooth * 0.12);
+
+           // Clean directional tire-wear tracks & subtle curbside parking-stall oil patina
+           float nsRut = smoothstep(12.2, 14.5, az) * (
+             smoothstep(0.45, 0.06, abs(abs(ax - 3.4) - 0.72)) +
+             smoothstep(0.45, 0.06, abs(abs(ax - 7.8) - 0.72))
+           );
+           float ewRut = smoothstep(12.2, 14.5, ax) * (
+             smoothstep(0.45, 0.06, abs(abs(az - 3.4) - 0.72)) +
+             smoothstep(0.45, 0.06, abs(abs(az - 7.8) - 0.72))
+           );
+           float nsParkOil = smoothstep(16.0, 18.0, az) * smoothstep(0.85, 0.08, abs(ax - 11.35));
+           float ewParkOil = smoothstep(16.0, 18.0, ax) * smoothstep(0.85, 0.08, abs(az - 11.35));
+           float tireWear = clamp(nsRut + ewRut + max(nsParkOil, ewParkOil) * 0.45, 0.0, 1.0);
+           vec3 asphaltCol = rawAsphalt * mix(1.0, 0.78, tireWear);
+
+           // Organic meandering sealed tar crack repair lines + utility patch blocks
+           float cWarp = roadNoise(vWorldRoadXZ * 0.22) * 3.5;
+           float crackWave = abs(sin(vWorldRoadXZ.x * 0.41 + cWarp) + cos(vWorldRoadXZ.y * 0.37 - cWarp) * 0.65);
+           float tarCrack = (1.0 - smoothstep(0.0, 0.036, crackWave)) * step(0.48, roadNoise(vWorldRoadXZ * 0.08));
+           asphaltCol = mix(asphaltCol, vec3(0.024, 0.025, 0.028), tarCrack * 0.78);
+
+           // Storm-drain grates near curb gutters every 40m & iron utility manholes
+           float nsGrate = step(abs(ax - 12.42), 0.32) * step(abs(fract(vWorldRoadXZ.y / 40.0) - 0.5) * 40.0, 0.55) * step(15.5, az);
+           float ewGrate = step(abs(az - 12.42), 0.32) * step(abs(fract(vWorldRoadXZ.x / 40.0) - 0.5) * 40.0, 0.55) * step(15.5, ax);
+           float grateSlot = step(0.45, fract(vWorldRoadXZ.x * 11.0 + vWorldRoadXZ.y * 11.0));
+           float grateMask = max(nsGrate, ewGrate);
+           asphaltCol = mix(asphaltCol, mix(vec3(0.02, 0.02, 0.025), vec3(0.16, 0.17, 0.18), grateSlot), grateMask);
+
+           // Razor-sharp analytical FDOT yellow & white thermoplastic markings with subtle stone bleed-through
+           vec3 marks = evalRoadMarkings(vWorldRoadXZ);
+           float paintWear = mix(0.84, 1.0, smoothstep(0.25, 0.65, roadNoise(vWorldRoadXZ * 5.2)));
+           vec3 whitePaint = vec3(0.84, 0.86, 0.88) * mix(0.88, 1.06, microRoughSample);
+           vec3 yellowPaint = vec3(0.85, 0.60, 0.11) * mix(0.88, 1.06, microRoughSample);
+
+           float dGutter = min(
+             az > 12.97 ? abs(ax - 12.97) : 10.0,
+             ax > 12.97 ? abs(az - 12.97) : 10.0
+           );
+           float gutterProx = 1.0 - smoothstep(0.0, 1.65, dGutter);
+           float gutterAO = mix(0.44, 1.0, smoothstep(0.0, 1.35, dGutter));
+           float wetAmt = clamp(uRoadWetness, 0.0, 1.0);
+           float puddlePool = computeRainPoolMask(vWorldRoadXZ, gutterProx) * wetAmt;
+           float wetDarken = (1.0 - 0.32 * wetAmt) * mix(1.0, 0.60, puddlePool);
+
+           vec3 baseSurf = asphaltCol * gutterAO * wetDarken;
+           baseSurf = mix(baseSurf, yellowPaint * (1.0 - puddlePool * 0.25), marks.y * paintWear);
+           baseSurf = mix(baseSurf, whitePaint * (1.0 - puddlePool * 0.25), marks.x * paintWear);
+           // Reflective Cat's-Eye Botts' Dot pavement markers
+           vec3 studCol = mix(vec3(0.92, 0.94, 0.96), vec3(1.0, 0.72, 0.14), step(0.1, marks.y));
+           baseSurf = mix(baseSurf, studCol, marks.z * 0.92);
+           diffuseColor.rgb = baseSurf * cloudShade;
+         }
         `,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `float roughnessFactor = roughness;
-         float microR = texture2D(roughnessMap, vWorldRoadXZ / 2.6).g;
-         vec2 rBlockM = fract(vWorldRoadXZ / 80.0) * 80.0;
-         bool rInSidewalk = (rBlockM.x > 12.97 && rBlockM.x < 67.03 && rBlockM.y > 12.97 && rBlockM.y < 67.03);
+         float microR = texture2D(roughnessMap, vWorldRoadXZ / 2.2).g;
+         vec2 rS = mod(vWorldRoadXZ + 40.0, 80.0) - 40.0;
+         float rAx = abs(rS.x);
+         float rAz = abs(rS.y);
+         bool rInSidewalk = (rAx > 12.97 && rAz > 12.97);
          float wetAmt = clamp(uRoadWetness, 0.0, 1.0);
          if (rInSidewalk) {
-           float baseConcR = clamp(0.82 + (microR - 0.5) * 0.22, 0.74, 0.96);
+           float baseConcR = clamp(0.84 + (microR - 0.5) * 0.20, 0.76, 0.96);
            roughnessFactor = mix(baseConcR, 0.42, wetAmt * 0.55);
          } else {
            float puddleR = texture2D(uPuddleRoughness, vWorldRoadXZ / 80.0).g;
-           float dryAsphaltR = clamp(mix(puddleR, max(0.74, microR), 0.42), 0.24, 0.94);
-           float rainDampR = clamp(mix(0.14, 0.34, puddleR * microR), 0.12, 0.36);
-           float rGx = min(abs(rBlockM.x - 12.97), abs(rBlockM.x - 67.03));
-           float rGy = min(abs(rBlockM.y - 12.97), abs(rBlockM.y - 67.03));
-           float rGut = (rBlockM.y > 12.97 && rBlockM.y < 67.03) ? rGx : 10.0;
-           if (rBlockM.x > 12.97 && rBlockM.x < 67.03) rGut = min(rGut, rGy);
+           vec3 rMarks = evalRoadMarkings(vWorldRoadXZ);
+           float paintGlint = max(rMarks.x, rMarks.y);
+           float dryAsphaltR = mix(clamp(mix(puddleR, max(0.76, microR), 0.48), 0.34, 0.94), 0.36, paintGlint * 0.75);
+           dryAsphaltR = mix(dryAsphaltR, 0.14, rMarks.z);
+           float rainDampR = clamp(mix(0.13, 0.32, puddleR * microR), 0.10, 0.34);
+           float rGut = min(
+             rAz > 12.97 ? abs(rAx - 12.97) : 10.0,
+             rAx > 12.97 ? abs(rAz - 12.97) : 10.0
+           );
            float poolMaskR = computeRainPoolMask(vWorldRoadXZ, 1.0 - smoothstep(0.0, 1.65, rGut)) * wetAmt;
            roughnessFactor = mix(mix(dryAsphaltR, rainDampR, wetAmt), 0.025, poolMaskR);
          }
@@ -558,35 +663,47 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
       )
       .replace(
         '#include <normal_fragment_maps>',
-        `// True world-space dual-scale aggregate normal bump + 3D concrete curb & paver joint bevels!
-         vec3 nMacro = texture2D(normalMap, vWorldRoadXZ / 7.5).xyz * 2.0 - 1.0;
-         vec3 nMicro = texture2D(normalMap, vWorldRoadXZ / 1.75).xyz * 2.0 - 1.0;
-         vec2 nBlockM = fract(vWorldRoadXZ / 80.0) * 80.0;
-         bool nInSidewalk = (nBlockM.x > 12.97 && nBlockM.x < 67.03 && nBlockM.y > 12.97 && nBlockM.y < 67.03);
-         float aggStrength = nInSidewalk ? 0.85 : 1.18;
-         vec2 bumpXZ = (nMacro.xy * 0.55 + nMicro.xy * 0.85) * aggStrength;
+        `// Dual-scale crisp aggregate normal bump + analytical concrete paver expansion joints & road studs!
+         vec2 nRotXZ = vec2(vWorldRoadXZ.x * 0.8 - vWorldRoadXZ.y * 0.6, vWorldRoadXZ.x * 0.6 + vWorldRoadXZ.y * 0.8);
+         vec3 nMacro = texture2D(normalMap, nRotXZ / 6.2).xyz * 2.0 - 1.0;
+         vec3 nMicro = texture2D(normalMap, vWorldRoadXZ / 1.45).xyz * 2.0 - 1.0;
+         vec2 nS = mod(vWorldRoadXZ + 40.0, 80.0) - 40.0;
+         float nAx = abs(nS.x);
+         float nAz = abs(nS.y);
+         bool nInSidewalk = (nAx > 12.97 && nAz > 12.97);
+         float aggStrength = nInSidewalk ? 0.78 : 1.24;
+         vec2 bumpXZ = (nMacro.xy * 0.48 + nMicro.xy * 0.92) * aggStrength;
 
-         // Analytical 3D concrete paver expansion joint grooves (every 1.094m on sidewalks)
          if (nInSidewalk) {
-           vec2 slabF = fract(nBlockM / 1.09375);
-           bumpXZ.x += (step(slabF.x, 0.04) - step(0.96, slabF.x)) * 0.38;
-           bumpXZ.y += (step(slabF.y, 0.04) - step(0.96, slabF.y)) * 0.38;
+           float tileScale = (nAx > 18.75 && nAz > 18.75) ? 2.25 : 1.25;
+           vec2 slabF = fract(vWorldRoadXZ / tileScale);
+           bumpXZ.x += (step(slabF.x, 0.03) - step(0.97, slabF.x)) * 0.44;
+           bumpXZ.y += (step(slabF.y, 0.03) - step(0.97, slabF.y)) * 0.44;
+           if (nAx > 13.2 && nAx < 14.3 && nAz > 13.2 && nAz < 14.3) {
+             // Tactile ADA truncated dome warning bump grid
+             vec2 domeF = fract(vWorldRoadXZ * 11.0) - 0.5;
+             bumpXZ += domeF * 1.2 * (1.0 - smoothstep(0.18, 0.35, length(domeF)));
+           }
          }
-         // Curb lip 3D bevel normal at 12.97m / 67.03m
-         float curbWest = exp(-pow((nBlockM.x - 12.97) * 6.0, 2.0));
-         float curbEast = exp(-pow((nBlockM.x - 67.03) * 6.0, 2.0));
-         float curbNorth = exp(-pow((nBlockM.y - 12.97) * 6.0, 2.0));
-         float curbSouth = exp(-pow((nBlockM.y - 67.03) * 6.0, 2.0));
-         if (nBlockM.y > 12.8 && nBlockM.y < 67.2) bumpXZ.x += (curbEast - curbWest) * 0.85;
-         if (nBlockM.x > 12.8 && nBlockM.x < 67.2) bumpXZ.y += (curbSouth - curbNorth) * 0.85;
+         // Curb lip bevel normal at ±12.97m
+         float curbSignX = sign(nS.x);
+         float curbSignZ = sign(nS.y);
+         float curbBandX = exp(-pow((nAx - 12.97) * 7.5, 2.0));
+         float curbBandZ = exp(-pow((nAz - 12.97) * 7.5, 2.0));
+         if (nAz > 12.8) bumpXZ.x -= curbSignX * curbBandX * 0.95;
+         if (nAx > 12.8) bumpXZ.y -= curbSignZ * curbBandZ * 0.95;
 
-         // Smooth flat water planes in rain puddles + expanding concentric raindrop ripples
          if (!nInSidewalk) {
+           // 3D hemispherical Botts' Dot road-stud profile, raised thermoplastic paint edge bevel & puddles
+           vec3 nMarks = evalRoadMarkings(vWorldRoadXZ);
+           float paintThickness = max(nMarks.x, nMarks.y);
+           bumpXZ += vec2(dFdx(paintThickness), dFdy(paintThickness)) * 1.35;
+           bumpXZ *= mix(1.0, 0.25, nMarks.z);
            float nWet = clamp(uRoadWetness, 0.0, 1.0);
-           float nGx = min(abs(nBlockM.x - 12.97), abs(nBlockM.x - 67.03));
-           float nGy = min(abs(nBlockM.y - 12.97), abs(nBlockM.y - 67.03));
-           float nGut = (nBlockM.y > 12.97 && nBlockM.y < 67.03) ? nGx : 10.0;
-           if (nBlockM.x > 12.97 && nBlockM.x < 67.03) nGut = min(nGut, nGy);
+           float nGut = min(
+             nAz > 12.97 ? abs(nAx - 12.97) : 10.0,
+             nAx > 12.97 ? abs(nAz - 12.97) : 10.0
+           );
            float nPool = computeRainPoolMask(vWorldRoadXZ, 1.0 - smoothstep(0.0, 1.65, nGut)) * nWet;
            bumpXZ *= (1.0 - nPool * 0.96);
            if (nWet > 0.35 && nPool > 0.2) {
@@ -604,6 +721,161 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
 
          vec3 worldRoadNormal = normalize(vec3(bumpXZ.x, 1.0, bumpXZ.y));
          normal = normalize(mat3(viewMatrix) * worldRoadNormal);
+        `,
+      );
+  };
+
+  return mat;
+}
+
+/**
+ * Elevated Interstate & Causeway Box-Girder Highway Material (`InstancedMesh` BoxGeometry decks
+ * where local +X is along the deck and local +Z spans across the highway width):
+ * Renders grooved wearing-course asphalt, multi-lane yellow median/center markings, crisp dashed white
+ * lane dividers, white fog shoulder lines, milled concrete rumble strips, steel bridge expansion joints,
+ * weathered precast concrete side box-girder fascias, and rain-reactive specular sheen.
+ */
+export function createHighwayDeckMaterial(texLoader: THREE.TextureLoader): THREE.MeshPhysicalMaterial {
+  const { diff: asphaltDiff, nor: asphaltNor, rough: asphaltRough } = getSharedDetailMaps(texLoader);
+
+  const mat = new THREE.MeshPhysicalMaterial({
+    map: asphaltDiff,
+    normalMap: asphaltNor,
+    normalScale: new THREE.Vector2(1.25, 1.25),
+    roughnessMap: asphaltRough,
+    roughness: 0.84,
+    metalness: 0.04,
+    clearcoat: 0.06,
+    clearcoatRoughness: 0.42,
+    envMapIntensity: 0.65,
+  });
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uRoadWetness = sharedRoadWetnessUniform;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         varying vec2 vHwyWorldXZ;
+         varying vec2 vHwyLocalM;
+         varying float vHwyHalfW;
+         varying vec3 vHwyLocalN;
+        `,
+      )
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+         vHwyLocalN = normal;
+         vec3 hwyScale = vec3(1.0);
+         vec4 wpHwy = vec4(transformed, 1.0);
+         #ifdef USE_INSTANCING
+           hwyScale = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+           wpHwy = instanceMatrix * wpHwy;
+         #endif
+         wpHwy = modelMatrix * wpHwy;
+         vHwyWorldXZ = wpHwy.xz;
+         vHwyLocalM = vec2(transformed.x * hwyScale.x, transformed.z * hwyScale.z);
+         vHwyHalfW = hwyScale.z * 0.5;
+        `,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         uniform float uRoadWetness;
+         varying vec2 vHwyWorldXZ;
+         varying vec2 vHwyLocalM;
+         varying float vHwyHalfW;
+         varying vec3 vHwyLocalN;
+         float hwyStripe(float dist, float halfW) {
+           float aa = clamp(fwidth(dist) * 1.15, 0.012, 0.16);
+           return 1.0 - smoothstep(halfW - aa, halfW + aa, dist);
+         }
+        `,
+      )
+      .replace(
+        '#include <map_fragment>',
+        `vec3 agg = texture2D(map, vHwyWorldXZ / 4.2).rgb * 0.55 + texture2D(map, vHwyWorldXZ / 1.4).rgb * 0.45;
+         float rSamp = texture2D(roughnessMap, vHwyWorldXZ / 2.4).g;
+         float luma = dot(agg, vec3(0.3333));
+
+         if (vHwyLocalN.y > 0.5) {
+           // Top roadway wearing surface: sunlit South Florida grooved concrete-aggregate deck + diamond-ground patina
+           vec3 deckBase = mix(vec3(0.195, 0.202, 0.214), vec3(0.325, 0.332, 0.344), clamp(luma * 2.4, 0.0, 1.0));
+           deckBase *= mix(0.90, 1.10, rSamp);
+           // Tire tracks down multi-lane highway lanes (symmetrical around median)
+           float absZ = abs(vHwyLocalM.y);
+           float halfW = max(10.0, vHwyHalfW);
+           float fogPos = halfW > 14.6 ? 11.8 : halfW - 2.35;
+           float rumPos = fogPos + 0.55;
+           float innerTrack = smoothstep(0.5, 0.08, abs(abs(absZ - 4.2) - 0.72));
+           float outerTrack = smoothstep(0.5, 0.08, abs(abs(absZ - 9.0) - 0.72));
+           deckBase *= mix(1.0, 0.80, clamp(innerTrack + outerTrack, 0.0, 1.0));
+
+           // Soft overhead highway lamp illumination pools spaced along freeway deck so traffic & tires stay visible
+           float lampCycle = abs(fract((vHwyLocalM.x + 22.5) / 45.0) - 0.5) * 45.0;
+           float lampSpill = exp(-(lampCycle * lampCycle) * 0.008) * smoothstep(13.5, 2.0, absZ);
+           deckBase += vec3(0.048, 0.040, 0.028) * lampSpill;
+
+           // Milled asphalt rumble strip recesses just outside outer fog lines
+           float shoulderRumble = hwyStripe(abs(absZ - rumPos), 0.28)
+             * step(0.45, fract(vHwyLocalM.x * 2.5));
+           deckBase *= (1.0 - shoulderRumble * 0.24);
+
+           // Crisp Yellow Median Double Edge Lines + Dashed White Multi-Lane Dividers + White Outer Fog Lines
+           float dashLong = step(0.56, fract((vHwyLocalM.x + 1000.0) * 0.11));
+           float yellowMedian = max(hwyStripe(abs(absZ - 0.92), 0.08), hwyStripe(abs(absZ - 1.20), 0.08));
+           float whiteLane = hwyStripe(abs(absZ - 6.60), 0.085) * (1.0 - dashLong);
+           float whiteFog = hwyStripe(abs(absZ - fogPos), 0.095);
+
+           // Steel finger bridge expansion joints crossing laterally every ~22m
+           float jointPos = abs(fract((vHwyLocalM.x + 11.0) / 22.0) - 0.5) * 22.0;
+           float steelJoint = 1.0 - smoothstep(0.06, 0.14, jointPos);
+           float toothPattern = step(0.5, fract(absZ * 4.5));
+           vec3 jointCol = mix(vec3(0.04, 0.04, 0.045), vec3(0.32, 0.34, 0.37), toothPattern);
+
+           float wetAmt = clamp(uRoadWetness, 0.0, 1.0);
+           vec3 roadCol = deckBase * (1.0 - 0.30 * wetAmt);
+           roadCol = mix(roadCol, vec3(0.86, 0.61, 0.12), yellowMedian * 0.90);
+           roadCol = mix(roadCol, vec3(0.86, 0.88, 0.90), max(whiteLane, whiteFog) * 0.90);
+           roadCol = mix(roadCol, jointCol, steelJoint * 0.85);
+           diffuseColor.rgb = roadCol;
+         } else {
+           // Bridge concrete fascia girder & soffit (precast weathered limestone/concrete + form-tie ribs)
+           float ribBeat = 1.0 - 0.16 * (1.0 - smoothstep(0.0, 0.22, abs(fract(vHwyLocalM.x / 6.0) - 0.5) * 6.0));
+           vec3 girderConcrete = vec3(0.42, 0.41, 0.39) * mix(0.84, 1.14, luma) * ribBeat;
+           if (vHwyLocalN.y < -0.5) girderConcrete *= 0.72; // Natural underside shadow soffit
+           diffuseColor.rgb = girderConcrete;
+         }
+        `,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `float rHwy = texture2D(roughnessMap, vHwyWorldXZ / 2.4).g;
+         float wetAmtH = clamp(uRoadWetness, 0.0, 1.0);
+         float roughnessFactor = vHwyLocalN.y > 0.5
+           ? mix(clamp(0.68 + (rHwy - 0.5) * 0.3, 0.42, 0.92), 0.14, wetAmtH * 0.85)
+           : 0.88;
+        `,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `vec3 nHwy = texture2D(normalMap, vHwyWorldXZ / 2.0).xyz * 2.0 - 1.0;
+         vec2 bHwy = nHwy.xy * (vHwyLocalN.y > 0.5 ? 0.95 : 0.45);
+         if (vHwyLocalN.y > 0.5) {
+           // Longitudinal highway concrete/asphalt diamond tine grooves + rumble strip dimples,
+           // perturbing the existing sloped ramp view-space normal cleanly instead of flattening inclines!
+           bHwy.y += sin(vHwyLocalM.y * 55.0) * 0.16;
+           float halfW = max(10.0, vHwyHalfW);
+           float rumPos = (halfW > 14.6 ? 11.8 : halfW - 2.35) + 0.55;
+           float inRum = hwyStripe(abs(abs(vHwyLocalM.y) - rumPos), 0.28);
+           bHwy.x += sin(vHwyLocalM.x * 16.0) * 0.55 * inRum;
+           normal = normalize(normal + mat3(viewMatrix) * vec3(bHwy.x, 0.0, bHwy.y) * 0.38);
+         } else {
+           normal = normalize(normal + vec3(bHwy.x, bHwy.y, 0.0) * 0.35);
+         }
         `,
       );
   };
@@ -1831,25 +2103,30 @@ export function createBillboardCloudMaterial(): THREE.MeshBasicMaterial {
  * Subtle warm golden-hour streetlamp ground-glint decal material (understated in daylight, zero neon circles).
  */
 export function createLightPoolDecalMaterial(): THREE.MeshBasicMaterial {
-  const s = 128;
-  const c = document.createElement('canvas');
-  c.width = s;
-  c.height = s;
-  const ctx = c.getContext('2d')!;
-  const g = ctx.createRadialGradient(s / 2, s / 2, 2, s / 2, s / 2, s / 2);
-  g.addColorStop(0, 'rgba(255, 240, 215, 0.16)');
-  g.addColorStop(0.42, 'rgba(255, 232, 198, 0.06)');
-  g.addColorStop(1, 'rgba(255, 232, 198, 0.0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, s, s);
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  let tex: THREE.CanvasTexture | null = null;
+  if (typeof document !== 'undefined') {
+    const s = 128;
+    const c = document.createElement('canvas');
+    c.width = s;
+    c.height = s;
+    const ctx = c.getContext?.('2d');
+    if (ctx) {
+      const g = ctx.createRadialGradient(s / 2, s / 2, 2, s / 2, s / 2, s / 2);
+      g.addColorStop(0, 'rgba(255, 240, 215, 0.18)');
+      g.addColorStop(0.42, 'rgba(255, 232, 198, 0.07)');
+      g.addColorStop(1, 'rgba(255, 232, 198, 0.0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, s, s);
+      tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+    }
+  }
 
   return new THREE.MeshBasicMaterial({
     map: tex,
     color: 0xffffff,
     transparent: true,
+    opacity: tex ? 1.0 : 0.0,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     polygonOffset: true,

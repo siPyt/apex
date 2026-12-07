@@ -3,7 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { buildAmbientCityTraffic } from '../../../src/engine/world/ambientTraffic';
 import { spawnSculptedDrivingVehicle } from '../../../src/engine/world/vehicleModels';
-import { createWorldSpaceRoadMaterial, setWorldShaderTime, setWorldWindStrength } from '../../../src/engine/world/worldMaterials';
+import {
+  createHighwayDeckMaterial,
+  createWorldSpaceRoadMaterial,
+  setWorldShaderTime,
+  setWorldWindStrength,
+} from '../../../src/engine/world/worldMaterials';
 import * as CANNON from 'cannon-es';
 
 function createMock2dCtx(): CanvasRenderingContext2D {
@@ -268,8 +273,10 @@ describe('GTA 6 realism upgrades — traffic signals, car suspension/lights, spa
   it('wires continuous shader clock and storm wind strength cleanly', () => {
     const loader = new THREE.TextureLoader();
     const mat = createWorldSpaceRoadMaterial(loader);
+    const hwyMat = createHighwayDeckMaterial(loader);
     setWorldShaderTime(42.5);
     setWorldWindStrength(1.9);
     expect(mat.roughness).toBeGreaterThan(0.5);
+    expect(hwyMat.roughness).toBeGreaterThan(0.5);
   });
 });

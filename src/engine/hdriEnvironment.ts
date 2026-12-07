@@ -156,36 +156,36 @@ export function createLeonidaAtmosphereController(
 
     const firstApply = lastEnvKey === '';
     if (mode === 'night') {
-      targetSunColor.setHex(raining ? 0x6b87b8 : 0x94bfff);
-      targetSunIntensity = raining ? 0.52 : 0.78;
-      targetHemiColor.setHex(0x3a5482);
-      hemiLight.groundColor.setHex(0x161a24);
-      targetHemiIntensity = raining ? 0.58 : 0.64;
-      targetScene.environmentIntensity = raining ? 0.45 : 0.58;
-      baseExposure = 1.14;
+      targetSunColor.setHex(raining ? 0x7a96c6 : 0xa5cbff);
+      targetSunIntensity = raining ? 0.72 : 1.04;
+      targetHemiColor.setHex(0x587bb5);
+      hemiLight.groundColor.setHex(0x283244);
+      targetHemiIntensity = raining ? 0.82 : 0.90;
+      targetScene.environmentIntensity = raining ? 0.68 : 0.82;
+      baseExposure = 1.24;
       targetFogColor.setHex(raining ? 0x0b1220 : 0x0f182a);
-      targetFogDensity = raining ? 0.00115 : 0.00072;
+      targetFogDensity = raining ? 0.00105 : 0.00066;
     } else if (mode === 'noon') {
       targetSunColor.setHex(raining ? 0xd2dce8 : 0xfff5e6);
-      targetSunIntensity = raining ? 1.25 : 2.12;
-      targetHemiColor.setHex(raining ? 0x8ea4bd : 0xcbe2fa);
-      hemiLight.groundColor.setHex(0x464e5a);
-      targetHemiIntensity = raining ? 0.72 : 0.86;
-      targetScene.environmentIntensity = raining ? 0.65 : 0.88;
-      baseExposure = 1.02;
+      targetSunIntensity = raining ? 1.38 : 2.18;
+      targetHemiColor.setHex(raining ? 0x99afc8 : 0xcfe5fc);
+      hemiLight.groundColor.setHex(0x525b68);
+      targetHemiIntensity = raining ? 0.84 : 0.96;
+      targetScene.environmentIntensity = raining ? 0.76 : 0.96;
+      baseExposure = 1.06;
       targetFogColor.setHex(raining ? 0x6f7d8f : 0x9eb8cc);
-      targetFogDensity = raining ? 0.00088 : 0.00042;
+      targetFogDensity = raining ? 0.00084 : 0.00040;
     } else {
       // Rich Vice City Golden Dusk / Sunset
-      targetSunColor.setHex(raining ? 0xc2c8d8 : 0xffcfa0);
-      targetSunIntensity = raining ? 1.18 : 2.02;
-      targetHemiColor.setHex(raining ? 0x6f86a8 : 0x86aad8);
-      hemiLight.groundColor.setHex(0x303848);
-      targetHemiIntensity = raining ? 0.72 : 0.82;
-      targetScene.environmentIntensity = raining ? 0.62 : 0.82;
-      baseExposure = raining ? 1.06 : 1.04;
+      targetSunColor.setHex(raining ? 0xc8cedf : 0xffcfa0);
+      targetSunIntensity = raining ? 1.32 : 2.08;
+      targetHemiColor.setHex(raining ? 0x7b92b6 : 0x92b4e0);
+      hemiLight.groundColor.setHex(0x4b5568);
+      targetHemiIntensity = raining ? 0.86 : 0.98;
+      targetScene.environmentIntensity = raining ? 0.78 : 0.96;
+      baseExposure = raining ? 1.12 : 1.10;
       targetFogColor.setHex(raining ? 0x5c6678 : 0x8d7b7e);
-      targetFogDensity = raining ? 0.00095 : 0.00054;
+      targetFogDensity = raining ? 0.00090 : 0.00050;
     }
 
     targetWetness = raining ? 0.96 : mode === 'night' ? 0.42 : mode === 'sunset' ? 0.28 : 0.14;
@@ -209,9 +209,9 @@ export function createLeonidaAtmosphereController(
     if (envKey !== lastEnvKey) {
       lastEnvKey = envKey;
       const old = envTexCache;
-      const zenith = mode === 'night' ? 0x0b1630 : raining ? 0x455870 : mode === 'sunset' ? 0x3b6399 : 0x4a74a8;
-      const horizon = mode === 'night' ? 0x1d2e4c : raining ? 0x6c7c8e : mode === 'sunset' ? 0xc79276 : 0x9bb0c4;
-      const ground = mode === 'night' ? 0x141820 : 0x2f343e;
+      const zenith = mode === 'night' ? 0x162a52 : raining ? 0x455870 : mode === 'sunset' ? 0x3b6399 : 0x4a74a8;
+      const horizon = mode === 'night' ? 0x324b76 : raining ? 0x6c7c8e : mode === 'sunset' ? 0xc79276 : 0x9bb0c4;
+      const ground = mode === 'night' ? 0x242d3e : 0x485060;
       envTexCache = buildSkyProbeTexture(
         targetRenderer,
         zenith,
