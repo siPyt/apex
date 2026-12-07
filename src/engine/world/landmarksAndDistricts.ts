@@ -1605,7 +1605,6 @@ export function buildLandmarksAndDistricts(
 
   for (const t of glassTowers) {
     const midH = Math.max(8, t.shaftH - t.podiumH);
-    const upperH = Math.max(4, t.topH - t.shaftH);
     const isRot45 = t.archetype === 'diag_prism';
     const rot = isRot45 ? Math.PI / 4 : 0;
     const sw = isRot45 ? t.podiumW * 0.58 : t.shaftW;

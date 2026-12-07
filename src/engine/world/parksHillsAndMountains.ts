@@ -427,7 +427,7 @@ function buildTreeSpeciesGeometries(): {
     const f = 0.82 + 0.26 * Math.sin(vx * 3.1 + vz * 2.7) * Math.cos(vy * 2.9 - vx * 1.8);
     bp.setXYZ(i, vx * f * 1.18, vy * f * 0.76, vz * f * 1.08);
   }
-  const boulderGeo = boulderRaw.toNonIndexed();
+  const boulderGeo = boulderRaw.index ? boulderRaw.toNonIndexed() : boulderRaw;
   boulderGeo.computeVertexNormals();
 
   return {

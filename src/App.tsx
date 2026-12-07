@@ -27,15 +27,33 @@ export const App: React.FC = () => {
   const [pauseMenuOpen, setPauseMenuOpen] = useState(false);
   const telemetryRef = useRef(telemetry);
   const controlsRef = useRef<GameControls | null>(controls);
+  const pauseMenuOpenRef = useRef(pauseMenuOpen);
   telemetryRef.current = telemetry;
   controlsRef.current = controls;
+  pauseMenuOpenRef.current = pauseMenuOpen;
   const [isTouchUi, setIsTouchUi] = useState(() =>
     Capacitor.isNativePlatform() ||
     (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)')?.matches),
   );
 
   useEffect(() => {
+    controls?.setPaused?.(pauseMenuOpen);
+  }, [controls, pauseMenuOpen]);
+
+  useEffect(() => {
     const cleanups: Array<() => void> = [];
+    const onPauseKey = (e: KeyboardEvent) => {
+      if (e.repeat) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (e.code === 'KeyP' || (e.code === 'Escape' && pauseMenuOpenRef.current)) {
+        e.preventDefault();
+        setPauseMenuOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onPauseKey);
+    cleanups.push(() => window.removeEventListener('keydown', onPauseKey));
+
     if (Capacitor.isNativePlatform()) {
       StatusBar.setOverlaysWebView({ overlay: true }).catch(() => {});
       StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
@@ -44,7 +62,8 @@ export const App: React.FC = () => {
       const stateSub = CapacitorApp.addListener('appStateChange', ({ isActive }) => {
         if (!isActive) {
           soundFX.suspend();
-        } else {
+          setPauseMenuOpen(true);
+        } else if (!pauseMenuOpenRef.current) {
           soundFX.resumeIfUnmuted();
         }
       });

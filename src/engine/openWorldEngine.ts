@@ -19,6 +19,8 @@ import {
   computeRadialImpact,
   pickZombieArchetype,
   POLICE_SHOT_DAMAGE_FRACTION,
+  isCivilianWithinRescueRange,
+  findSegmentObstruction,
 } from './combatMath';
 import { type MinimapBlip, TelemetrySnapshot, resolveDistrictName, resolveStreetName } from './gameState';
 import {
@@ -336,7 +338,6 @@ export class ApexOpenWorldEngine {
   private liftCarStart = new THREE.Vector3();
   private liftCarStartQuat = new THREE.Quaternion();
   private liftCatchPos = new THREE.Vector3();
-  private liftCarQuat = new THREE.Quaternion();
   private liftSway = new THREE.Vector2();
   private liftSwayVel = new THREE.Vector2();
   private lightning!: GrittyLightningSystem;
@@ -370,6 +371,7 @@ export class ApexOpenWorldEngine {
 
   private rafId = 0;
   private disposed = false;
+  private paused = false;
   private webglContextLost = false;
   private clock = new THREE.Clock();
   private telemetryTimer = 0;
@@ -381,7 +383,6 @@ export class ApexOpenWorldEngine {
   // Electric Neon-Blue APEX Palette
   private static readonly NEON_BLUE_CORE = 0xdffbff;
   private static readonly NEON_BLUE_BOLT = 0x00e5ff;
-  private static readonly NEON_BLUE_DEEP = 0x0088ff;
 
   constructor(container: HTMLElement, callbacks: EngineCallbacks) {
     this.container = container;
@@ -418,7 +419,7 @@ export class ApexOpenWorldEngine {
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: !isTouchDevice,
-      precision: isTouchDevice ? 'mediump' : 'highp',
+      precision: 'highp',
       logarithmicDepthBuffer: false,
       powerPreference: 'high-performance',
     });
@@ -899,7 +900,7 @@ export class ApexOpenWorldEngine {
       return;
     }
     this.clock.getDelta();
-    soundFX.resumeIfUnmuted();
+    if (!this.paused) soundFX.resumeIfUnmuted();
   };
 
   private handleContextLost = (e: Event): void => {
@@ -914,7 +915,7 @@ export class ApexOpenWorldEngine {
     this.webglContextLost = false;
     this.clock.getDelta();
     this.handleResize();
-    soundFX.resumeIfUnmuted();
+    if (!this.paused) soundFX.resumeIfUnmuted();
   };
 
   private handlePointerLockChange = (): void => {
@@ -980,7 +981,7 @@ export class ApexOpenWorldEngine {
       this.releasePointerLock();
       return;
     }
-    if (e.repeat) return;
+    if (this.paused || e.repeat) return;
     const code = e.code;
     this.keys.add(code);
 
@@ -1027,7 +1028,7 @@ export class ApexOpenWorldEngine {
 
   private handleMouseDown = (e: MouseEvent): void => {
     // Ignore synthetic touch->mouse compatibility events on phones & tablets (MobileTouchDeck handles touch!)
-    if (this.isMobileDevice) return;
+    if (this.isMobileDevice || this.paused) return;
     soundFX.unlock();
     const dom = this.renderer.domElement;
     if (
@@ -1052,6 +1053,7 @@ export class ApexOpenWorldEngine {
       this.isDraggingLook = true;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
+      if (this.drivingVehicle) return;
       if (this.heldVehicle) {
         this.requestCarThrow();
       } else {
@@ -1061,12 +1063,14 @@ export class ApexOpenWorldEngine {
       this.isDraggingLook = true;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
-      this.triggerCarGrabOrThrow();
+      if (!this.drivingVehicle) {
+        this.triggerCarGrabOrThrow();
+      }
     }
   };
 
   private handleMouseMove = (e: MouseEvent): void => {
-    if (this.isMobileDevice) return;
+    if (this.isMobileDevice || this.paused) return;
     if (document.pointerLockElement === this.renderer.domElement) {
       this.camYaw -= e.movementX * 0.0028;
       this.camPitch = THREE.MathUtils.clamp(
@@ -1096,25 +1100,32 @@ export class ApexOpenWorldEngine {
   };
 
   public setMobileMove(x: number, y: number): void {
+    if (this.paused) return;
     this.mobileMove.x = x;
     this.mobileMove.y = y;
   }
 
   public rotateCameraByTouch(dx: number, dy: number): void {
+    if (this.paused) return;
     this.camYaw -= dx * 0.0054;
     this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0046, -1.46, 1.46);
   }
 
   public zoomCameraByPinch(pinchRatio: number): void {
-    if (!Number.isFinite(pinchRatio) || pinchRatio <= 0) return;
+    if (this.paused || !Number.isFinite(pinchRatio) || pinchRatio <= 0) return;
     this.camZoom = THREE.MathUtils.clamp(this.camZoom / pinchRatio, 0.42, 1.6);
   }
 
   public zoomCameraByDelta(delta: number): void {
+    if (this.paused) return;
     this.camZoom = THREE.MathUtils.clamp(this.camZoom + delta, 0.42, 1.6);
   }
 
   public setMobileAscend(dir: number): void {
+    if (this.paused || this.drivingVehicle) {
+      this.mobileAscend = 0;
+      return;
+    }
     this.mobileAscend = dir;
     if (dir > 0 && !this.isFlying) {
       this.isFlying = true;
@@ -1122,14 +1133,19 @@ export class ApexOpenWorldEngine {
   }
 
   public setMobileFiring(active: boolean): void {
+    if (this.paused) {
+      this.mobileFiring = false;
+      return;
+    }
     this.mobileFiring = active;
-    if (active) {
+    if (active && !this.drivingVehicle) {
       if (this.heldVehicle) this.requestCarThrow();
       else this.fireChainLightning();
     }
   }
 
   public toggleFlight(): void {
+    if (this.paused || this.drivingVehicle) return;
     this.isFlying = !this.isFlying;
     if (this.isFlying) {
       this.playerVel.y = Math.max(this.playerVel.y, 18);
@@ -1144,14 +1160,17 @@ export class ApexOpenWorldEngine {
   }
 
   public setBoost(active: boolean): void {
+    if (this.paused) return;
     this.isBoosting = active;
   }
 
   public setMobileBrake(active: boolean): void {
+    if (this.paused) return;
     this.mobileBrake = active;
   }
 
   public triggerCarHorn(): void {
+    if (this.paused) return;
     if (this.drivingVehicle && !this.drivingVehicle.exploded) {
       soundFX.playCarHorn();
       this.hornFlashTimer = 0.45;
@@ -1159,7 +1178,7 @@ export class ApexOpenWorldEngine {
   }
 
   public triggerJumpOrVault(): void {
-    if (this.drivingVehicle) return;
+    if (this.paused || this.drivingVehicle) return;
     if (!this.isFlying && !this.isPlayerGrounded() && this.airTimeSec > 0.16) {
       this.isFlying = true;
       this.playerVel.y = Math.max(this.playerVel.y, 16);
@@ -1173,6 +1192,7 @@ export class ApexOpenWorldEngine {
   }
 
   public cycleAtmosphereMode(): void {
+    if (this.paused) return;
     const next: Record<LeonidaAtmosphereMode, LeonidaAtmosphereMode> = {
       sunset: 'night',
       night: 'noon',
@@ -1190,6 +1210,7 @@ export class ApexOpenWorldEngine {
   }
 
   public toggleRain(): void {
+    if (this.paused) return;
     this.isRaining = !this.isRaining;
     this.atmoController.apply(
       this.atmoMode,
@@ -1204,6 +1225,23 @@ export class ApexOpenWorldEngine {
 
   public toggleAudioMute(): boolean {
     return soundFX.setMuted(!soundFX.muted);
+  }
+
+  public setPaused(paused: boolean): void {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    if (paused) {
+      this.clearTransientInputs();
+      this.releasePointerLock();
+      soundFX.updateVehicleEngine(false, 0);
+      soundFX.suspend();
+    } else {
+      this.clock.getDelta();
+      this.lastFrameAt = 0;
+      this.fpsAccum = 0;
+      this.frameCounter = 0;
+      soundFX.resumeIfUnmuted();
+    }
   }
 
   public async applyCustomTexture(
@@ -1471,7 +1509,7 @@ export class ApexOpenWorldEngine {
   }
 
   public triggerInteriorInteraction(): void {
-    if (this.drivingVehicle || this.heldVehicle) return;
+    if (this.paused || this.drivingVehicle || this.heldVehicle) return;
     const action = this.findInteriorAction();
     if (!action) return;
 
@@ -1586,6 +1624,7 @@ export class ApexOpenWorldEngine {
   }
 
   public toggleEnterExitVehicle(): void {
+    if (this.paused) return;
     if (this.drivingVehicle) {
       this.exitDrivenVehicle();
       return;
@@ -1757,7 +1796,7 @@ export class ApexOpenWorldEngine {
   }
 
   public fireChainLightning(): void {
-    if (this.primaryCooldown > 0) return;
+    if (this.paused || this.drivingVehicle || this.primaryCooldown > 0) return;
     this.primaryCooldown = 0.2;
     this.castAnimTimer = 0.24;
     this.castHandSide *= -1;
@@ -1958,7 +1997,7 @@ export class ApexOpenWorldEngine {
   }
 
   public triggerCarGrabOrThrow(): void {
-    if (this.drivingVehicle) return;
+    if (this.paused || this.drivingVehicle) return;
     if (this.heldVehicle) {
       this.requestCarThrow();
       return;
@@ -2118,7 +2157,7 @@ export class ApexOpenWorldEngine {
   }
 
   public triggerMeteorSlam(): void {
-    if (this.slamCooldown > 0) return;
+    if (this.paused || this.drivingVehicle || this.slamCooldown > 0) return;
     this.slamCooldown = 2.5;
     if (this.playerPos.y < 6) this.playerPos.y += 9;
     this.isFlying = false;
@@ -2471,7 +2510,9 @@ export class ApexOpenWorldEngine {
 
     const id = this.nextEntityId++;
     const maxPolice = getCityDensityBudget(this.deviceTier).policeOfficers;
-    const activePolice = this.civilians.filter((civilian) => civilian.isPolice).length;
+    const activePolice = this.civilians.filter(
+      (civilian) => civilian.isPolice && civilian.deadTimer <= 0,
+    ).length;
     const desiredPolice = Math.min(
       maxPolice,
       Math.ceil((this.civilians.length + 1) * 0.18),
@@ -2546,13 +2587,35 @@ export class ApexOpenWorldEngine {
     } else if (role === 'roving_horde') {
       const horde =
         this.rovingHordes.find((h) => h.id === hordeId) || this.rovingHordes[0];
-      const ang = Math.random() * Math.PI * 2;
-      const r = 3.5 + Math.random() * 14.0;
-      hordeOffsetX = Math.cos(ang) * r;
-      hordeOffsetZ = Math.sin(ang) * r;
-      sx = horde.x + hordeOffsetX;
-      sz = horde.z + hordeOffsetZ;
-      sy = Math.max(0, this.worldEnv.getGroundHeightAt(sx, sz, 0));
+      if (!horde) return;
+      let valid = false;
+      for (let attempt = 0; attempt < 16; attempt++) {
+        const ang = Math.random() * Math.PI * 2;
+        const r = 3.5 + Math.random() * 14.0;
+        const offX = Math.cos(ang) * r;
+        const offZ = Math.sin(ang) * r;
+        const cx = horde.x + offX;
+        const cz = horde.z + offZ;
+        const gh = this.worldEnv.getGroundHeightAt(cx, cz, 0);
+        if (gh >= -0.05 && gh <= 260 && !this.worldEnv.queryBuildingAt(cx, cz, 1.4, gh)) {
+          hordeOffsetX = offX;
+          hordeOffsetZ = offZ;
+          sx = cx;
+          sz = cz;
+          sy = gh;
+          valid = true;
+          break;
+        }
+      }
+      if (!valid) {
+        const centerGh = this.worldEnv.getGroundHeightAt(horde.x, horde.z, 0);
+        if (centerGh < -0.05 || this.worldEnv.queryBuildingAt(horde.x, horde.z, 1.4, centerGh)) {
+          return;
+        }
+        sx = horde.x;
+        sz = horde.z;
+        sy = centerGh;
+      }
     } else {
       const anchorX = THREE.MathUtils.clamp(
         this.playerPos.x,
@@ -3135,7 +3198,7 @@ export class ApexOpenWorldEngine {
   private animate = (): void => {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.animate);
-    if (document.hidden || this.webglContextLost) {
+    if (document.hidden || this.webglContextLost || this.paused) {
       this.clock.getDelta();
       return;
     }
@@ -3292,7 +3355,12 @@ export class ApexOpenWorldEngine {
 
     this.vitals = regeneratePlayerVitals(this.vitals, dt, 10);
 
-    if ((this.mouseDown || this.mobileFiring) && !this.heldVehicle && this.primaryCooldown <= 0) {
+    if (
+      (this.mouseDown || this.mobileFiring) &&
+      !this.heldVehicle &&
+      !this.drivingVehicle &&
+      this.primaryCooldown <= 0
+    ) {
       this.fireChainLightning();
     }
 
@@ -5038,17 +5106,34 @@ export class ApexOpenWorldEngine {
 
           const targetYaw = Math.atan2(dirToX, dirToZ);
           const facingError = Math.abs(shortestAngleDelta(civ.heading, targetYaw));
-          if (
-            civ.shootCooldown <= 0 &&
-            state === 'engage' &&
-            distance <= 21.5 &&
-            civ.aimBlend >= 0.88 &&
-            facingError < 0.42
-          ) {
-            civ.shootCooldown = 0.92 + Math.random() * 0.28;
-            civ.recoilTimer = 0.22;
-            civ.aimHoldTimer = 1.05;
-            pendingPoliceShotTarget = nearestZ;
+          if (state === 'engage' && distance <= 21.5) {
+            const shotBlocked =
+              this.findPoliceShotWallHit(
+                civ.x,
+                civGroundNow + 1.44,
+                civ.z,
+                nearestZ.x,
+                nearestZ.y + 1.12,
+                nearestZ.z,
+              ) !== null;
+            if (shotBlocked) {
+              // Sidestep cleanly around building corners rather than firing bullets into concrete walls
+              const side = civ.id % 2 === 0 ? 1 : -1;
+              civ.targetDirX = -dirToZ * side;
+              civ.targetDirZ = dirToX * side;
+              policeTargetSpeed = 2.8;
+              policeAimWanted = false;
+              policeFaceVelocity = true;
+            } else if (
+              civ.shootCooldown <= 0 &&
+              civ.aimBlend >= 0.88 &&
+              facingError < 0.42
+            ) {
+              civ.shootCooldown = 0.92 + Math.random() * 0.28;
+              civ.recoilTimer = 0.22;
+              civ.aimHoldTimer = 1.05;
+              pendingPoliceShotTarget = nearestZ;
+            }
           }
         } else if (nearestZ) {
           civ.panicTimer = Math.max(civ.panicTimer, 4.5);
@@ -5061,11 +5146,15 @@ export class ApexOpenWorldEngine {
           civ.pauseTimer = 0;
 
           if (
-            Math.hypot(
-              civ.x - this.playerPos.x,
+            isCivilianWithinRescueRange(
+              civ.x,
+              civGroundNow,
+              civ.z,
+              this.playerPos.x,
               this.playerPos.y,
-              civ.z - this.playerPos.z,
-            ) < 7.0
+              this.playerPos.z,
+              7.0,
+            )
           ) {
             this.completeCivilianRescue(civ);
           }
@@ -5365,6 +5454,19 @@ export class ApexOpenWorldEngine {
     }
   }
 
+  private findPoliceShotWallHit(
+    sx: number,
+    sy: number,
+    sz: number,
+    ex: number,
+    ey: number,
+    ez: number,
+  ): { x: number; y: number; z: number } | null {
+    return findSegmentObstruction(sx, sy, sz, ex, ey, ez, (px, py, pz) =>
+      Boolean(this.worldEnv.queryBuildingAt(px, pz, 0.28, py)),
+    );
+  }
+
   private firePoliceShot(officer: ActiveCivilian, zombie: ActiveZombie): void {
     if (zombie.hp <= 0) return;
     officer.rig.root.updateMatrixWorld(true);
@@ -5379,7 +5481,18 @@ export class ApexOpenWorldEngine {
         officer.z + Math.cos(officer.heading) * 0.56,
       );
     }
-    const end = new THREE.Vector3(zombie.x, zombie.y + 1.12, zombie.z);
+    const targetPos = new THREE.Vector3(zombie.x, zombie.y + 1.12, zombie.z);
+    const wallHit = this.findPoliceShotWallHit(
+      start.x,
+      start.y,
+      start.z,
+      targetPos.x,
+      targetPos.y,
+      targetPos.z,
+    );
+    const end = wallHit
+      ? new THREE.Vector3(wallHit.x, wallHit.y, wallHit.z)
+      : targetPos;
     const tracer = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints([start, end]),
       new THREE.LineBasicMaterial({
@@ -5395,23 +5508,17 @@ export class ApexOpenWorldEngine {
       lifetime: 0.075,
       fadeOpacity: true,
     });
-    this.spawnSparkBurst(end, 0xffb04a, 3);
-    const midX = (start.x + end.x) * 0.5;
-    const midZ = (start.z + end.z) * 0.5;
-    const wallHit = this.worldEnv.queryBuildingAt(midX, midZ, 0.3, start.y);
-    if (wallHit) {
-      this.spawnSparkBurst(
-        new THREE.Vector3(midX, Math.max(0.6, start.y - 0.1), midZ),
-        0xcbd5e1,
-        4,
-      );
-    }
     soundFX.playPoliceGunshot(
       Math.hypot(
         officer.x - this.playerPos.x,
         officer.z - this.playerPos.z,
       ),
     );
+    if (wallHit) {
+      this.spawnSparkBurst(end, 0xcbd5e1, 4);
+      return;
+    }
+    this.spawnSparkBurst(end, 0xffb04a, 3);
 
     const knockX = zombie.x - officer.x;
     const knockZ = zombie.z - officer.z;
@@ -5550,7 +5657,7 @@ export class ApexOpenWorldEngine {
         z.vy -= 28 * dt;
         const nx = z.x + z.vx * dt;
         const nz = z.z + z.vz * dt;
-        if (!this.worldEnv.queryBuildingAt(nx, nz, 0.5)) {
+        if (!this.worldEnv.queryBuildingAt(nx, nz, 0.5, z.y)) {
           z.x = nx;
           z.z = nz;
         }
@@ -6162,10 +6269,13 @@ export class ApexOpenWorldEngine {
   }
 
   private emitTelemetryIfDue(rawDt: number): void {
-    this.frameCounter++;
-    this.fpsAccum += rawDt;
+    // Ignore isolated startup shader-compile / background wake spikes so HUD never flashes 0 FPS
+    if (rawDt > 0 && rawDt <= 0.4) {
+      this.frameCounter++;
+      this.fpsAccum += rawDt;
+    }
     if (this.fpsAccum >= 0.5) {
-      this.currentFps = Math.round(this.frameCounter / this.fpsAccum);
+      this.currentFps = Math.max(1, Math.round(this.frameCounter / this.fpsAccum));
       this.frameCounter = 0;
       this.fpsAccum = 0;
 
@@ -6304,10 +6414,21 @@ export class ApexOpenWorldEngine {
     });
   }
 
+  private disposeOwnedObject(obj: THREE.Object3D | null | undefined): void {
+    if (!obj) return;
+    obj.parent?.remove(obj);
+    if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Points) {
+      obj.geometry?.dispose();
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) m?.dispose();
+    }
+  }
+
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
+    this.pendingSpawnQueue.length = 0;
     this.clearTransientInputs();
     this.releasePointerLock();
     soundFX.updateVehicleEngine(false, 0);
@@ -6327,6 +6448,15 @@ export class ApexOpenWorldEngine {
     dom.removeEventListener('wheel', this.handleWheel);
     dom.removeEventListener('webglcontextlost', this.handleContextLost);
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
+    this.atmoController?.dispose?.();
+    this.disposeOwnedObject(this.rainLines);
+    this.disposeOwnedObject(this.mothPoints);
+    this.disposeOwnedObject(this.seagullInst);
+    this.disposeOwnedObject(this.skidInst);
+    this.disposeOwnedObject(this.holdTetherLine);
+    this.disposeOwnedObject(this.throwAimLine);
+    this.disposeOwnedObject(this.contrailLeft);
+    this.disposeOwnedObject(this.contrailRight);
     this.lightning?.dispose();
     this.composer?.dispose();
     this.flameTexture?.dispose();

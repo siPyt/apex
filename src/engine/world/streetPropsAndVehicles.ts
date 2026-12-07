@@ -29,12 +29,11 @@ import {
 
 
 
-const PALM_CROWN_OFFSET_X = 0.34;
 const PALM_TRUNK_HEIGHT = 8.8;
 
 /**
  * Builds a gracefully curved, tapered tropical palm trunk with horizontal leaf-scar ring undulations
- * and swollen root base (`y = 0 -> 8.8m`, top crownshaft centered at `(PALM_CROWN_OFFSET_X, 8.8, 0)`).
+ * and swollen root base (`y = 0 -> 8.8m`, top crownshaft centered near `(0.34, 8.8, 0)`).
  */
 function buildCurvedPalmTrunkGeometry(): THREE.BufferGeometry {
   const radialSegs = 10;

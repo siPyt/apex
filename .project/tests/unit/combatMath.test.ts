@@ -9,6 +9,8 @@ import {
   registerCivilianSaved,
   computeRadialImpact,
   pickZombieArchetype,
+  isCivilianWithinRescueRange,
+  findSegmentObstruction,
 } from '../../../src/engine/combatMath';
 import {
   createInitialTelemetry,
@@ -145,5 +147,27 @@ describe('Apex Sovereign Open-World Combat, Invulnerability & Rescue Math (AAA)'
     expect(resolveDistrictName(-220, -3160, 240)).toBe('LEONIDA FOOTHILLS & PINE FORESTS');
     expect(resolveDistrictName(-360, -5560, 1220)).toBe('MOUNT LEONIDA ALPINE PEAKS');
     expect(resolveDistrictName(4640, -2200, 640)).toBe('MOUNT VICE VOLCANIC ISLAND');
+  });
+
+  it('uses relative vertical distance for civilian rescues so elevated players succeed and high flyers do not rescue through roofs', () => {
+    // Elevated plaza (both hero & civilian at y=6m, 2m apart horizontally -> within range)
+    expect(isCivilianWithinRescueRange(12, 6, 12, 10, 6, 12)).toBe(true);
+    // Street civilian (y=0) with hero hovering 12m overhead -> out of range
+    expect(isCivilianWithinRescueRange(12, 0, 12, 12, 12, 12)).toBe(false);
+    // Previously buggy case: hero standing 10m away from origin with playerPos.y=9 would pass raw playerPos.y into hypot
+    expect(isCivilianWithinRescueRange(10, 8.5, 10, 8, 9, 10)).toBe(true);
+  });
+
+  it('detects intervening building walls along police bullet trajectories while leaving clear corridors open', () => {
+    const wallAtX5 = (x: number, y: number, _z: number) => Math.abs(x - 5) < 1.2 && y < 12;
+    const hit = findSegmentObstruction(0, 1.5, 0, 12, 1.5, 0, wallAtX5);
+    expect(hit).not.toBeNull();
+    expect(hit!.x).toBeGreaterThan(3.5);
+    expect(hit!.x).toBeLessThan(6.5);
+
+    // Clear shot over the rooftop (y=15 > 12) has no obstruction
+    expect(findSegmentObstruction(0, 15, 0, 12, 15, 0, wallAtX5)).toBeNull();
+    // Same-side shot ending before the building has no obstruction
+    expect(findSegmentObstruction(0, 1.5, 0, 3, 1.5, 0, wallAtX5)).toBeNull();
   });
 });

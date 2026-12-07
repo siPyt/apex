@@ -304,8 +304,6 @@ export interface HumanLocomotionOptions {
 }
 
 const _aimBlendTmp = new THREE.Quaternion();
-const _poseTmpA = new THREE.Quaternion();
-const _poseTmpB = new THREE.Quaternion();
 
 function slerpCalibratedLimb(
   cb: CalibratedBone | undefined,
@@ -408,7 +406,6 @@ export function animateHumanLocomotion(
     poseCalibratedBone(bones.rightLeg, Math.max(0, -c) * 0.95 * intensity);
   } else {
     const s = Math.sin(phase);
-    const c = Math.cos(phase);
     // Natural human gait that blends smoothly from idle -> walk -> run so stopping or stepping never snaps
     const walkBlend = THREE.MathUtils.smoothstep(intensity, 0.015, 0.16);
     const breath = Math.sin(idleTime * 2.2) * (1 - walkBlend);
@@ -4470,7 +4467,6 @@ export function buildRealisticCivilian(
   const botIdx = seed % civPantTints.length;
   const skinIdx = seed % civSkinTones.length;
   const shadowMeshes: THREE.Mesh[] = [];
-  let headSkinMesh: THREE.SkinnedMesh | null = null;
 
   cloned.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
@@ -4503,7 +4499,6 @@ export function buildRealisticCivilian(
         obj.castShadow = true;
         shadowMeshes.push(obj);
       } else if ((obj.name === 'Wolf3D_Head' || obj.name === 'Wolf3D_Body') && orig) {
-        if (obj.name === 'Wolf3D_Head' && obj instanceof THREE.SkinnedMesh) headSkinMesh = obj;
         const key = skinIdx * 2 + (obj.name === 'Wolf3D_Head' ? 0 : 1);
         let mat = cachedCivSkinClones.get(key);
         if (!mat) {

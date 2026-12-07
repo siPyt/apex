@@ -1995,7 +1995,8 @@ export function createHighwaySignMaterial(
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 16;
+  tex.generateMipmaps = false;
+  tex.minFilter = THREE.LinearFilter;
 
   return new THREE.MeshStandardMaterial({
     map: tex,

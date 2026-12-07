@@ -243,7 +243,7 @@ export function pickZombieArchetype(
     if (clampedRoll < 0.88) return 'leaper';
     return 'brute';
   }
-  if (threatLevel === 3) {
+  if (threatLevel < 4) {
     if (clampedRoll < 0.5) return 'sprinter';
     if (clampedRoll < 0.82) return 'leaper';
     return 'brute';
@@ -251,4 +251,48 @@ export function pickZombieArchetype(
   if (clampedRoll < 0.44) return 'sprinter';
   if (clampedRoll < 0.74) return 'leaper';
   return 'brute';
+}
+
+/**
+ * Checks 3D rescue proximity using the relative vertical delta between civilian and hero.
+ */
+export function isCivilianWithinRescueRange(
+  civX: number,
+  civGroundY: number,
+  civZ: number,
+  playerX: number,
+  playerY: number,
+  playerZ: number,
+  maxDistance = 7.0,
+): boolean {
+  return Math.hypot(civX - playerX, civGroundY - playerY, civZ - playerZ) < maxDistance;
+}
+
+/**
+ * Samples points strictly between start and end along a 3D ray and returns the first
+ * obstruction coordinate reported by `isBlockedAt`, or `null` when line-of-sight is clear.
+ */
+export function findSegmentObstruction(
+  startX: number,
+  startY: number,
+  startZ: number,
+  endX: number,
+  endY: number,
+  endZ: number,
+  isBlockedAt: (x: number, y: number, z: number) => boolean,
+  stepMeters = 1.4,
+): { x: number; y: number; z: number } | null {
+  const dist = Math.hypot(endX - startX, endY - startY, endZ - startZ);
+  if (dist <= 0.001) return null;
+  const steps = Math.max(3, Math.ceil(dist / Math.max(0.25, stepMeters)));
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    const x = startX + (endX - startX) * t;
+    const y = startY + (endY - startY) * t;
+    const z = startZ + (endZ - startZ) * t;
+    if (isBlockedAt(x, y, z)) {
+      return { x, y, z };
+    }
+  }
+  return null;
 }

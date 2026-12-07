@@ -24,5 +24,6 @@ export interface GameControls {
   cycleAtmosphereMode?(): void;
   toggleRain?(): void;
   toggleAudioMute?(): boolean;
+  setPaused?(paused: boolean): void;
   dispose(): void;
 }

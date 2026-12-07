@@ -221,7 +221,7 @@ export function createLandmarkAndInteriorBuilder(
   texLoader: THREE.TextureLoader,
   registerCollider: (b: BuildingCollider) => void,
   destructibles: DestructibleProp[],
-  rand: () => number,
+  _rand: () => number,
   registerInterior?: (zone: InteriorZone) => void,
 ): LandmarkAndInteriorBuilder {
   const dummy = new THREE.Object3D();
@@ -1426,6 +1426,8 @@ export function createLandmarkAndInteriorBuilder(
 
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
+      tex.generateMipmaps = false;
+      tex.minFilter = THREE.LinearFilter;
       const signMesh = new THREE.Mesh(
         new THREE.BoxGeometry(sw, sh, 0.24),
         new THREE.MeshStandardMaterial({ map: tex, roughness: 0.32, metalness: 0.18 }),
@@ -1612,6 +1614,8 @@ export function createLandmarkAndInteriorBuilder(
       });
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
+      tex.generateMipmaps = false;
+      tex.minFilter = THREE.LinearFilter;
       const m = new THREE.Mesh(
         new THREE.BoxGeometry(bw, bh, 0.28),
         new THREE.MeshStandardMaterial({ map: tex, roughness: 0.28, metalness: 0.2 }),

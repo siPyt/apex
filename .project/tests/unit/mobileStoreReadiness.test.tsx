@@ -1,6 +1,5 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import React from 'react';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MobileTouchDeck } from '../../../src/components/MobileTouchDeck';
@@ -28,6 +27,7 @@ function makeControlsMock(): GameControls {
     cycleAtmosphereMode: vi.fn(),
     toggleRain: vi.fn(),
     toggleAudioMute: vi.fn(() => true),
+    setPaused: vi.fn(),
     dispose: vi.fn(),
   };
 }
@@ -175,5 +175,9 @@ describe('Vercel-safe Android & Apple store config checks', () => {
 
     const podfile = fs.readFileSync(path.join(repoRoot, 'ios/App/Podfile'), 'utf8');
     expect(podfile).toContain("platform :ios, '15.0'");
+
+    const capConfig = fs.readFileSync(path.join(repoRoot, 'capacitor.config.ts'), 'utf8');
+    expect(capConfig).toContain('SystemBars:');
+    expect(capConfig).toContain("insetsHandling: 'disable'");
   });
 });

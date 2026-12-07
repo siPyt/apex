@@ -28,6 +28,7 @@ export interface LeonidaAtmosphereController {
     scene: THREE.Scene,
     renderer: THREE.WebGLRenderer,
   ) => void;
+  dispose?: () => void;
 }
 
 /**
@@ -92,7 +93,13 @@ function buildSkyProbeTexture(
   }
 
   const tex = pmrem.fromScene(envProbeScene, 0.02).texture;
-  skyDomeGeo.dispose();
+  envProbeScene.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.geometry.dispose();
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) m.dispose();
+    }
+  });
   pmrem.dispose();
   return tex;
 }
@@ -102,7 +109,7 @@ function buildSkyProbeTexture(
  * time-of-day + tropical rain lighting presets (`sunset` default, `night`, `noon`).
  */
 export function createLeonidaAtmosphereController(
-  renderer: THREE.WebGLRenderer,
+  _renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
 ): LeonidaAtmosphereController {
   const sky = new Sky();
@@ -248,12 +255,24 @@ export function createLeonidaAtmosphereController(
     targetRenderer.toneMappingExposure = curExposure;
   };
 
+  const dispose = (): void => {
+    if (scene.environment === envTexCache) {
+      scene.environment = null;
+    }
+    envTexCache?.dispose();
+    envTexCache = null;
+    scene.remove(sky);
+    sky.geometry.dispose();
+    sky.material.dispose();
+  };
+
   const controller: LeonidaAtmosphereController = {
     mode: 'sunset',
     raining: false,
     sunDirection,
     apply,
     stepAdaptation,
+    dispose,
   };
 
   return controller;

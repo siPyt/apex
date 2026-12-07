@@ -14,6 +14,13 @@ const config: CapacitorConfig = {
       backgroundColor: '#090912',
       overlaysWebView: true,
     },
+    SystemBars: {
+      hidden: true,
+      style: 'DARK',
+      // index.html viewport-fit=cover + game.css env(safe-area-inset-*) already handle insets
+      // natively in Chromium; disabling JS injection prevents startup DOM null TypeErrors.
+      insetsHandling: 'disable',
+    },
   },
 };
 

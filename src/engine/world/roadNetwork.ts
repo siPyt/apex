@@ -1,4 +1,3 @@
-import * as THREE from 'three';
 import {
   CITY_PARK_ZONES,
   MARINA_FINGER_PIERS_Z,

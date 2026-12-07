@@ -1,9 +1,13 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { getLeonidaSunDirection } from '../../../src/engine/hdriEnvironment';
+import {
+  createLeonidaAtmosphereController,
+  getLeonidaSunDirection,
+} from '../../../src/engine/hdriEnvironment';
 import { setWorldRoadWetness } from '../../../src/engine/world/worldMaterials';
 import { buildDiverseBuildingsAndNeighborhoods } from '../../../src/engine/world/neighborhoodsAndGates';
+import { buildParksHillsAndMountains } from '../../../src/engine/world/parksHillsAndMountains';
 import type { BuildingCollider, DestructibleProp } from '../../../src/engine/viceCityWorld';
 
 function createMock2dContext(): CanvasRenderingContext2D {
@@ -140,5 +144,23 @@ describe('GTA 6 walk-in interiors, doors, and Leonida atmosphere', () => {
       setWorldRoadWetness(0.28);
       setWorldRoadWetness(1.4);
     }).not.toThrow();
+  });
+
+  it('builds parks and boulder geometry without non-indexed warnings and disposes atmosphere sky cleanly', () => {
+    const warnSpy = vi.spyOn(console, 'warn');
+    const scene = new THREE.Scene();
+    const texLoader = new THREE.TextureLoader();
+    const colliders: BuildingCollider[] = [];
+    buildParksHillsAndMountains(scene, texLoader, new THREE.Texture(), (b) => colliders.push(b));
+    expect(colliders.length).toBeGreaterThan(0);
+    expect(
+      warnSpy.mock.calls.some((args) => String(args[0]).includes('already non-indexed')),
+    ).toBe(false);
+
+    const ctrl = createLeonidaAtmosphereController({} as THREE.WebGLRenderer, scene);
+    const countWithSky = scene.children.length;
+    ctrl.dispose?.();
+    expect(scene.children.length).toBe(countWithSky - 1);
+    warnSpy.mockRestore();
   });
 });
