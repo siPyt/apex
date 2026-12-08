@@ -300,7 +300,7 @@ export function findSegmentObstruction(
 export const SUPER_PUNCH_RANGE_METERS = 5.8;
 export const SUPER_PUNCH_OMNI_RANGE_METERS = 3.2;
 export const SUPER_PUNCH_LAUNCH_SPEED = 84;
-export const SUPER_PUNCH_COOLDOWN_SEC = 0.28;
+export const SUPER_PUNCH_COOLDOWN_SEC = 0.20;
 export const ZOMBIE_FLIGHT_GRAVITY = 28;
 
 /**

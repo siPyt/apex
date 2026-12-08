@@ -615,41 +615,26 @@ export function poseHeroStraightPunch(
   const side = p.handSide;
   const punchXSign = side > 0 ? -1 : 1;
 
-  // 1. Rapid smooth lift into tight chest guard (`w`: 0->1 over 0..0.11, holds until 0.62, lowers 0.62..1.0)
-  // 2. Explosive straight extension (`ext`: 0->1 over 0.10..0.25), brief hold, elbow-first pull-back (0.44..0.72)
-  const entry = THREE.MathUtils.smoothstep(phase, 0.0, 0.11);
-  const guardLower = phase <= 0.62 ? 1 : 1 - THREE.MathUtils.smoothstep(phase, 0.62, 1.0);
-  const w = Math.min(entry, guardLower);
-  const strikeRise = THREE.MathUtils.smoothstep(phase, 0.09, 0.25);
-  const strikePull = phase <= 0.44 ? 1 : 1 - THREE.MathUtils.smoothstep(phase, 0.44, 0.72);
-  const ext = strikeRise * strikePull;
+  // Snappy continuous strike curve peaking at phase = 0.26 (~57ms) with smooth follow-through retraction (zero frozen pauses)
+  const ext =
+    phase < 0.26
+      ? Math.sin((phase / 0.26) * Math.PI * 0.5)
+      : Math.pow(Math.max(0, Math.cos(((phase - 0.26) / 0.74) * Math.PI * 0.5)), 1.35);
+  const blend = THREE.MathUtils.smoothstep(phase, 0.0, 0.06) * (phase < 0.26 ? 1 : ext);
   const aimY = THREE.MathUtils.clamp(Math.sin(p.aimPitch * 0.55), -0.32, 0.32);
 
   if (!p.isFlying) {
-    poseCalibratedBone(bones.hips, 0, 0, -side * 0.12 * ext);
+    // Tall upright posture throughout: subtle hip twist for power without leaning forward or crouching legs
+    poseCalibratedBone(bones.hips, 0, 0, -side * 0.09 * ext);
     poseCalibratedBone(bones.head, p.aimPitch, 0, p.aimYaw);
-
-    if (p.horizSpeed < 1.5) {
-      const stanceW = w * (1 - THREE.MathUtils.smoothstep(p.horizSpeed, 0.2, 1.5));
-      const leadIsLeft = side > 0;
-      poseCalibratedBone(bones.leftUpLeg, (leadIsLeft ? -0.18 : 0.14) * stanceW, 0.04 * stanceW, 0);
-      poseCalibratedBone(bones.leftLeg, (leadIsLeft ? 0.26 : 0.16) * stanceW);
-      poseCalibratedBone(bones.rightUpLeg, (leadIsLeft ? 0.14 : -0.18) * stanceW, -0.04 * stanceW, 0);
-      poseCalibratedBone(bones.rightLeg, (leadIsLeft ? 0.16 : 0.26) * stanceW);
-    }
   }
 
-  poseCalibratedBone(
-    bones.spine,
-    0,
-    0,
-    side * (-0.14 * (1 - ext) + 0.34 * ext) * w,
-  );
+  poseCalibratedBone(bones.spine, 0, 0, side * 0.28 * ext);
   if (bones.leftShoulder) bones.leftShoulder.bone.quaternion.copy(bones.leftShoulder.restQuat);
   if (bones.rightShoulder) bones.rightShoulder.bone.quaternion.copy(bones.rightShoulder.restQuat);
   const leadShoulder = side > 0 ? bones.rightShoulder : bones.leftShoulder;
   if (leadShoulder && ext > 0.001) {
-    poseCalibratedBone(leadShoulder, 0, 0, side * 0.16 * ext);
+    poseCalibratedBone(leadShoulder, 0, 0, side * 0.14 * ext);
   }
 
   const leadUpper = side > 0 ? bones.rightArm : bones.leftArm;
@@ -657,13 +642,13 @@ export function poseHeroStraightPunch(
   const guardUpper = side > 0 ? bones.leftArm : bones.rightArm;
   const guardFore = side > 0 ? bones.leftForeArm : bones.rightForeArm;
 
-  // Chamber tight by ribs/jaw -> snap straight toward centerline chest/chin height (`-0.04` inward)
-  const uDx = punchXSign * THREE.MathUtils.lerp(0.20, 0.01, ext);
-  const uDy = THREE.MathUtils.lerp(-0.56, 0.02 + aimY, ext);
-  const uDz = THREE.MathUtils.lerp(0.38, 0.99, ext);
-  const fDx = punchXSign * THREE.MathUtils.lerp(0.08, -0.05, ext);
-  const fDy = THREE.MathUtils.lerp(0.72, 0.03 + aimY, ext);
-  const fDz = THREE.MathUtils.lerp(0.68, 0.995, ext);
+  // Chest-height power strike arc: swings naturally straight through target rather than pausing by the ear
+  const uDx = punchXSign * THREE.MathUtils.lerp(0.14, 0.02, ext);
+  const uDy = THREE.MathUtils.lerp(-0.42, -0.04 + aimY, ext);
+  const uDz = THREE.MathUtils.lerp(0.62, 0.99, ext);
+  const fDx = punchXSign * THREE.MathUtils.lerp(0.04, -0.04, ext);
+  const fDy = THREE.MathUtils.lerp(0.32, -0.02 + aimY, ext);
+  const fDz = THREE.MathUtils.lerp(0.92, 0.998, ext);
 
   const luFwd = leadUpper?.adductAxis;
   const lfFwd = leadFore?.adductAxis;
@@ -682,7 +667,7 @@ export function poseHeroStraightPunch(
     luFwd?.x ?? 0,
     luFwd?.y ?? 0,
     luFwd?.z ?? 1,
-    w,
+    blend,
   );
   slerpCalibratedLimb(
     leadFore,
@@ -691,41 +676,42 @@ export function poseHeroStraightPunch(
     fDy,
     fDz,
     0,
-    THREE.MathUtils.lerp(0.65, 1.0, ext),
-    THREE.MathUtils.lerp(-0.75, 0.0, ext),
+    THREE.MathUtils.lerp(0.85, 1.0, ext),
+    THREE.MathUtils.lerp(-0.45, 0.0, ext),
     lfFwd?.x ?? 0,
     lfFwd?.y ?? 0,
     lfFwd?.z ?? 1,
-    w,
+    blend,
   );
 
+  // Subtle athletic counter-pull on the off-arm beside the hip/ribs for natural shoulder torque (never rigid face guard)
   slerpCalibratedLimb(
     guardUpper,
     bones.modelRoot,
-    -punchXSign * 0.18,
-    -0.45,
-    0.86,
+    -punchXSign * 0.16,
+    -0.88,
+    -0.18,
     0,
-    0.86,
-    0.45,
+    0.35,
+    0.94,
     guFwd?.x ?? 0,
     guFwd?.y ?? 0,
     guFwd?.z ?? 1,
-    w,
+    ext * 0.65,
   );
   slerpCalibratedLimb(
     guardFore,
     bones.modelRoot,
-    punchXSign * 0.12,
-    0.62,
-    0.77,
+    -punchXSign * 0.10,
+    -0.64,
+    0.58,
     0,
-    0.77,
-    -0.62,
+    0.62,
+    0.78,
     gfFwd?.x ?? 0,
     gfFwd?.y ?? 0,
     gfFwd?.z ?? 1,
-    w,
+    ext * 0.65,
   );
 }
 

@@ -1964,7 +1964,7 @@ export class ApexOpenWorldEngine {
   public triggerPunch(): void {
     if (this.paused || this.drivingVehicle || this.heldVehicle || this.punchCooldown > 0) return;
     this.punchCooldown = SUPER_PUNCH_COOLDOWN_SEC;
-    this.punchAnimTimer = 0.34;
+    this.punchAnimTimer = 0.22;
     this.punchHandSide *= -1;
 
     const aimDir = this.getAimDirection();
@@ -1993,6 +1993,9 @@ export class ApexOpenWorldEngine {
     }
 
     if (!primaryTarget) {
+      const aimYaw = Math.atan2(-Math.sin(this.camYaw), -Math.cos(this.camYaw));
+      this.playerYaw = aimYaw;
+      this.prevPlayerYaw = aimYaw;
       soundFX.playSuperPunch(false);
       return;
     }
@@ -2005,10 +2008,6 @@ export class ApexOpenWorldEngine {
     const punchYaw = Math.atan2(dirX, dirZ);
     this.playerYaw = punchYaw;
     this.prevPlayerYaw = punchYaw;
-    if (!this.isFlying) {
-      this.playerVel.x *= 0.25;
-      this.playerVel.z *= 0.25;
-    }
 
     const struck = candidates
       .filter(
@@ -4356,7 +4355,7 @@ export class ApexOpenWorldEngine {
     // Upper-Body Straight Upright Punch Overlay (delegated to calibrated bone-space solver)
     if (!this.heldVehicle && this.liftPhase === 'none' && this.punchAnimTimer > 0) {
       poseHeroStraightPunch(b, {
-        phase: 1 - this.punchAnimTimer / 0.34,
+        phase: 1 - this.punchAnimTimer / 0.22,
         handSide: this.punchHandSide > 0 ? 1 : -1,
         aimPitch: relHeadPitch,
         aimYaw: relHeadYaw,

@@ -261,9 +261,9 @@ describe('Police officer rigging, left-hand gun raise, and natural walk/run', ()
     hero.root.updateMatrixWorld(true);
     const idleHead = hero.bones.head!.bone.getWorldPosition(new THREE.Vector3());
 
-    // Peak punch extension (phase = 0.24)
+    // Peak punch extension (phase = 0.26)
     poseHeroStraightPunch(hero.bones, {
-      phase: 0.24,
+      phase: 0.26,
       handSide: 1,
       aimPitch: 0,
       aimYaw: 0,
@@ -276,27 +276,25 @@ describe('Police officer rigging, left-hand gun raise, and natural walk/run', ()
     const punchShoulder = hero.bones.rightArm!.bone.getWorldPosition(new THREE.Vector3());
     const punchElbow = hero.bones.rightForeArm!.bone.getWorldPosition(new THREE.Vector3());
     const punchFist = hero.bones.rightHand!.bone.getWorldPosition(new THREE.Vector3());
-    const guardElbow = hero.bones.leftForeArm!.bone.getWorldPosition(new THREE.Vector3());
+    const guardShoulder = hero.bones.leftArm!.bone.getWorldPosition(new THREE.Vector3());
     const guardFist = hero.bones.leftHand!.bone.getWorldPosition(new THREE.Vector3());
 
     // 1. Torso/head stand completely straight upright (zero hunching forward)
     expect(Math.abs(punchHead.z - idleHead.z)).toBeLessThan(0.06);
     expect(Math.abs(punchHead.y - idleHead.y)).toBeLessThan(0.04);
 
-    // 2. Right fist shoots straight forward at chest/shoulder height without elbow flaring sideways
+    // 2. Right fist shoots straight forward at chest height without elbow flaring sideways
     expect(punchFist.z).toBeGreaterThan(punchShoulder.z + 0.45);
     expect(Math.abs(punchFist.y - punchShoulder.y)).toBeLessThan(0.14);
     expect(Math.abs(punchElbow.x)).toBeLessThan(0.32);
 
-    // 3. Left guard fist sits tucked upright in front of left chest/chin with elbow below fist
-    expect(guardFist.z).toBeGreaterThan(0.14);
-    expect(guardFist.y).toBeGreaterThan(guardElbow.y + 0.12);
-    expect(guardFist.y).toBeGreaterThan(1.2);
+    // 3. Opposite off-arm counter-balances smoothly beside ribs (never hovering weirdly in front of face)
+    expect(guardFist.y).toBeLessThan(guardShoulder.y - 0.15);
 
-    // 4. Retraction at phase = 0.58 & 0.72 pulls smoothly via elbow (zero teleport snap back to idle!)
+    // 4. Smooth continuous retraction at phase = 0.62 (zero teleport snap back to idle!)
     animateHumanLocomotion(hero.bones, 0, 0, false, 0, 0, 0);
     poseHeroStraightPunch(hero.bones, {
-      phase: 0.58,
+      phase: 0.62,
       handSide: 1,
       aimPitch: 0,
       aimYaw: 0,
@@ -305,14 +303,14 @@ describe('Police officer rigging, left-hand gun raise, and natural walk/run', ()
     });
     hero.root.updateMatrixWorld(true);
     const retractMidFist = hero.bones.rightHand!.bone.getWorldPosition(new THREE.Vector3());
-    expect(retractMidFist.z).toBeGreaterThan(0.32);
+    expect(retractMidFist.z).toBeGreaterThan(0.18);
     expect(retractMidFist.z).toBeLessThan(punchFist.z);
-    expect(retractMidFist.y).toBeGreaterThan(1.32);
+    expect(retractMidFist.y).toBeGreaterThan(1.1);
 
     // 5. Left-hand punch mirrors right-hand geometry cleanly
     animateHumanLocomotion(hero.bones, 0, 0, false, 0, 0, 0);
     poseHeroStraightPunch(hero.bones, {
-      phase: 0.25,
+      phase: 0.26,
       handSide: -1,
       aimPitch: 0,
       aimYaw: 0,
@@ -321,9 +319,9 @@ describe('Police officer rigging, left-hand gun raise, and natural walk/run', ()
     });
     hero.root.updateMatrixWorld(true);
     const leftPunchFist = hero.bones.leftHand!.bone.getWorldPosition(new THREE.Vector3());
-    const rightGuardFist = hero.bones.rightHand!.bone.getWorldPosition(new THREE.Vector3());
+    const rightCounterFist = hero.bones.rightHand!.bone.getWorldPosition(new THREE.Vector3());
     expect(leftPunchFist.z).toBeGreaterThan(0.45);
-    expect(rightGuardFist.z).toBeGreaterThan(0.14);
+    expect(rightCounterFist.y).toBeLessThan(punchShoulder.y - 0.15);
     expect(Math.abs(leftPunchFist.x + punchFist.x)).toBeLessThan(0.03);
   });
 });
