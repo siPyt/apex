@@ -1964,8 +1964,8 @@ export class ApexOpenWorldEngine {
   public triggerPunch(): void {
     if (this.paused || this.drivingVehicle || this.heldVehicle || this.punchCooldown > 0) return;
     this.punchCooldown = SUPER_PUNCH_COOLDOWN_SEC;
-    this.punchAnimTimer = 0.22;
-    this.punchHandSide *= -1;
+    this.punchAnimTimer = 0.24;
+    this.punchHandSide = 1;
 
     const aimDir = this.getAimDirection();
     const camFwdX = -Math.sin(this.camYaw);
@@ -4355,7 +4355,7 @@ export class ApexOpenWorldEngine {
     // Upper-Body Straight Upright Punch Overlay (delegated to calibrated bone-space solver)
     if (!this.heldVehicle && this.liftPhase === 'none' && this.punchAnimTimer > 0) {
       poseHeroStraightPunch(b, {
-        phase: 1 - this.punchAnimTimer / 0.22,
+        phase: 1 - this.punchAnimTimer / 0.24,
         handSide: this.punchHandSide > 0 ? 1 : -1,
         aimPitch: relHeadPitch,
         aimYaw: relHeadYaw,

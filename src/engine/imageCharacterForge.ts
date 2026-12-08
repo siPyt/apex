@@ -294,6 +294,30 @@ export function poseCalibratedBone(
   }
 }
 
+const _poseBlendTmp = new THREE.Quaternion();
+
+/**
+ * Spheric-linearly blends a calibrated bone toward target `(pitchRad, adductRad, yawRad)`
+ * from its current quaternion so overlay poses enter and exit without frame-1 snapping.
+ */
+export function blendPoseCalibratedBone(
+  cb: CalibratedBone | undefined,
+  pitchRad: number,
+  adductRad = 0,
+  yawRad = 0,
+  weight = 1,
+): void {
+  if (!cb || weight <= 0.001) return;
+  if (weight >= 0.999) {
+    poseCalibratedBone(cb, pitchRad, adductRad, yawRad);
+    return;
+  }
+  _poseBlendTmp.copy(cb.bone.quaternion);
+  poseCalibratedBone(cb, pitchRad, adductRad, yawRad);
+  _poseBlendTmp.slerp(cb.bone.quaternion, weight);
+  cb.bone.quaternion.copy(_poseBlendTmp);
+}
+
 export interface HumanLocomotionOptions {
   /** 0..1 blend lifting left arm forward to aim a handgun while standing, walking, or running. */
   leftArmAim?: number;
@@ -347,6 +371,13 @@ export function animateHumanLocomotion(
   const aim = feralZombie ? 0 : THREE.MathUtils.clamp(options?.leftArmAim ?? 0, 0, 1);
   const aimPitch = THREE.MathUtils.clamp(options?.leftArmPitch ?? 0, -0.55, 0.55);
   const recoil = THREE.MathUtils.clamp(options?.leftArmRecoil ?? 0, 0, 1);
+
+  if (!feralZombie) {
+    if (bones.spineLower) bones.spineLower.bone.quaternion.copy(bones.spineLower.restQuat);
+    if (bones.chest) bones.chest.bone.quaternion.copy(bones.chest.restQuat);
+    if (bones.leftShoulder) bones.leftShoulder.bone.quaternion.copy(bones.leftShoulder.restQuat);
+    if (bones.rightShoulder) bones.rightShoulder.bone.quaternion.copy(bones.rightShoulder.restQuat);
+  }
 
   if (intensity < 0.015 && !feralZombie) {
     // Natural grounded athletic idle: subtle chest breathing, relaxed elbows clear of belt/holster
@@ -594,7 +625,7 @@ export function animateHumanLocomotion(
 export interface HeroPunchParams {
   /** Normalized progress `0..1` over the punch clip duration. */
   phase: number;
-  /** `1` for right-hand punch, `-1` for left-hand punch. */
+  /** `1` for orthodox right rear cross, `-1` for southpaw left rear cross. */
   handSide: 1 | -1;
   aimPitch: number;
   aimYaw: number;
@@ -603,9 +634,10 @@ export interface HeroPunchParams {
 }
 
 /**
- * Animates a realistic, upright straight punch directly in character (`modelRoot`) space using
- * perpendicular elbow-crease tracking normals so shoulders, elbows, and fists move cleanly
- * without corkscrew twist or forward torso hunching.
+ * Animates an authentic orthodox/southpaw rear cross directly in character (`modelRoot`) space:
+ * grounded rear-foot pivot and forward pelvic drive lead shoulder X-factor whip, while keeping
+ * spine and head strictly upright, driving a straight shoulder-line piston punch with terminal
+ * inward fist pronation and rapid linear retraction before relaxing the guard.
  */
 export function poseHeroStraightPunch(
   bones: CalibratedHumanSkeleton,
@@ -613,106 +645,198 @@ export function poseHeroStraightPunch(
 ): void {
   const phase = THREE.MathUtils.clamp(p.phase, 0, 1);
   const side = p.handSide;
+  // In character +X=Left, -X=Right space, right side lies at -X (punchXSign=-1) and midline/left lies at +X.
   const punchXSign = side > 0 ? -1 : 1;
 
-  // Snappy continuous strike curve peaking at phase = 0.26 (~57ms) with smooth follow-through retraction (zero frozen pauses)
-  const ext =
-    phase < 0.26
-      ? Math.sin((phase / 0.26) * Math.PI * 0.5)
-      : Math.pow(Math.max(0, Math.cos(((phase - 0.26) / 0.74) * Math.PI * 0.5)), 1.35);
-  const blend = THREE.MathUtils.smoothstep(phase, 0.0, 0.06) * (phase < 0.26 ? 1 : ext);
+  // Smooth clip entry & held guard envelope so retraction pulls straight back before arms lower to sides
+  const poseW =
+    THREE.MathUtils.smoothstep(phase, 0.0, 0.055) *
+    (phase <= 0.6 ? 1 : 1 - THREE.MathUtils.smoothstep(phase, 0.6, 1.0));
+
+  // Kinetic chain 1 (proximal): rear hip drives forward FIRST (0..0.19), holds impact (0.19..0.28), recoils cleanly
+  const hipDrive =
+    phase < 0.19
+      ? Math.sin((phase / 0.19) * Math.PI * 0.5)
+      : phase <= 0.28
+        ? 1
+        : Math.pow(Math.max(0, Math.cos(((phase - 0.28) / 0.54) * Math.PI * 0.5)), 1.25);
+
+  // Kinetic chain 2 (X-factor whip): torso/shoulders lag slightly (~0.035), snap past hips into impact (0.22..0.29), recoil
+  const torsoWhip =
+    phase < 0.035
+      ? 0
+      : phase < 0.22
+        ? Math.sin(((phase - 0.035) / 0.185) * Math.PI * 0.5)
+        : phase <= 0.29
+          ? 1
+          : Math.pow(Math.max(0, Math.cos(((phase - 0.29) / 0.47) * Math.PI * 0.5)), 1.3);
+
+  // Kinetic chain 3 (distal): explosive straight piston extension (0.03..0.22) + linear snap-back (0.28..0.60)
+  const piston =
+    phase < 0.03
+      ? 0
+      : phase < 0.22
+        ? Math.pow(Math.sin(((phase - 0.03) / 0.19) * Math.PI * 0.5), 0.88)
+        : phase <= 0.28
+          ? 1
+          : phase < 0.6
+            ? Math.pow(Math.max(0, Math.cos(((phase - 0.28) / 0.32) * Math.PI * 0.5)), 1.1)
+            : 0;
+
+  // Terminal inward fist/forearm pronation (~75-85 deg) locking knuckles horizontal right at impact
+  const pronate = THREE.MathUtils.smoothstep(piston, 0.36, 0.96);
   const aimY = THREE.MathUtils.clamp(Math.sin(p.aimPitch * 0.55), -0.32, 0.32);
 
+  const hipsYaw = p.isFlying ? 0 : side * 0.22 * hipDrive;
+  // Unmanaged torso/clavicle bones aren't reset by animateHumanLocomotion, so scale directly from restQuat by poseW
+  const spineLowerYaw = side * 0.06 * torsoWhip * poseW;
+  const spineYaw = side * 0.15 * torsoWhip;
+  const chestYaw = side * 0.21 * torsoWhip * poseW;
+  const totalTorsoYaw = hipsYaw * poseW + spineLowerYaw + spineYaw * poseW + chestYaw;
+
   if (!p.isFlying) {
-    // Tall upright posture throughout: subtle hip twist for power without leaning forward or crouching legs
-    poseCalibratedBone(bones.hips, 0, 0, -side * 0.09 * ext);
-    poseCalibratedBone(bones.head, p.aimPitch, 0, p.aimYaw);
+    blendPoseCalibratedBone(bones.hips, 0, 0, hipsYaw, poseW);
+    blendPoseCalibratedBone(bones.head, p.aimPitch, 0, p.aimYaw - totalTorsoYaw, poseW);
+
+    // Grounded rear-foot push/pivot & planted lead brace when stationary or walking slowly (no squat/crouch)
+    const legW = poseW * (1 - THREE.MathUtils.smoothstep(p.horizSpeed, 1.4, 3.6));
+    if (legW > 0.005) {
+      const leadUpLeg = side > 0 ? bones.leftUpLeg : bones.rightUpLeg;
+      const leadLeg = side > 0 ? bones.leftLeg : bones.rightLeg;
+      const leadFoot = side > 0 ? bones.leftFoot : bones.rightFoot;
+      const rearUpLeg = side > 0 ? bones.rightUpLeg : bones.leftUpLeg;
+      const rearLeg = side > 0 ? bones.rightLeg : bones.leftLeg;
+      const rearFoot = side > 0 ? bones.rightFoot : bones.leftFoot;
+
+      blendPoseCalibratedBone(leadUpLeg, -0.10 * legW, 0, -side * 0.14 * hipDrive, legW);
+      blendPoseCalibratedBone(leadLeg, 0.16 * legW, 0, 0, legW);
+      blendPoseCalibratedBone(leadFoot, -0.06 * legW, 0, 0, legW);
+
+      // Rear leg extends behind COM while heel pivots outward (internal femur rotation + plantar push)
+      blendPoseCalibratedBone(rearUpLeg, 0.18 * hipDrive * legW, 0, side * 0.14 * hipDrive, legW);
+      blendPoseCalibratedBone(rearLeg, 0.12 * legW, 0, 0, legW);
+      blendPoseCalibratedBone(rearFoot, 0.20 * hipDrive * legW, 0, 0, legW);
+    }
   }
 
-  poseCalibratedBone(bones.spine, 0, 0, side * 0.28 * ext);
-  if (bones.leftShoulder) bones.leftShoulder.bone.quaternion.copy(bones.leftShoulder.restQuat);
-  if (bones.rightShoulder) bones.rightShoulder.bone.quaternion.copy(bones.rightShoulder.restQuat);
-  const leadShoulder = side > 0 ? bones.rightShoulder : bones.leftShoulder;
-  if (leadShoulder && ext > 0.001) {
-    poseCalibratedBone(leadShoulder, 0, 0, side * 0.14 * ext);
-  }
+  poseCalibratedBone(bones.spineLower, 0, 0, spineLowerYaw);
+  blendPoseCalibratedBone(bones.spine, 0, 0, spineYaw, poseW);
+  poseCalibratedBone(bones.chest, 0, 0, chestYaw);
 
-  const leadUpper = side > 0 ? bones.rightArm : bones.leftArm;
-  const leadFore = side > 0 ? bones.rightForeArm : bones.leftForeArm;
+  const punchShoulder = side > 0 ? bones.rightShoulder : bones.leftShoulder;
+  const guardShoulder = side > 0 ? bones.leftShoulder : bones.rightShoulder;
+  poseCalibratedBone(punchShoulder, 0, 0, side * 0.20 * torsoWhip * poseW);
+  poseCalibratedBone(guardShoulder, 0, 0, -side * 0.08 * torsoWhip * poseW);
+
+  const punchUpper = side > 0 ? bones.rightArm : bones.leftArm;
+  const punchFore = side > 0 ? bones.rightForeArm : bones.leftForeArm;
+  const punchHand = side > 0 ? bones.rightHand : bones.leftHand;
   const guardUpper = side > 0 ? bones.leftArm : bones.rightArm;
   const guardFore = side > 0 ? bones.leftForeArm : bones.rightForeArm;
+  const guardHand = side > 0 ? bones.leftHand : bones.rightHand;
 
-  // Chest-height power strike arc: swings naturally straight through target rather than pausing by the ear
-  const uDx = punchXSign * THREE.MathUtils.lerp(0.14, 0.02, ext);
-  const uDy = THREE.MathUtils.lerp(-0.42, -0.04 + aimY, ext);
-  const uDz = THREE.MathUtils.lerp(0.62, 0.99, ext);
-  const fDx = punchXSign * THREE.MathUtils.lerp(0.04, -0.04, ext);
-  const fDy = THREE.MathUtils.lerp(0.32, -0.02 + aimY, ext);
-  const fDz = THREE.MathUtils.lerp(0.92, 0.998, ext);
+  // Straight shoulder-height line from compact guard (piston=0) straight along centerline target (piston=1)
+  const uDx = THREE.MathUtils.lerp(punchXSign * 0.06, -punchXSign * 0.15, piston);
+  const uDy = THREE.MathUtils.lerp(-0.76, -0.02 + aimY, piston);
+  const uDz = THREE.MathUtils.lerp(0.64, 0.988, piston);
+  const fDx = THREE.MathUtils.lerp(-punchXSign * 0.22, -punchXSign * 0.16, piston);
+  const fDy = THREE.MathUtils.lerp(0.66 + aimY * 0.35, -0.01 + aimY, piston);
+  const fDz = THREE.MathUtils.lerp(0.71, 0.987, piston);
 
-  const luFwd = leadUpper?.adductAxis;
-  const lfFwd = leadFore?.adductAxis;
+  // Thumb/crease inward pronation: midline direction is (-punchXSign, 0, 0)
+  const uUpX = -punchXSign * 0.42 * pronate + punchXSign * 0.08 * (1 - pronate);
+  const uUpY = THREE.MathUtils.lerp(0.64, 0.88, piston);
+  const uUpZ = THREE.MathUtils.lerp(0.76, 0.2, piston);
+
+  const fUpX = -punchXSign * 0.94 * pronate;
+  const fUpY = THREE.MathUtils.lerp(0.84, 0.18, pronate);
+  const fUpZ = THREE.MathUtils.lerp(0.54, 0.28, pronate);
+
+  const puFwd = punchUpper?.adductAxis;
+  const pfFwd = punchFore?.adductAxis;
+  const phFwd = punchHand?.adductAxis;
   const guFwd = guardUpper?.adductAxis;
   const gfFwd = guardFore?.adductAxis;
 
   slerpCalibratedLimb(
-    leadUpper,
+    punchUpper,
     bones.modelRoot,
     uDx,
     uDy,
     uDz,
-    punchXSign * -0.14 * ext,
-    Math.max(0.25, uDz),
-    Math.max(0, -uDy),
-    luFwd?.x ?? 0,
-    luFwd?.y ?? 0,
-    luFwd?.z ?? 1,
-    blend,
+    uUpX,
+    uUpY,
+    uUpZ,
+    puFwd?.x ?? 0,
+    puFwd?.y ?? 0,
+    puFwd?.z ?? 1,
+    poseW,
   );
   slerpCalibratedLimb(
-    leadFore,
+    punchFore,
     bones.modelRoot,
     fDx,
     fDy,
     fDz,
-    0,
-    THREE.MathUtils.lerp(0.85, 1.0, ext),
-    THREE.MathUtils.lerp(-0.45, 0.0, ext),
-    lfFwd?.x ?? 0,
-    lfFwd?.y ?? 0,
-    lfFwd?.z ?? 1,
-    blend,
+    fUpX,
+    fUpY,
+    fUpZ,
+    pfFwd?.x ?? 0,
+    pfFwd?.y ?? 0,
+    pfFwd?.z ?? 1,
+    poseW,
   );
+  if (punchHand) {
+    punchHand.bone.quaternion.copy(punchHand.restQuat);
+    slerpCalibratedLimb(
+      punchHand,
+      bones.modelRoot,
+      fDx,
+      fDy,
+      fDz,
+      fUpX,
+      fUpY,
+      fUpZ,
+      phFwd?.x ?? 0,
+      phFwd?.y ?? 0,
+      phFwd?.z ?? 1,
+      poseW,
+    );
+  }
 
-  // Subtle athletic counter-pull on the off-arm beside the hip/ribs for natural shoulder torque (never rigid face guard)
+  // Compact non-punching lead guard tucked cleanly at cheek/jaw height while shoulders whip the rear cross
+  const guardW = poseW * 0.92;
   slerpCalibratedLimb(
     guardUpper,
     bones.modelRoot,
-    -punchXSign * 0.16,
-    -0.88,
-    -0.18,
+    -punchXSign * 0.08,
+    -0.8,
+    0.44 - 0.16 * torsoWhip,
     0,
-    0.35,
-    0.94,
+    0.48,
+    0.88,
     guFwd?.x ?? 0,
     guFwd?.y ?? 0,
     guFwd?.z ?? 1,
-    ext * 0.65,
+    guardW,
   );
   slerpCalibratedLimb(
     guardFore,
     bones.modelRoot,
-    -punchXSign * 0.10,
-    -0.64,
-    0.58,
+    punchXSign * 0.22,
+    0.88,
+    0.42 - 0.12 * torsoWhip,
     0,
-    0.62,
-    0.78,
+    0.52,
+    0.85,
     gfFwd?.x ?? 0,
     gfFwd?.y ?? 0,
     gfFwd?.z ?? 1,
-    ext * 0.65,
+    guardW,
   );
+  if (guardHand) {
+    guardHand.bone.quaternion.copy(guardHand.restQuat);
+  }
 }
 
 /** Relaxes limbs into a natural slumped ragdoll posture after a fatal vehicle strike. */
