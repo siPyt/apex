@@ -39,8 +39,8 @@ import {
   animateHumanLocomotion,
   animateZombieBiomechanics,
   aimCalibratedLimb,
-  slerpCalibratedLimb,
   poseCalibratedBone,
+  poseHeroStraightPunch,
   poseDeadHumanRagdoll,
   synthesizePBRFromImage,
 } from './imageCharacterForge';
@@ -326,7 +326,6 @@ export class ApexOpenWorldEngine {
   private castHandSide = 1;
   private punchAnimTimer = 0;
   private punchHandSide = -1;
-  private hitStopTimer = 0;
   private punchFovKick = 0;
   private adaptiveDprScale = 1.0;
   private lowFpsStreak = 0;
@@ -1965,7 +1964,7 @@ export class ApexOpenWorldEngine {
   public triggerPunch(): void {
     if (this.paused || this.drivingVehicle || this.heldVehicle || this.punchCooldown > 0) return;
     this.punchCooldown = SUPER_PUNCH_COOLDOWN_SEC;
-    this.punchAnimTimer = 0.36;
+    this.punchAnimTimer = 0.34;
     this.punchHandSide *= -1;
 
     const aimDir = this.getAimDirection();
@@ -2021,7 +2020,6 @@ export class ApexOpenWorldEngine {
       .slice(0, 3);
 
     soundFX.playSuperPunch(true);
-    this.hitStopTimer = 0.036;
     this.punchFovKick = 2.2;
     this.cameraShake = Math.max(this.cameraShake, 0.28);
 
@@ -3490,17 +3488,6 @@ export class ApexOpenWorldEngine {
 
     const rawDt = this.clock.getDelta();
     const dt = Math.min(0.05, Math.max(0.001, rawDt));
-    if (this.hitStopTimer > 0) {
-      this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
-      this.updateCamera(dt * 0.65);
-      if (this.composer) {
-        this.composer.render();
-      } else {
-        this.renderer.render(this.scene, this.camera);
-      }
-      this.emitTelemetryIfDue(rawDt);
-      return;
-    }
     this.elapsedTotal += dt;
     setWorldShaderTime(this.elapsedTotal);
     setWorldWindStrength(this.isRaining ? 1.85 : 0.72);
@@ -4366,88 +4353,16 @@ export class ApexOpenWorldEngine {
     // Realistic Single-Handed Car Lift, Overhead Balance & Overhand Hurl Biomechanics
     this.applyOneHandCarLiftPose(horizSpeed, relHeadYaw, relHeadPitch);
 
-    // Upper-Body Straight Upright Boxer/Superhuman Punch (character-space aim + smooth guard retract)
+    // Upper-Body Straight Upright Punch Overlay (delegated to calibrated bone-space solver)
     if (!this.heldVehicle && this.liftPhase === 'none' && this.punchAnimTimer > 0) {
-      const phase = 1 - this.punchAnimTimer / 0.36;
-      const side = this.punchHandSide;
-      const punchXSign = side > 0 ? -1 : 1;
-      const ext = THREE.MathUtils.smoothstep(phase, 0.12, 0.34);
-      const retract = phase <= 0.5 ? 1 : 1 - THREE.MathUtils.smoothstep(phase, 0.5, 1.0);
-      const w = Math.min(THREE.MathUtils.smoothstep(phase, 0.0, 0.1), retract);
-      const aimY = THREE.MathUtils.clamp(Math.sin(relHeadPitch * 0.55), -0.32, 0.32);
-
-      if (!this.isFlying) {
-        poseCalibratedBone(b.hips, 0, 0, -side * 0.10 * ext * w);
-        poseCalibratedBone(b.head, relHeadPitch, 0, relHeadYaw);
-      }
-      poseCalibratedBone(
-        b.spine,
-        0,
-        0,
-        side * (-0.18 * (1 - ext) + 0.32 * ext) * w,
-      );
-
-      const leadUpper = side > 0 ? b.rightArm : b.leftArm;
-      const leadFore = side > 0 ? b.rightForeArm : b.leftForeArm;
-      const guardUpper = side > 0 ? b.leftArm : b.rightArm;
-      const guardFore = side > 0 ? b.leftForeArm : b.rightForeArm;
-
-      slerpCalibratedLimb(
-        leadUpper,
-        b.modelRoot,
-        punchXSign * THREE.MathUtils.lerp(0.24, 0.08, ext),
-        THREE.MathUtils.lerp(-0.56, 0.04 + aimY, ext),
-        THREE.MathUtils.lerp(0.36, 0.99, ext),
-        0,
-        1,
-        0,
-        0,
-        0,
-        1,
-        w,
-      );
-      slerpCalibratedLimb(
-        leadFore,
-        b.modelRoot,
-        punchXSign * THREE.MathUtils.lerp(0.06, 0.02, ext),
-        THREE.MathUtils.lerp(0.72, 0.05 + aimY, ext),
-        THREE.MathUtils.lerp(0.69, 0.995, ext),
-        0,
-        1,
-        0,
-        0,
-        0,
-        1,
-        w,
-      );
-      slerpCalibratedLimb(
-        guardUpper,
-        b.modelRoot,
-        -punchXSign * 0.22,
-        -0.58,
-        0.52,
-        0,
-        1,
-        0,
-        0,
-        0,
-        1,
-        w * 0.85,
-      );
-      slerpCalibratedLimb(
-        guardFore,
-        b.modelRoot,
-        punchXSign * 0.14,
-        0.78,
-        0.60,
-        0,
-        1,
-        0,
-        0,
-        0,
-        1,
-        w * 0.85,
-      );
+      poseHeroStraightPunch(b, {
+        phase: 1 - this.punchAnimTimer / 0.34,
+        handSide: this.punchHandSide > 0 ? 1 : -1,
+        aimPitch: relHeadPitch,
+        aimYaw: relHeadYaw,
+        isFlying: this.isFlying,
+        horizSpeed,
+      });
     } else if (!this.heldVehicle && this.liftPhase === 'none' && m < 0.45 && this.castAnimTimer > 0) {
       const punch = Math.sin((this.castAnimTimer / 0.24) * Math.PI);
       if (this.castHandSide > 0) {
