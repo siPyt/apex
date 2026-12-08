@@ -324,6 +324,8 @@ export class ApexOpenWorldEngine {
   private castHandSide = 1;
   private punchAnimTimer = 0;
   private punchHandSide = -1;
+  private hitStopTimer = 0;
+  private punchFovKick = 0;
   private adaptiveDprScale = 1.0;
   private lowFpsStreak = 0;
   private highFpsStreak = 0;
@@ -1961,7 +1963,7 @@ export class ApexOpenWorldEngine {
   public triggerPunch(): void {
     if (this.paused || this.drivingVehicle || this.heldVehicle || this.punchCooldown > 0) return;
     this.punchCooldown = SUPER_PUNCH_COOLDOWN_SEC;
-    this.punchAnimTimer = 0.34;
+    this.punchAnimTimer = 0.42;
     this.punchHandSide *= -1;
 
     const aimDir = this.getAimDirection();
@@ -1997,11 +1999,18 @@ export class ApexOpenWorldEngine {
     const toPrimaryX = primaryTarget.x - this.playerPos.x;
     const toPrimaryZ = primaryTarget.z - this.playerPos.z;
     const toPrimaryLen = Math.hypot(toPrimaryX, toPrimaryZ) || 1;
-    const punchYaw = Math.atan2(toPrimaryX / toPrimaryLen, toPrimaryZ / toPrimaryLen);
+    const dirX = toPrimaryX / toPrimaryLen;
+    const dirZ = toPrimaryZ / toPrimaryLen;
+    const punchYaw = Math.atan2(dirX, dirZ);
     this.playerYaw = punchYaw;
     this.prevPlayerYaw = punchYaw;
+    if (!this.isFlying) {
+      this.playerVel.x = dirX * 14;
+      this.playerVel.z = dirZ * 14;
+    }
 
     const impactCenter = new THREE.Vector3(primaryTarget.x, primaryTarget.y + 1.15, primaryTarget.z);
+    const shockNormal = new THREE.Vector3(dirX, 0.18, dirZ).normalize();
     const struck = candidates
       .filter(
         (c) =>
@@ -2012,23 +2021,20 @@ export class ApexOpenWorldEngine {
       .slice(0, 3);
 
     soundFX.playSuperPunch(true);
-    this.cameraShake = Math.max(this.cameraShake, 0.34);
-    this.spawnShockwaveRing(impactCenter, ApexOpenWorldEngine.NEON_BLUE_BOLT, 5.2, 0.28);
-    this.spawnSparkBurst(impactCenter, 0xe0f7ff, 22);
-    this.spawnBloodBurst(impactCenter, 14);
-
-    const punchHand = this.punchHandSide > 0 ? this.hero?.rightHand : this.hero?.leftHand;
-    if (punchHand && this.hero) {
-      this.hero.root.updateMatrixWorld(true);
-      const fistPos = punchHand.getWorldPosition(new THREE.Vector3()).lerp(impactCenter, 0.25);
-      this.lightning.strike(fistPos, impactCenter, {
-        thickness: 0.72,
-        lifetime: 0.16,
-        branches: 2,
-        restrikes: 0,
-        impact: false,
-      });
-    }
+    this.hitStopTimer = 0.048;
+    this.punchFovKick = 6.2;
+    this.cameraShake = Math.max(this.cameraShake, 0.58);
+    // Oriented Mach compression rings (warm white/amber sonic boom + street dust — zero blue!)
+    this.spawnShockwaveRing(impactCenter, 0xfafaf9, 8.2, 0.30, shockNormal);
+    this.spawnShockwaveRing(impactCenter, 0xfef3c7, 4.4, 0.19, shockNormal);
+    this.spawnShockwaveRing(
+      new THREE.Vector3(this.playerPos.x + dirX * 1.1, this.playerPos.y + 0.16, this.playerPos.z + dirZ * 1.1),
+      0xd6cfc7,
+      7.4,
+      0.38,
+    );
+    this.spawnSparkBurst(impactCenter, 0xfef3c7, 16);
+    this.spawnBloodBurst(impactCenter, 36);
 
     for (const c of struck) {
       const z = c.z;
@@ -3074,7 +3080,7 @@ export class ApexOpenWorldEngine {
       );
       this.spawnSparkBurst(
         new THREE.Vector3(z.x, z.y + 1.1, z.z),
-        lightning ? 0xffb02e : ApexOpenWorldEngine.NEON_BLUE_BOLT,
+        lightning ? 0xffb02e : 0xb91c1c,
         12,
       );
 
@@ -3130,6 +3136,7 @@ export class ApexOpenWorldEngine {
     colorHex: number,
     targetRadius: number,
     lifetime: number,
+    normalDir?: THREE.Vector3,
   ): void {
     const geo = new THREE.RingGeometry(0.5, 1.1, 32);
     geo.rotateX(-Math.PI / 2);
@@ -3142,7 +3149,12 @@ export class ApexOpenWorldEngine {
         opacity: 0.92,
       }),
     );
-    ring.position.set(center.x, Math.max(0.18, center.y), center.z);
+    if (normalDir && normalDir.lengthSq() > 0.001) {
+      ring.position.copy(center);
+      ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), normalDir.clone().normalize());
+    } else {
+      ring.position.set(center.x, Math.max(0.18, center.y), center.z);
+    }
     this.scene.add(ring);
     this.vfxList.push({
       mesh: ring,
@@ -3479,6 +3491,17 @@ export class ApexOpenWorldEngine {
 
     const rawDt = this.clock.getDelta();
     const dt = Math.min(0.05, Math.max(0.001, rawDt));
+    if (this.hitStopTimer > 0) {
+      this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
+      this.updateCamera(dt * 0.65);
+      if (this.composer) {
+        this.composer.render();
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
+      this.emitTelemetryIfDue(rawDt);
+      return;
+    }
     this.elapsedTotal += dt;
     setWorldShaderTime(this.elapsedTotal);
     setWorldWindStrength(this.isRaining ? 1.85 : 0.72);
@@ -4343,20 +4366,44 @@ export class ApexOpenWorldEngine {
 
     // Upper-Body Superhuman Punch & Chain-Lightning Gauntlet Overlay
     if (!this.heldVehicle && this.liftPhase === 'none' && this.punchAnimTimer > 0) {
-      const phase = 1 - this.punchAnimTimer / 0.34;
-      const thrust = Math.sin(Math.pow(phase, 0.55) * Math.PI);
+      const phase = 1 - this.punchAnimTimer / 0.42;
+      const wind = phase < 0.14 ? Math.sin((phase / 0.14) * Math.PI * 0.5) : 0;
+      const thrust = phase >= 0.14 ? Math.sin(Math.pow((phase - 0.14) / 0.86, 0.45) * Math.PI) : 0;
+      if (!this.isFlying) {
+        this.hero.modelPivot.rotation.x += phase < 0.14 ? -0.12 * wind : 0.24 * thrust;
+      }
       if (this.punchHandSide > 0) {
-        poseCalibratedBone(b.spine, 0.22 * thrust, 0, 0.46 * thrust);
-        poseCalibratedBone(b.rightArm, -1.72 * thrust + relHeadPitch * thrust, 0.08 * (1 - thrust), -0.18 * thrust);
-        poseCalibratedBone(b.rightForeArm, -0.08 * thrust);
-        poseCalibratedBone(b.leftArm, 0.35 * thrust, -0.12 * thrust, 0.14 * thrust);
-        poseCalibratedBone(b.leftForeArm, -1.15 * thrust);
+        poseCalibratedBone(
+          b.spine,
+          phase < 0.14 ? -0.18 * wind : 0.34 * thrust,
+          0,
+          phase < 0.14 ? -0.48 * wind : 0.62 * thrust,
+        );
+        poseCalibratedBone(
+          b.rightArm,
+          phase < 0.14 ? 0.65 * wind : -1.84 * thrust + relHeadPitch * thrust,
+          0.08 * (1 - thrust),
+          phase < 0.14 ? 0.22 * wind : -0.18 * thrust,
+        );
+        poseCalibratedBone(b.rightForeArm, phase < 0.14 ? -1.45 * wind : -0.06 * thrust);
+        poseCalibratedBone(b.leftArm, 0.48 * thrust, -0.14 * thrust, 0.16 * thrust);
+        poseCalibratedBone(b.leftForeArm, -1.25 * thrust);
       } else {
-        poseCalibratedBone(b.spine, 0.22 * thrust, 0, -0.46 * thrust);
-        poseCalibratedBone(b.leftArm, -1.72 * thrust + relHeadPitch * thrust, -0.08 * (1 - thrust), 0.18 * thrust);
-        poseCalibratedBone(b.leftForeArm, -0.08 * thrust);
-        poseCalibratedBone(b.rightArm, 0.35 * thrust, 0.12 * thrust, -0.14 * thrust);
-        poseCalibratedBone(b.rightForeArm, -1.15 * thrust);
+        poseCalibratedBone(
+          b.spine,
+          phase < 0.14 ? -0.18 * wind : 0.34 * thrust,
+          0,
+          phase < 0.14 ? 0.48 * wind : -0.62 * thrust,
+        );
+        poseCalibratedBone(
+          b.leftArm,
+          phase < 0.14 ? 0.65 * wind : -1.84 * thrust + relHeadPitch * thrust,
+          -0.08 * (1 - thrust),
+          phase < 0.14 ? -0.22 * wind : 0.18 * thrust,
+        );
+        poseCalibratedBone(b.leftForeArm, phase < 0.14 ? -1.45 * wind : -0.06 * thrust);
+        poseCalibratedBone(b.rightArm, 0.48 * thrust, 0.14 * thrust, -0.16 * thrust);
+        poseCalibratedBone(b.rightForeArm, -1.25 * thrust);
       }
     } else if (!this.heldVehicle && this.liftPhase === 'none' && m < 0.45 && this.castAnimTimer > 0) {
       const punch = Math.sin((this.castAnimTimer / 0.24) * Math.PI);
@@ -4429,7 +4476,7 @@ export class ApexOpenWorldEngine {
     this.auraFlickerTimer -= dt;
     if (this.auraFlickerTimer <= 0) {
       this.auraFlickerTimer = 0.035 + Math.random() * 0.06;
-      const surge = this.castAnimTimer > 0 || this.punchAnimTimer > 0 || this.heldVehicle !== null ? 1.85 : 1.0;
+      const surge = this.castAnimTimer > 0 || this.heldVehicle !== null ? 1.85 : 1.0;
       this.hero.auraLight.intensity =
         (0.8 + Math.random() * 0.95) * surge * (Math.random() > 0.14 ? 1 : 0.35);
     }
@@ -4437,7 +4484,7 @@ export class ApexOpenWorldEngine {
     for (let aIdx = 0; aIdx < this.hero.fistArcs.length; aIdx++) {
       const line = this.hero.fistArcs[aIdx];
       // Intermittent threatening snaps instead of smooth uniform circles
-      const firingBoost = this.castAnimTimer > 0 || this.punchAnimTimer > 0 || this.heldVehicle !== null;
+      const firingBoost = this.castAnimTimer > 0 || this.heldVehicle !== null;
       line.visible = firingBoost || Math.random() > 0.22;
       if (!line.visible) continue;
       const pAttr = line.geometry.attributes.position as THREE.BufferAttribute;
@@ -5909,6 +5956,15 @@ export class ApexOpenWorldEngine {
             this.setZombieBurn(z.rig, z.burnTimer / 1.15);
           }
           const { nextFloor, collapse } = this.stepZombieRagdollMotion(z, dt);
+          if (
+            (z.ragdollElapsed ?? 1) < 0.55 &&
+            Math.hypot(z.vx, z.vz) > 42 &&
+            this.animTick % 2 === 0
+          ) {
+            const trailPos = new THREE.Vector3(z.x, z.y + 0.9, z.z);
+            this.spawnBloodBurst(trailPos, 4);
+            this.spawnSparkBurst(trailPos, 0xd6cfc7, 3);
+          }
           const ragParams = {
             phase: z.animPhase,
             speedRatio: 0,
@@ -6438,16 +6494,18 @@ export class ApexOpenWorldEngine {
   }
 
   private updateCamera(dt: number): void {
+    this.punchFovKick = THREE.MathUtils.lerp(this.punchFovKick, 0, Math.min(1, dt * 11));
     const boosting =
       this.isBoosting || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     const driveRatio = this.drivingVehicle ? THREE.MathUtils.clamp(Math.abs(this.drivingSpeed) / 36, 0, 1) : 0;
-    const targetFov = this.drivingVehicle
+    const baseFov = this.drivingVehicle
       ? 62 + driveRatio * 14
       : boosting && this.isFlying
         ? 82
         : boosting && !this.isFlying
           ? 67
           : 60;
+    const targetFov = baseFov + this.punchFovKick;
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, dt * 6);
       this.camera.updateProjectionMatrix();

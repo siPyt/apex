@@ -447,23 +447,23 @@ class ProceduralSoundEngine {
     const now = ctx.currentTime;
     const out = this.getOutputNode(ctx);
 
-    const whooshDur = hit ? 0.14 : 0.19;
+    const whooshDur = hit ? 0.16 : 0.21;
     const wLen = Math.floor(ctx.sampleRate * whooshDur);
     const wBuf = ctx.createBuffer(1, wLen, ctx.sampleRate);
     const wData = wBuf.getChannelData(0);
     for (let i = 0; i < wLen; i++) {
       const t = i / wLen;
-      wData[i] = (Math.random() * 2 - 1) * Math.sin(t * Math.PI) * (1 - t * 0.5);
+      wData[i] = (Math.random() * 2 - 1) * Math.sin(t * Math.PI) * (1 - t * 0.45);
     }
     const wSrc = ctx.createBufferSource();
     wSrc.buffer = wBuf;
     const wBp = ctx.createBiquadFilter();
     wBp.type = 'bandpass';
-    wBp.frequency.setValueAtTime(hit ? 950 : 680, now);
-    wBp.frequency.exponentialRampToValueAtTime(220, now + whooshDur);
-    wBp.Q.value = 1.1;
+    wBp.frequency.setValueAtTime(hit ? 1750 : 720, now);
+    wBp.frequency.exponentialRampToValueAtTime(240, now + whooshDur);
+    wBp.Q.value = hit ? 0.85 : 1.15;
     const wGain = ctx.createGain();
-    wGain.gain.setValueAtTime(hit ? 0.48 : 0.22, now);
+    wGain.gain.setValueAtTime(hit ? 0.64 : 0.24, now);
     wGain.gain.exponentialRampToValueAtTime(0.003, now + whooshDur);
     wSrc.connect(wBp);
     wBp.connect(wGain);
@@ -472,17 +472,41 @@ class ProceduralSoundEngine {
 
     if (!hit) return;
 
+    // 2. Heavy chest-cavitation supersonic thump
     const thud = ctx.createOscillator();
     thud.type = 'triangle';
-    thud.frequency.setValueAtTime(128, now);
-    thud.frequency.exponentialRampToValueAtTime(24, now + 0.32);
+    thud.frequency.setValueAtTime(168, now);
+    thud.frequency.exponentialRampToValueAtTime(22, now + 0.4);
     const thudGain = ctx.createGain();
-    thudGain.gain.setValueAtTime(0.62, now);
-    thudGain.gain.exponentialRampToValueAtTime(0.004, now + 0.34);
+    thudGain.gain.setValueAtTime(0.78, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.004, now + 0.42);
     thud.connect(thudGain);
     thudGain.connect(out);
     thud.start(now);
-    thud.stop(now + 0.34);
+    thud.stop(now + 0.42);
+
+    // 3. Trailing pressure-wave boom
+    const boomDur = 0.48;
+    const bLen = Math.floor(ctx.sampleRate * boomDur);
+    const bBuf = ctx.createBuffer(1, bLen, ctx.sampleRate);
+    const bData = bBuf.getChannelData(0);
+    for (let i = 0; i < bLen; i++) {
+      const t = i / bLen;
+      bData[i] = (Math.random() * 2 - 1) * Math.pow(1 - t, 1.35);
+    }
+    const bSrc = ctx.createBufferSource();
+    bSrc.buffer = bBuf;
+    const bLp = ctx.createBiquadFilter();
+    bLp.type = 'lowpass';
+    bLp.frequency.setValueAtTime(360, now);
+    bLp.frequency.exponentialRampToValueAtTime(55, now + boomDur);
+    const bGain = ctx.createGain();
+    bGain.gain.setValueAtTime(0.52, now);
+    bGain.gain.exponentialRampToValueAtTime(0.003, now + boomDur);
+    bSrc.connect(bLp);
+    bLp.connect(bGain);
+    bGain.connect(out);
+    bSrc.start(now);
   }
 
   public playPoliceGunshot(distanceMeters: number): void {
