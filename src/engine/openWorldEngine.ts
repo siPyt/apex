@@ -39,6 +39,7 @@ import {
   animateHumanLocomotion,
   animateZombieBiomechanics,
   aimCalibratedLimb,
+  slerpCalibratedLimb,
   poseCalibratedBone,
   poseDeadHumanRagdoll,
   synthesizePBRFromImage,
@@ -174,6 +175,7 @@ interface ActiveZombie {
   ragdollBounceDone?: boolean;
   ragdollSettled?: boolean;
   ragdollGroundedTimer?: number;
+  cleanPunchFlight?: boolean;
   animPhase: number;
   grappledTargetId?: number | null;
   grappleTimer?: number;
@@ -1963,7 +1965,7 @@ export class ApexOpenWorldEngine {
   public triggerPunch(): void {
     if (this.paused || this.drivingVehicle || this.heldVehicle || this.punchCooldown > 0) return;
     this.punchCooldown = SUPER_PUNCH_COOLDOWN_SEC;
-    this.punchAnimTimer = 0.42;
+    this.punchAnimTimer = 0.36;
     this.punchHandSide *= -1;
 
     const aimDir = this.getAimDirection();
@@ -2005,12 +2007,10 @@ export class ApexOpenWorldEngine {
     this.playerYaw = punchYaw;
     this.prevPlayerYaw = punchYaw;
     if (!this.isFlying) {
-      this.playerVel.x = dirX * 14;
-      this.playerVel.z = dirZ * 14;
+      this.playerVel.x *= 0.25;
+      this.playerVel.z *= 0.25;
     }
 
-    const impactCenter = new THREE.Vector3(primaryTarget.x, primaryTarget.y + 1.15, primaryTarget.z);
-    const shockNormal = new THREE.Vector3(dirX, 0.18, dirZ).normalize();
     const struck = candidates
       .filter(
         (c) =>
@@ -2021,20 +2021,9 @@ export class ApexOpenWorldEngine {
       .slice(0, 3);
 
     soundFX.playSuperPunch(true);
-    this.hitStopTimer = 0.048;
-    this.punchFovKick = 6.2;
-    this.cameraShake = Math.max(this.cameraShake, 0.58);
-    // Oriented Mach compression rings (warm white/amber sonic boom + street dust — zero blue!)
-    this.spawnShockwaveRing(impactCenter, 0xfafaf9, 8.2, 0.30, shockNormal);
-    this.spawnShockwaveRing(impactCenter, 0xfef3c7, 4.4, 0.19, shockNormal);
-    this.spawnShockwaveRing(
-      new THREE.Vector3(this.playerPos.x + dirX * 1.1, this.playerPos.y + 0.16, this.playerPos.z + dirZ * 1.1),
-      0xd6cfc7,
-      7.4,
-      0.38,
-    );
-    this.spawnSparkBurst(impactCenter, 0xfef3c7, 16);
-    this.spawnBloodBurst(impactCenter, 36);
+    this.hitStopTimer = 0.036;
+    this.punchFovKick = 2.2;
+    this.cameraShake = Math.max(this.cameraShake, 0.28);
 
     for (const c of struck) {
       const z = c.z;
@@ -2049,7 +2038,8 @@ export class ApexOpenWorldEngine {
       const punchVel = new THREE.Vector3(velData.x, velData.y, velData.z);
       z.y += 0.28;
       z.deathFlightTimer = 4.5;
-      this.damageZombie(z, Math.max(z.hp, z.maxHp) + 100, punchVel, false);
+      z.cleanPunchFlight = true;
+      this.damageZombie(z, Math.max(z.hp, z.maxHp) + 100, punchVel, false, true);
       z.ragdollRollRate = this.punchHandSide * (2.1 + (z.id % 3) * 0.55);
     }
   }
@@ -2922,6 +2912,7 @@ export class ApexOpenWorldEngine {
     z.ragdollBounceDone = false;
     z.ragdollSettled = false;
     z.ragdollGroundedTimer = 0;
+    z.cleanPunchFlight = false;
     z.ragdollPitch = 0;
     z.ragdollRoll = 0;
     z.ragdollPitchRate = computeImpactFlipRate(hSpd, z.id, z.hp <= 0);
@@ -2966,7 +2957,7 @@ export class ApexOpenWorldEngine {
       z.x = nx;
       z.z = nz;
     } else {
-      if (Math.hypot(z.vx, z.vz) > 14) {
+      if (!z.cleanPunchFlight && Math.hypot(z.vx, z.vz) > 14) {
         this.spawnSparkBurst(new THREE.Vector3(z.x, z.y + 1.0, z.z), 0xcbd5e1, 10);
         if (z.hp <= 0) this.spawnBloodBurst(new THREE.Vector3(z.x, z.y + 1.0, z.z), 8);
       }
@@ -2990,8 +2981,10 @@ export class ApexOpenWorldEngine {
         z.vz *= 0.62;
         z.ragdollPitchRate = (z.ragdollPitchRate ?? 0) * 0.48;
         z.ragdollRollRate = (z.ragdollRollRate ?? 0) * 0.35;
-        this.spawnSparkBurst(new THREE.Vector3(z.x, nextFloor + 0.2, z.z), 0x94a3b8, 9);
-        if (z.hp <= 0) this.spawnBloodBurst(new THREE.Vector3(z.x, nextFloor + 0.25, z.z), 10);
+        if (!z.cleanPunchFlight) {
+          this.spawnSparkBurst(new THREE.Vector3(z.x, nextFloor + 0.2, z.z), 0x94a3b8, 9);
+          if (z.hp <= 0) this.spawnBloodBurst(new THREE.Vector3(z.x, nextFloor + 0.25, z.z), 10);
+        }
       } else {
         z.y = nextFloor;
         z.vy = 0;
@@ -3045,12 +3038,16 @@ export class ApexOpenWorldEngine {
     amount: number,
     knockback: THREE.Vector3,
     lightning = false,
+    suppressDeathVfx = false,
   ): void {
     if (z.hp <= 0) return;
     z.hp = Math.max(0, z.hp - amount);
     if (Math.abs(z.hp) < z.maxHp * 0.000001) z.hp = 0;
     const isHardLaunch = z.hp <= 0 && knockback.lengthSq() > 49;
     this.applyZombieKnockback(z, knockback, isHardLaunch ? 4.5 : 0.52);
+    if (suppressDeathVfx) {
+      z.cleanPunchFlight = true;
+    }
     if (isHardLaunch) {
       z.deathFlightTimer = Math.max(z.deathFlightTimer ?? 0, 4.5);
     }
@@ -3078,11 +3075,13 @@ export class ApexOpenWorldEngine {
         ),
         z.archetype === 'brute',
       );
-      this.spawnSparkBurst(
-        new THREE.Vector3(z.x, z.y + 1.1, z.z),
-        lightning ? 0xffb02e : 0xb91c1c,
-        12,
-      );
+      if (!suppressDeathVfx) {
+        this.spawnSparkBurst(
+          new THREE.Vector3(z.x, z.y + 1.1, z.z),
+          lightning ? 0xffb02e : 0xb91c1c,
+          12,
+        );
+      }
 
       for (const civ of this.civilians) {
         if (civ.rescuedTimer <= 0 && civ.endangered) {
@@ -4367,48 +4366,88 @@ export class ApexOpenWorldEngine {
     // Realistic Single-Handed Car Lift, Overhead Balance & Overhand Hurl Biomechanics
     this.applyOneHandCarLiftPose(horizSpeed, relHeadYaw, relHeadPitch);
 
-    // Upper-Body Superhuman Punch & Chain-Lightning Gauntlet Overlay (tall upright torso, crisp shoulder drive)
+    // Upper-Body Straight Upright Boxer/Superhuman Punch (character-space aim + smooth guard retract)
     if (!this.heldVehicle && this.liftPhase === 'none' && this.punchAnimTimer > 0) {
-      const phase = 1 - this.punchAnimTimer / 0.42;
-      const wind = phase < 0.14 ? Math.sin((phase / 0.14) * Math.PI * 0.5) : 0;
-      const thrust = phase >= 0.14 ? Math.sin(Math.pow((phase - 0.14) / 0.86, 0.45) * Math.PI) : 0;
+      const phase = 1 - this.punchAnimTimer / 0.36;
+      const side = this.punchHandSide;
+      const punchXSign = side > 0 ? -1 : 1;
+      const ext = THREE.MathUtils.smoothstep(phase, 0.12, 0.34);
+      const retract = phase <= 0.5 ? 1 : 1 - THREE.MathUtils.smoothstep(phase, 0.5, 1.0);
+      const w = Math.min(THREE.MathUtils.smoothstep(phase, 0.0, 0.1), retract);
+      const aimY = THREE.MathUtils.clamp(Math.sin(relHeadPitch * 0.55), -0.32, 0.32);
+
       if (!this.isFlying) {
-        poseCalibratedBone(b.hips, 0, 0, 0);
+        poseCalibratedBone(b.hips, 0, 0, -side * 0.10 * ext * w);
         poseCalibratedBone(b.head, relHeadPitch, 0, relHeadYaw);
       }
-      if (this.punchHandSide > 0) {
-        poseCalibratedBone(
-          b.spine,
-          0,
-          0,
-          phase < 0.14 ? -0.28 * wind : 0.36 * thrust,
-        );
-        poseCalibratedBone(
-          b.rightArm,
-          phase < 0.14 ? 0.42 * wind : -1.58 * thrust + relHeadPitch * thrust,
-          0.08 * (1 - thrust),
-          phase < 0.14 ? 0.18 * wind : -0.14 * thrust,
-        );
-        poseCalibratedBone(b.rightForeArm, phase < 0.14 ? -1.35 * wind : -0.05 * thrust);
-        poseCalibratedBone(b.leftArm, 0.38 * thrust, -0.1 * thrust, 0.12 * thrust);
-        poseCalibratedBone(b.leftForeArm, -1.15 * thrust);
-      } else {
-        poseCalibratedBone(
-          b.spine,
-          0,
-          0,
-          phase < 0.14 ? 0.28 * wind : -0.36 * thrust,
-        );
-        poseCalibratedBone(
-          b.leftArm,
-          phase < 0.14 ? 0.42 * wind : -1.58 * thrust + relHeadPitch * thrust,
-          -0.08 * (1 - thrust),
-          phase < 0.14 ? -0.18 * wind : 0.14 * thrust,
-        );
-        poseCalibratedBone(b.leftForeArm, phase < 0.14 ? -1.35 * wind : -0.05 * thrust);
-        poseCalibratedBone(b.rightArm, 0.38 * thrust, 0.1 * thrust, -0.12 * thrust);
-        poseCalibratedBone(b.rightForeArm, -1.15 * thrust);
-      }
+      poseCalibratedBone(
+        b.spine,
+        0,
+        0,
+        side * (-0.18 * (1 - ext) + 0.32 * ext) * w,
+      );
+
+      const leadUpper = side > 0 ? b.rightArm : b.leftArm;
+      const leadFore = side > 0 ? b.rightForeArm : b.leftForeArm;
+      const guardUpper = side > 0 ? b.leftArm : b.rightArm;
+      const guardFore = side > 0 ? b.leftForeArm : b.rightForeArm;
+
+      slerpCalibratedLimb(
+        leadUpper,
+        b.modelRoot,
+        punchXSign * THREE.MathUtils.lerp(0.24, 0.08, ext),
+        THREE.MathUtils.lerp(-0.56, 0.04 + aimY, ext),
+        THREE.MathUtils.lerp(0.36, 0.99, ext),
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        w,
+      );
+      slerpCalibratedLimb(
+        leadFore,
+        b.modelRoot,
+        punchXSign * THREE.MathUtils.lerp(0.06, 0.02, ext),
+        THREE.MathUtils.lerp(0.72, 0.05 + aimY, ext),
+        THREE.MathUtils.lerp(0.69, 0.995, ext),
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        w,
+      );
+      slerpCalibratedLimb(
+        guardUpper,
+        b.modelRoot,
+        -punchXSign * 0.22,
+        -0.58,
+        0.52,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        w * 0.85,
+      );
+      slerpCalibratedLimb(
+        guardFore,
+        b.modelRoot,
+        punchXSign * 0.14,
+        0.78,
+        0.60,
+        0,
+        1,
+        0,
+        0,
+        0,
+        1,
+        w * 0.85,
+      );
     } else if (!this.heldVehicle && this.liftPhase === 'none' && m < 0.45 && this.castAnimTimer > 0) {
       const punch = Math.sin((this.castAnimTimer / 0.24) * Math.PI);
       if (this.castHandSide > 0) {
@@ -5960,15 +5999,6 @@ export class ApexOpenWorldEngine {
             this.setZombieBurn(z.rig, z.burnTimer / 1.15);
           }
           const { nextFloor, collapse } = this.stepZombieRagdollMotion(z, dt);
-          if (
-            (z.ragdollElapsed ?? 1) < 0.55 &&
-            Math.hypot(z.vx, z.vz) > 42 &&
-            this.animTick % 2 === 0
-          ) {
-            const trailPos = new THREE.Vector3(z.x, z.y + 0.9, z.z);
-            this.spawnBloodBurst(trailPos, 4);
-            this.spawnSparkBurst(trailPos, 0xd6cfc7, 3);
-          }
           const ragParams = {
             phase: z.animPhase,
             speedRatio: 0,

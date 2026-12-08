@@ -305,7 +305,7 @@ export interface HumanLocomotionOptions {
 
 const _aimBlendTmp = new THREE.Quaternion();
 
-function slerpCalibratedLimb(
+export function slerpCalibratedLimb(
   cb: CalibratedBone | undefined,
   modelRoot: THREE.Object3D,
   dirX: number,
