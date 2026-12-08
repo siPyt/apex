@@ -4273,15 +4273,18 @@ export class ApexOpenWorldEngine {
       const moveIntensity =
         THREE.MathUtils.clamp(horizSpeed / (boosting ? 26 : 16), 0, 1) *
         (boosting ? 1.0 : 0.76);
-      const targetGroundLean = isMoving
-        ? (boosting ? 0.19 : 0.095) * moveIntensity * loadFactor
-        : 0;
-
-      this.hero.modelPivot.rotation.x = THREE.MathUtils.lerp(
-        this.hero.modelPivot.rotation.x,
-        targetGroundLean,
-        Math.min(1, dt * 10),
-      );
+      if (this.punchAnimTimer > 0) {
+        this.hero.modelPivot.rotation.x = 0;
+      } else {
+        const targetGroundLean = isMoving
+          ? (boosting ? 0.19 : 0.095) * moveIntensity * loadFactor
+          : 0;
+        this.hero.modelPivot.rotation.x = THREE.MathUtils.lerp(
+          this.hero.modelPivot.rotation.x,
+          targetGroundLean,
+          Math.min(1, dt * 10),
+        );
+      }
       this.hero.modelPivot.rotation.z = this.bankRoll;
 
       if (isMoving || horizSpeed > 0.8) {
@@ -4364,46 +4367,47 @@ export class ApexOpenWorldEngine {
     // Realistic Single-Handed Car Lift, Overhead Balance & Overhand Hurl Biomechanics
     this.applyOneHandCarLiftPose(horizSpeed, relHeadYaw, relHeadPitch);
 
-    // Upper-Body Superhuman Punch & Chain-Lightning Gauntlet Overlay
+    // Upper-Body Superhuman Punch & Chain-Lightning Gauntlet Overlay (tall upright torso, crisp shoulder drive)
     if (!this.heldVehicle && this.liftPhase === 'none' && this.punchAnimTimer > 0) {
       const phase = 1 - this.punchAnimTimer / 0.42;
       const wind = phase < 0.14 ? Math.sin((phase / 0.14) * Math.PI * 0.5) : 0;
       const thrust = phase >= 0.14 ? Math.sin(Math.pow((phase - 0.14) / 0.86, 0.45) * Math.PI) : 0;
       if (!this.isFlying) {
-        this.hero.modelPivot.rotation.x += phase < 0.14 ? -0.12 * wind : 0.24 * thrust;
+        poseCalibratedBone(b.hips, 0, 0, 0);
+        poseCalibratedBone(b.head, relHeadPitch, 0, relHeadYaw);
       }
       if (this.punchHandSide > 0) {
         poseCalibratedBone(
           b.spine,
-          phase < 0.14 ? -0.18 * wind : 0.34 * thrust,
           0,
-          phase < 0.14 ? -0.48 * wind : 0.62 * thrust,
+          0,
+          phase < 0.14 ? -0.28 * wind : 0.36 * thrust,
         );
         poseCalibratedBone(
           b.rightArm,
-          phase < 0.14 ? 0.65 * wind : -1.84 * thrust + relHeadPitch * thrust,
+          phase < 0.14 ? 0.42 * wind : -1.58 * thrust + relHeadPitch * thrust,
           0.08 * (1 - thrust),
-          phase < 0.14 ? 0.22 * wind : -0.18 * thrust,
+          phase < 0.14 ? 0.18 * wind : -0.14 * thrust,
         );
-        poseCalibratedBone(b.rightForeArm, phase < 0.14 ? -1.45 * wind : -0.06 * thrust);
-        poseCalibratedBone(b.leftArm, 0.48 * thrust, -0.14 * thrust, 0.16 * thrust);
-        poseCalibratedBone(b.leftForeArm, -1.25 * thrust);
+        poseCalibratedBone(b.rightForeArm, phase < 0.14 ? -1.35 * wind : -0.05 * thrust);
+        poseCalibratedBone(b.leftArm, 0.38 * thrust, -0.1 * thrust, 0.12 * thrust);
+        poseCalibratedBone(b.leftForeArm, -1.15 * thrust);
       } else {
         poseCalibratedBone(
           b.spine,
-          phase < 0.14 ? -0.18 * wind : 0.34 * thrust,
           0,
-          phase < 0.14 ? 0.48 * wind : -0.62 * thrust,
+          0,
+          phase < 0.14 ? 0.28 * wind : -0.36 * thrust,
         );
         poseCalibratedBone(
           b.leftArm,
-          phase < 0.14 ? 0.65 * wind : -1.84 * thrust + relHeadPitch * thrust,
+          phase < 0.14 ? 0.42 * wind : -1.58 * thrust + relHeadPitch * thrust,
           -0.08 * (1 - thrust),
-          phase < 0.14 ? -0.22 * wind : 0.18 * thrust,
+          phase < 0.14 ? -0.18 * wind : 0.14 * thrust,
         );
-        poseCalibratedBone(b.leftForeArm, phase < 0.14 ? -1.45 * wind : -0.06 * thrust);
-        poseCalibratedBone(b.rightArm, 0.48 * thrust, 0.14 * thrust, -0.16 * thrust);
-        poseCalibratedBone(b.rightForeArm, -1.25 * thrust);
+        poseCalibratedBone(b.leftForeArm, phase < 0.14 ? -1.35 * wind : -0.05 * thrust);
+        poseCalibratedBone(b.rightArm, 0.38 * thrust, 0.1 * thrust, -0.12 * thrust);
+        poseCalibratedBone(b.rightForeArm, -1.15 * thrust);
       }
     } else if (!this.heldVehicle && this.liftPhase === 'none' && m < 0.45 && this.castAnimTimer > 0) {
       const punch = Math.sin((this.castAnimTimer / 0.24) * Math.PI);
