@@ -651,36 +651,36 @@ export function poseHeroStraightPunch(
   // Smooth clip entry & held guard envelope so retraction pulls straight back before arms lower to sides
   const poseW =
     THREE.MathUtils.smoothstep(phase, 0.0, 0.055) *
-    (phase <= 0.6 ? 1 : 1 - THREE.MathUtils.smoothstep(phase, 0.6, 1.0));
+    (phase <= 0.54 ? 1 : 1 - THREE.MathUtils.smoothstep(phase, 0.54, 1.0));
 
-  // Kinetic chain 1 (proximal): rear hip drives forward FIRST (0..0.19), holds impact (0.19..0.28), recoils cleanly
+  // Kinetic chain 1 (proximal): rear hip drives forward FIRST (0..0.18), holds impact (0.18..0.24), recoils cleanly
   const hipDrive =
-    phase < 0.19
-      ? Math.sin((phase / 0.19) * Math.PI * 0.5)
-      : phase <= 0.28
+    phase < 0.18
+      ? Math.sin((phase / 0.18) * Math.PI * 0.5)
+      : phase <= 0.24
         ? 1
-        : Math.pow(Math.max(0, Math.cos(((phase - 0.28) / 0.54) * Math.PI * 0.5)), 1.25);
+        : Math.pow(Math.max(0, 1 - (phase - 0.24) / 0.54), 1.35);
 
-  // Kinetic chain 2 (X-factor whip): torso/shoulders lag slightly (~0.035), snap past hips into impact (0.22..0.29), recoil
+  // Kinetic chain 2 (X-factor whip): torso/shoulders lag (~0.03), snap past hips into impact (0.21..0.24), recoil briskly
   const torsoWhip =
-    phase < 0.035
+    phase < 0.03
       ? 0
-      : phase < 0.22
-        ? Math.sin(((phase - 0.035) / 0.185) * Math.PI * 0.5)
-        : phase <= 0.29
+      : phase < 0.21
+        ? Math.sin(((phase - 0.03) / 0.18) * Math.PI * 0.5)
+        : phase <= 0.24
           ? 1
-          : Math.pow(Math.max(0, Math.cos(((phase - 0.29) / 0.47) * Math.PI * 0.5)), 1.3);
+          : Math.pow(Math.max(0, 1 - (phase - 0.24) / 0.5), 1.4);
 
-  // Kinetic chain 3 (distal): explosive straight piston extension (0.03..0.22) + linear snap-back (0.28..0.60)
+  // Kinetic chain 3 (distal): ballistic straight extension (0.03..0.21) + immediate elastic snap-back (0.24..0.54)
   const piston =
     phase < 0.03
       ? 0
-      : phase < 0.22
-        ? Math.pow(Math.sin(((phase - 0.03) / 0.19) * Math.PI * 0.5), 0.88)
-        : phase <= 0.28
+      : phase < 0.21
+        ? Math.pow(Math.sin(((phase - 0.03) / 0.18) * Math.PI * 0.5), 0.85)
+        : phase <= 0.24
           ? 1
-          : phase < 0.6
-            ? Math.pow(Math.max(0, Math.cos(((phase - 0.28) / 0.32) * Math.PI * 0.5)), 1.1)
+          : phase < 0.54
+            ? Math.pow(Math.max(0, 1 - (phase - 0.24) / 0.3), 1.25)
             : 0;
 
   // Terminal inward fist/forearm pronation (~75-85 deg) locking knuckles horizontal right at impact
@@ -804,17 +804,17 @@ export function poseHeroStraightPunch(
     );
   }
 
-  // Compact non-punching lead guard tucked cleanly at cheek/jaw height while shoulders whip the rear cross
+  // Compact non-punching lead guard held clear in front of lead cheek/chin while shoulders whip the rear cross
   const guardW = poseW * 0.92;
   slerpCalibratedLimb(
     guardUpper,
     bones.modelRoot,
-    -punchXSign * 0.08,
-    -0.8,
-    0.44 - 0.16 * torsoWhip,
+    -punchXSign * 0.06,
+    -0.78,
+    0.58 - 0.12 * torsoWhip,
     0,
-    0.48,
-    0.88,
+    0.58,
+    0.81,
     guFwd?.x ?? 0,
     guFwd?.y ?? 0,
     guFwd?.z ?? 1,
@@ -823,12 +823,12 @@ export function poseHeroStraightPunch(
   slerpCalibratedLimb(
     guardFore,
     bones.modelRoot,
-    punchXSign * 0.22,
-    0.88,
-    0.42 - 0.12 * torsoWhip,
+    punchXSign * 0.18,
+    0.76,
+    0.64 - 0.08 * torsoWhip,
     0,
-    0.52,
-    0.85,
+    0.62,
+    0.78,
     gfFwd?.x ?? 0,
     gfFwd?.y ?? 0,
     gfFwd?.z ?? 1,
