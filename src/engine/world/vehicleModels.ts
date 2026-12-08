@@ -611,17 +611,25 @@ export function buildSculptedWheelGeometry(caliperStyle: 'performance' | 'standa
     return positions.length / 3 - 1;
   };
 
-  // Multi-profile radial tire sidewall, chamfered tread shoulders, machined alloy bead flange & deep barrel
+  // Multi-profile radial tire sidewall, circumferential rain-groove tread channels, bead rim flange & barrel
   const profile: Array<[number, number, [number, number, number]]> = [
     [-0.24, 0.59, [0.30, 0.32, 0.36]],
     [-0.36, 0.64, [0.88, 0.91, 0.96]],
-    [-0.44, 0.71, [0.25, 0.27, 0.30]],
+    [-0.45, 0.68, [0.33, 0.35, 0.39]],
+    [-0.44, 0.72, [0.25, 0.27, 0.30]],
     [-0.50, 0.87, [0.21, 0.22, 0.25]],
-    [-0.41, 0.995, [0.16, 0.17, 0.19]],
-    [0.0, 1.00, [0.18, 0.19, 0.21]],
-    [0.41, 0.995, [0.16, 0.17, 0.19]],
+    [-0.41, 0.995, [0.18, 0.19, 0.21]],
+    [-0.24, 0.992, [0.20, 0.21, 0.23]],
+    [-0.21, 0.955, [0.10, 0.11, 0.125]],
+    [-0.17, 0.998, [0.20, 0.21, 0.23]],
+    [0.0, 1.00, [0.19, 0.20, 0.22]],
+    [0.17, 0.998, [0.20, 0.21, 0.23]],
+    [0.21, 0.955, [0.10, 0.11, 0.125]],
+    [0.24, 0.992, [0.20, 0.21, 0.23]],
+    [0.41, 0.995, [0.18, 0.19, 0.21]],
     [0.50, 0.87, [0.21, 0.22, 0.25]],
-    [0.44, 0.71, [0.25, 0.27, 0.30]],
+    [0.44, 0.72, [0.25, 0.27, 0.30]],
+    [0.45, 0.68, [0.33, 0.35, 0.39]],
     [0.36, 0.64, [0.88, 0.91, 0.96]],
     [0.24, 0.59, [0.30, 0.32, 0.36]],
   ];
@@ -783,6 +791,7 @@ let cachedGlassDetailTex: THREE.CanvasTexture | null = null;
 let cachedPoliceLiveryTex: THREE.CanvasTexture | null = null;
 let cachedCargoBoxTex: THREE.CanvasTexture | null = null;
 let cachedBusHeaderTex: THREE.CanvasTexture | null = null;
+let cachedLicensePlateTex: THREE.CanvasTexture | null = null;
 
 function createCanvasTextureSafe(
   width: number,
@@ -856,11 +865,13 @@ export function getVehicleBodyDetailMaps(): VehicleDetailMaps {
       // Lower side rocker crease line & crisp upper beltline body crease along doors
       drawSeamV(x0 + 28, 280, 740, 2.4);
       drawSeamV(x1 - 24, 240, 760, 2.4);
-      // Flush door handle pocket recesses
+      // Flush door handle pocket recesses & front fender aerodynamic extraction gills
       const hx = (x0 + x1) * 0.54;
       ctx.fillStyle = 'rgb(110,128,220)';
       ctx.fillRect(hx - 6, 480, 12, 26);
       ctx.fillRect(hx - 6, 668, 12, 26);
+      drawSeamV(x0 + 44, 240, 295, 1.8);
+      drawSeamV(x0 + 54, 244, 291, 1.6);
     }
 
     // Circular fuel filler flap on rear driver quarter panel
@@ -870,15 +881,20 @@ export function getVehicleBodyDetailMaps(): VehicleDetailMaps {
     ctx.arc(0.76 * w, 775, 16, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Hood shutlines, center power-dome crease ribs, and trunk lid shutline across center hood/deck u=0.28..0.72
+    // Hood shutlines, power-dome crease ribs, front brake air intakes, trunk seam & rear diffuser strakes
     drawSeamV(0.32 * w, 65, 315, 2.4);
     drawSeamV(0.68 * w, 65, 315, 2.4);
     drawSeamH(92, 0.30 * w, 0.70 * w, 2.6);
     drawSeamV(0.43 * w, 96, 300, 1.8);
     drawSeamV(0.57 * w, 96, 300, 1.8);
+    drawSeamH(38, 0.26 * w, 0.38 * w, 2.2);
+    drawSeamH(38, 0.62 * w, 0.74 * w, 2.2);
     drawSeamH(915, 0.28 * w, 0.72 * w, 2.6);
     drawSeamV(0.33 * w, 760, 915, 2.2);
     drawSeamV(0.67 * w, 760, 915, 2.2);
+    for (const df of [0.39, 0.45, 0.55, 0.61]) {
+      drawSeamV(df * w, 955, 1005, 1.8);
+    }
   });
 
   const roughnessMap = createCanvasTextureSafe(1024, 1024, (ctx, w, h) => {
@@ -1054,6 +1070,29 @@ function getBusHeaderTexture(): THREE.CanvasTexture | null {
   return cachedBusHeaderTex;
 }
 
+function getLicensePlateTexture(): THREE.CanvasTexture | null {
+  if (cachedLicensePlateTex) return cachedLicensePlateTex;
+  cachedLicensePlateTex = createCanvasTextureSafe(
+    128,
+    64,
+    (ctx, w, h) => {
+      ctx.fillStyle = '#f4f7f9';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#0f766e';
+      ctx.fillRect(0, 0, w, 12);
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(w * 0.38, h * 0.36, w * 0.24, h * 0.28);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 26px monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('VCE 604', w * 0.5, h * 0.62);
+    },
+    true,
+  );
+  return cachedLicensePlateTex;
+}
+
 const cachedBodyGeos = new Map<ParkedVehicleKind, THREE.BufferGeometry>();
 const cachedGlassGeos = new Map<ParkedVehicleKind, THREE.BufferGeometry>();
 let cachedWheelGeo: THREE.BufferGeometry | null = null;
@@ -1064,6 +1103,7 @@ let cachedChromeMat: THREE.MeshStandardMaterial | null = null;
 let cachedPoliceWhiteMat: THREE.MeshStandardMaterial | null = null;
 let cachedCargoBoxMat: THREE.MeshStandardMaterial | null = null;
 let cachedBusStripeMat: THREE.MeshStandardMaterial | null = null;
+let cachedPlateMat: THREE.MeshStandardMaterial | null = null;
 let cachedHeadlightMat: THREE.MeshBasicMaterial | null = null;
 let cachedDrlMat: THREE.MeshBasicMaterial | null = null;
 let cachedReverseMat: THREE.MeshBasicMaterial | null = null;
@@ -1082,6 +1122,7 @@ export interface SharedAutomotiveMaterials {
   trimMat: THREE.MeshStandardMaterial;
   policeDoorMat: THREE.MeshStandardMaterial;
   cargoBoxMat: THREE.MeshStandardMaterial;
+  plateMat: THREE.MeshStandardMaterial;
 }
 
 let cachedSharedFleetPaintMat: THREE.MeshPhysicalMaterial | null = null;
@@ -1154,6 +1195,14 @@ export function ensureSharedDrivingMaterials(): void {
     });
   }
   if (!cachedBusStripeMat) cachedBusStripeMat = new THREE.MeshStandardMaterial({ color: 0x164e78, roughness: 0.35, metalness: 0.28 });
+  if (!cachedPlateMat) {
+    cachedPlateMat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      map: getLicensePlateTexture(),
+      roughness: 0.34,
+      metalness: 0.22,
+    });
+  }
   if (!cachedHeadlightMat) cachedHeadlightMat = new THREE.MeshBasicMaterial({ color: 0xeef6ff });
   if (!cachedDrlMat) cachedDrlMat = new THREE.MeshBasicMaterial({ color: 0xdff6ff });
   if (!cachedReverseMat) cachedReverseMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
@@ -1223,6 +1272,7 @@ export function getSharedAutomotiveMaterials(): SharedAutomotiveMaterials {
     trimMat: cachedTrimMat!,
     policeDoorMat: cachedPoliceWhiteMat!,
     cargoBoxMat: cachedCargoBoxMat!,
+    plateMat: cachedPlateMat!,
   };
 }
 
@@ -1233,9 +1283,11 @@ export type VehicleDetailRole =
   | 'police_door'
   | 'cargo_box'
   | 'bus_stripe'
+  | 'plate'
   | 'headlight'
   | 'drl'
   | 'taillight'
+  | 'marker_red'
   | 'reverse'
   | 'amber'
   | 'strobe_red'
@@ -1284,11 +1336,11 @@ export function buildVehicleDetailLayout(kind: ParkedVehicleKind): {
   if (kind === 'suv' || kind === 'pickup') {
     trim.push({ x: 0, y: grilleY - 0.07, z: len * 0.499, w: w * 0.50, h: 0.028, d: 0.03, role: 'chrome' });
   }
-  // Chrome nose & trunk emblem badges + recessed license plates
-  trim.push({ x: 0, y: grilleY + grilleH * 0.42, z: len * 0.501, w: 0.11, h: 0.055, d: 0.025, role: 'chrome' });
-  trim.push({ x: 0, y: spec.groundClear + 0.13, z: len * 0.498, w: 0.34, h: 0.13, d: 0.025, role: 'dark_trim' });
-  trim.push({ x: 0, y: spec.beltY * 0.66, z: -len * 0.496, w: 0.34, h: 0.14, d: 0.03, role: 'dark_trim' });
-  trim.push({ x: 0, y: spec.beltY * 0.86, z: -len * 0.494, w: w * 0.38, h: 0.032, d: 0.03, role: 'chrome' });
+  // Chrome nose & trunk emblem badges + stamped Leonida license plates recessed inside nose & rear fascia
+  trim.push({ x: 0, y: grilleY + grilleH * 0.42, z: len * 0.494, w: 0.11, h: 0.055, d: 0.025, role: 'chrome' });
+  trim.push({ x: 0, y: spec.groundClear + 0.13, z: len * 0.492, w: 0.33, h: 0.135, d: 0.025, role: 'plate' });
+  trim.push({ x: 0, y: spec.beltY * 0.66, z: -len * 0.490, w: 0.33, h: 0.145, d: 0.03, role: 'plate' });
+  trim.push({ x: 0, y: spec.beltY * 0.86, z: -len * 0.489, w: w * 0.36, h: 0.032, d: 0.03, role: 'chrome' });
 
   // 3. Dual / Quad Chrome Exhaust Tips tucked neatly beneath rear diffuser
   const exhaustOffsets =
@@ -1309,22 +1361,40 @@ export function buildVehicleDetailLayout(kind: ParkedVehicleKind): {
     });
   }
 
-  // 4. Sculpted Two-Piece Wing Mirrors & Flush Metallic Door Handles
+  // 4. Sculpted Two-Piece Wing Mirrors, Cowl Wipers, Beltline Chrome, Side-Marker Reflectors & Sunroof/Antennas
   if (kind !== 'bus') {
     const mirrorZ = spec.cowlZ * len - 0.12;
+    // Matte cowl wiper plenum strip + twin 3D wiper arms
+    trim.push({ x: 0, y: spec.beltY + 0.025, z: spec.cowlZ * len + 0.02, w: w * 0.74, h: 0.032, d: 0.11, role: 'dark_trim' });
+    for (const wx of [-w * 0.18, w * 0.14]) {
+      trim.push({ x: wx, y: spec.beltY + 0.05, z: spec.cowlZ * len - 0.04, w: w * 0.26, h: 0.024, d: 0.035, role: 'dark_trim' });
+    }
     for (const side of [-1, 1]) {
       trim.push({ x: side * (w * 0.45), y: spec.beltY + 0.04, z: mirrorZ, w: 0.11, h: 0.04, d: 0.06, role: 'dark_trim' });
       trim.push({ x: side * (w * 0.515), y: spec.beltY + 0.065, z: mirrorZ - 0.015, w: 0.15, h: 0.095, d: 0.17, role: 'body_paint' });
-      // Front & Rear flush chrome handles
+      // Bright chrome window beltline trim strip + front/rear flush chrome handles
+      trim.push({ x: side * (w * 0.474), y: spec.beltY + 0.014, z: -len * 0.04, w: 0.024, h: 0.022, d: len * 0.42, role: 'chrome' });
       trim.push({ x: side * (w * 0.482), y: spec.beltY - 0.09, z: len * 0.03, w: 0.035, h: 0.032, d: 0.17, role: 'chrome' });
       if (kind !== 'muscle' && kind !== 'pickup') {
         trim.push({ x: side * (w * 0.482), y: spec.beltY - 0.09, z: -len * 0.15, w: 0.035, h: 0.032, d: 0.16, role: 'chrome' });
       }
+      // FMVSS Amber front & crimson rear bumper side-marker reflectors flush inside fenders
+      lights.push({ x: side * (w * 0.468), y: spec.groundClear + 0.28, z: len * 0.39, w: 0.035, h: 0.045, d: 0.12, role: 'amber' });
+      lights.push({ x: side * (w * 0.472), y: spec.groundClear + 0.32, z: -len * 0.40, w: 0.035, h: 0.045, d: 0.12, role: 'marker_red' });
+    }
+    if (kind === 'sedan' || kind === 'suv' || kind === 'muscle') {
+      // Glossy panoramic sunroof recess & roof-mounted aerodynamic shark-fin antenna
+      const roofMidZ = (spec.roofFrontZ + spec.roofRearZ) * 0.5 * len;
+      trim.push({ x: 0, y: spec.height + 0.008, z: roofMidZ + 0.12, w: w * 0.52, h: 0.025, d: 0.72, role: 'dark_trim' });
+      trim.push({ x: 0, y: spec.height + 0.035, z: spec.roofRearZ * len + 0.14, w: 0.055, h: 0.085, d: 0.18, role: 'body_paint' });
     }
   } else {
-    // Transit bus long side mirror booms
+    // Transit bus long side mirror booms & amber DOT side clearance lamps
     for (const side of [-1, 1]) {
       trim.push({ x: side * (w * 0.53), y: 2.05, z: len * 0.47, w: 0.12, h: 0.28, d: 0.14, role: 'dark_trim' });
+      for (const lz of [-len * 0.36, 0, len * 0.36]) {
+        lights.push({ x: side * (w * 0.498), y: 0.65, z: lz, w: 0.04, h: 0.06, d: 0.14, role: 'amber' });
+      }
     }
   }
 
@@ -1395,16 +1465,16 @@ export function buildVehicleDetailLayout(kind: ParkedVehicleKind): {
         : 0.82;
 
   for (const side of [-1, 1]) {
-    const hx = side * (w * 0.34);
-    // Front black lamp housing bezel + crisp projector optic + sleek white DRL LED brow
-    trim.push({ x: hx, y: headY, z: len * 0.483, w: 0.40, h: 0.145, d: 0.06, role: 'dark_trim' });
-    lights.push({ x: hx, y: headY + 0.01, z: len * 0.490, w: 0.30, h: 0.085, d: 0.06, role: 'headlight' });
-    lights.push({ x: hx, y: headY - 0.05, z: len * 0.492, w: 0.35, h: 0.032, d: 0.05, role: 'drl' });
+    const hx = side * (w * 0.275);
+    // Front black lamp housing bezel + crisp projector optic + sleek white DRL LED brow (recessed flush inside fender curve!)
+    trim.push({ x: hx, y: headY, z: len * 0.470, w: 0.32, h: 0.135, d: 0.06, role: 'dark_trim' });
+    lights.push({ x: hx, y: headY + 0.01, z: len * 0.477, w: 0.24, h: 0.075, d: 0.06, role: 'headlight' });
+    lights.push({ x: hx, y: headY - 0.045, z: len * 0.479, w: 0.28, h: 0.028, d: 0.05, role: 'drl' });
 
-    // Rear smoked tail housing bezel + LED light blade + white reverse lens + amber sidemarker
-    trim.push({ x: hx, y: tailY, z: -len * 0.485, w: 0.44, h: 0.145, d: 0.06, role: 'dark_trim' });
-    lights.push({ x: hx, y: tailY, z: -len * 0.491, w: 0.38, h: 0.105, d: 0.06, role: 'taillight' });
-    lights.push({ x: side * (w * 0.22), y: tailY - 0.015, z: -len * 0.493, w: 0.10, h: 0.055, d: 0.04, role: 'reverse' });
+    // Rear smoked tail housing bezel + LED light blade + white reverse lens (flush inside tapered trunk corners!)
+    trim.push({ x: hx, y: tailY, z: -len * 0.472, w: 0.36, h: 0.135, d: 0.06, role: 'dark_trim' });
+    lights.push({ x: hx, y: tailY, z: -len * 0.478, w: 0.30, h: 0.095, d: 0.06, role: 'taillight' });
+    lights.push({ x: side * (w * 0.19), y: tailY - 0.015, z: -len * 0.481, w: 0.095, h: 0.05, d: 0.04, role: 'reverse' });
   }
 
   // Police low-profile dual-deck LED lightbar (black center chassis + red/blue pods + center takedown)
@@ -1528,7 +1598,9 @@ export function spawnSculptedDrivingVehicle(
               ? cachedCargoBoxMat!
               : part.role === 'bus_stripe'
                 ? cachedBusStripeMat!
-                : cachedTrimMat!;
+                : part.role === 'plate'
+                  ? cachedPlateMat!
+                  : cachedTrimMat!;
     const pm = new THREE.Mesh(geom, mat);
     pm.position.set(part.x, part.y, part.z);
     if (isExhaust) {
@@ -1563,7 +1635,7 @@ export function spawnSculptedDrivingVehicle(
         ? cachedHeadlightMat!
         : lPart.role === 'drl'
           ? cachedDrlMat!
-          : lPart.role === 'taillight'
+          : lPart.role === 'taillight' || lPart.role === 'marker_red'
             ? taillightMat
             : lPart.role === 'reverse'
               ? cachedReverseMat!
@@ -1583,12 +1655,12 @@ export function spawnSculptedDrivingVehicle(
         ? 1.05
         : 0.82;
   const leftSignalMesh = new THREE.Mesh(cachedUnitBox!, cachedTurnAmberMat!);
-  leftSignalMesh.position.set(spec.width * 0.44, tailY, -spec.length * 0.494);
-  leftSignalMesh.scale.set(0.14, 0.10, 0.08);
+  leftSignalMesh.position.set(spec.width * 0.35, tailY, -spec.length * 0.481);
+  leftSignalMesh.scale.set(0.11, 0.09, 0.07);
   leftSignalMesh.visible = false;
   const rightSignalMesh = new THREE.Mesh(cachedUnitBox!, cachedTurnAmberMat!);
-  rightSignalMesh.position.set(-spec.width * 0.44, tailY, -spec.length * 0.494);
-  rightSignalMesh.scale.set(0.14, 0.10, 0.08);
+  rightSignalMesh.position.set(-spec.width * 0.35, tailY, -spec.length * 0.481);
+  rightSignalMesh.scale.set(0.11, 0.09, 0.07);
   rightSignalMesh.visible = false;
   chassisGroup.add(leftSignalMesh, rightSignalMesh);
 

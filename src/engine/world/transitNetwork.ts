@@ -434,10 +434,13 @@ function buildBoxNetwork(
 ): void {
   const decks: MatrixBatch[] = [];
   const barriers: MatrixBatch[] = [];
+  const barrierDelineators: MatrixBatch[] = [];
   const columns: MatrixBatch[] = [];
+  const pierPlinths: MatrixBatch[] = [];
   const pierCaps: MatrixBatch[] = [];
   const lightPosts: MatrixBatch[] = [];
   const lightArms: MatrixBatch[] = [];
+  const lightHoods: MatrixBatch[] = [];
   const lightGlows: MatrixBatch[] = [];
   const deckLightPools: MatrixBatch[] = [];
   const metroBeds: MatrixBatch[] = [];
@@ -450,7 +453,8 @@ function buildBoxNetwork(
     for (let i = 1; i < route.samples.length; i++) {
       const a = route.samples[i - 1];
       const b = route.samples[i];
-      makeBoxInstance(decks, a.x, a.y, a.z, b.x, b.y, b.z, 32, 1.35);
+      // Pad deck & barrier chord lengths slightly so wide curved segments miter cleanly without V-gaps
+      makeBoxInstance(decks, a.x, a.y, a.z, b.x, b.y, b.z, 32, 1.35, 0, 0, 3.2);
 
       // Tapered NJ Concrete outer guardrails + raised highway center median barrier
       for (const side of [-15.85, 0, 15.85]) {
@@ -466,6 +470,7 @@ function buildBoxNetwork(
           side === 0 ? 0.96 : 1.08,
           side,
           side === 0 ? 1.10 : 1.15,
+          1.6,
         );
       }
 
@@ -475,7 +480,7 @@ function buildBoxNetwork(
       const hwyYaw = Math.atan2(dx, dz);
       const qYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), hwyYaw);
 
-      if (i % 3 === 0) {
+      if (i % 2 === 0) {
         const ground = groundHeight(b.x, b.z);
         const height = Math.max(2, b.y - ground - 1.5);
         // Twin concrete pier columns + flared precast hammerhead pier cap supporting deck girder cleanly
@@ -489,6 +494,13 @@ function buildBoxNetwork(
               new THREE.Vector3(2.8, height, 2.8),
             ),
           });
+          pierPlinths.push({
+            matrix: new THREE.Matrix4().compose(
+              new THREE.Vector3(px, ground + 0.65, pz),
+              qYaw,
+              new THREE.Vector3(3.55, 1.35, 3.55),
+            ),
+          });
         }
         pierCaps.push({
           matrix: new THREE.Matrix4().compose(
@@ -497,7 +509,10 @@ function buildBoxNetwork(
             new THREE.Vector3(24.5, 1.55, 3.6),
           ),
         });
-        // Twin-arm brushed aluminum highway light standard on center median barrier
+      }
+
+      if (i % 3 === 0) {
+        // Twin-arm brushed aluminum highway light standard on center median barrier + cobra-head luminaire hoods
         const postBaseY = b.y + 1.58;
         const postH = 8.4;
         lightPosts.push({
@@ -517,11 +532,18 @@ function buildBoxNetwork(
         for (const lSide of [-3.1, 3.1]) {
           const lx = b.x + Math.cos(hwyYaw) * lSide;
           const lz = b.z - Math.sin(hwyYaw) * lSide;
+          lightHoods.push({
+            matrix: new THREE.Matrix4().compose(
+              new THREE.Vector3(lx, postBaseY + postH + 0.02, lz),
+              qYaw,
+              new THREE.Vector3(0.94, 0.16, 0.44),
+            ),
+          });
           lightGlows.push({
             matrix: new THREE.Matrix4().compose(
-              new THREE.Vector3(lx, postBaseY + postH - 0.12, lz),
+              new THREE.Vector3(lx, postBaseY + postH - 0.10, lz),
               qYaw,
-              new THREE.Vector3(0.68, 0.12, 0.34),
+              new THREE.Vector3(0.68, 0.08, 0.32),
             ),
           });
           // Warm roadway light-pool wash directly onto the highway lanes below each cobra-head fixture
@@ -532,6 +554,17 @@ function buildBoxNetwork(
               new THREE.Vector3(poolX, b.y + 0.71, poolZ),
               new THREE.Quaternion(),
               new THREE.Vector3(1.4, 1, 1.4),
+            ),
+          });
+        }
+        for (const dSide of [-15.85, 0, 15.85]) {
+          const rx = b.x - (dz / segLen) * dSide;
+          const rz = b.z + (dx / segLen) * dSide;
+          barrierDelineators.push({
+            matrix: new THREE.Matrix4().compose(
+              new THREE.Vector3(rx, b.y + (dSide === 0 ? 1.60 : 1.71), rz),
+              qYaw,
+              new THREE.Vector3(0.18, 0.11, 0.08),
             ),
           });
         }
@@ -630,6 +663,19 @@ function buildBoxNetwork(
   );
   addInstancedBatch(
     scene,
+    pierPlinths,
+    createWeatheredConcreteMaterial(texLoader, 0x767b82),
+    'Highway Pier Plinths',
+  );
+  addInstancedBatch(
+    scene,
+    barrierDelineators,
+    new THREE.MeshBasicMaterial({ color: 0xffc850 }),
+    'Highway Barrier Delineators',
+    false,
+  );
+  addInstancedBatch(
+    scene,
     pierCaps,
     createWeatheredConcreteMaterial(texLoader, 0x999da3),
     'Highway Hammerhead Pier Caps',
@@ -645,6 +691,12 @@ function buildBoxNetwork(
     lightArms,
     new THREE.MeshStandardMaterial({ color: 0xb5bec8, metalness: 0.80, roughness: 0.30 }),
     'Highway Light Arms',
+  );
+  addInstancedBatch(
+    scene,
+    lightHoods,
+    new THREE.MeshStandardMaterial({ color: 0x3b434e, metalness: 0.72, roughness: 0.36 }),
+    'Highway Luminaire Hoods',
   );
   addInstancedBatch(
     scene,
@@ -1009,8 +1061,8 @@ function updateMovingVehicles(
 
   const muscleSpec = getVehicleMetricSpec('muscle');
   const axleZ = muscleSpec.length * muscleSpec.wheelBaseFrac;
-  const hwHalfW = muscleSpec.width * 0.34;
-  const hwHalfL = muscleSpec.length * 0.49;
+  const hwHalfW = muscleSpec.width * 0.275;
+  const hwHalfL = muscleSpec.length * 0.476;
 
   for (let i = 0; i < vehicles.length; i++) {
     const vehicle = vehicles[i];
@@ -1038,11 +1090,13 @@ function updateMovingVehicles(
     mesh.setMatrixAt(i, dummy.matrix);
     if (glassMesh) glassMesh.setMatrixAt(i, dummy.matrix);
     if (wheelMesh) {
+      const wheelSpin = (vehicle.distance / muscleSpec.wheelR) * vehicle.direction;
       for (let wi = 0; wi < 2; wi++) {
         const zOff = wi === 0 ? axleZ : -axleZ;
         lightOffsetTmp.set(0, muscleSpec.wheelR, zOff).applyEuler(dummy.rotation).add(sampled.position);
         wheelDummy.position.copy(lightOffsetTmp);
-        wheelDummy.rotation.copy(dummy.rotation);
+        wheelDummy.rotation.order = 'YXZ';
+        wheelDummy.rotation.set(pitch + wheelSpin, yaw, 0);
         wheelDummy.scale.set(1, 1, 1);
         wheelDummy.updateMatrix();
         wheelMesh.setMatrixAt(i * 2 + wi, wheelDummy.matrix);

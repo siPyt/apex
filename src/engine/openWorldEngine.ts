@@ -1711,8 +1711,20 @@ export class ApexOpenWorldEngine {
       v.body.position.x = nextX;
       v.body.position.z = nextZ;
     } else {
-      this.drivingSpeed *= -0.25;
-      this.cameraShake = Math.max(this.cameraShake, 0.25);
+      const curX = v.body.position.x;
+      const curZ = v.body.position.z;
+      const hitX = this.worldEnv.queryBuildingAt(nextX, curZ, 1.35, groundY);
+      const hitZ = this.worldEnv.queryBuildingAt(curX, nextZ, 1.35, groundY);
+      if (!hitX || groundY >= hitX.roofY - 1.1) {
+        v.body.position.x = nextX;
+        this.drivingSpeed *= 0.88;
+      } else if (!hitZ || groundY >= hitZ.roofY - 1.1) {
+        v.body.position.z = nextZ;
+        this.drivingSpeed *= 0.88;
+      } else {
+        this.drivingSpeed *= -0.25;
+        this.cameraShake = Math.max(this.cameraShake, 0.25);
+      }
     }
     v.body.position.y = THREE.MathUtils.lerp(v.body.position.y, groundY + halfH + 0.04, Math.min(1, dt * 20));
     v.body.velocity.set(fwdX * this.drivingSpeed, 0, fwdZ * this.drivingSpeed);
@@ -3423,13 +3435,7 @@ export class ApexOpenWorldEngine {
     if (this.drivingVehicle) {
       this.updateDrivenVehicleControls(dt, moveForward, moveRight, boostRequested);
       const v = this.drivingVehicle;
-      const sunDir = this.atmoController.sunDirection;
-      this.sunLight.target.position.set(this.playerPos.x, this.playerPos.y, this.playerPos.z);
-      this.sunLight.position.set(
-        this.playerPos.x + sunDir.x * 185,
-        this.playerPos.y + sunDir.y * 185,
-        this.playerPos.z + sunDir.z * 185,
-      );
+      this.updateSunShadowTarget();
       if (this.wantedLevel > 0) {
         this.updateWantedHeatState(dt);
       }
@@ -3597,7 +3603,31 @@ export class ApexOpenWorldEngine {
 
     this.animateApexRig(dt, isMoving, boostRequested);
 
-    // Texel-snap the shadow target along the active sun ortho basis so shadows never crawl when moving.
+    this.updateSunShadowTarget();
+    // Position character fill light between camera and APEX so hero & nearby enemies stay 100% clear from every angle!
+    this.heroKeyLight.position.set(
+      this.playerPos.x + Math.sin(this.camYaw) * 2.4,
+      this.playerPos.y + 2.45,
+      this.playerPos.z + Math.cos(this.camYaw) * 2.4,
+    );
+
+    if (this.heldVehicle || this.liftPhase !== 'none') {
+      this.updateOneHandCarLift(dt);
+    }
+  }
+
+  /**
+   * Realistic one-handed car lift.
+   * reach  -> APEX squares up, crouches and slides his right palm under the car's sill while a
+   *           lightning lash drags the car into reach.
+   * press  -> leg drive + shoulder rack, then one-arm overhead lockout; the car pivots on the palm.
+   * hold   -> car balanced on a single open palm; inertia makes it sway/tilt as he moves.
+   * windup -> elbow cocks behind the head before the overhand release.
+   */
+  /**
+   * Texel-snaps the directional sun shadow frustum onto world shadow texels on foot AND while driving.
+   */
+  private updateSunShadowTarget(): void {
     const sunDir = this.atmoController.sunDirection;
     const zx = sunDir.x;
     const zy = sunDir.y;
@@ -3619,26 +3649,8 @@ export class ApexOpenWorldEngine {
     const snapZ = rz * qx + uz * qy + zz * qz;
     this.sunLight.target.position.set(snapX, snapY, snapZ);
     this.sunLight.position.set(snapX + zx * 185, snapY + zy * 185, snapZ + zz * 185);
-    // Position character fill light between camera and APEX so hero & nearby enemies stay 100% clear from every angle!
-    this.heroKeyLight.position.set(
-      this.playerPos.x + Math.sin(this.camYaw) * 2.4,
-      this.playerPos.y + 2.45,
-      this.playerPos.z + Math.cos(this.camYaw) * 2.4,
-    );
-
-    if (this.heldVehicle || this.liftPhase !== 'none') {
-      this.updateOneHandCarLift(dt);
-    }
   }
 
-  /**
-   * Realistic one-handed car lift.
-   * reach  -> APEX squares up, crouches and slides his right palm under the car's sill while a
-   *           lightning lash drags the car into reach.
-   * press  -> leg drive + shoulder rack, then one-arm overhead lockout; the car pivots on the palm.
-   * hold   -> car balanced on a single open palm; inertia makes it sway/tilt as he moves.
-   * windup -> elbow cocks behind the head before the overhand release.
-   */
   private updateOneHandCarLift(dt: number): void {
     this.liftTimer += dt;
     const car = this.heldVehicle;
@@ -6140,15 +6152,21 @@ export class ApexOpenWorldEngine {
     const rightZ = -Math.sin(this.camYaw) * this.shoulderOffset;
 
     // True GTA6-style human eye-level 3rd-person framing for 6'2" (1.88 m) APEX (scales cleanly when hoisting buses/trucks/boats!)
-    const heldHalfL =
+    const heldShape =
       this.heldVehicle && this.heldVehicle.body.shapes[0] instanceof CANNON.Box
-        ? this.heldVehicle.body.shapes[0].halfExtents.z
-        : 2.25;
-    const heldExtraDist = this.heldVehicle ? Math.min(7.5, Math.max(0, heldHalfL - 2.4) * 0.88) : 0;
+        ? this.heldVehicle.body.shapes[0]
+        : null;
+    const driveShape =
+      this.drivingVehicle && this.drivingVehicle.body.shapes[0] instanceof CANNON.Box
+        ? this.drivingVehicle.body.shapes[0]
+        : null;
+    const heldExtraDist = heldShape ? Math.min(7.5, Math.max(0, heldShape.halfExtents.z - 2.4) * 0.88) : 0;
+    const driveExtraDist = driveShape ? Math.min(8.5, Math.max(0, driveShape.halfExtents.z - 2.4) * 1.15) : 0;
+    const driveExtraHeight = driveShape ? Math.max(0, driveShape.halfExtents.y - 0.8) : 0;
     const baseFollow = this.heldVehicle
       ? 7.4 + heldExtraDist
       : this.drivingVehicle
-        ? 6.3
+        ? 6.3 + driveExtraDist
         : this.isFlying
           ? 6.6
           : this.currentInterior
@@ -6158,10 +6176,14 @@ export class ApexOpenWorldEngine {
     const closeBlend = 1 - THREE.MathUtils.smoothstep(this.camZoom, 0.42, 0.85);
     const heightOffset = this.heldVehicle
       ? 2.32 + heldExtraDist * 0.22
-      : THREE.MathUtils.lerp(1.66, 1.68, closeBlend);
+      : this.drivingVehicle
+        ? 1.66 + driveExtraHeight * 1.35
+        : THREE.MathUtils.lerp(1.66, 1.68, closeBlend);
     const lookAnchorY = this.heldVehicle
       ? 1.88
-      : THREE.MathUtils.lerp(1.46, 1.66, closeBlend);
+      : this.drivingVehicle
+        ? 1.46 + driveExtraHeight * 0.95
+        : THREE.MathUtils.lerp(1.46, 1.66, closeBlend);
 
     const anchorX = this.playerPos.x + rightX;
     const anchorY = this.playerPos.y + heightOffset;

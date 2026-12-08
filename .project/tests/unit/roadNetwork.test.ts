@@ -123,6 +123,13 @@ describe('Greater Leonida road network & expanded geography', () => {
     // Airport <-> Key Leonida South Bay Causeway Bridge (z = 2880)
     expect(getGroundHeightAt(-740, 2880, 14)).toBeGreaterThan(3.0);
 
+    // Bayshore Canal cross-bridge smoothly arches from 0m at mainland curbs over canal below elevated I-95
+    expect(getGroundHeightAt(-1102, 0, 0)).toBeCloseTo(0, 3);
+    expect(getGroundHeightAt(-1080, 0, 0)).toBeGreaterThan(0.4);
+    expect(getGroundHeightAt(-1080, 0, 0)).toBeLessThan(1.0);
+    expect(getGroundHeightAt(-1058, 0, 0)).toBeCloseTo(0, 3);
+    expect(getGroundHeightAt(-1080, 0, 15)).toBeGreaterThan(12);
+
     // Bridge-landing T-junctions allow turning onto island & causeway cross-streets
     expect(findCrossRoadForTurn('x', -640, 880, 6)).not.toBeNull();
     expect(findCrossRoadForTurn('z', 2000, 1280, 6)).not.toBeNull();

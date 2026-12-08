@@ -494,21 +494,24 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
            float ewStopEast = aaBoxMask(s, vec2(16.25, -5.2), vec2(0.28, 4.7));
            white = max(white, max(max(nsStopNorth, nsStopSouth), max(ewStopWest, ewStopEast)));
 
-           // 4. High-Contrast Continental Zebra Crosswalk Bars (every 1.48m across pedestrian crossing)
+           // 4. High-Contrast Continental Zebra Crosswalk Bars + FDOT Transverse Edge Striping
            float barRepX = abs(fract((s.x + 0.74) / 1.48) - 0.5) * 1.48;
            float barRepZ = abs(fract((s.y + 0.74) / 1.48) - 0.5) * 1.48;
            float cwNS = step(abs(ax), 11.4) * aaStripeMask(abs(az - 13.8), 1.25) * aaStripeMask(barRepX, 0.32);
            float cwEW = step(abs(az), 11.4) * aaStripeMask(abs(ax - 13.8), 1.25) * aaStripeMask(barRepZ, 0.32);
-           white = max(white, max(cwNS, cwEW));
+           float cwEdgeNS = step(abs(ax), 11.6) * max(aaStripeMask(abs(az - 12.28), 0.08), aaStripeMask(abs(az - 15.32), 0.08));
+           float cwEdgeEW = step(abs(az), 11.6) * max(aaStripeMask(abs(ax - 12.28), 0.08), aaStripeMask(abs(ax - 15.32), 0.08));
+           white = max(white, max(max(cwNS, cwEW), max(cwEdgeNS, cwEdgeEW) * 0.85));
 
-           // 5. Crisp White Directional Lane Arrows at 22m before intersections (both N-S & E-W right-hand lanes)
+           // 5. Crisp White Directional Lane Arrows at 22m before intersections (all 4 approach legs on right-hand lanes)
            for (int li = 0; li < 2; li++) {
              float loff = li == 0 ? 3.4 : 7.8;
-             // Northbound (+Z wait: +X right-hand moving -Z -> s.y > 0) & Southbound (s.x < 0, s.y < 0)
+             // Northbound (-Z travel at s.x = +loff, s.y = +22) & Southbound (+Z travel at s.x = -loff, s.y = -22)
              white = max(white, laneArrowMask(vec2(s.x - loff, -(s.y - 22.0))));
              white = max(white, laneArrowMask(vec2(-(s.x + loff), s.y + 22.0)));
-             white = max(white, laneArrowMask(vec2(-(s.y - loff), s.x - 22.0)));
-             white = max(white, laneArrowMask(vec2(s.y + loff, -(s.x + 22.0))));
+             // Eastbound (+X travel at s.y = +loff, s.x = -22) & Westbound (-X travel at s.y = -loff, s.x = +22)
+             white = max(white, laneArrowMask(vec2(-(s.y - loff), s.x + 22.0)));
+             white = max(white, laneArrowMask(vec2(s.y + loff, -(s.x - 22.0))));
            }
 
            // 6. Raised Reflective Pavement Markers (Botts' Dots / Cat's Eyes every 9m along center & lane line)
@@ -600,12 +603,21 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
            float tarCrack = (1.0 - smoothstep(0.0, 0.036, crackWave)) * step(0.48, roadNoise(vWorldRoadXZ * 0.08));
            asphaltCol = mix(asphaltCol, vec3(0.024, 0.025, 0.028), tarCrack * 0.78);
 
-           // Storm-drain grates near curb gutters every 40m & iron utility manholes
+           // Storm-drain grates near curb gutters every 40m & circular cast-iron roadway utility manholes
            float nsGrate = step(abs(ax - 12.42), 0.32) * step(abs(fract(vWorldRoadXZ.y / 40.0) - 0.5) * 40.0, 0.55) * step(15.5, az);
            float ewGrate = step(abs(az - 12.42), 0.32) * step(abs(fract(vWorldRoadXZ.x / 40.0) - 0.5) * 40.0, 0.55) * step(15.5, ax);
            float grateSlot = step(0.45, fract(vWorldRoadXZ.x * 11.0 + vWorldRoadXZ.y * 11.0));
            float grateMask = max(nsGrate, ewGrate);
            asphaltCol = mix(asphaltCol, mix(vec3(0.02, 0.02, 0.025), vec3(0.16, 0.17, 0.18), grateSlot), grateMask);
+
+           float mhDist = min(
+             length(vec2(abs(ax - 5.1) - 0.0, abs(fract(vWorldRoadXZ.y / 48.0) - 0.5) * 48.0)) + (az < 16.5 ? 5.0 : 0.0),
+             length(vec2(abs(fract(vWorldRoadXZ.x / 48.0) - 0.5) * 48.0, abs(az - 5.1))) + (ax < 16.5 ? 5.0 : 0.0)
+           );
+           float mhLid = 1.0 - smoothstep(0.36, 0.40, mhDist);
+           float mhRim = smoothstep(0.32, 0.35, mhDist) * (1.0 - smoothstep(0.37, 0.40, mhDist));
+           float mhTex = 0.72 + 0.28 * sin(mhDist * 58.0);
+           asphaltCol = mix(asphaltCol, mix(vec3(0.14, 0.15, 0.165) * mhTex, vec3(0.24, 0.25, 0.27), mhRim), mhLid * 0.90);
 
            // Razor-sharp analytical FDOT yellow & white thermoplastic markings with subtle stone bleed-through
            vec3 marks = evalRoadMarkings(vWorldRoadXZ);
@@ -685,13 +697,21 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
              bumpXZ += domeF * 1.2 * (1.0 - smoothstep(0.18, 0.35, length(domeF)));
            }
          }
-         // Curb lip bevel normal at ±12.97m
+         // Curb lip bevel + granite curb-block joint grooves at ±12.97m
          float curbSignX = sign(nS.x);
          float curbSignZ = sign(nS.y);
          float curbBandX = exp(-pow((nAx - 12.97) * 7.5, 2.0));
          float curbBandZ = exp(-pow((nAz - 12.97) * 7.5, 2.0));
-         if (nAz > 12.8) bumpXZ.x -= curbSignX * curbBandX * 0.95;
-         if (nAx > 12.8) bumpXZ.y -= curbSignZ * curbBandZ * 0.95;
+         float curbJointX = 1.0 - smoothstep(0.02, 0.06, abs(fract(vWorldRoadXZ.y / 1.85) - 0.5) * 1.85);
+         float curbJointZ = 1.0 - smoothstep(0.02, 0.06, abs(fract(vWorldRoadXZ.x / 1.85) - 0.5) * 1.85);
+         if (nAz > 12.8) {
+           bumpXZ.x -= curbSignX * curbBandX * 0.95;
+           bumpXZ.y += curbJointX * curbBandX * 0.45;
+         }
+         if (nAx > 12.8) {
+           bumpXZ.y -= curbSignZ * curbBandZ * 0.95;
+           bumpXZ.x += curbJointZ * curbBandZ * 0.45;
+         }
 
          if (!nInSidewalk) {
            // 3D hemispherical Botts' Dot road-stud profile, raised thermoplastic paint edge bevel & puddles
@@ -830,22 +850,30 @@ export function createHighwayDeckMaterial(texLoader: THREE.TextureLoader): THREE
            float whiteLane = hwyStripe(abs(absZ - 6.60), 0.085) * (1.0 - dashLong);
            float whiteFog = hwyStripe(abs(absZ - fogPos), 0.095);
 
-           // Steel finger bridge expansion joints crossing laterally every ~22m
+           // Steel finger bridge expansion joints crossing laterally every ~22m + reflective Cat's-Eye lane studs
            float jointPos = abs(fract((vHwyLocalM.x + 11.0) / 22.0) - 0.5) * 22.0;
            float steelJoint = 1.0 - smoothstep(0.06, 0.14, jointPos);
            float toothPattern = step(0.5, fract(absZ * 4.5));
            vec3 jointCol = mix(vec3(0.04, 0.04, 0.045), vec3(0.32, 0.34, 0.37), toothPattern);
 
+           float studAlong = abs(fract((vHwyLocalM.x + 1000.0) * 0.11) - 0.56) * 9.09;
+           float laneStud = 1.0 - smoothstep(0.06, 0.11, length(vec2(abs(absZ - 6.60), studAlong)));
+           float medStud = 1.0 - smoothstep(0.06, 0.11, length(vec2(abs(absZ - 1.25), abs(fract((vHwyLocalM.x + 4.5) / 9.0) - 0.5) * 9.0)));
+
            float wetAmt = clamp(uRoadWetness, 0.0, 1.0);
-           vec3 roadCol = deckBase * (1.0 - 0.30 * wetAmt);
+           vec3 roadCol = deckBase * (1.0 - 0.28 * wetAmt);
            roadCol = mix(roadCol, vec3(0.86, 0.61, 0.12), yellowMedian * 0.90);
            roadCol = mix(roadCol, vec3(0.86, 0.88, 0.90), max(whiteLane, whiteFog) * 0.90);
+           roadCol = mix(roadCol, vec3(0.95, 0.97, 1.0), laneStud * 0.92);
+           roadCol = mix(roadCol, vec3(1.0, 0.74, 0.16), medStud * 0.92);
            roadCol = mix(roadCol, jointCol, steelJoint * 0.85);
            diffuseColor.rgb = roadCol;
          } else {
-           // Bridge concrete fascia girder & soffit (precast weathered limestone/concrete + form-tie ribs)
+           // Bridge concrete fascia girder & soffit (precast weathered limestone/concrete + form-tie ribs & deck drain scupper stains)
            float ribBeat = 1.0 - 0.16 * (1.0 - smoothstep(0.0, 0.22, abs(fract(vHwyLocalM.x / 6.0) - 0.5) * 6.0));
-           vec3 girderConcrete = vec3(0.42, 0.41, 0.39) * mix(0.84, 1.14, luma) * ribBeat;
+           float scupperCycle = abs(fract(vHwyLocalM.x / 18.0) - 0.5) * 18.0;
+           float scupperStain = 1.0 - 0.22 * (1.0 - smoothstep(0.08, 0.32, scupperCycle));
+           vec3 girderConcrete = vec3(0.42, 0.41, 0.39) * mix(0.84, 1.14, luma) * ribBeat * scupperStain;
            if (vHwyLocalN.y < -0.5) girderConcrete *= 0.72; // Natural underside shadow soffit
            diffuseColor.rgb = girderConcrete;
          }
@@ -865,13 +893,14 @@ export function createHighwayDeckMaterial(texLoader: THREE.TextureLoader): THREE
         `vec3 nHwy = texture2D(normalMap, vHwyWorldXZ / 2.0).xyz * 2.0 - 1.0;
          vec2 bHwy = nHwy.xy * (vHwyLocalN.y > 0.5 ? 0.95 : 0.45);
          if (vHwyLocalN.y > 0.5) {
-           // Longitudinal highway concrete/asphalt diamond tine grooves + rumble strip dimples,
-           // perturbing the existing sloped ramp view-space normal cleanly instead of flattening inclines!
+           // Longitudinal highway concrete/asphalt diamond tine grooves, rumble strip dimples, & steel expansion-joint relief
            bHwy.y += sin(vHwyLocalM.y * 55.0) * 0.16;
            float halfW = max(10.0, vHwyHalfW);
            float rumPos = (halfW > 14.6 ? 11.8 : halfW - 2.35) + 0.55;
            float inRum = hwyStripe(abs(abs(vHwyLocalM.y) - rumPos), 0.28);
            bHwy.x += sin(vHwyLocalM.x * 16.0) * 0.55 * inRum;
+           float nJoint = 1.0 - smoothstep(0.06, 0.14, abs(fract((vHwyLocalM.x + 11.0) / 22.0) - 0.5) * 22.0);
+           bHwy.y += sin(vHwyLocalM.y * 28.0) * 0.65 * nJoint;
            normal = normalize(normal + mat3(viewMatrix) * vec3(bHwy.x, 0.0, bHwy.y) * 0.38);
          } else {
            normal = normalize(normal + vec3(bHwy.x, bHwy.y, 0.0) * 0.35);

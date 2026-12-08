@@ -473,6 +473,7 @@ export function buildStreetPropsAndAtmosphere(
     localZ: number;
   }> = [];
   const trimBoxes: BoxEntry[] = []; // Splitters, honeycomb grilles, chrome exhausts, mirrors, handles, pushbars
+  const plateBoxes: BoxEntry[] = [];
   const policeDoorBoxes: BoxEntry[] = [];
   const cargoBoxes: BoxEntry[] = [];
   const lightBoxes: BoxEntry[] = [];
@@ -502,6 +503,8 @@ export function buildStreetPropsAndAtmosphere(
     wheelCount: number;
     trimStart: number;
     trimCount: number;
+    plateStart: number;
+    plateCount: number;
     policeDoorIdx: number;
     cargoBoxIdx: number;
     lightStart: number;
@@ -519,6 +522,7 @@ export function buildStreetPropsAndAtmosphere(
     const aoIdx = contactShadows.length;
     const wheelStart = wheelEntries.length;
     const trimStart = trimBoxes.length;
+    const plateStart = plateBoxes.length;
     const lightStart = lightBoxes.length;
     let policeDoorIdx = -1;
     let cargoBoxIdx = -1;
@@ -583,6 +587,22 @@ export function buildStreetPropsAndAtmosphere(
         });
         continue;
       }
+      if (part.role === 'plate') {
+        const [wx, wz] = localOffset(vp.x, vp.z, vp.rotY, part.x, part.z);
+        plateBoxes.push({
+          x: wx,
+          y: vp.y + part.y,
+          z: wz,
+          w: part.w,
+          h: part.h,
+          d: part.d,
+          rotY: vp.rotY,
+          localX: part.x,
+          localY: part.y,
+          localZ: part.z,
+        });
+        continue;
+      }
       const col =
         part.role === 'chrome'
           ? chromeCol
@@ -600,7 +620,7 @@ export function buildStreetPropsAndAtmosphere(
           ? headCol
           : lPart.role === 'drl'
             ? drlCol
-            : lPart.role === 'taillight'
+            : lPart.role === 'taillight' || lPart.role === 'marker_red'
               ? tailCol
               : lPart.role === 'reverse'
                 ? reverseCol
@@ -639,6 +659,8 @@ export function buildStreetPropsAndAtmosphere(
       wheelCount: wheelEntries.length - wheelStart,
       trimStart,
       trimCount: trimBoxes.length - trimStart,
+      plateStart,
+      plateCount: plateBoxes.length - plateStart,
       policeDoorIdx,
       cargoBoxIdx,
       lightStart,
@@ -677,6 +699,19 @@ export function buildStreetPropsAndAtmosphere(
     if (tb.color) vehicleTrimInst.setColorAt(idx, tb.color);
   });
   if (vehicleTrimInst.instanceColor) vehicleTrimInst.instanceColor.needsUpdate = true;
+
+  let plateInst: THREE.InstancedMesh | null = null;
+  if (plateBoxes.length > 0) {
+    plateInst = new THREE.InstancedMesh(unitBox, sharedAutoMats.plateMat, plateBoxes.length);
+    plateBoxes.forEach((pl, idx) => {
+      dummy.position.set(pl.x, pl.y, pl.z);
+      dummy.rotation.set(0, pl.rotY, 0);
+      dummy.scale.set(pl.w, pl.h, pl.d);
+      dummy.updateMatrix();
+      plateInst!.setMatrixAt(idx, dummy.matrix);
+    });
+    scene.add(plateInst);
+  }
 
   let policeDoorInst: THREE.InstancedMesh | null = null;
   if (policeDoorBoxes.length > 0) {
@@ -793,6 +828,14 @@ export function buildStreetPropsAndAtmosphere(
   for (const ax of [-800, -480, -240, -160, -80, 0, 80, 160, 240, 320]) {
     for (let bz = -840; bz <= 840; bz += 80) {
       if (isReservedCorridorBlock(ax, bz)) continue;
+      if (isCityParkBlock(ax + 15, bz) || isCityParkBlock(ax - 15, bz)) continue;
+      const hEast = getGroundHeightAt(ax + 15, bz, 0);
+      const hWest = getGroundHeightAt(ax - 15, bz, 0);
+      if (hEast < -0.05 || hEast > 0.35 || hWest < -0.05 || hWest > 0.35) continue;
+
+      // Avoid Spawn Avenue Skyway columns & station along x = -15.6 (place West furniture on East curb instead!)
+      const onSkywayBlock = ax === 0 && Math.abs(bz) <= 340;
+      const westSide = onSkywayBlock ? 1 : -1;
 
       // 3-Piece Sculpted Street Fire Hydrant (Base Flange + Octagonal Barrel + Side Hose Nozzles & Dome Cap)
       const hx = ax + 13.8;
@@ -805,7 +848,7 @@ export function buildStreetPropsAndAtmosphere(
       // Sidewalk Parking Meters beside Downtown Curb Parking Bays
       if (Math.abs(ax) <= 240 && Math.abs(bz) <= 520) {
         for (const pzOff of [-22, 6]) {
-          const pmx = ax - 13.55;
+          const pmx = ax + westSide * 13.55;
           const pmz = bz + pzOff;
           solidProps.push({ x: pmx, y: 0.58, z: pmz, w: 0.08, h: 1.16, d: 0.08, rotY: 0, color: meterDarkCol });
           solidProps.push({ x: pmx, y: 1.24, z: pmz, w: 0.18, h: 0.28, d: 0.15, rotY: 0, color: hydrantChromeCol });
@@ -814,7 +857,7 @@ export function buildStreetPropsAndAtmosphere(
 
       // Municipal trash bin + sidewalk bench + ground contact shadows
       solidProps.push({
-        x: ax - 14.3,
+        x: ax + westSide * 14.3,
         y: 0.54,
         z: bz - 16,
         w: 0.56,
@@ -823,10 +866,10 @@ export function buildStreetPropsAndAtmosphere(
         rotY: 0,
         color: binTealCol,
       });
-      contactShadows.push({ x: ax - 14.3, y: 0.025, z: bz - 16, w: 0.95, d: 0.95, rotY: 0 });
+      contactShadows.push({ x: ax + westSide * 14.3, y: 0.025, z: bz - 16, w: 0.95, d: 0.95, rotY: 0 });
 
       solidProps.push({
-        x: ax - 16.4,
+        x: ax + westSide * 16.4,
         y: 0.42,
         z: bz,
         w: 0.65,
@@ -835,13 +878,13 @@ export function buildStreetPropsAndAtmosphere(
         rotY: 0,
         color: benchWoodCol,
       });
-      contactShadows.push({ x: ax - 16.4, y: 0.025, z: bz, w: 1.15, d: 2.35, rotY: 0 });
+      contactShadows.push({ x: ax + westSide * 16.4, y: 0.025, z: bz, w: 1.15, d: 2.35, rotY: 0 });
 
       // Glass Transit Bus Shelter + Ground-Contact AO Shadow Quad!
       if (Math.abs(bz % 160) === 40 || (ax === 0 && bz === 40)) {
-        const sx = ax - 15.2;
+        const sx = ax + westSide * 15.2;
         const sz = bz - 18;
-        contactShadows.push({ x: sx - 0.15, y: 0.025, z: sz, w: 2.45, d: 5.05, rotY: 0 });
+        contactShadows.push({ x: sx + westSide * 0.15, y: 0.025, z: sz, w: 2.45, d: 5.05, rotY: 0 });
 
         solidProps.push({
           x: sx,
@@ -854,7 +897,7 @@ export function buildStreetPropsAndAtmosphere(
           color: shelterDarkCol,
         });
         solidProps.push({
-          x: sx - 0.68,
+          x: sx + westSide * 0.68,
           y: 1.26,
           z: sz - 2.0,
           w: 0.14,
@@ -864,7 +907,7 @@ export function buildStreetPropsAndAtmosphere(
           color: shelterDarkCol,
         });
         solidProps.push({
-          x: sx - 0.68,
+          x: sx + westSide * 0.68,
           y: 1.26,
           z: sz + 2.0,
           w: 0.14,
@@ -874,7 +917,7 @@ export function buildStreetPropsAndAtmosphere(
           color: shelterDarkCol,
         });
         solidProps.push({
-          x: sx - 0.35,
+          x: sx + westSide * 0.35,
           y: 0.44,
           z: sz,
           w: 0.52,
@@ -884,7 +927,7 @@ export function buildStreetPropsAndAtmosphere(
           color: benchWoodCol,
         });
         shelterGlassBoxes.push({
-          x: sx - 0.68,
+          x: sx + westSide * 0.68,
           y: 1.32,
           z: sz,
           w: 0.06,
@@ -1059,6 +1102,11 @@ export function buildStreetPropsAndAtmosphere(
         }
         if (rec.trimCount > 0) vehicleTrimInst.instanceMatrix.needsUpdate = true;
 
+        for (let p = rec.plateStart; p < rec.plateStart + rec.plateCount; p++) {
+          plateInst?.setMatrixAt(p, zeroMat);
+        }
+        if (rec.plateCount > 0 && plateInst) plateInst.instanceMatrix.needsUpdate = true;
+
         if (rec.policeDoorIdx >= 0 && policeDoorInst) {
           policeDoorInst.setMatrixAt(rec.policeDoorIdx, zeroMat);
           policeDoorInst.instanceMatrix.needsUpdate = true;
@@ -1120,6 +1168,13 @@ export function buildStreetPropsAndAtmosphere(
           tm.scale.set(tb.w, tb.h, tb.d);
           tm.castShadow = true;
           group.add(tm);
+        }
+        for (let p = rec.plateStart; p < rec.plateStart + rec.plateCount; p++) {
+          const pl = plateBoxes[p];
+          const pm = new THREE.Mesh(unitBox, sharedAutoMats.plateMat);
+          pm.position.set(pl.localX ?? 0, pl.localY ?? 0.5, pl.localZ ?? 0);
+          pm.scale.set(pl.w, pl.h, pl.d);
+          group.add(pm);
         }
         if (rec.policeDoorIdx >= 0) {
           const pb = policeDoorBoxes[rec.policeDoorIdx];
@@ -1573,6 +1628,15 @@ export function buildStreetPropsAndAtmosphere(
     poleMat,
     lamps.length,
   );
+  const luminaireHoodInst = new THREE.InstancedMesh(
+    unitBox,
+    new THREE.MeshStandardMaterial({
+      color: 0x3b434e,
+      metalness: 0.72,
+      roughness: 0.36,
+    }),
+    lamps.length,
+  );
 
   const sigCount = lamps.filter((l) => l.hasTrafficSignal).length;
   // Each signal gantry mounts 2 overhead multi-lens signal housings (front + back faces visible) + 1 street-name blade + pedestrian head
@@ -1599,6 +1663,16 @@ export function buildStreetPropsAndAtmosphere(
     }),
     Math.max(1, sigCount),
   );
+  // FDOT retroreflective gold-rimmed signal backplates framing each overhead signal housing
+  const signalBackplateInst = new THREE.InstancedMesh(
+    unitBox,
+    new THREE.MeshStandardMaterial({
+      color: 0xd6ad22,
+      roughness: 0.38,
+      metalness: 0.25,
+    }),
+    Math.max(1, sigCount * 2),
+  );
 
   const poolGeo = new THREE.PlaneGeometry(11, 11);
   poolGeo.rotateX(-Math.PI / 2);
@@ -1611,6 +1685,7 @@ export function buildStreetPropsAndAtmosphere(
   let bulbIdx = 0;
   let signalHousingIdx = 0;
   let bladeIdx = 0;
+  let backplateIdx = 0;
   const bulbWarm = new THREE.Color(0xfff0d4);
   const sigRed = new THREE.Color(0xff2238);
   const sigAmb = new THREE.Color(0xffad1f);
@@ -1653,6 +1728,12 @@ export function buildStreetPropsAndAtmosphere(
     armInst.setMatrixAt(i, dummy.matrix);
 
     const lampDist = lp.hasTrafficSignal ? 8.6 : 3.8;
+    dummy.position.set(lp.x + dirX * lampDist, lp.y + 7.45, lp.z + dirZ * lampDist);
+    dummy.rotation.set(0, yaw, 0);
+    dummy.scale.set(1.18, 0.15, 0.44);
+    dummy.updateMatrix();
+    luminaireHoodInst.setMatrixAt(i, dummy.matrix);
+
     dummy.position.set(lp.x + dirX * lampDist, lp.y + 7.34, lp.z + dirZ * lampDist);
     dummy.rotation.set(0, yaw, 0);
     dummy.scale.set(0.92, 0.12, 0.34);
@@ -1699,6 +1780,12 @@ export function buildStreetPropsAndAtmosphere(
         dummy.scale.set(0.42, 1.18, 0.26);
         dummy.updateMatrix();
         signalHousingInst.setMatrixAt(signalHousingIdx++, dummy.matrix);
+
+        dummy.position.set(hx, lp.y + 6.80, hz);
+        dummy.rotation.set(0, yaw, 0);
+        dummy.scale.set(0.60, 1.36, 0.025);
+        dummy.updateMatrix();
+        signalBackplateInst.setMatrixAt(backplateIdx++, dummy.matrix);
 
         for (const faceSign of [-1, 1]) {
           const lx = hx + lensPerpX * faceSign * 0.145;
@@ -1750,8 +1837,8 @@ export function buildStreetPropsAndAtmosphere(
   });
   if (emissiveBulbInst.instanceColor) emissiveBulbInst.instanceColor.needsUpdate = true;
   if (lightPoolInst.instanceColor) lightPoolInst.instanceColor.needsUpdate = true;
-  scene.add(poleInst, poleBaseInst, armInst, signalHousingInst, emissiveBulbInst, lightPoolInst);
-  if (sigCount > 0) scene.add(streetBladeInst);
+  scene.add(poleInst, poleBaseInst, armInst, luminaireHoodInst, signalHousingInst, emissiveBulbInst, lightPoolInst);
+  if (sigCount > 0) scene.add(streetBladeInst, signalBackplateInst);
 
   let signalElapsed = 16.5;
   let lastSignalWindow = -1;

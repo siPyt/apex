@@ -127,7 +127,10 @@ describe('Ambient traffic, crowds, and sculpted driving vehicles', () => {
 
     expect(scene.getObjectByName('Greater Leonida Highway Lights')).toBeInstanceOf(THREE.InstancedMesh);
     expect(scene.getObjectByName('Highway Roadway Light Pools')).toBeInstanceOf(THREE.InstancedMesh);
+    expect(scene.getObjectByName('Highway Pier Plinths')).toBeInstanceOf(THREE.InstancedMesh);
+    expect(scene.getObjectByName('Highway Barrier Delineators')).toBeInstanceOf(THREE.InstancedMesh);
     expect(scene.getObjectByName('Highway Hammerhead Pier Caps')).toBeInstanceOf(THREE.InstancedMesh);
+    expect(scene.getObjectByName('Highway Luminaire Hoods')).toBeInstanceOf(THREE.InstancedMesh);
     expect(scene.getObjectByName('Highway Luminaire Heads')).toBeInstanceOf(THREE.InstancedMesh);
     const guardRails = scene.getObjectByName('Highway Guard Rails') as THREE.InstancedMesh;
     expect(guardRails).toBeInstanceOf(THREE.InstancedMesh);
@@ -183,6 +186,18 @@ describe('Ambient traffic, crowds, and sculpted driving vehicles', () => {
     const busLayout = buildVehicleDetailLayout('bus');
     expect(busLayout.lights.some((p) => p.role === 'bus_route')).toBe(true);
 
+    const sedanLayout = buildVehicleDetailLayout('sedan');
+    expect(sedanLayout.trim.filter((p) => p.role === 'plate')).toHaveLength(2);
+    expect(sedanLayout.trim.some((p) => p.role === 'body_paint')).toBe(true);
+    expect(sedanLayout.trim.filter((p) => p.role === 'dark_trim').length).toBeGreaterThanOrEqual(10);
+    expect(sedanLayout.lights.some((p) => p.role === 'amber')).toBe(true);
+    expect(sedanLayout.lights.some((p) => p.role === 'marker_red')).toBe(true);
+    for (const lp of sedanLayout.lights) {
+      if (lp.role === 'headlight' || lp.role === 'taillight') {
+        expect(Math.abs(lp.x) + lp.w * 0.5).toBeLessThan(1.92 * 0.45);
+      }
+    }
+
     const mats = getSharedAutomotiveMaterials();
     expect(mats.paintMat).toBeInstanceOf(THREE.MeshPhysicalMaterial);
     expect(mats.paintMat.metalness).toBeLessThan(0.5);
@@ -190,5 +205,6 @@ describe('Ambient traffic, crowds, and sculpted driving vehicles', () => {
     expect(mats.glassMat).toBeInstanceOf(THREE.MeshPhysicalMaterial);
     expect(mats.policeDoorMat).toBeInstanceOf(THREE.MeshStandardMaterial);
     expect(mats.cargoBoxMat).toBeInstanceOf(THREE.MeshStandardMaterial);
+    expect(mats.plateMat).toBeInstanceOf(THREE.MeshStandardMaterial);
   });
 });

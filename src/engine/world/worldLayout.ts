@@ -732,7 +732,7 @@ export function getGroundHeightAt(x: number, z: number, currentY?: number): numb
     if (Math.abs(x - -1080) < 22) {
       for (const cbz of CANAL_CROSS_BRIDGES_Z) {
         if (Math.abs(z - cbz) <= 14) {
-          return 0.45;
+          return bridgeArchProfile(x, -1102, -1058, 0.52);
         }
       }
       return -0.25;

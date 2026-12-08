@@ -294,14 +294,16 @@ export function buildLandmarksAndDistricts(
     steps: number,
     pillarEvery: number,
     addPhysics: boolean,
+    hasCenterBarrier = widthZ >= 24,
+    groundQueryY = 50,
   ) => {
     const stepLen = (endX - startX) / steps;
     for (let i = 0; i < steps; i++) {
       const x0 = startX + i * stepLen;
       const x1 = x0 + stepLen;
       const xm = (x0 + x1) * 0.5;
-      const y0 = getGroundHeightAt(x0, centerZ, 50);
-      const y1 = getGroundHeightAt(x1, centerZ, 50);
+      const y0 = getGroundHeightAt(x0, centerZ, groundQueryY);
+      const y1 = getGroundHeightAt(x1, centerZ, groundQueryY);
       const ym = (y0 + y1) * 0.5;
       const slopeAngle = Math.atan2(y1 - y0, stepLen);
       const chord = Math.hypot(stepLen, y1 - y0) + 0.35;
@@ -334,7 +336,7 @@ export function buildLandmarksAndDistricts(
         });
       }
       // Center concrete New Jersey divider on wide 6-lane spans
-      if (widthZ >= 24) {
+      if (hasCenterBarrier) {
         jerseyBarriers.push({
           x: xm,
           y: ym + 0.46,
@@ -502,33 +504,9 @@ export function buildLandmarksAndDistricts(
   addSampledSpanZ(-1120, 2830, 2894, 26, 2, 1, true);
   addSampledSpanX(-1135, -340, 2880, 28, 18, 2, true);
 
-  // 6) 6 Bayshore Canal Street Cross-Bridges
+  // 6) 6 Bayshore Canal Street Cross-Bridges (smoothly cambered arch joining mainland roads flush at y = 0)
   for (const cbz of CANAL_CROSS_BRIDGES_Z) {
-    deckSegments.push({
-      x: -1080,
-      y: 0.1,
-      z: cbz,
-      w: 50,
-      h: 0.7,
-      d: 28,
-      alongLen: 50,
-      acrossW: 28,
-      rotY: 0,
-      rotZ: 0,
-      addPhysics: false,
-    });
-    for (const side of [-13.6, 13.6]) {
-      jerseyBarriers.push({
-        x: -1080,
-        y: 0.9,
-        z: cbz + side,
-        len: 48,
-        h: 1.0,
-        w: 1.0,
-        rotY: 0,
-        rotZ: 0,
-      });
-    }
+    addSampledSpanX(-1102, -1058, cbz, 28, 4, 99, false, false, 0);
   }
 
   const highwayDeckMat = createHighwayDeckMaterial(texLoader);
@@ -585,10 +563,32 @@ export function buildLandmarksAndDistricts(
   });
   scene.add(jerseyInst);
 
+  const bridgeDelineators = jerseyBarriers.filter((_, idx) => idx % 3 === 0);
+  if (bridgeDelineators.length > 0) {
+    const delineatorInst = new THREE.InstancedMesh(
+      unitBox,
+      new THREE.MeshBasicMaterial({ color: 0xffc850 }),
+      bridgeDelineators.length,
+    );
+    bridgeDelineators.forEach((jb, idx) => {
+      dummy.position.set(jb.x, jb.y + jb.h * 0.5 + 0.04, jb.z);
+      dummy.rotation.set(0, jb.rotY, jb.rotZ);
+      dummy.scale.set(0.16, 0.11, 0.08);
+      dummy.updateMatrix();
+      delineatorInst.setMatrixAt(idx, dummy.matrix);
+    });
+    scene.add(delineatorInst);
+  }
+
   if (highwayLamps.length > 0) {
     const poleMat = new THREE.MeshStandardMaterial({ color: 0xaab4c0, metalness: 0.78, roughness: 0.32 });
     const hwyPostInst = new THREE.InstancedMesh(unitBox, poleMat, highwayLamps.length);
     const hwyArmInst = new THREE.InstancedMesh(unitBox, poleMat, highwayLamps.length);
+    const hwyHoodInst = new THREE.InstancedMesh(
+      unitBox,
+      new THREE.MeshStandardMaterial({ color: 0x3b434e, metalness: 0.72, roughness: 0.36 }),
+      highwayLamps.length * 2,
+    );
     const hwyHeadInst = new THREE.InstancedMesh(
       unitBox,
       new THREE.MeshBasicMaterial({ color: 0xffe4b8 }),
@@ -618,6 +618,12 @@ export function buildLandmarksAndDistricts(
       const cosY = Math.cos(hl.rotY);
       const sinY = Math.sin(hl.rotY);
       [-2.9, 2.9].forEach((side, sIdx) => {
+        dummy.position.set(hl.x + cosY * side, hl.y + lampH + 0.01, hl.z - sinY * side);
+        dummy.rotation.set(0, hl.rotY, 0);
+        dummy.scale.set(0.94, 0.15, 0.44);
+        dummy.updateMatrix();
+        hwyHoodInst.setMatrixAt(idx * 2 + sIdx, dummy.matrix);
+
         dummy.position.set(hl.x + cosY * side, hl.y + lampH - 0.12, hl.z - sinY * side);
         dummy.rotation.set(0, hl.rotY, 0);
         dummy.scale.set(0.66, 0.12, 0.34);
@@ -633,7 +639,7 @@ export function buildLandmarksAndDistricts(
       });
     });
     if (bridgePoolInst.instanceColor) bridgePoolInst.instanceColor.needsUpdate = true;
-    scene.add(hwyPostInst, hwyArmInst, hwyHeadInst, bridgePoolInst);
+    scene.add(hwyPostInst, hwyArmInst, hwyHoodInst, hwyHeadInst, bridgePoolInst);
   }
   dummy.rotation.order = 'XYZ';
 

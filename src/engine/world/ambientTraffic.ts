@@ -404,11 +404,13 @@ export function buildAmbientCityTraffic(
       const wheelBaseZ = spec.length * spec.wheelBaseFrac;
       const trackScaleX = (spec.width * 0.468) / 0.86;
       const wheelScale = spec.wheelR / 0.36;
+      const wheelSpin = (car.distance / spec.wheelR) * car.dir;
       for (let wi = 0; wi < 2; wi++) {
         const zOff = wi === 0 ? wheelBaseZ : -wheelBaseZ;
         lightOffset.set(0, spec.wheelR, zOff).applyEuler(dummy.rotation).add(pos);
         lightDummy.position.copy(lightOffset);
-        lightDummy.rotation.copy(dummy.rotation);
+        lightDummy.rotation.order = 'YXZ';
+        lightDummy.rotation.set(pitch + wheelSpin, yaw, 0);
         lightDummy.scale.set(trackScaleX, wheelScale, wheelScale);
         lightDummy.updateMatrix();
         wheelInst.setMatrixAt(i * 2 + wi, lightDummy.matrix);
@@ -416,8 +418,8 @@ export function buildAmbientCityTraffic(
 
       const headY = car.kind === 'suv' || car.kind === 'pickup' || car.kind === 'boxtruck' ? 0.90 : 0.70;
       const tailY = car.kind === 'suv' || car.kind === 'pickup' || car.kind === 'boxtruck' ? 1.02 : 0.84;
-      const halfW = spec.width * 0.34;
-      const halfL = spec.length * 0.49;
+      const halfW = spec.width * 0.275;
+      const halfL = spec.length * 0.476;
 
       const lightSpecs: Array<[number, number, number]> = [
         [-halfW, headY, halfL],
