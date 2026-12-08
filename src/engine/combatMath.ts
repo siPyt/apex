@@ -296,3 +296,84 @@ export function findSegmentObstruction(
   }
   return null;
 }
+
+export const SUPER_PUNCH_RANGE_METERS = 5.8;
+export const SUPER_PUNCH_OMNI_RANGE_METERS = 3.2;
+export const SUPER_PUNCH_LAUNCH_SPEED = 84;
+export const SUPER_PUNCH_COOLDOWN_SEC = 0.28;
+export const ZOMBIE_FLIGHT_GRAVITY = 28;
+
+/**
+ * Checks whether a zombie offset `(dx, dy, dz)` from the hero falls inside super-punch range.
+ * Very close targets within `SUPER_PUNCH_OMNI_RANGE_METERS` connect from any angle; farther
+ * targets out to `SUPER_PUNCH_RANGE_METERS` must lie in the hero's forward punch hemisphere.
+ */
+export function isZombieWithinPunchReach(
+  dx: number,
+  dy: number,
+  dz: number,
+  fwdX: number,
+  fwdZ: number,
+): boolean {
+  if (Math.abs(dy) > 3.2) return false;
+  const horizDist = Math.hypot(dx, dz);
+  if (horizDist > SUPER_PUNCH_RANGE_METERS) return false;
+  if (horizDist <= SUPER_PUNCH_OMNI_RANGE_METERS) return true;
+  const fwdLen = Math.hypot(fwdX, fwdZ) || 1;
+  const dot = (dx * (fwdX / fwdLen) + dz * (fwdZ / fwdLen)) / horizDist;
+  return dot >= -0.15;
+}
+
+/**
+ * Computes an 84 m/s ballistic launch velocity matching thrown-car travel distance so punched
+ * zombies rocket cleanly across the screen down city avenues before impacting ground or facades.
+ */
+export function computeSuperPunchVelocity(
+  aimDir: { x: number; y: number; z: number },
+  fallbackHoriz?: { x: number; z: number },
+): { x: number; y: number; z: number } {
+  const aimHorizLen = Math.hypot(aimDir.x, aimDir.z);
+  let hx = 0;
+  let hz = 1;
+  if (aimHorizLen > 0.05) {
+    hx = aimDir.x / aimHorizLen;
+    hz = aimDir.z / aimHorizLen;
+  } else if (fallbackHoriz) {
+    const fbLen = Math.hypot(fallbackHoriz.x, fallbackHoriz.z);
+    if (fbLen > 0.001) {
+      hx = fallbackHoriz.x / fbLen;
+      hz = fallbackHoriz.z / fbLen;
+    }
+  }
+  const yComp = Math.max(0.26, Math.min(0.56, aimDir.y + 0.2));
+  const horizScale = Math.sqrt(Math.max(0, 1 - yComp * yComp));
+  return {
+    x: hx * horizScale * SUPER_PUNCH_LAUNCH_SPEED,
+    y: yComp * SUPER_PUNCH_LAUNCH_SPEED,
+    z: hz * horizScale * SUPER_PUNCH_LAUNCH_SPEED,
+  };
+}
+
+/**
+ * Returns the nearest horizontal lying-flat pitch angle (`pi/2 + k*pi`) so a flung zombie
+ * settles naturally flat on its back or chest on pavement rather than freezing edgewise.
+ */
+export function resolveNearestFlatPitch(pitchRad: number): number {
+  return Math.round((pitchRad - Math.PI * 0.5) / Math.PI) * Math.PI + Math.PI * 0.5;
+}
+
+/**
+ * Computes initial chest-whip angular velocity (rad/s) for a zombie knocked backward by an
+ * impact of horizontal speed `horizSpeed`: heavy punches flip backward across full arcs, while
+ * non-lethal hits snap into a realistic weighted backward stagger.
+ */
+export function computeImpactFlipRate(
+  horizSpeed: number,
+  seedId: number,
+  lethalLaunch: boolean,
+): number {
+  if (lethalLaunch && horizSpeed > 40) {
+    return -(5.8 + (Math.abs(seedId) % 3) * 0.75);
+  }
+  return -Math.min(5.2, 2.2 + horizSpeed * 0.14);
+}

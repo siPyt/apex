@@ -440,6 +440,51 @@ class ProceduralSoundEngine {
     slam.stop(now + 0.45);
   }
 
+  /** Heavy superhuman fist swing & thunderous chest-level shockwave impact on close-range zombie punch. */
+  public playSuperPunch(hit: boolean): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const out = this.getOutputNode(ctx);
+
+    const whooshDur = hit ? 0.14 : 0.19;
+    const wLen = Math.floor(ctx.sampleRate * whooshDur);
+    const wBuf = ctx.createBuffer(1, wLen, ctx.sampleRate);
+    const wData = wBuf.getChannelData(0);
+    for (let i = 0; i < wLen; i++) {
+      const t = i / wLen;
+      wData[i] = (Math.random() * 2 - 1) * Math.sin(t * Math.PI) * (1 - t * 0.5);
+    }
+    const wSrc = ctx.createBufferSource();
+    wSrc.buffer = wBuf;
+    const wBp = ctx.createBiquadFilter();
+    wBp.type = 'bandpass';
+    wBp.frequency.setValueAtTime(hit ? 950 : 680, now);
+    wBp.frequency.exponentialRampToValueAtTime(220, now + whooshDur);
+    wBp.Q.value = 1.1;
+    const wGain = ctx.createGain();
+    wGain.gain.setValueAtTime(hit ? 0.48 : 0.22, now);
+    wGain.gain.exponentialRampToValueAtTime(0.003, now + whooshDur);
+    wSrc.connect(wBp);
+    wBp.connect(wGain);
+    wGain.connect(out);
+    wSrc.start(now);
+
+    if (!hit) return;
+
+    const thud = ctx.createOscillator();
+    thud.type = 'triangle';
+    thud.frequency.setValueAtTime(128, now);
+    thud.frequency.exponentialRampToValueAtTime(24, now + 0.32);
+    const thudGain = ctx.createGain();
+    thudGain.gain.setValueAtTime(0.62, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.004, now + 0.34);
+    thud.connect(thudGain);
+    thudGain.connect(out);
+    thud.start(now);
+    thud.stop(now + 0.34);
+  }
+
   public playPoliceGunshot(distanceMeters: number): void {
     const ctx = this.ensureContext();
     if (!ctx || distanceMeters > 120) return;

@@ -11,6 +11,12 @@ import {
   pickZombieArchetype,
   isCivilianWithinRescueRange,
   findSegmentObstruction,
+  SUPER_PUNCH_LAUNCH_SPEED,
+  ZOMBIE_FLIGHT_GRAVITY,
+  computeImpactFlipRate,
+  computeSuperPunchVelocity,
+  isZombieWithinPunchReach,
+  resolveNearestFlatPitch,
 } from '../../../src/engine/combatMath';
 import {
   createInitialTelemetry,
@@ -169,5 +175,33 @@ describe('Apex Sovereign Open-World Combat, Invulnerability & Rescue Math (AAA)'
     expect(findSegmentObstruction(0, 15, 0, 12, 15, 0, wallAtX5)).toBeNull();
     // Same-side shot ending before the building has no obstruction
     expect(findSegmentObstruction(0, 1.5, 0, 3, 1.5, 0, wallAtX5)).toBeNull();
+  });
+
+  it('connects close-range punches and launches punched zombies 100m+ across the screen matching thrown cars', () => {
+    // Zombie directly in front or beside player within melee reach connects
+    expect(isZombieWithinPunchReach(0, 0, -4.2, 0, -1)).toBe(true);
+    expect(isZombieWithinPunchReach(2.4, 0.5, 1.0, 0, -1)).toBe(true);
+    // Out-of-range zombie or zombie far above/below cannot be punched
+    expect(isZombieWithinPunchReach(0, 0, -8.5, 0, -1)).toBe(false);
+    expect(isZombieWithinPunchReach(0, 5.0, -2.0, 0, -1)).toBe(false);
+
+    const vel = computeSuperPunchVelocity({ x: 0, y: 0, z: -1 });
+    const totalSpeed = Math.hypot(vel.x, vel.y, vel.z);
+    expect(totalSpeed).toBeCloseTo(SUPER_PUNCH_LAUNCH_SPEED, 3);
+    expect(vel.y).toBeGreaterThan(18);
+
+    // Ballistic horizontal travel from chest height (1.38m) under ZOMBIE_FLIGHT_GRAVITY (28 m/s^2)
+    const flightTime = (vel.y + Math.sqrt(vel.y * vel.y + 2 * ZOMBIE_FLIGHT_GRAVITY * 1.38)) / ZOMBIE_FLIGHT_GRAVITY;
+    const horizDistance = Math.hypot(vel.x, vel.z) * flightTime;
+    expect(horizDistance).toBeGreaterThan(100);
+
+    // Backward chest-whip angular impulse & flat ground settlement target
+    const lethalFlip = computeImpactFlipRate(81, 1, true);
+    const staggerTilt = computeImpactFlipRate(12, 1, false);
+    expect(lethalFlip).toBeLessThan(-5);
+    expect(staggerTilt).toBeLessThan(0);
+    expect(staggerTilt).toBeGreaterThan(lethalFlip);
+    expect(resolveNearestFlatPitch(-1.2)).toBeCloseTo(-Math.PI * 0.5, 4);
+    expect(resolveNearestFlatPitch(-4.3)).toBeCloseTo(-Math.PI * 1.5, 4);
   });
 });

@@ -10,6 +10,7 @@ export interface GameControls {
   /** Positive zooms out. */
   zoomCameraByDelta(delta: number): void;
   setMobileFiring(active: boolean): void;
+  triggerPunch?(): void;
   triggerCarGrabOrThrow(): void;
   triggerMeteorSlam(): void;
   toggleFlight(): void;

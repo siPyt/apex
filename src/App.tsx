@@ -164,8 +164,8 @@ export const App: React.FC = () => {
                   : telemetry.drivingVehicleName
                     ? '[W/A/S/D] Steer · [Space] Drift · [H] Horn · [V] Exit Car'
                     : telemetry.nearbyDriveVehicleName
-                      ? `[V] Drive ${telemetry.nearbyDriveVehicleName} · [E] Lift · [T] Time · [R] Rain`
-                      : '[T] Time · [R] Rain · [F] Fly · [Q] Kiosk/Elevator · [V] Cars'}
+                      ? `[RMB] Punch · [V] Drive ${telemetry.nearbyDriveVehicleName} · [E] Lift · [T] Time`
+                      : '[LMB] Bolt · [RMB] Punch · [E] Lift · [F] Fly · [V] Cars · [T] Time · [R] Rain'}
             </span>
           </div>
 

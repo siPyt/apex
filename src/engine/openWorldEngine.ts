@@ -21,6 +21,12 @@ import {
   POLICE_SHOT_DAMAGE_FRACTION,
   isCivilianWithinRescueRange,
   findSegmentObstruction,
+  SUPER_PUNCH_COOLDOWN_SEC,
+  ZOMBIE_FLIGHT_GRAVITY,
+  computeImpactFlipRate,
+  computeSuperPunchVelocity,
+  isZombieWithinPunchReach,
+  resolveNearestFlatPitch,
 } from './combatMath';
 import { type MinimapBlip, TelemetrySnapshot, resolveDistrictName, resolveStreetName } from './gameState';
 import {
@@ -159,6 +165,15 @@ interface ActiveZombie {
   leapCooldown: number;
   ragdollTimer: number;
   burnTimer: number;
+  deathFlightTimer?: number;
+  ragdollElapsed?: number;
+  ragdollPitch?: number;
+  ragdollPitchRate?: number;
+  ragdollRoll?: number;
+  ragdollRollRate?: number;
+  ragdollBounceDone?: boolean;
+  ragdollSettled?: boolean;
+  ragdollGroundedTimer?: number;
   animPhase: number;
   grappledTargetId?: number | null;
   grappleTimer?: number;
@@ -299,11 +314,16 @@ export class ApexOpenWorldEngine {
     speed: number;
   }> = [];
   private readonly wildlifeDummy = new THREE.Object3D();
+  private readonly tmpRagdollEuler = new THREE.Euler();
+  private readonly tmpRagdollQuat = new THREE.Quaternion();
+  private readonly tmpRagdollVec = new THREE.Vector3();
   private machPoseBlend = 0;
   private prevPlayerYaw = Math.PI;
   private bankRoll = 0;
   private castAnimTimer = 0;
   private castHandSide = 1;
+  private punchAnimTimer = 0;
+  private punchHandSide = -1;
   private adaptiveDprScale = 1.0;
   private lowFpsStreak = 0;
   private highFpsStreak = 0;
@@ -348,6 +368,7 @@ export class ApexOpenWorldEngine {
 
   private vitals: PlayerVitalState = createInitialPlayerState();
   private primaryCooldown = 0;
+  private punchCooldown = 0;
   private slamCooldown = 0;
   private zombieSpawnTimer = 0;
   private zombieGroanTimer = 0.8;
@@ -1059,7 +1080,11 @@ export class ApexOpenWorldEngine {
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
       if (!this.drivingVehicle) {
-        this.triggerCarGrabOrThrow();
+        if (this.heldVehicle) {
+          this.requestCarThrow();
+        } else {
+          this.triggerPunch();
+        }
       }
     }
   };
@@ -1929,6 +1954,100 @@ export class ApexOpenWorldEngine {
     }
   }
 
+  /**
+   * Right-click close-range superhuman gauntlet punch: kills any zombie in reach in one hit and
+   * launches them across the avenue at the same 84 m/s ballistic speed as thrown cars.
+   */
+  public triggerPunch(): void {
+    if (this.paused || this.drivingVehicle || this.heldVehicle || this.punchCooldown > 0) return;
+    this.punchCooldown = SUPER_PUNCH_COOLDOWN_SEC;
+    this.punchAnimTimer = 0.34;
+    this.punchHandSide *= -1;
+
+    const aimDir = this.getAimDirection();
+    const camFwdX = -Math.sin(this.camYaw);
+    const camFwdZ = -Math.cos(this.camYaw);
+
+    let primaryTarget: ActiveZombie | null = null;
+    let bestScore = Infinity;
+    const candidates: Array<{ z: ActiveZombie; dist: number; align: number }> = [];
+
+    for (const z of this.zombies) {
+      if (z.hp <= 0) continue;
+      const dx = z.x - this.playerPos.x;
+      const dy = z.y - this.playerPos.y;
+      const dz = z.z - this.playerPos.z;
+      if (!isZombieWithinPunchReach(dx, dy, dz, camFwdX, camFwdZ)) continue;
+
+      const dist = Math.hypot(dx, dz);
+      const align = dist > 0.05 ? (dx * camFwdX + dz * camFwdZ) / dist : 1;
+      const score = dist * (1.35 - 0.55 * Math.max(0, align));
+      candidates.push({ z, dist, align });
+      if (score < bestScore) {
+        bestScore = score;
+        primaryTarget = z;
+      }
+    }
+
+    if (!primaryTarget) {
+      soundFX.playSuperPunch(false);
+      return;
+    }
+
+    const toPrimaryX = primaryTarget.x - this.playerPos.x;
+    const toPrimaryZ = primaryTarget.z - this.playerPos.z;
+    const toPrimaryLen = Math.hypot(toPrimaryX, toPrimaryZ) || 1;
+    const punchYaw = Math.atan2(toPrimaryX / toPrimaryLen, toPrimaryZ / toPrimaryLen);
+    this.playerYaw = punchYaw;
+    this.prevPlayerYaw = punchYaw;
+
+    const impactCenter = new THREE.Vector3(primaryTarget.x, primaryTarget.y + 1.15, primaryTarget.z);
+    const struck = candidates
+      .filter(
+        (c) =>
+          c.z === primaryTarget ||
+          Math.hypot(c.z.x - primaryTarget.x, c.z.z - primaryTarget.z) <= 2.35,
+      )
+      .sort((a, b) => a.dist - b.dist)
+      .slice(0, 3);
+
+    soundFX.playSuperPunch(true);
+    this.cameraShake = Math.max(this.cameraShake, 0.34);
+    this.spawnShockwaveRing(impactCenter, ApexOpenWorldEngine.NEON_BLUE_BOLT, 5.2, 0.28);
+    this.spawnSparkBurst(impactCenter, 0xe0f7ff, 22);
+    this.spawnBloodBurst(impactCenter, 14);
+
+    const punchHand = this.punchHandSide > 0 ? this.hero?.rightHand : this.hero?.leftHand;
+    if (punchHand && this.hero) {
+      this.hero.root.updateMatrixWorld(true);
+      const fistPos = punchHand.getWorldPosition(new THREE.Vector3()).lerp(impactCenter, 0.25);
+      this.lightning.strike(fistPos, impactCenter, {
+        thickness: 0.72,
+        lifetime: 0.16,
+        branches: 2,
+        restrikes: 0,
+        impact: false,
+      });
+    }
+
+    for (const c of struck) {
+      const z = c.z;
+      const toZX = z.x - this.playerPos.x;
+      const toZZ = z.z - this.playerPos.z;
+      const toZLen = Math.hypot(toZX, toZZ) || 1;
+      const useCamAim = c.align > 0.35;
+      const velData = computeSuperPunchVelocity(
+        useCamAim ? aimDir : { x: toZX / toZLen, y: Math.max(0.08, aimDir.y), z: toZZ / toZLen },
+        { x: toZX / toZLen, z: toZZ / toZLen },
+      );
+      const punchVel = new THREE.Vector3(velData.x, velData.y, velData.z);
+      z.y += 0.28;
+      z.deathFlightTimer = 4.5;
+      this.damageZombie(z, Math.max(z.hp, z.maxHp) + 100, punchVel, false);
+      z.ragdollRollRate = this.punchHandSide * (2.1 + (z.id % 3) * 0.55);
+    }
+  }
+
   /** World position of the fist that is throwing the current bolt (alternates L/R). */
   private getCastingFistPosition(): THREE.Vector3 {
     const hand = this.castHandSide > 0 ? this.hero?.rightHand : this.hero?.leftHand;
@@ -2440,6 +2559,10 @@ export class ApexOpenWorldEngine {
   private releaseZombieRig(archetype: ZombieArchetype, rig: RealZombieRig): void {
     this.setZombieBurn(rig, 0);
     rig.root.visible = false;
+    rig.root.rotation.set(0, 0, 0);
+    if (rig.root.children[0]) rig.root.children[0].visible = true;
+    rig.bodyPivot.quaternion.identity();
+    rig.bodyPivot.position.set(0, 0, 0);
     rig.hpBarGroup.visible = false;
     this.zombieRigPool[archetype].push(rig);
   }
@@ -2783,6 +2906,123 @@ export class ApexOpenWorldEngine {
     z.clawTimer = 0;
     z.clawStrikePending = false;
     z.isLeapingAirborne = false;
+
+    const hSpd = Math.hypot(knockback.x, knockback.z);
+    if (hSpd > 1.2) {
+      z.facingYaw = Math.atan2(-knockback.x, -knockback.z);
+      z.rig.root.rotation.y = z.facingYaw;
+    }
+    z.ragdollElapsed = 0;
+    z.ragdollBounceDone = false;
+    z.ragdollSettled = false;
+    z.ragdollGroundedTimer = 0;
+    z.ragdollPitch = 0;
+    z.ragdollRoll = 0;
+    z.ragdollPitchRate = computeImpactFlipRate(hSpd, z.id, z.hp <= 0);
+    const sign = z.id % 2 === 0 ? 1 : -1;
+    z.ragdollRollRate = z.hp <= 0 && hSpd > 40 ? sign * (1.8 + (z.id % 3) * 0.5) : sign * 0.85;
+  }
+
+  private applyZombieRagdollPivot(z: ActiveZombie, groundFloor: number, collapse: number): void {
+    const pitch = z.ragdollPitch ?? 0;
+    const roll = z.ragdollRoll ?? 0;
+    if (Math.abs(pitch) < 0.005 && Math.abs(roll) < 0.005) {
+      z.rig.bodyPivot.quaternion.identity();
+      z.rig.bodyPivot.position.set(0, 0, 0);
+      return;
+    }
+    const comY = z.archetype === 'brute' ? 1.08 : 0.92;
+    this.tmpRagdollEuler.set(pitch, 0, roll, 'XYZ');
+    this.tmpRagdollQuat.setFromEuler(this.tmpRagdollEuler);
+    this.tmpRagdollVec.set(0, comY, 0).applyQuaternion(this.tmpRagdollQuat);
+    const groundSupport = THREE.MathUtils.clamp(1 - Math.max(0, z.y - groundFloor) / 0.65, 0, 1);
+    const horizontalness = 1 - Math.abs(Math.cos(pitch));
+    const floorDrop = Math.max(groundSupport, collapse * 0.65) * horizontalness * (comY - 0.16);
+    z.rig.bodyPivot.quaternion.copy(this.tmpRagdollQuat);
+    z.rig.bodyPivot.position.set(
+      -this.tmpRagdollVec.x,
+      comY - this.tmpRagdollVec.y - floorDrop,
+      -this.tmpRagdollVec.z,
+    );
+  }
+
+  private stepZombieRagdollMotion(
+    z: ActiveZombie,
+    dt: number,
+  ): { nextFloor: number; collapse: number } {
+    z.ragdollElapsed = (z.ragdollElapsed ?? 0) + dt;
+    z.ragdollTimer = Math.max(0, z.ragdollTimer - dt);
+    z.vy -= ZOMBIE_FLIGHT_GRAVITY * dt;
+
+    const nx = z.x + z.vx * dt;
+    const nz = z.z + z.vz * dt;
+    if (!this.worldEnv.queryBuildingAt(nx, nz, 0.5, z.y)) {
+      z.x = nx;
+      z.z = nz;
+    } else {
+      if (Math.hypot(z.vx, z.vz) > 14) {
+        this.spawnSparkBurst(new THREE.Vector3(z.x, z.y + 1.0, z.z), 0xcbd5e1, 10);
+        if (z.hp <= 0) this.spawnBloodBurst(new THREE.Vector3(z.x, z.y + 1.0, z.z), 8);
+      }
+      z.vx *= -0.18;
+      z.vz *= -0.18;
+      z.ragdollPitchRate = (z.ragdollPitchRate ?? 0) * 0.35;
+      if (z.hp <= 0) {
+        z.deathFlightTimer = Math.min(z.deathFlightTimer ?? 0, 0.9);
+      }
+    }
+
+    z.y += z.vy * dt;
+    const nextFloor = Math.max(0, this.worldEnv.getGroundHeightAt(z.x, z.z, 0));
+
+    if (z.y <= nextFloor) {
+      if (z.vy < -6.5 && !z.ragdollBounceDone) {
+        z.ragdollBounceDone = true;
+        z.y = nextFloor + 0.08;
+        z.vy = Math.min(8.4, -z.vy * 0.34);
+        z.vx *= 0.62;
+        z.vz *= 0.62;
+        z.ragdollPitchRate = (z.ragdollPitchRate ?? 0) * 0.48;
+        z.ragdollRollRate = (z.ragdollRollRate ?? 0) * 0.35;
+        this.spawnSparkBurst(new THREE.Vector3(z.x, nextFloor + 0.2, z.z), 0x94a3b8, 9);
+        if (z.hp <= 0) this.spawnBloodBurst(new THREE.Vector3(z.x, nextFloor + 0.25, z.z), 10);
+      } else {
+        z.y = nextFloor;
+        z.vy = 0;
+        const skid = Math.exp(-4.4 * dt);
+        z.vx *= skid;
+        z.vz *= skid;
+        z.moveVx = 0;
+        z.moveVz = 0;
+        z.isLeapingAirborne = false;
+        z.ragdollGroundedTimer = (z.ragdollGroundedTimer ?? 0) + dt;
+        const curPitch = z.ragdollPitch ?? 0;
+        if (z.hp > 0 && z.ragdollTimer < 0.28) {
+          z.ragdollPitch = THREE.MathUtils.lerp(curPitch, 0, Math.min(1, dt * 13));
+          z.ragdollRoll = THREE.MathUtils.lerp(z.ragdollRoll ?? 0, 0, Math.min(1, dt * 13));
+        } else {
+          const flatTarget = resolveNearestFlatPitch(curPitch);
+          z.ragdollPitch = THREE.MathUtils.lerp(curPitch, flatTarget, Math.min(1, dt * 14));
+          z.ragdollRoll = THREE.MathUtils.lerp(z.ragdollRoll ?? 0, 0, Math.min(1, dt * 10));
+        }
+        if (z.hp <= 0 && !z.ragdollSettled) {
+          z.ragdollSettled = true;
+          z.deathFlightTimer = Math.min(z.deathFlightTimer ?? 0, 1.05);
+        }
+      }
+    } else {
+      z.ragdollPitchRate = (z.ragdollPitchRate ?? 0) * Math.exp(-0.35 * dt);
+      z.ragdollRollRate = (z.ragdollRollRate ?? 0) * Math.exp(-0.45 * dt);
+      z.ragdollPitch = (z.ragdollPitch ?? 0) + (z.ragdollPitchRate ?? 0) * dt;
+      z.ragdollRoll = (z.ragdollRoll ?? 0) + (z.ragdollRollRate ?? 0) * dt;
+    }
+
+    const rawCollapse = THREE.MathUtils.clamp((z.ragdollGroundedTimer ?? 0) / 0.22, 0, 1);
+    const collapse =
+      z.hp > 0 && z.ragdollTimer < 0.28
+        ? rawCollapse * (z.ragdollTimer / 0.28)
+        : rawCollapse;
+    return { nextFloor, collapse };
   }
 
   private knockZombieBack(
@@ -2801,18 +3041,26 @@ export class ApexOpenWorldEngine {
     lightning = false,
   ): void {
     if (z.hp <= 0) return;
-    z.hp -= amount;
+    z.hp = Math.max(0, z.hp - amount);
     if (Math.abs(z.hp) < z.maxHp * 0.000001) z.hp = 0;
-    this.applyZombieKnockback(z, knockback, 0.52);
+    const isHardLaunch = z.hp <= 0 && knockback.lengthSq() > 49;
+    this.applyZombieKnockback(z, knockback, isHardLaunch ? 4.5 : 0.52);
+    if (isHardLaunch) {
+      z.deathFlightTimer = Math.max(z.deathFlightTimer ?? 0, 4.5);
+    }
     if (lightning) {
       z.burnTimer = Math.max(z.burnTimer, z.hp <= 0 ? 1.15 : 0.85);
       this.spawnZombieFire(z);
     }
 
-    z.rig.hpBarGroup.visible = true;
-    const pct = Math.max(0.01, z.hp / z.maxHp);
-    z.rig.hpBarFill.scale.x = pct;
-    z.rig.hpBarFill.position.x = -(1 - pct) * 0.42;
+    if (z.hp <= 0) {
+      z.rig.hpBarGroup.visible = false;
+    } else {
+      z.rig.hpBarGroup.visible = true;
+      const pct = Math.max(0.01, z.hp / z.maxHp);
+      z.rig.hpBarFill.scale.x = pct;
+      z.rig.hpBarFill.position.x = -(1 - pct) * 0.42;
+    }
 
     if (z.hp <= 0) {
       this.vitals = registerZombieKill(this.vitals, z.archetype);
@@ -3364,6 +3612,7 @@ export class ApexOpenWorldEngine {
 
   private updatePlayerAndFlight(dt: number): void {
     this.primaryCooldown = Math.max(0, this.primaryCooldown - dt);
+    this.punchCooldown = Math.max(0, this.punchCooldown - dt);
     this.slamCooldown = Math.max(0, this.slamCooldown - dt);
 
     this.vitals = regeneratePlayerVitals(this.vitals, dt, 10);
@@ -3860,6 +4109,7 @@ export class ApexOpenWorldEngine {
     this.hero.contactShadow.visible = this.isPlayerGrounded();
 
     this.castAnimTimer = Math.max(0, this.castAnimTimer - dt);
+    this.punchAnimTimer = Math.max(0, this.punchAnimTimer - dt);
 
     const totalSpeed = this.playerVel.length();
     const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
@@ -4091,8 +4341,24 @@ export class ApexOpenWorldEngine {
     // Realistic Single-Handed Car Lift, Overhead Balance & Overhand Hurl Biomechanics
     this.applyOneHandCarLiftPose(horizSpeed, relHeadYaw, relHeadPitch);
 
-    // Upper-Body Chain-Lightning Gauntlet Punch Overlay
-    if (!this.heldVehicle && this.liftPhase === 'none' && m < 0.45 && this.castAnimTimer > 0) {
+    // Upper-Body Superhuman Punch & Chain-Lightning Gauntlet Overlay
+    if (!this.heldVehicle && this.liftPhase === 'none' && this.punchAnimTimer > 0) {
+      const phase = 1 - this.punchAnimTimer / 0.34;
+      const thrust = Math.sin(Math.pow(phase, 0.55) * Math.PI);
+      if (this.punchHandSide > 0) {
+        poseCalibratedBone(b.spine, 0.22 * thrust, 0, 0.46 * thrust);
+        poseCalibratedBone(b.rightArm, -1.72 * thrust + relHeadPitch * thrust, 0.08 * (1 - thrust), -0.18 * thrust);
+        poseCalibratedBone(b.rightForeArm, -0.08 * thrust);
+        poseCalibratedBone(b.leftArm, 0.35 * thrust, -0.12 * thrust, 0.14 * thrust);
+        poseCalibratedBone(b.leftForeArm, -1.15 * thrust);
+      } else {
+        poseCalibratedBone(b.spine, 0.22 * thrust, 0, -0.46 * thrust);
+        poseCalibratedBone(b.leftArm, -1.72 * thrust + relHeadPitch * thrust, -0.08 * (1 - thrust), 0.18 * thrust);
+        poseCalibratedBone(b.leftForeArm, -0.08 * thrust);
+        poseCalibratedBone(b.rightArm, 0.35 * thrust, 0.12 * thrust, -0.14 * thrust);
+        poseCalibratedBone(b.rightForeArm, -1.15 * thrust);
+      }
+    } else if (!this.heldVehicle && this.liftPhase === 'none' && m < 0.45 && this.castAnimTimer > 0) {
       const punch = Math.sin((this.castAnimTimer / 0.24) * Math.PI);
       if (this.castHandSide > 0) {
         poseCalibratedBone(b.spine, 0.1 * punch, 0, 0.24 * punch);
@@ -4163,7 +4429,7 @@ export class ApexOpenWorldEngine {
     this.auraFlickerTimer -= dt;
     if (this.auraFlickerTimer <= 0) {
       this.auraFlickerTimer = 0.035 + Math.random() * 0.06;
-      const surge = this.castAnimTimer > 0 || this.heldVehicle !== null ? 1.85 : 1.0;
+      const surge = this.castAnimTimer > 0 || this.punchAnimTimer > 0 || this.heldVehicle !== null ? 1.85 : 1.0;
       this.hero.auraLight.intensity =
         (0.8 + Math.random() * 0.95) * surge * (Math.random() > 0.14 ? 1 : 0.35);
     }
@@ -4171,7 +4437,7 @@ export class ApexOpenWorldEngine {
     for (let aIdx = 0; aIdx < this.hero.fistArcs.length; aIdx++) {
       const line = this.hero.fistArcs[aIdx];
       // Intermittent threatening snaps instead of smooth uniform circles
-      const firingBoost = this.castAnimTimer > 0 || this.heldVehicle !== null;
+      const firingBoost = this.castAnimTimer > 0 || this.punchAnimTimer > 0 || this.heldVehicle !== null;
       line.visible = firingBoost || Math.random() > 0.22;
       if (!line.visible) continue;
       const pAttr = line.geometry.attributes.position as THREE.BufferAttribute;
@@ -5629,7 +5895,42 @@ export class ApexOpenWorldEngine {
       const z = this.zombies[i];
 
       if (z.hp <= 0) {
-        if (z.burnTimer > 0) {
+        z.rig.hpBarGroup.visible = false;
+        const distDead2D = Math.hypot(this.playerPos.x - z.x, this.playerPos.z - z.z);
+        if (distDead2D > 290) {
+          this.releaseZombieRig(z.archetype, z.rig);
+          this.zombies.splice(i, 1);
+          continue;
+        }
+        if ((z.deathFlightTimer ?? 0) > 0) {
+          z.deathFlightTimer = Math.max(0, (z.deathFlightTimer ?? 0) - dt);
+          if (z.burnTimer > 0) {
+            z.burnTimer = Math.max(0, z.burnTimer - dt);
+            this.setZombieBurn(z.rig, z.burnTimer / 1.15);
+          }
+          const { nextFloor, collapse } = this.stepZombieRagdollMotion(z, dt);
+          const ragParams = {
+            phase: z.animPhase,
+            speedRatio: 0,
+            seedId: z.id,
+            time: this.elapsedTotal,
+            clawProgress: 0,
+            clawVariant: z.clawVariant,
+            isLeaping: false,
+            isRagdolling: true,
+            ragdollElapsed: z.ragdollElapsed ?? 0,
+            ragdollCollapse: collapse,
+          };
+          if (isTripoZombieRig(z.rig)) animateTripoZombie(z.rig, ragParams);
+          else animateZombieBiomechanics(z.rig, ragParams);
+          this.applyZombieRagdollPivot(z, nextFloor, collapse);
+          if (z.rig.root.children[0]) {
+            z.rig.root.children[0].visible =
+              z.y <= nextFloor + 0.16 && Math.abs(z.ragdollPitch ?? 0) < 0.35;
+          }
+          z.rig.root.position.set(z.x, z.y, z.z);
+          if ((z.deathFlightTimer ?? 0) > 0) continue;
+        } else if (z.burnTimer > 0) {
           z.burnTimer = Math.max(0, z.burnTimer - dt);
           this.setZombieBurn(z.rig, z.burnTimer / 1.15);
           z.rig.root.position.set(z.x, z.y, z.z);
@@ -5665,26 +5966,10 @@ export class ApexOpenWorldEngine {
 
       const groundFloor = Math.max(0, this.worldEnv.getGroundHeightAt(z.x, z.z, 0));
 
+      let liveCollapse = 0;
       if (z.ragdollTimer > 0 || z.y > groundFloor + 0.06) {
-        z.ragdollTimer = Math.max(0, z.ragdollTimer - dt);
-        z.vy -= 28 * dt;
-        const nx = z.x + z.vx * dt;
-        const nz = z.z + z.vz * dt;
-        if (!this.worldEnv.queryBuildingAt(nx, nz, 0.5, z.y)) {
-          z.x = nx;
-          z.z = nz;
-        }
-        z.y += z.vy * dt;
-        const nextFloor = Math.max(0, this.worldEnv.getGroundHeightAt(z.x, z.z, 0));
-        if (z.y <= nextFloor) {
-          z.y = nextFloor;
-          z.vy = 0;
-          z.vx *= 0.35;
-          z.vz *= 0.35;
-          z.moveVx = 0;
-          z.moveVz = 0;
-          z.isLeapingAirborne = false;
-        }
+        const stepped = this.stepZombieRagdollMotion(z, dt);
+        liveCollapse = stepped.collapse;
       } else {
         z.y = groundFloor;
         z.isLeapingAirborne = false;
@@ -5974,7 +6259,15 @@ export class ApexOpenWorldEngine {
         }
       }
 
-      if (distToHero2D < 86 || z.clawTimer > 0 || (this.animTick + z.id) % 2 === 0) {
+      const isKnockbackPose = z.ragdollTimer > 0 && !z.isLeapingAirborne;
+      const wasTilted = Math.abs(z.ragdollPitch ?? 0) > 0.001 || Math.abs(z.ragdollRoll ?? 0) > 0.001;
+      if (
+        distToHero2D < 86 ||
+        z.clawTimer > 0 ||
+        isKnockbackPose ||
+        wasTilted ||
+        (this.animTick + z.id) % 2 === 0
+      ) {
         const animParams = {
           phase: z.animPhase,
           speedRatio: z.currentMoveRatio,
@@ -5983,10 +6276,25 @@ export class ApexOpenWorldEngine {
           clawProgress,
           clawVariant: z.clawVariant,
           isLeaping: z.isLeapingAirborne,
-          isRagdolling: z.ragdollTimer > 0 && !z.isLeapingAirborne,
+          isRagdolling: isKnockbackPose,
+          ragdollElapsed: z.ragdollElapsed ?? 0,
+          ragdollCollapse: liveCollapse,
         };
         if (isTripoZombieRig(z.rig)) animateTripoZombie(z.rig, animParams);
         else animateZombieBiomechanics(z.rig, animParams);
+        if (isKnockbackPose) {
+          this.applyZombieRagdollPivot(z, groundFloor, liveCollapse);
+        }
+      }
+      if (!isKnockbackPose) {
+        z.ragdollPitch = 0;
+        z.ragdollRoll = 0;
+        z.ragdollGroundedTimer = 0;
+        z.ragdollBounceDone = false;
+      }
+      if (z.rig.root.children[0]) {
+        z.rig.root.children[0].visible =
+          z.y <= groundFloor + 0.16 && Math.abs(z.ragdollPitch ?? 0) < 0.35;
       }
 
       if (z.rig.hpBarGroup.visible) {

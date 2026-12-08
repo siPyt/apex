@@ -271,8 +271,17 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
         ) : (
           <>
             <button type="button" className="power-slot-btn" {...hold((on) => engine?.setMobileFiring(on), true)}>
-              <span className="power-key">CLICK</span>
+              <span className="power-key">LMB</span>
               <span className="power-label">BOLT</span>
+            </button>
+
+            <button
+              type="button"
+              className="power-slot-btn"
+              {...press(() => engine?.triggerPunch?.(), true)}
+            >
+              <span className="power-key">RMB</span>
+              <span className="power-label">PUNCH</span>
             </button>
 
             <button

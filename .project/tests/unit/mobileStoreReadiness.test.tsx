@@ -14,6 +14,7 @@ function makeControlsMock(): GameControls {
     rotateCameraByTouch: vi.fn(),
     zoomCameraByDelta: vi.fn(),
     setMobileFiring: vi.fn(),
+    triggerPunch: vi.fn(),
     triggerCarGrabOrThrow: vi.fn(),
     triggerMeteorSlam: vi.fn(),
     toggleFlight: vi.fn(),
@@ -53,6 +54,7 @@ describe('Mobile touch deck & contextual driving/interior controls', () => {
 
     render(<MobileTouchDeck engine={engine} telemetry={telemetry} />);
 
+    fireEvent.pointerDown(screen.getByText('PUNCH').closest('button')!, { pointerId: 7, pointerType: 'touch' });
     fireEvent.pointerDown(screen.getByText('JUMP').closest('button')!, { pointerId: 1, pointerType: 'touch' });
     fireEvent.pointerDown(screen.getByText('DRIVE').closest('button')!, { pointerId: 2, pointerType: 'touch' });
     fireEvent.pointerDown(screen.getByText('USE').closest('button')!, { pointerId: 3, pointerType: 'touch' });
@@ -60,6 +62,7 @@ describe('Mobile touch deck & contextual driving/interior controls', () => {
     fireEvent.pointerDown(screen.getByText('RAIN').closest('button')!, { pointerId: 5, pointerType: 'touch' });
     fireEvent.pointerDown(screen.getByText('SFX').closest('button')!, { pointerId: 6, pointerType: 'touch' });
 
+    expect(engine.triggerPunch).toHaveBeenCalledTimes(1);
     expect(engine.triggerJumpOrVault).toHaveBeenCalledTimes(1);
     expect(engine.toggleEnterExitVehicle).toHaveBeenCalledTimes(1);
     expect(engine.triggerInteriorInteraction).toHaveBeenCalledTimes(1);

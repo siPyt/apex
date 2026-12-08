@@ -478,6 +478,21 @@ export function animateTripoZombie(rig: TripoZombieRig, p: ZombieAnimParams): vo
       b.rThigh.rotation.x = 0.55;
       return;
     }
+    if (p.isRagdolling) {
+      const collapse = THREE.MathUtils.clamp(p.ragdollCollapse ?? 0, 0, 1);
+      const flail = Math.sin(p.time * 16 + seed) * (1 - collapse * 0.92);
+      b.spine.rotation.x = THREE.MathUtils.lerp(-0.34, 0.08, collapse);
+      b.chest.rotation.x = THREE.MathUtils.lerp(-0.22, 0.04, collapse);
+      b.chest.rotation.y = flail * 0.22;
+      b.head.rotation.x = THREE.MathUtils.lerp(-0.42, 0.14, collapse);
+      b.rUpperArm.rotation.x = THREE.MathUtils.lerp(-0.85 + flail * 0.38, -0.22, collapse);
+      b.lUpperArm.rotation.x = THREE.MathUtils.lerp(-0.78 - flail * 0.38, -0.18, collapse);
+      b.lThigh.rotation.x = THREE.MathUtils.lerp(-0.38 + flail * 0.32, 0.12, collapse);
+      b.rThigh.rotation.x = THREE.MathUtils.lerp(-0.24 - flail * 0.32, 0.08, collapse);
+      b.lShin.rotation.x = THREE.MathUtils.lerp(0.65, 0.2, collapse);
+      b.rShin.rotation.x = THREE.MathUtils.lerp(0.55, 0.16, collapse);
+      return;
+    }
     const spd = THREE.MathUtils.clamp(p.speedRatio, 0, 1);
     const phi = p.phase;
     const s = Math.sin(phi);
@@ -519,17 +534,20 @@ export function animateTripoZombie(rig: TripoZombieRig, p: ZombieAnimParams): vo
     return;
   }
   if (p.isRagdolling) {
-    // Blasted backwards: arched spine and flailing limbs
-    const flail = Math.sin(p.time * 18 + seed);
-    pivot.position.y = 0.1;
-    pivot.rotation.set(-0.45, 0, flail * 0.18);
-    b.spine.rotation.x = -0.3;
-    b.chest.rotation.y = flail * 0.25;
-    b.head.rotation.x = -0.35;
-    b.rUpperArm.rotation.x = -0.8 + flail * 0.4;
-    b.lUpperArm.rotation.set(-0.5, -0.5 - flail * 0.4, 0);
-    setLeg(b, 'l', 0.7 + flail * 0.3, 1.0, 0.6);
-    setLeg(b, 'r', 0.3 - flail * 0.3, 0.8, 0.6);
+    // Blasted backwards: arched spine and flailing limbs while airborne, settling limp on pavement
+    const collapse = THREE.MathUtils.clamp(p.ragdollCollapse ?? 0, 0, 1);
+    const flail = Math.sin(p.time * 16 + seed) * (1 - collapse * 0.92);
+    b.spine.rotation.x = THREE.MathUtils.lerp(-0.38, 0.06, collapse);
+    b.chest.rotation.y = flail * 0.24;
+    b.head.rotation.x = THREE.MathUtils.lerp(-0.45, 0.15, collapse);
+    b.rUpperArm.rotation.x = THREE.MathUtils.lerp(-0.92 + flail * 0.42, -0.25, collapse);
+    b.lUpperArm.rotation.set(
+      THREE.MathUtils.lerp(-0.62, -0.18, collapse),
+      THREE.MathUtils.lerp(-0.55 - flail * 0.4, -0.2, collapse),
+      0,
+    );
+    setLeg(b, 'l', THREE.MathUtils.lerp(0.74 + flail * 0.32, 0.18, collapse), THREE.MathUtils.lerp(1.0, 0.25, collapse), 0.35);
+    setLeg(b, 'r', THREE.MathUtils.lerp(0.32 - flail * 0.32, 0.12, collapse), THREE.MathUtils.lerp(0.8, 0.18, collapse), 0.35);
     return;
   }
 

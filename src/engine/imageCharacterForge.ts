@@ -621,6 +621,10 @@ export interface ZombieAnimParams {
   isLeaping: boolean;
   /** True when blasted airborne / ragdolling from lightning or car impact. */
   isRagdolling: boolean;
+  /** Seconds elapsed since knockback impact (0 = instantaneous chest whip). */
+  ragdollElapsed?: number;
+  /** 0 = airborne limb flail, 1 = settled limp collapse on asphalt. */
+  ragdollCollapse?: number;
 }
 
 /**
@@ -661,30 +665,33 @@ export function animateZombieBiomechanics(
   };
 
   if (p.isRagdolling && !p.isLeaping) {
-    const flail = Math.sin(p.time * 19 + seed);
-    rig.bodyPivot.position.set(0, 0.08, 0);
-    rig.bodyPivot.rotation.set(-0.44, 0, flail * 0.22);
-    poseCalibratedBone(b.hips, -0.1, flail * 0.08, flail * 0.18);
-    poseCalibratedBone(b.spineLower, -0.18, 0, flail * 0.12);
-    poseCalibratedBone(b.spine, -0.28, flail * 0.12, flail * 0.22);
-    poseCalibratedBone(b.chest, -0.18, 0, -flail * 0.15);
-    poseCalibratedBone(b.neck, -0.2, 0, 0);
-    poseCalibratedBone(b.head, -0.34, neckCant, -flail * 0.28);
-    poseCalibratedBone(b.leftShoulder, 0, 0.22);
-    poseCalibratedBone(b.rightShoulder, 0, -0.22);
-    aimCalibratedLimb(b.leftArm, b.modelRoot, 0.32, 0.65 - flail * 0.25, 0.55, 0, 0.3, 1, 0, 0, 1);
-    aimCalibratedLimb(b.rightArm, b.modelRoot, -0.32, 0.65 + flail * 0.25, 0.55, 0, 0.3, 1, 0, 0, 1);
-    aimCalibratedLimb(b.leftForeArm, b.modelRoot, 0.22, 0.78 - flail * 0.15, 0.45, 0, 0.3, 1, 0, 0, 1);
-    aimCalibratedLimb(b.rightForeArm, b.modelRoot, -0.22, 0.78 + flail * 0.15, 0.45, 0, 0.3, 1, 0, 0, 1);
+    const collapse = THREE.MathUtils.clamp(p.ragdollCollapse ?? 0, 0, 1);
+    const whipEnv = Math.exp(-Math.max(0, (p.ragdollElapsed ?? 0) - 0.08) * 1.4);
+    const flail = Math.sin(p.time * 16 + seed) * (1 - collapse * 0.92);
+    const side = seed % 2 === 0 ? 1 : -1;
+    rig.bodyPivot.position.set(0, 0, 0);
+    rig.bodyPivot.rotation.set(0, 0, 0);
+    poseCalibratedBone(b.hips, -0.14 * (1 - collapse), flail * 0.08, flail * 0.16);
+    poseCalibratedBone(b.spineLower, THREE.MathUtils.lerp(-0.24 * whipEnv, 0.04, collapse), 0, flail * 0.11);
+    poseCalibratedBone(b.spine, THREE.MathUtils.lerp(-0.38 - 0.18 * whipEnv, 0.08, collapse), flail * 0.1, flail * 0.2 + side * 0.12 * collapse);
+    poseCalibratedBone(b.chest, THREE.MathUtils.lerp(-0.24 * whipEnv, 0.06, collapse), 0, -flail * 0.14);
+    poseCalibratedBone(b.neck, THREE.MathUtils.lerp(-0.28, 0.1, collapse), 0, 0);
+    poseCalibratedBone(b.head, THREE.MathUtils.lerp(-0.48 - 0.16 * whipEnv, 0.18, collapse), neckCant, -flail * 0.24 + side * 0.22 * collapse);
+    poseCalibratedBone(b.leftShoulder, -0.12 * (1 - collapse), 0.24);
+    poseCalibratedBone(b.rightShoulder, -0.12 * (1 - collapse), -0.24);
+    aimCalibratedLimb(b.leftArm, b.modelRoot, 0.42 + 0.18 * (1 - collapse), THREE.MathUtils.lerp(0.62 - flail * 0.26, -0.35, collapse), THREE.MathUtils.lerp(0.62, 0.22, collapse), 0, 0.3, 1, 0, 0, 1);
+    aimCalibratedLimb(b.rightArm, b.modelRoot, -0.42 - 0.18 * (1 - collapse), THREE.MathUtils.lerp(0.62 + flail * 0.26, -0.35, collapse), THREE.MathUtils.lerp(0.62, 0.26, collapse), 0, 0.3, 1, 0, 0, 1);
+    aimCalibratedLimb(b.leftForeArm, b.modelRoot, 0.28, THREE.MathUtils.lerp(0.84 - flail * 0.18, -0.18, collapse), THREE.MathUtils.lerp(0.48, 0.44, collapse), 0, 0.3, 1, 0, 0, 1);
+    aimCalibratedLimb(b.rightForeArm, b.modelRoot, -0.28, THREE.MathUtils.lerp(0.84 + flail * 0.18, -0.18, collapse), THREE.MathUtils.lerp(0.48, 0.48, collapse), 0, 0.3, 1, 0, 0, 1);
     poseCalibratedBone(b.leftHand, flail * 0.35);
     poseCalibratedBone(b.rightHand, -flail * 0.35);
-    poseCalibratedBone(b.leftUpLeg, -0.48 + flail * 0.35);
-    poseCalibratedBone(b.leftLeg, 0.72);
-    poseCalibratedBone(b.leftFoot, 0.28);
-    poseCalibratedBone(b.rightUpLeg, -0.22 - flail * 0.35);
-    poseCalibratedBone(b.rightLeg, 0.58);
-    poseCalibratedBone(b.rightFoot, 0.22);
-    setJawOpen(0.82);
+    poseCalibratedBone(b.leftUpLeg, THREE.MathUtils.lerp(-0.52 + flail * 0.38, -0.14, collapse), 0.08, side * 0.12 * collapse);
+    poseCalibratedBone(b.leftLeg, THREE.MathUtils.lerp(0.76, 0.26, collapse));
+    poseCalibratedBone(b.leftFoot, THREE.MathUtils.lerp(0.32, 0.14, collapse));
+    poseCalibratedBone(b.rightUpLeg, THREE.MathUtils.lerp(-0.24 - flail * 0.38, -0.06, collapse), -0.08, -side * 0.1 * collapse);
+    poseCalibratedBone(b.rightLeg, THREE.MathUtils.lerp(0.62, 0.18, collapse));
+    poseCalibratedBone(b.rightFoot, THREE.MathUtils.lerp(0.24, 0.12, collapse));
+    setJawOpen(THREE.MathUtils.lerp(0.88, 0.35, collapse));
     return;
   }
 
