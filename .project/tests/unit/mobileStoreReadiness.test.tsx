@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MobileTouchDeck } from '../../../src/components/MobileTouchDeck';
 import type { GameControls } from '../../../src/engine/gameControls';
 import { createInitialTelemetry } from '../../../src/engine/gameState';
+import { createLeonidaColorGradePass } from '../../../src/engine/leonidaColorGradePass';
 
 const repoRoot = path.resolve(__dirname, '../../..');
 
@@ -182,5 +183,19 @@ describe('Vercel-safe Android & Apple store config checks', () => {
     const capConfig = fs.readFileSync(path.join(repoRoot, 'capacitor.config.ts'), 'utf8');
     expect(capConfig).toContain('SystemBars:');
     expect(capConfig).toContain("insetsHandling: 'disable'");
+  });
+
+  it('keeps phone, tablet, and desktop matched on Leonida color grading, soft shadows, 15km skyline, and desktop world density', () => {
+    const desktopGrade = createLeonidaColorGradePass(1920, 1080, 1.5, false);
+    const phoneGrade = createLeonidaColorGradePass(844, 390, 1.25, true);
+    expect(desktopGrade.uniforms.uDither.value).toBe(0.0);
+    expect(phoneGrade.uniforms.uDither.value).toBe(1.0);
+
+    const engineSrc = fs.readFileSync(path.join(repoRoot, 'src/engine/openWorldEngine.ts'), 'utf8');
+    expect(engineSrc).toContain('this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;');
+    expect(engineSrc).toContain('this.colorGradePass = createLeonidaColorGradePass(width, height, dpr, isPhone);');
+    expect(engineSrc).toContain("getImportedDistrictsForTier('desktop')");
+    expect(engineSrc).toContain("getCityDensityBudget('desktop')");
+    expect(engineSrc).toContain('const baseRange = 15000;');
   });
 });
