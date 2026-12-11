@@ -201,18 +201,18 @@ export function buildCityHallLandmark(
   // =========================================================================
   // 1. NORTH CIVIC PLAZA, WALKABLE GRANITE PORTICO STEPS & FLAGPOLES
   // =========================================================================
-  // Broad granite apron (`z = 14.5 .. 22.0`) stepping gently up to threshold `y = 0.48`
+  // Broad granite apron (`z = 14.5 .. 22.0`) stepping gently up to threshold `y = 0.22` (flush transition into rotunda!)
   trimStoneBoxes.push(
-    { x: cx, y: 0.08, z: cz - 23.0, w: 46, h: 0.16, d: 8.0, color: warmStone },
-    { x: cx, y: 0.24, z: cz - 20.8, w: 28, h: 0.16, d: 3.4, color: paleCream },
-    { x: cx, y: 0.40, z: cz - 19.6, w: 25, h: 0.16, d: 2.2, color: paleCream },
+    { x: cx, y: 0.06, z: cz - 23.0, w: 46, h: 0.12, d: 8.0, color: warmStone },
+    { x: cx, y: 0.14, z: cz - 20.8, w: 28, h: 0.12, d: 3.4, color: paleCream },
+    { x: cx, y: 0.18, z: cz - 19.4, w: 25, h: 0.12, d: 2.4, color: paleCream },
   );
   registerCollider({
     minX: cx - 12.5,
     maxX: cx + 12.5,
-    minZ: cz - 20.7,
-    maxZ: cz - 18.4,
-    roofY: 0.48,
+    minZ: cz - 21.2,
+    maxZ: cz - 18.2,
+    roofY: 0.22,
     skipCameraCollide: true,
   });
 
@@ -549,11 +549,12 @@ export function buildCityHallLandmark(
     woodBoxes.push({ x: cx + sx, y: 2.35, z: stairStartZ + 3.0, w: 0.22, h: 0.18, d: 7.4, color: brassCol });
   }
 
-  // --- 2ND-FLOOR MEZZANINE GALLERY & MAYOR'S CITY COUNCIL CHAMBER (`y = 4.55m` walkable!) ---
-  // Wing ceiling/2nd-floor decks (west bay, east bay & rear south council balcony; leaves central atrium open!)
+  // --- 2ND-FLOOR MEZZANINE GALLERY & MAYOR'S CITY COUNCIL CHAMBER (`y = 4.59m` 360° walkable loop!) ---
+  // Wing ceiling/2nd-floor decks (west bay, east bay, north entrance overlook & rear south council hall; leaves central atrium open!)
   const mezzanineSlabs: Array<[number, number, number, number]> = [
     [cx - 15.8, cz, 11.2, 34.4],      // West Balcony Wing
     [cx + 15.8, cz, 11.2, 34.4],      // East Balcony Wing
+    [cx, cz - 15.0, 20.6, 4.8],       // North Overlook Gallery Bridge above main doors
     [cx, cz + 13.4, 20.6, 8.2],       // South Council Mezzanine Hall (connects cleanly at stair top `cz + 9.36`!)
   ];
   for (const [mx, mz, mw, md] of mezzanineSlabs) {
@@ -568,22 +569,51 @@ export function buildCityHallLandmark(
     });
   }
 
-  // Mezzanine Balcony Railings overlooking Rotunda Atrium
-  brassMetalBoxes.push(
-    { x: cx - 10.2, y: 5.12, z: cz - 1.5, w: 0.14, h: 1.05, d: 31.0, color: brassCol },
-    { x: cx + 10.2, y: 5.12, z: cz - 1.5, w: 0.14, h: 1.05, d: 31.0, color: brassCol },
-    { x: cx - 6.4, y: 5.12, z: cz + 9.3, w: 7.4, h: 1.05, d: 0.14, color: brassCol },
-    { x: cx + 6.4, y: 5.12, z: cz + 9.3, w: 7.4, h: 1.05, d: 0.14, color: brassCol },
-  );
+  // Mezzanine Balcony Railings framing the open central Rotunda Atrium (`z = cz - 12.6 .. cz + 9.3`)
+  // Side railings stop cleanly at `cz - 12.6` and `cz + 9.3` so North & South gallery walkways remain wide open!
+  const atriumRailSpecs: Array<[number, number, number, number]> = [
+    [cx - 10.2, cz - 1.65, 0.16, 21.9],
+    [cx + 10.2, cz - 1.65, 0.16, 21.9],
+    [cx, cz - 12.6, 20.4, 0.16],
+    [cx - 6.45, cz + 9.3, 7.5, 0.16],
+    [cx + 6.45, cz + 9.3, 7.5, 0.16],
+  ];
+  for (const [rx, rz, rw, rd] of atriumRailSpecs) {
+    brassMetalBoxes.push({ x: rx, y: 5.12, z: rz, w: rw, h: 1.05, d: rd, color: brassCol });
+    registerCollider({
+      minX: rx - rw * 0.5,
+      maxX: rx + rw * 0.5,
+      minZ: rz - rd * 0.5,
+      maxZ: rz + rd * 0.5,
+      minY: 4.55,
+      roofY: 5.65,
+      skipCameraCollide: true,
+    });
+  }
 
   // 2nd-Floor Council Chamber Dais, Mayor's Curved Bench & Spectator Pews (`y = 4.59`)
   woodBoxes.push(
-    { x: cx, y: 4.95, z: cz + 15.8, w: 12.0, h: 0.72, d: 2.2, color: walnutWood }, // Curved Mayor/Council Bench
+    { x: cx, y: 4.95, z: cz + 15.8, w: 12.0, h: 0.72, d: 2.2, color: walnutWood }, // Mayor/Council Bench
     { x: cx, y: 5.35, z: cz + 16.9, w: 4.2, h: 2.6, d: 0.2, color: walnutWood },   // Backdrop Seal Panel
     { x: cx - 5.2, y: 5.0, z: cz + 12.2, w: 4.2, h: 0.84, d: 0.9, color: oakWood }, // Gallery Spectator Pew L
     { x: cx + 5.2, y: 5.0, z: cz + 12.2, w: 4.2, h: 0.84, d: 0.9, color: oakWood }, // Gallery Spectator Pew R
     { x: cx, y: 4.62, z: cz + 13.6, w: 6.4, h: 0.04, d: 4.8, color: redVelvet },   // Crimson Council Carpet Runner!
   );
+  for (const [fx, fz, fw, fd] of [
+    [cx, cz + 15.8, 12.0, 2.2],
+    [cx - 5.2, cz + 12.2, 4.2, 0.9],
+    [cx + 5.2, cz + 12.2, 4.2, 0.9],
+  ] as Array<[number, number, number, number]>) {
+    registerCollider({
+      minX: fx - fw * 0.5,
+      maxX: fx + fw * 0.5,
+      minZ: fz - fd * 0.5,
+      maxZ: fz + fd * 0.5,
+      minY: 4.55,
+      roofY: 5.35,
+      skipCameraCollide: true,
+    });
+  }
   emissiveBoxes.push({ x: cx, y: 6.85, z: cz + 16.75, w: 1.6, h: 1.6, d: 0.12, color: goldCol });
 
   // Register Full City Hall Multi-Story Interior Zone (both ground & 2nd floor stay indoor ambient & trigger Elevator to Clock Tower Dome!)

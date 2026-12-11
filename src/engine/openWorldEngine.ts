@@ -285,6 +285,7 @@ export class ApexOpenWorldEngine {
     footprint: number;
   }> = [];
   private districtVisibilityTimer = 0;
+  private parkedAssetGrid = new Map<number, LiftableWorldAsset[]>();
   private resizeObserver: ResizeObserver | null = null;
   private animTick = 0;
 
@@ -638,6 +639,19 @@ export class ApexOpenWorldEngine {
 
   private initWorldAndEntities(): void {
     this.worldEnv = buildViceCityWorld(this.scene, this.physicsWorld, 'desktop');
+    this.parkedAssetGrid.clear();
+    for (const a of this.worldEnv.liftableAssets) {
+      if (a.category === 'boat') continue;
+      const gx = Math.floor(a.x / 32);
+      const gz = Math.floor(a.z / 32);
+      const key = ((gx + 2048) << 12) ^ (gz + 2048);
+      let bucket = this.parkedAssetGrid.get(key);
+      if (!bucket) {
+        bucket = [];
+        this.parkedAssetGrid.set(key, bucket);
+      }
+      bucket.push(a);
+    }
     this.lightning = new GrittyLightningSystem(this.scene);
     const spawnGround = this.worldEnv.getGroundHeightAt(
       DOWNTOWN_LEONIDA_SPAWN.x,
@@ -722,17 +736,19 @@ export class ApexOpenWorldEngine {
 
         // 2. Fill the avenues with a diverse, fast-flowing GTA 6 vehicle fleet across multi-lane roads.
         const densityBudget = getCityDensityBudget('desktop');
+        const maxRoadCars = this.isMobileDevice ? 96 : densityBudget.roadVehicles;
+        const initRoadCars = this.isMobileDevice ? 48 : densityBudget.initialRoadVehicles;
         const maxSpawnRadius = 188;
         const spawnCandidates = pickNearestRoadSpawns(
           this.playerPos.x,
           this.playerPos.z,
           14,
           maxSpawnRadius,
-          densityBudget.roadVehicles,
+          maxRoadCars,
           17,
         );
 
-        for (let i = 0; i < densityBudget.roadVehicles; i++) {
+        for (let i = 0; i < maxRoadCars; i++) {
           const slot = spawnCandidates[i % Math.max(1, spawnCandidates.length)];
           const axis: 'x' | 'z' = slot ? slot.axis : i % 2 === 0 ? 'z' : 'x';
           const dir = slot ? slot.dir : (i % 2 === 0 ? 1 : -1);
@@ -790,7 +806,7 @@ export class ApexOpenWorldEngine {
                   );
             this.vehicles.push(car);
           };
-          if (i < densityBudget.initialRoadVehicles) {
+          if (i < initRoadCars) {
             spawnCar();
           } else {
             this.pendingSpawnQueue.push(spawnCar);
@@ -2475,18 +2491,24 @@ export class ApexOpenWorldEngine {
       energyPlant: glbs.districtEnergyPlant,
     };
 
+    // Cache source bounding box once per GLTF asset (6 evaluations instead of 18 massive city clones!)
+    const cachedBounds = new Map<ImportedDistrictAsset, THREE.Box3>();
     for (const spec of getImportedDistrictsForTier('desktop')) {
       const gltf = models[spec.asset];
       if (!gltf) continue;
-      const model = gltf.scene.clone(true);
-      model.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(model);
+      let box = cachedBounds.get(spec.asset);
+      if (!box) {
+        gltf.scene.updateMatrixWorld(true);
+        box = new THREE.Box3().setFromObject(gltf.scene);
+        cachedBounds.set(spec.asset, box);
+      }
       const width = box.max.x - box.min.x;
       const depth = box.max.z - box.min.z;
       const height = box.max.y - box.min.y;
       const ground = Math.max(0, this.worldEnv.getGroundHeightAt(spec.x, spec.z, 0));
       if (width <= 0 || depth <= 0 || height <= 0) continue;
 
+      const model = gltf.scene.clone(true);
       const scale = spec.footprint / Math.max(width, depth);
       const root = new THREE.Group();
       root.name = spec.name;
@@ -2514,6 +2536,7 @@ export class ApexOpenWorldEngine {
     }
 
     this.districtVisibilityTimer = 0.5;
+    this.updateImportedDistrictVisibility(0);
   }
 
   private updateImportedDistrictVisibility(dt: number): void {
@@ -3495,8 +3518,9 @@ export class ApexOpenWorldEngine {
     }
     this.animTick++;
 
-    // Frame-sliced progressive spawn queue (fast fill without stalling the first frame!)
-    for (let s = 0; s < 14 && this.pendingSpawnQueue.length > 0; s++) {
+    // Frame-sliced progressive spawn queue (gentler per-frame budget on mobile to prevent startup stutter)
+    const spawnBatchCap = this.isMobileDevice ? 3 : 14;
+    for (let s = 0; s < spawnBatchCap && this.pendingSpawnQueue.length > 0; s++) {
       const task = this.pendingSpawnQueue.shift();
       if (task) task();
     }
@@ -3814,6 +3838,17 @@ export class ApexOpenWorldEngine {
       this.playerPos.z = nextZ;
     }
 
+    // Always retain walkable elevated slab/stair/mezzanine support even when brushing against a taller wall or railing!
+    const slabSupport = this.worldEnv.querySupportFloorAt(
+      this.playerPos.x,
+      this.playerPos.z,
+      playerRadius,
+      this.playerPos.y,
+    );
+    if (slabSupport !== null) {
+      supportFloor = Math.max(supportFloor, slabSupport);
+    }
+
     // Indoor ceiling / overpass soffit head-bump check so jumping inside a 4.5m room never snags upper floors!
     if (this.playerVel.y > 0) {
       const ceilHit = this.worldEnv.queryBuildingAt(this.playerPos.x, this.playerPos.z, 0.35, nextY);
@@ -4106,16 +4141,14 @@ export class ApexOpenWorldEngine {
   }
 
   private isPlayerGrounded(): boolean {
-    const b = this.worldEnv.queryBuildingAt(
+    const slabY = this.worldEnv.querySupportFloorAt(
       this.playerPos.x,
       this.playerPos.z,
       0.42,
       this.playerPos.y,
     );
-    const floor =
-      b && this.playerPos.y >= b.roofY - 0.65
-        ? b.roofY
-        : this.getGroundSupportHeight(this.playerPos.x, this.playerPos.z);
+    const baseGround = this.getGroundSupportHeight(this.playerPos.x, this.playerPos.z);
+    const floor = slabY !== null ? Math.max(baseGround, slabY) : baseGround;
     return Math.abs(this.playerPos.y - floor) < 0.22;
   }
 
@@ -4670,6 +4703,9 @@ export class ApexOpenWorldEngine {
         v.body.position.x - this.playerPos.x,
         v.body.position.z - this.playerPos.z,
       );
+      if (v.driverMesh) {
+        v.driverMesh.visible = v.hasDriver && (!this.isMobileDevice || distFromPlayer < 45);
+      }
 
       if (v.exploded) {
         v.respawnTimer -= dt;
@@ -5076,23 +5112,32 @@ export class ApexOpenWorldEngine {
       }
     }
 
-    // Enforce hard non-overlapping capsule collision between ALL active vehicles + curbside parked cars
+    // Enforce hard non-overlapping capsule collision between ALL active vehicles + nearby 32m-bucketed parked cars
     resolveActiveVehicleCollisions(this.vehicles);
     for (const v of this.vehicles) {
       if (v.exploded || v.isHeld || v.isThrown) continue;
       const { halfW, halfL } = getVehicleHalfExtents(v);
-      for (const a of this.worldEnv.liftableAssets) {
-        if (a.claimed || a.category === 'boat') continue;
-        const dx = v.body.position.x - a.x;
-        const dz = v.body.position.z - a.z;
-        const minD = halfW + a.halfW + 0.15;
-        if (dx * dx + dz * dz < (halfL + a.halfL) ** 2) {
-          const dist = Math.hypot(dx, dz) || 1;
-          if (dist < minD) {
-            const push = minD - dist;
-            v.body.position.x += (dx / dist) * push;
-            v.body.position.z += (dz / dist) * push;
-            v.brakeHoldTimer = Math.max(v.brakeHoldTimer ?? 0, 0.35);
+      const vgx = Math.floor(v.body.position.x / 32);
+      const vgz = Math.floor(v.body.position.z / 32);
+      for (let ox = -1; ox <= 1; ox++) {
+        for (let oz = -1; oz <= 1; oz++) {
+          const bucket = this.parkedAssetGrid.get(((vgx + ox + 2048) << 12) ^ (vgz + oz + 2048));
+          if (!bucket) continue;
+          for (let bi = 0; bi < bucket.length; bi++) {
+            const a = bucket[bi];
+            if (a.claimed) continue;
+            const dx = v.body.position.x - a.x;
+            const dz = v.body.position.z - a.z;
+            const minD = halfW + a.halfW + 0.15;
+            if (dx * dx + dz * dz < (halfL + a.halfL) ** 2) {
+              const dist = Math.hypot(dx, dz) || 1;
+              if (dist < minD) {
+                const push = minD - dist;
+                v.body.position.x += (dx / dist) * push;
+                v.body.position.z += (dz / dist) * push;
+                v.brakeHoldTimer = Math.max(v.brakeHoldTimer ?? 0, 0.35);
+              }
+            }
           }
         }
       }
@@ -6518,9 +6563,19 @@ export class ApexOpenWorldEngine {
     const anchorX = this.playerPos.x + rightX;
     const anchorY = this.playerPos.y + heightOffset;
     const anchorZ = this.playerPos.z + rightZ;
+    const camFloorSupport = this.worldEnv.querySupportFloorAt(
+      this.playerPos.x,
+      this.playerPos.z,
+      0.42,
+      this.playerPos.y,
+    );
+    const camMinGround = Math.max(
+      this.getGroundSupportHeight(this.playerPos.x, this.playerPos.z),
+      camFloorSupport ?? -Infinity,
+    );
     const rawCamX = anchorX + Math.sin(this.camYaw) * Math.cos(this.camPitch) * followDist;
     const rawCamY = Math.max(
-      this.getGroundSupportHeight(this.playerPos.x, this.playerPos.z) + 0.55,
+      camMinGround + 0.55,
       anchorY + Math.sin(this.camPitch) * followDist,
     );
     const rawCamZ = anchorZ + Math.cos(this.camYaw) * Math.cos(this.camPitch) * followDist;

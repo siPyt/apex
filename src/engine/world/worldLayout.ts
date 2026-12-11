@@ -146,7 +146,7 @@ export const HORDE_SPAWN_CONFIGS: HordeSpawnConfig[] = [
 ];
 
 export const MARINA_FINGER_PIERS_Z = [620, 780, 940, 1100];
-export const CANAL_CROSS_BRIDGES_Z = [-1600, -960, -320, 0, 640, 1280];
+export const CANAL_CROSS_BRIDGES_Z = [-2240, -1920, -1600, -1280, -960, -640, -320, 0, 640, 1280, 1600];
 
 export const PARK_GRID_STEP = 4;
 export const WILDERNESS_GRID_STEP = 40;
@@ -743,7 +743,7 @@ export function getGroundHeightAt(x: number, z: number, currentY?: number): numb
     if (Math.abs(x - -1080) < 22) {
       for (const cbz of CANAL_CROSS_BRIDGES_Z) {
         if (Math.abs(z - cbz) <= 14) {
-          return bridgeArchProfile(x, -1102, -1058, 0.52);
+          return bridgeArchProfile(x, -1104, -1056, 0.76);
         }
       }
       return -0.25;

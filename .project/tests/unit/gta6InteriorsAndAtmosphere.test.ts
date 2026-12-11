@@ -151,6 +151,29 @@ describe('GTA 6 walk-in interiors, doors, and Leonida atmosphere', () => {
     );
     expect(cityHallMezzanine).toBeDefined();
 
+    // 360-degree 2nd-floor Mezzanine loop includes North Overlook Gallery (z = 25) and unobstructed South Council corner walkways (z = 51..56, x = 109.8)
+    const northOverlookMezzanine = colliders.find(
+      (c) =>
+        c.minX <= 120 &&
+        c.maxX >= 120 &&
+        c.minZ <= 25 &&
+        c.maxZ >= 25 &&
+        c.roofY > 4.5 &&
+        c.roofY < 4.8,
+    );
+    expect(northOverlookMezzanine).toBeDefined();
+
+    const blockingSouthCornerRail = colliders.find(
+      (c) =>
+        c.minX <= 109.8 &&
+        c.maxX >= 109.8 &&
+        c.minZ <= 52.5 &&
+        c.maxZ >= 52.5 &&
+        c.roofY > 5.0 &&
+        c.roofY < 6.0,
+    );
+    expect(blockingSouthCornerRail).toBeUndefined();
+
     const cityHallUpperRoof = colliders.find(
       (c) =>
         c.minX <= 120 &&

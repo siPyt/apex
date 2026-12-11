@@ -24,6 +24,7 @@ import {
   DEFAULT_CHARACTER_SKINS,
 } from '../../../src/engine/gameState';
 import {
+  CANAL_CROSS_BRIDGES_Z,
   getGroundHeightAt,
   isCityParkBlock,
 } from '../../../src/engine/world/worldLayout';
@@ -229,5 +230,13 @@ describe('Apex Sovereign Open-World Combat, Invulnerability & Rescue Math (AAA)'
     expect(resolveDistrictName(1120, -1840, 10)).toBe('NORTH BAY HARBOR ISLAND');
     expect(resolveDistrictName(2080, -1840, 10)).toBe('NORTH VICE BEACH & PALM SHORES');
     expect(resolveDistrictName(3400, -2200, 20)).toBe('PORT VICE HARBOR // MOUNT VICE BAY');
+
+    // Every East-West arterial crossing the x = -1080 Bayshore Canal has an elevated bridge deck (never -0.25m water)
+    expect(CANAL_CROSS_BRIDGES_Z).toEqual(
+      expect.arrayContaining([-2240, -1920, -1600, -1280, -960, -640, -320, 0, 640, 1280, 1600]),
+    );
+    for (const cbz of CANAL_CROSS_BRIDGES_Z) {
+      expect(getGroundHeightAt(-1080, cbz, 0)).toBeGreaterThan(0.5);
+    }
   });
 });

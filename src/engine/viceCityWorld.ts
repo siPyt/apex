@@ -204,6 +204,7 @@ export interface ViceCityEnvironment {
   roadAvenuesX: number[];
   roadAvenuesZ: number[];
   queryBuildingAt: (x: number, z: number, pad?: number, actorFootY?: number) => BuildingCollider | null;
+  querySupportFloorAt: (x: number, z: number, pad?: number, actorFootY?: number) => number | null;
   queryInteriorAt: (x: number, y: number, z: number) => InteriorZone | null;
   queryCameraSafeFraction: (
     ax: number,
@@ -313,6 +314,29 @@ export function buildViceCityWorld(
       }
     }
     return bestWallBlocker ?? bestRoofSupport;
+  };
+
+  const querySupportFloorAt = (
+    x: number,
+    z: number,
+    pad = 0.42,
+    actorFootY = 0,
+  ): number | null => {
+    const list = spatialCells.get(`${Math.floor(x / cellSize)}:${Math.floor(z / cellSize)}`);
+    if (!list) return null;
+    let bestY: number | null = null;
+    for (const b of list) {
+      if (b.disabled) continue;
+      if (x > b.minX - pad && x < b.maxX + pad && z > b.minZ - pad && z < b.maxZ + pad) {
+        if (b.minY !== undefined && actorFootY + 1.72 < b.minY) continue;
+        if (actorFootY >= b.roofY - 1.1) {
+          if (bestY === null || b.roofY > bestY) {
+            bestY = b.roofY;
+          }
+        }
+      }
+    }
+    return bestY;
   };
 
   /**
@@ -510,6 +534,7 @@ export function buildViceCityWorld(
     roadAvenuesX: TRAFFIC_AVENUES_X,
     roadAvenuesZ: TRAFFIC_AVENUES_Z,
     queryBuildingAt,
+    querySupportFloorAt,
     queryInteriorAt,
     queryCameraSafeFraction,
     getGroundHeightAt: integratedGroundHeight,

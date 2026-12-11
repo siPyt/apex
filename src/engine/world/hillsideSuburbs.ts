@@ -425,7 +425,9 @@ interface BoxSpec {
 
 function buildRoadRibbon(road: HillRoad, halfW: number): THREE.BufferGeometry {
   const pts = road.pts;
-  const across = 5;
+  // 7-column cross-section: outer embankment skirts (k=0, 6) + 5 leveled/crowned roadbed columns (k=1..5)
+  const across = 7;
+  const skirtW = halfW + 1.45;
   const verts = new Float32Array(pts.length * across * 3);
   const uvs = new Float32Array(pts.length * across * 2);
   let dist = 0;
@@ -440,17 +442,42 @@ function buildRoadRibbon(road: HillRoad, halfW: number): THREE.BufferGeometry {
     const nx = -tz;
     const nz = tx;
     if (i > 0) dist += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+
+    const cx = pts[i].x;
+    const cz = pts[i].z;
+    const hCenter = hAt(cx, cz);
+    const hLeft = hAt(cx - nx * halfW, cz - nz * halfW);
+    const hRight = hAt(cx + nx * halfW, cz + nz * halfW);
+    // Graded bench sits cleanly above 40m terrain triangle creases while eliminating steep 20-deg sideways camber
+    const benchY = Math.max(hCenter, (hLeft + hRight) * 0.5, Math.max(hLeft, hRight) - halfW * 0.14) + 0.30;
+    const gentleCrossTilt = THREE.MathUtils.clamp((hRight - hLeft) * 0.14, -0.32, 0.32);
+
     for (let k = 0; k < across; k++) {
-      const s = (k / (across - 1)) * 2 - 1;
-      const x = pts[i].x + nx * s * halfW;
-      const z = pts[i].z + nz * s * halfW;
       const vi = (i * across + k) * 3;
-      verts[vi] = x;
-      verts[vi + 1] = hAt(x, z) + 0.16;
-      verts[vi + 2] = z;
       const ui = (i * across + k) * 2;
-      uvs[ui] = k / (across - 1);
-      uvs[ui + 1] = dist / 12;
+      if (k === 0 || k === across - 1) {
+        const side = k === 0 ? -1 : 1;
+        const x = cx + nx * side * skirtW;
+        const z = cz + nz * side * skirtW;
+        const hOuter = hAt(x, z);
+        const edgeRoadY = benchY + side * gentleCrossTilt;
+        verts[vi] = x;
+        verts[vi + 1] = Math.min(hOuter, edgeRoadY - 0.35) - 0.35;
+        verts[vi + 2] = z;
+        uvs[ui] = k === 0 ? 0.0 : 1.0;
+        uvs[ui + 1] = dist / 12;
+      } else {
+        const roadT = (k - 1) / (across - 3); // 0..1 across paved width
+        const s = roadT * 2 - 1;
+        const x = cx + nx * s * halfW;
+        const z = cz + nz * s * halfW;
+        const crown = (1 - s * s) * 0.05;
+        verts[vi] = x;
+        verts[vi + 1] = benchY + s * gentleCrossTilt + crown;
+        verts[vi + 2] = z;
+        uvs[ui] = roadT;
+        uvs[ui + 1] = dist / 12;
+      }
     }
   }
   const idx: number[] = [];
@@ -656,10 +683,21 @@ export function buildHillsideSuburbs(
       roofTop = base + 5.4;
     }
 
-    // Collider (axis-aligned bounds of the rotated footprint)
-    const hx = (Math.abs(cos) * footW + Math.abs(sin) * footD) * 0.5;
-    const hz = (Math.abs(sin) * footW + Math.abs(cos) * footD) * 0.5;
-    registerCollider({ minX: cx - hx, maxX: cx + hx, minZ: cz - hz, maxZ: cz + hz, roofY: roofTop });
+    // Tight inscribed core collider around true structural center so rotated corners never bulge into driveways/roads
+    const coreLocalX = type === 'villa' ? 1.4 : 0;
+    const coreLocalZ = type === 'modern' ? -0.9 : 0;
+    const coreCenter = toWorld(coreLocalX, coreLocalZ);
+    const coreW = footW * 0.82;
+    const coreD = d * 0.86;
+    const hx = (Math.abs(cos) * coreW + Math.abs(sin) * coreD) * 0.5;
+    const hz = (Math.abs(sin) * coreW + Math.abs(cos) * coreD) * 0.5;
+    registerCollider({
+      minX: coreCenter.x - hx,
+      maxX: coreCenter.x + hx,
+      minZ: coreCenter.z - hz,
+      maxZ: coreCenter.z + hz,
+      roofY: roofTop,
+    });
 
     // Driveway from the street edge to the garage, or a stone retaining wall when the pad is cut high above the road.
     const rise = base - lot.roadY;
@@ -673,11 +711,20 @@ export function buildHillsideSuburbs(
       add(concrete, gx, (base + lot.roadY) / 2 + 0.05, midZ, 4.2, 0.24, len, new THREE.Color(0xb1aca2), Math.atan2(rise, run));
     } else if (rise > 2.2) {
       const wallH = rise + 0.5;
-      add(concrete, 0, lot.roadY - 0.3 + wallH / 2, runEnd - 0.4, w + 8, wallH, 0.7, stoneWallCol);
-      const p = toWorld(0, runEnd - 0.4);
-      const whx = (Math.abs(cos) * (w + 8) + Math.abs(sin) * 0.7) * 0.5;
-      const whz = (Math.abs(sin) * (w + 8) + Math.abs(cos) * 0.7) * 0.5;
-      registerCollider({ minX: p.x - whx, maxX: p.x + whx, minZ: p.z - whz, maxZ: p.z + whz, roofY: lot.roadY - 0.3 + wallH });
+      const wallSpan = w + 6;
+      add(concrete, 0, lot.roadY - 0.3 + wallH / 2, runEnd - 0.4, wallSpan, wallH, 0.7, stoneWallCol);
+      // 4 compact segmented colliders along the wall line instead of 1 giant rotated AABB jutting into diagonal roads!
+      for (const frac of [-0.36, -0.12, 0.12, 0.36]) {
+        const segP = toWorld(frac * wallSpan, runEnd - 0.4);
+        registerCollider({
+          minX: segP.x - 1.5,
+          maxX: segP.x + 1.5,
+          minZ: segP.z - 1.5,
+          maxZ: segP.z + 1.5,
+          roofY: lot.roadY - 0.3 + wallH,
+          skipCameraCollide: true,
+        });
+      }
     }
 
     // Street-side mailbox
