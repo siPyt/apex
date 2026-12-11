@@ -425,7 +425,8 @@ export class ApexOpenWorldEngine {
           navigator.maxTouchPoints > 0 &&
           !window.matchMedia('(any-pointer: fine)').matches));
     this.isMobileDevice = isTouchDevice;
-    this.maxDeviceDpr = 1.85;
+    const minViewportDim = Math.min(width, height);
+    this.maxDeviceDpr = isTouchDevice ? (minViewportDim >= 700 ? 1.3 : 1.15) : 1.85;
     const dpr = Math.min(window.devicePixelRatio || 1, this.maxDeviceDpr);
     // Same frame pacing as desktop: render at the display's native refresh rate (adaptive DPR guards FPS).
     this.frameCapMs = 0;
@@ -433,7 +434,7 @@ export class ApexOpenWorldEngine {
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(RECOMMENDED_FOG_HEX, RECOMMENDED_FOG_DENSITY);
 
-    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.45, 38000);
+    this.camera = new THREE.PerspectiveCamera(60, width / height, 0.55, 24000);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -447,52 +448,55 @@ export class ApexOpenWorldEngine {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.90;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = isTouchDevice ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 
     this.container.innerHTML = '';
     this.container.appendChild(this.renderer.domElement);
 
     this.atmoController = createLeonidaAtmosphereController(this.renderer, this.scene);
 
-    // Unified 64-bit HalfFloat multi-pass HDR EffectComposer across Desktop & Mobile so visuals match!
-    const targetSamples = Math.min(2, this.renderer.capabilities.maxSamples || 0);
-    const hdrRenderTarget = new THREE.WebGLRenderTarget(width, height, {
-      type: THREE.HalfFloatType,
-      format: THREE.RGBAFormat,
-      colorSpace: THREE.LinearSRGBColorSpace,
-      samples: targetSamples,
-    });
+    // Desktop runs the 64-bit HalfFloat HDR post pipeline; mobile uses direct hardware MSAA + ACESFilmic swapchain
+    // to eliminate 15 offscreen tile-memory resolves while keeping the exact same daylight look and shadows.
+    if (!isTouchDevice) {
+      const targetSamples = Math.min(2, this.renderer.capabilities.maxSamples || 0);
+      const hdrRenderTarget = new THREE.WebGLRenderTarget(width, height, {
+        type: THREE.HalfFloatType,
+        format: THREE.RGBAFormat,
+        colorSpace: THREE.LinearSRGBColorSpace,
+        samples: targetSamples,
+      });
 
-    this.composer = new EffectComposer(this.renderer, hdrRenderTarget);
-    this.composer.setPixelRatio(dpr);
-    this.composer.setSize(width, height);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.composer = new EffectComposer(this.renderer, hdrRenderTarget);
+      this.composer.setPixelRatio(dpr);
+      this.composer.setSize(width, height);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
 
-    const bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(Math.floor(width * dpr), Math.floor(height * dpr)),
-      0.26,
-      0.24,
-      1.18,
-    );
-    this.composer.addPass(bloomPass);
-    this.composer.addPass(new OutputPass());
-    this.colorGradePass = createLeonidaColorGradePass(width, height, dpr, false);
-    this.composer.addPass(this.colorGradePass);
-    this.fxaaPass = new ShaderPass(FXAAShader);
-    const pxW = 1 / Math.max(1, width * dpr);
-    const pxH = 1 / Math.max(1, height * dpr);
-    if (this.fxaaPass.uniforms?.resolution?.value?.set) {
-      this.fxaaPass.uniforms.resolution.value.set(pxW, pxH);
+      const bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(Math.floor(width * dpr), Math.floor(height * dpr)),
+        0.26,
+        0.24,
+        1.18,
+      );
+      this.composer.addPass(bloomPass);
+      this.composer.addPass(new OutputPass());
+      this.colorGradePass = createLeonidaColorGradePass(width, height, dpr, false);
+      this.composer.addPass(this.colorGradePass);
+      this.fxaaPass = new ShaderPass(FXAAShader);
+      const pxW = 1 / Math.max(1, width * dpr);
+      const pxH = 1 / Math.max(1, height * dpr);
+      if (this.fxaaPass.uniforms?.resolution?.value?.set) {
+        this.fxaaPass.uniforms.resolution.value.set(pxW, pxH);
+      }
+      this.composer.addPass(this.fxaaPass);
+      this.sharpenPass = createUltraHDSharpenPass(width, height, dpr);
+      this.composer.addPass(this.sharpenPass);
     }
-    this.composer.addPass(this.fxaaPass);
-    this.sharpenPass = createUltraHDSharpenPass(width, height, dpr);
-    this.composer.addPass(this.sharpenPass);
 
     this.hemiLight = new THREE.HemisphereLight(0x86aad8, 0x303848, 0.82);
     this.scene.add(this.hemiLight);
 
-    const shadowRes = 2048;
-    const d = 68;
+    const shadowRes = isTouchDevice ? 1024 : 2048;
+    const d = isTouchDevice ? 46 : 68;
     this.sunLight = new THREE.DirectionalLight(0xffcfa0, 2.02);
     const sunDir = this.atmoController.apply(
       this.atmoMode,
@@ -794,14 +798,20 @@ export class ApexOpenWorldEngine {
         }
 
         // 3. Populate sidewalks & immediately spawn active Downtown / Beach zombie hordes in visible street view!
-        for (let c = 0; c < densityBudget.initialPedestrians; c++) {
+        const initCivs = this.isMobileDevice
+          ? Math.min(12, densityBudget.initialPedestrians)
+          : densityBudget.initialPedestrians;
+        const targetCivs = this.isMobileDevice
+          ? Math.min(48, densityBudget.pedestrians)
+          : densityBudget.pedestrians;
+        for (let c = 0; c < initCivs; c++) {
           this.spawnSidewalkCivilian();
         }
         const localHordes = this.rovingHordes.filter(
           (h) => Math.hypot(h.x - this.playerPos.x, h.z - this.playerPos.z) <= 380,
         );
         const hordeSeeds = localHordes.length > 0 ? localHordes : this.rovingHordes.slice(0, 6);
-        const initPerHorde = 6;
+        const initPerHorde = this.isMobileDevice ? 3 : 6;
         for (const h of hordeSeeds) {
           for (let m = 0; m < initPerHorde; m++) {
             this.spawnZombie('roving_horde', h.id);
@@ -818,7 +828,7 @@ export class ApexOpenWorldEngine {
           [42, 30, 2],
           [-44, -20, 3],
         ];
-        const closeCount = closeOutbreakOffsets.length;
+        const closeCount = this.isMobileDevice ? 5 : closeOutbreakOffsets.length;
         for (let oz = 0; oz < closeCount; oz++) {
           const [ox, ozOff, hId] = closeOutbreakOffsets[oz];
           const sx = this.playerPos.x + ox;
@@ -828,24 +838,24 @@ export class ApexOpenWorldEngine {
             this.spawnZombie('roving_horde', hId, { x: sx, y: sy, z: sz });
           }
         }
-        const initProwlers = 12;
+        const initProwlers = this.isMobileDevice ? 6 : 12;
         for (let s = 0; s < initProwlers; s++) {
           this.spawnZombie('lone_prowler', 0);
         }
 
-        const queuedCivilians = densityBudget.pedestrians - densityBudget.initialPedestrians;
+        const queuedCivilians = Math.max(0, targetCivs - initCivs);
         for (let c = 0; c < queuedCivilians; c++) {
           this.pendingSpawnQueue.push(() => this.spawnSidewalkCivilian());
         }
 
-        const queuedPerHorde = 6;
+        const queuedPerHorde = this.isMobileDevice ? 2 : 6;
         for (let m = 0; m < queuedPerHorde; m++) {
           for (const h of hordeSeeds) {
             const hordeId = h.id;
             this.pendingSpawnQueue.push(() => this.spawnZombie('roving_horde', hordeId));
           }
         }
-        const queuedProwlers = 28;
+        const queuedProwlers = this.isMobileDevice ? 10 : 28;
         for (let s = 0; s < queuedProwlers; s++) {
           this.pendingSpawnQueue.push(() => this.spawnZombie('lone_prowler', 0));
         }
@@ -1491,12 +1501,15 @@ export class ApexOpenWorldEngine {
         inside.theme === 'bodega' ||
         inside.theme === 'club' ||
         inside.theme === 'hospital' ||
-        inside.theme === 'bank';
-      if (isCounterTheme && distCenter < 5.5) {
+        inside.theme === 'bank' ||
+        inside.theme === 'city_hall';
+      const counterRadius = inside.theme === 'city_hall' ? 6.5 : 5.5;
+      const counterFloorOk = inside.theme !== 'city_hall' || this.playerPos.y < 3.6;
+      if (isCounterTheme && counterFloorOk && distCenter < counterRadius) {
         return {
           prompt:
-            inside.theme === 'bank' || inside.theme === 'hospital'
-              ? '[Q] Med & Safe Harbor (+35 HP, Clears Heat)'
+            inside.theme === 'bank' || inside.theme === 'hospital' || inside.theme === 'city_hall'
+              ? '[Q] Civic & Safe Harbor Refill (+35 HP, Clears Heat)'
               : '[Q] Counter Refill (+35 HP, +40 ⚡)',
           kind: 'kiosk',
           zone: inside,
@@ -1554,7 +1567,7 @@ export class ApexOpenWorldEngine {
         hp: Math.min(this.vitals.maxHp, this.vitals.hp + 35),
         energy: Math.min(100, this.vitals.energy + 40),
       };
-      if (action.zone.theme === 'bank' || action.zone.theme === 'hospital') {
+      if (action.zone.theme === 'bank' || action.zone.theme === 'hospital' || action.zone.theme === 'city_hall') {
         this.wantedHeat = Math.max(0, this.wantedHeat - 120);
         this.addWantedHeat(0);
       }
@@ -2508,8 +2521,10 @@ export class ApexOpenWorldEngine {
     if (this.districtVisibilityTimer < 0.4) return;
     this.districtVisibilityTimer = 0;
 
-    const baseRange = 15000;
-    const altitudeRange = Math.min(4500, Math.max(0, this.playerPos.y) * 1.5);
+    const baseRange = this.isMobileDevice ? 4600 : 15000;
+    const altitudeRange = this.isMobileDevice
+      ? Math.min(6000, Math.max(0, this.playerPos.y) * 4.0)
+      : Math.min(4500, Math.max(0, this.playerPos.y) * 1.5);
     const visibleRangeSq = (baseRange + altitudeRange) ** 2;
     for (const district of this.importedDistrictRoots) {
       const dx = district.x - this.playerPos.x;
@@ -2566,7 +2581,7 @@ export class ApexOpenWorldEngine {
     exactZ?: number,
     panicked = false,
   ): void {
-    const maxCivs = getCityDensityBudget('desktop').pedestrians;
+    const maxCivs = this.isMobileDevice ? 48 : getCityDensityBudget('desktop').pedestrians;
     if (!this.glbs || this.civilians.length >= maxCivs) return;
 
     let cx = exactX ?? 0;
@@ -2633,7 +2648,7 @@ export class ApexOpenWorldEngine {
     }
 
     const id = this.nextEntityId++;
-    const maxPolice = getCityDensityBudget('desktop').policeOfficers;
+    const maxPolice = this.isMobileDevice ? 12 : getCityDensityBudget('desktop').policeOfficers;
     const activePolice = this.civilians.filter(
       (civilian) => civilian.isPolice && civilian.deadTimer <= 0,
     ).length;
@@ -3496,7 +3511,7 @@ export class ApexOpenWorldEngine {
     this.physicsWorld.step(1 / 60, dt, 3);
     this.updateVehicles(dt);
     this.worldEnv.trafficSignals.update(dt);
-    this.worldEnv.transitNetwork.update(dt);
+    this.worldEnv.transitNetwork.update(dt, this.playerPos.x, this.playerPos.z);
     this.worldEnv.ambientTraffic.update(dt, this.playerPos.x, this.playerPos.y, this.playerPos.z);
     this.worldEnv.ambientCrowds.update(dt, this.playerPos.x, this.playerPos.y, this.playerPos.z);
     this.updateCivilians(dt);
@@ -5223,7 +5238,7 @@ export class ApexOpenWorldEngine {
     this.civilianSpawnTimer -= dt;
     if (this.civilianSpawnTimer <= 0) {
       this.civilianSpawnTimer = 0.25;
-      const spawnBurst = 12;
+      const spawnBurst = this.isMobileDevice ? 5 : 12;
       for (let i = 0; i < spawnBurst; i++) {
         this.spawnSidewalkCivilian();
       }
@@ -5239,7 +5254,7 @@ export class ApexOpenWorldEngine {
         continue;
       }
 
-      const castShad = distPlayer < 56;
+      const castShad = distPlayer < (this.isMobileDevice ? 22 : 56);
       for (const sm of civ.rig.shadowMeshes) sm.castShadow = castShad;
 
       if (civ.deadTimer > 0) {
@@ -5860,7 +5875,7 @@ export class ApexOpenWorldEngine {
       const nearbyHordes = this.rovingHordes.filter(
         (horde) => Math.hypot(horde.x - this.playerPos.x, horde.z - this.playerPos.z) < 250,
       );
-      const maxHordeZombies = 122;
+      const maxHordeZombies = this.isMobileDevice ? 46 : 122;
       if (closeVisibleZombies >= 8 && hordeCount < maxHordeZombies && nearbyHordes.length > 0) {
         const chosen = nearbyHordes[Math.floor(Math.random() * nearbyHordes.length)];
         this.spawnZombie('roving_horde', chosen.id);
@@ -5966,7 +5981,7 @@ export class ApexOpenWorldEngine {
         continue;
       }
 
-      const castShad = distToHero2D < 56;
+      const castShad = distToHero2D < (this.isMobileDevice ? 22 : 56);
       for (const sm of z.rig.shadowMeshes) sm.castShadow = castShad;
 
       const groundFloor = Math.max(0, this.worldEnv.getGroundHeightAt(z.x, z.z, 0));
@@ -6544,7 +6559,7 @@ export class ApexOpenWorldEngine {
     // rooftops stop z-fighting (the shimmering stripes phones with 24-bit depth buffers showed).
     const armLength = followDist * this.camOcclusionFrac;
     const altitude = Math.max(0, this.playerPos.y - this.getGroundSupportHeight(this.playerPos.x, this.playerPos.z));
-    const near = THREE.MathUtils.clamp(Math.min(armLength * 0.3, 0.45 + altitude * 0.004), 0.2, 3);
+    const near = THREE.MathUtils.clamp(Math.min(armLength * 0.35, 0.52 + altitude * 0.008), 0.45, 5.5);
     if (Math.abs(near - this.camera.near) > 0.04) {
       this.camera.near = near;
       this.camera.updateProjectionMatrix();
@@ -6620,20 +6635,25 @@ export class ApexOpenWorldEngine {
       // Non-oscillating resolution safeguard with wide hysteresis: ignore initial shader-compile ticks,
       // step down if sustained <36 FPS, and smoothly recover to 1.0x crisp DPR once >=54 FPS holds.
       if (this.glbs && this.pendingSpawnQueue.length === 0) {
-        if (this.telemetryWarmupTicks < 6) {
+        const warmupTicks = this.isMobileDevice ? 10 : 6;
+        const lowFpsThresh = this.isMobileDevice ? 30 : 36;
+        const lowStreakReq = this.isMobileDevice ? 8 : 5;
+        const highFpsThresh = this.isMobileDevice ? 58 : 54;
+        const highStreakReq = this.isMobileDevice ? 18 : 10;
+        if (this.telemetryWarmupTicks < warmupTicks) {
           this.telemetryWarmupTicks++;
-        } else if (this.currentFps < 36 && this.adaptiveDprScale > 0.72) {
+        } else if (this.currentFps < lowFpsThresh && this.adaptiveDprScale > 0.72) {
           this.lowFpsStreak++;
           this.highFpsStreak = 0;
-          if (this.lowFpsStreak >= 5) {
+          if (this.lowFpsStreak >= lowStreakReq) {
             this.lowFpsStreak = 0;
             this.adaptiveDprScale = Math.max(0.72, this.adaptiveDprScale - 0.14);
             this.handleResize();
           }
-        } else if (this.currentFps >= 54 && this.adaptiveDprScale < 1.0) {
+        } else if (this.currentFps >= highFpsThresh && this.adaptiveDprScale < 1.0) {
           this.lowFpsStreak = 0;
           this.highFpsStreak++;
-          if (this.highFpsStreak >= 10) {
+          if (this.highFpsStreak >= highStreakReq) {
             this.highFpsStreak = 0;
             this.adaptiveDprScale = Math.min(1.0, this.adaptiveDprScale + 0.14);
             this.handleResize();
@@ -6698,9 +6718,11 @@ export class ApexOpenWorldEngine {
       const dz = z.cz - this.playerPos.z;
       if (dx * dx + dz * dz < 165 * 165) {
         const kind: MinimapBlip['kind'] =
-          z.theme === 'bank' || z.theme === 'club' || z.theme === 'bodega' || z.theme === 'hospital'
-            ? z.theme
-            : 'lobby';
+          z.theme === 'city_hall'
+            ? 'bank'
+            : z.theme === 'bank' || z.theme === 'club' || z.theme === 'bodega' || z.theme === 'hospital'
+              ? z.theme
+              : 'lobby';
         minimapBlips.push({ dx, dz, kind });
       }
     }

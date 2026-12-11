@@ -130,6 +130,36 @@ describe('GTA 6 walk-in interiors, doors, and Leonida atmosphere', () => {
       return inBankFootprint && bottomY < 4.0;
     });
     expect(lowBankPhysicsBlock).toBeUndefined();
+
+    // City Hall (120, 40) 2-story interior: walkable staircase steps up to 4.5m, 2nd-floor mezzanine at ~4.59m, and raised roof >= 11.4m.
+    const cityHallStairSteps = colliders.filter(
+      (c) =>
+        Math.abs((c.minX + c.maxX) * 0.5 - 120) < 35 &&
+        Math.abs((c.minZ + c.maxZ) * 0.5 - 40) < 35 &&
+        (c.minY ?? 0) < 0.1 &&
+        c.roofY > 0.25 &&
+        c.roofY < 4.55,
+    );
+    expect(cityHallStairSteps.length).toBeGreaterThanOrEqual(8);
+
+    const cityHallMezzanine = colliders.find(
+      (c) =>
+        Math.abs((c.minX + c.maxX) * 0.5 - 120) < 25 &&
+        Math.abs((c.minZ + c.maxZ) * 0.5 - 40) < 28 &&
+        c.roofY > 4.5 &&
+        c.roofY < 4.8,
+    );
+    expect(cityHallMezzanine).toBeDefined();
+
+    const cityHallUpperRoof = colliders.find(
+      (c) =>
+        c.minX <= 120 &&
+        c.maxX >= 120 &&
+        c.minZ <= 40 &&
+        c.maxZ >= 40 &&
+        (c.minY ?? 0) >= 11.3,
+    );
+    expect(cityHallUpperRoof).toBeDefined();
   });
 
   it('keeps sun direction vectors normalized across elevations and clamps road wetness cleanly', () => {

@@ -361,22 +361,32 @@ export function buildAmbientCityCrowds(
 
   const dummy = new THREE.Object3D();
   const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
+  let frameParity = 0;
 
   const stepAndRender = (dt: number, px: number, py: number, pz: number) => {
     timeUniform.value += dt;
+    const isInitPass = dt === 0;
+    if (!isInitPass) frameParity ^= 1;
     // Within 34m, foreground skinned Tripo/ReadyPlayerMe NPCs & police own the street view
     const hideRadiusSq = py < 95 ? 34 * 34 : 0;
+    const nearUpdateRadiusSq = 420 * 420;
 
     for (let i = 0; i < walkers.length; i++) {
       const w = walkers[i];
+      const preDx = w.x - px;
+      const preDz = w.z - pz;
+      const isFar = !isInitPass && preDx * preDx + preDz * preDz > nearUpdateRadiusSq;
+      if (isFar && (i & 1) !== frameParity) continue;
+      const stepDt = isFar ? dt * 2 : dt;
+
       if (w.panicTimer > 0) {
-        w.panicTimer = Math.max(0, w.panicTimer - dt);
+        w.panicTimer = Math.max(0, w.panicTimer - stepDt);
         if (w.panicTimer <= 0) {
           w.speed = w.baseSpeed;
         }
       }
-      w.x += w.dirX * w.speed * dt;
-      w.z += w.dirZ * w.speed * dt;
+      w.x += w.dirX * w.speed * stepDt;
+      w.z += w.dirZ * w.speed * stepDt;
 
       let bounced = false;
       if (w.x < w.minX) {

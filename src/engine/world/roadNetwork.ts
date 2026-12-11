@@ -69,14 +69,16 @@ export function getRightHandLaneOffset(
 function buildCoreCorridors(): RoadCorridor[] {
   const list: RoadCorridor[] = [];
 
-  // 1. East Vice Peninsula N-S Avenues (Downtown, Midtown, Ocean Dr, Stockyard, Vice Port)
+  // 1. East Vice Peninsula N-S Avenues (Downtown, Midtown, Ocean Dr, North Shores, Stockyard, Vice Port)
+  // Extend all N-S spines north to -2480 to link directly into the Leonida Hills switchback roads!
   for (const ax of [-960, -800, -640, -480, -400, -320, -240, -160, -80, 0, 80, 160, 240, 320]) {
     const core = Math.abs(ax) <= 320;
+    const linksNorthHills = ax === -800 || ax === -320 || ax === 160;
     list.push({
       id: `ep-ns-${ax}`,
       axis: 'z',
       coord: ax,
-      minAlong: core ? -2080 : -1760,
+      minAlong: core || linksNorthHills ? -2480 : -2080,
       maxAlong: ax === 80 ? 4320 : ax === -960 ? 2080 : 1760,
       speedLimit: ax >= 240 || ax === 0 ? 22 : 19,
       hasSignals: core,
@@ -85,15 +87,16 @@ function buildCoreCorridors(): RoadCorridor[] {
 
   // 2. East Vice Peninsula E-W Streets (North Beach, Downtown, Midtown, Vice Port & Canal/Trans-Bay Bridges)
   for (const az of [
-    -2080, -1760, -1600, -1440, -1280, -1120, -960, -800, -640, -480, -320, -240, -160, -80,
+    -2400, -2240, -2080, -1920, -1760, -1600, -1440, -1280, -1120, -960, -800, -640, -480, -320, -240, -160, -80,
     0, 80, 160, 240, 320, 480, 640, 800, 960, 1280, 1600, 1760,
   ]) {
     const isCanalBridge =
       az === -1600 || az === -960 || az === -320 || az === 0 || az === 640 || az === 1280;
     const isCausewayEast = az === 0 || az === -640;
-    const isGrandTransBay = az === -1280;
-    const minAlong = isCanalBridge || isGrandTransBay ? -2360 : -960;
-    const maxAlong = isGrandTransBay ? 3520 : isCausewayEast ? 2320 : 320;
+    const isGrandTransBay = az === -1280 || az === -1920;
+    const linksWestHills = az === -1920 || az === -1280 || az === -640 || az === 0 || az === 640 || az === 1280;
+    const minAlong = linksWestHills ? -2640 : isCanalBridge || isGrandTransBay ? -2560 : -960;
+    const maxAlong = isGrandTransBay ? 3840 : isCausewayEast ? 2320 : 320;
     list.push({
       id: `ep-ew-${az}`,
       axis: 'x',
@@ -105,31 +108,32 @@ function buildCoreCorridors(): RoadCorridor[] {
     });
   }
 
-  // 3. West Leonida Mainland (Little Havana, Port Gellhorn, Suburbs)
-  for (const ax of [-2400, -2240, -2080, -1920, -1760, -1600, -1440, -1280, -1120]) {
+  // 3. West Leonida Mainland (Little Havana, Port Gellhorn, North & West Suburbs)
+  // Connects seamlessly to both Leonida Hills (z = -2480) and Westridge Hills (x = -2640)!
+  for (const ax of [-2560, -2400, -2240, -2080, -1920, -1760, -1600, -1440, -1280, -1120]) {
     list.push({
       id: `wm-ns-${ax}`,
       axis: 'z',
       coord: ax,
-      minAlong: -2080,
-      maxAlong: ax === -1760 || ax === -1280 ? 2240 : ax === -1120 ? 2080 : 1440,
+      minAlong: -2480,
+      maxAlong: ax === -1760 || ax === -1280 ? 2240 : ax === -1120 ? 2080 : 1760,
       speedLimit: 20,
       hasSignals: false,
     });
   }
-  for (const az of [-2080, -1760, -1440, -1120, -800, -480, -160, 160, 480, 800, 1120, 1440]) {
+  for (const az of [-2400, -2240, -2080, -1760, -1440, -1120, -800, -480, -160, 160, 480, 800, 1120, 1440, 1600]) {
     list.push({
       id: `wm-ew-${az}`,
       axis: 'x',
       coord: az,
-      minAlong: -2400,
+      minAlong: -2640,
       maxAlong: -1120,
       speedLimit: 20,
       hasSignals: false,
     });
   }
 
-  // 4. Star Island Luxury Archipelago
+  // 4. Star Island Luxury Archipelago & North Bay Harbor Island
   for (const sx of [880, 1040, 1200, 1360, 1440]) {
     list.push({
       id: `star-ns-${sx}`,
@@ -138,6 +142,26 @@ function buildCoreCorridors(): RoadCorridor[] {
       minAlong: -640,
       maxAlong: 640,
       speedLimit: 20,
+      hasSignals: false,
+    });
+    list.push({
+      id: `nbay-ns-${sx}`,
+      axis: 'z',
+      coord: sx,
+      minAlong: -2240,
+      maxAlong: -1520,
+      speedLimit: 20,
+      hasSignals: false,
+    });
+  }
+  for (const nsz of [-2240, -2080, -1760, -1600]) {
+    list.push({
+      id: `nbay-ew-${nsz}`,
+      axis: 'x',
+      coord: nsz,
+      minAlong: 800,
+      maxAlong: 1440,
+      speedLimit: 19,
       hasSignals: false,
     });
   }
@@ -153,7 +177,7 @@ function buildCoreCorridors(): RoadCorridor[] {
     });
   }
 
-  // 5. East Atlantic Barrier Island & Fisher Reef Resort Island
+  // 5. East Atlantic Barrier Island (extended north to z = -2360) & Fisher Reef Resort Island
   for (const ex of [1840, 2000, 2160, 2320]) {
     const crossesFisherInlet = ex === 2000;
     if (crossesFisherInlet) {
@@ -161,7 +185,7 @@ function buildCoreCorridors(): RoadCorridor[] {
         id: `eb-ns-${ex}`,
         axis: 'z',
         coord: ex,
-        minAlong: -1280,
+        minAlong: -2360,
         maxAlong: 2400,
         speedLimit: 23,
         hasSignals: false,
@@ -171,7 +195,7 @@ function buildCoreCorridors(): RoadCorridor[] {
         id: `eb-ns-${ex}-n`,
         axis: 'z',
         coord: ex,
-        minAlong: -1280,
+        minAlong: -2360,
         maxAlong: 1280,
         speedLimit: 21,
         hasSignals: false,
@@ -187,7 +211,7 @@ function buildCoreCorridors(): RoadCorridor[] {
       });
     }
   }
-  for (const ez of [-960, -320, 320, 640, 960, 1280]) {
+  for (const ez of [-2240, -1600, -960, -320, 320, 640, 960, 1280]) {
     list.push({
       id: `eb-ew-${ez}`,
       axis: 'x',
@@ -267,25 +291,25 @@ function buildCoreCorridors(): RoadCorridor[] {
     });
   }
 
-  // 8. Port Vice Harbor Coastal Town (Mount Vice Island West Shore)
-  for (const px of [3200, 3360, 3520]) {
+  // 8. Expanded Port Vice Harbor Coastal Town (Mount Vice Island West Shore)
+  for (const px of [3200, 3360, 3520, 3680, 3840]) {
     list.push({
       id: `pv-ns-${px}`,
       axis: 'z',
       coord: px,
-      minAlong: -1920,
+      minAlong: -2240,
       maxAlong: -1280,
       speedLimit: 19,
       hasSignals: false,
     });
   }
-  for (const pz of [-1920, -1600]) {
+  for (const pz of [-2240, -1600]) {
     list.push({
       id: `pv-ew-${pz}`,
       axis: 'x',
       coord: pz,
       minAlong: 3200,
-      maxAlong: 3520,
+      maxAlong: 3840,
       speedLimit: 19,
       hasSignals: false,
     });

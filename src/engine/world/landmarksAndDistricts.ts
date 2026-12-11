@@ -26,6 +26,8 @@ import {
   createWorldSpaceRoadMaterial,
 } from './worldMaterials';
 import { getSharedJerseyBarrierGeometry } from './transitNetwork';
+import { buildCityHallLandmark } from './cityHallLandmark';
+import { buildHillsideSuburbs } from './hillsideSuburbs';
 import {
   buildDiverseBuildingsAndNeighborhoods,
   getCustomNeighborhoodBlockInfo,
@@ -116,8 +118,10 @@ export function buildLandmarksAndDistricts(
     makeHorizontalRect(-1871, 0, -240, 1538, 4480),
     // Star Island Luxury Archipelago
     makeHorizontalRect(1160, 0, 0, 720, 1760),
-    // East Atlantic Barrier Island / Vice Beach East
-    makeHorizontalRect(2075, 0, -100, 630, 3000),
+    // North Bay Harbor Archipelago (north of Star Island, z = -2360..-1440)
+    makeHorizontalRect(1120, 0, -1900, 800, 920),
+    // East Atlantic Barrier Island / North & East Vice Beach (extended north to z = -2440!)
+    makeHorizontalRect(2075, 0, -520, 630, 3840),
     // Key Leonida Southern Tropical Island
     makeHorizontalRect(80, 0, 3040, 880, 640),
     // Vice City International Airport Peninsula (south of West Mainland)
@@ -126,8 +130,8 @@ export function buildLandmarksAndDistricts(
     makeHorizontalRect(2120, 0, 2040, 720, 1040),
     // Bahia Honda Southern Resort Key (south of Key Leonida)
     makeHorizontalRect(80, 0, 4120, 1200, 800),
-    // Port Vice Harbor Coastal Resort Town (western bay shore of Mount Vice Island)
-    makeHorizontalRect(3340, 0, -1600, 440, 960),
+    // Expanded Port Vice Harbor Coastal Resort Town (western bay shore of Mount Vice Island)
+    makeHorizontalRect(3500, 0, -1720, 760, 1280),
   ];
   const mergedLandMesh = new THREE.Mesh(mergeStaticGeometries(landGeos), roadMat);
   mergedLandMesh.receiveShadow = true;
@@ -159,10 +163,10 @@ export function buildLandmarksAndDistricts(
   southPortBeachGeo.rotateX(-Math.PI / 2);
   southPortBeachGeo.translate(415, -0.08, 1580);
 
-  const eastBeachGeo = new THREE.PlaneGeometry(145, 3000);
+  const eastBeachGeo = new THREE.PlaneGeometry(145, 3840);
   eastBeachGeo.rotateX(-Math.PI / 2);
   eastBeachGeo.rotateZ(-0.003);
-  eastBeachGeo.translate(2455, -0.08, -100);
+  eastBeachGeo.translate(2455, -0.08, -520);
 
   const keySandNorth = makeHorizontalRect(80, -0.06, 2690, 940, 90);
   const keySandSouth = makeHorizontalRect(80, -0.06, 3395, 960, 100);
@@ -215,8 +219,13 @@ export function buildLandmarksAndDistricts(
     [1160, 0.36, -880, 720, 0.78, 1.6],
     [1160, 0.36, 880, 720, 0.78, 1.6],
     // East Atlantic Barrier Island bayfront seawall & ocean boardwalk
-    [1760, 0.36, -100, 1.6, 0.78, 3000],
-    [2386, 0.14, -100, 12, 0.28, 3000],
+    [1760, 0.36, -520, 1.6, 0.78, 3840],
+    [2386, 0.14, -520, 12, 0.28, 3840],
+    // North Bay Harbor Island perimeter seawalls
+    [720, 0.36, -1900, 1.6, 0.78, 920],
+    [1520, 0.36, -1900, 1.6, 0.78, 920],
+    [1120, 0.36, -2360, 800, 0.78, 1.6],
+    [1120, 0.36, -1440, 800, 0.78, 1.6],
     // Fisher Reef bayfront seawall & boardwalk
     [1760, 0.36, 2040, 1.6, 0.78, 1040],
     [2474, 0.14, 2040, 12, 0.28, 1040],
@@ -488,9 +497,12 @@ export function buildLandmarksAndDistricts(
   addSampledSpanZ(80, 1995, 2725, 28, 16, 1, true);
   addSampledSpanZ(80, 3355, 3725, 28, 10, 2, true);
 
-  // 5b) North Biscayne Bay & Grand Atlantic Causeway Bridges (z = -1280)
+  // 5b) North Biscayne Bay & Grand Atlantic Causeway Bridges (z = -1280 & North Bay z = -1920)
   addSampledSpanX(330, 1780, -1280, 28, 28, 2, true);
   addSampledSpanX(2360, 3140, -1280, 28, 18, 2, true);
+  addSampledSpanX(330, 740, -1920, 28, 10, 2, true);
+  addSampledSpanX(1500, 1780, -1920, 28, 8, 2, false);
+  addSampledSpanX(2360, 3140, -1920, 28, 18, 2, false);
 
   // 5c) Fisher Inlet Bridge (x = 2000, z = 1380..1540)
   addSampledSpanZ(2000, 1380, 1540, 28, 6, 2, true);
@@ -998,7 +1010,7 @@ export function buildLandmarksAndDistricts(
       const isOceanDrive = bx === 280 || (bx === 200 && Math.abs(bz) <= 920);
       const isNorthShores = bz < -1480;
 
-      if (isOceanDrive && bz >= -1880 && bz <= 760) {
+      if (isOceanDrive && bz >= -2360 && bz <= 760) {
         // Authentic Human-Scale Pastel Art-Deco Boutique Hotels (3 to 7 stories = 14m..29m!)
         const h = bx === 280 ? 14.5 + rand() * 13.5 : 18 + rand() * 16;
         const w = 36 + rand() * 4;
@@ -1018,20 +1030,20 @@ export function buildLandmarksAndDistricts(
         if (Math.abs(bz) <= 1080) {
           storefrontAnchorBlocks.push({ x: bx, z: bz, halfW: w * 0.5, halfD: d * 0.5, style: 'artdeco' });
         }
-      } else if (isNorthShores && bx < 160) {
-        // North Leonida Shores coastal villas & low-rise resort apartments
+      } else if (isNorthShores && bx < 160 && rand() > 0.48) {
+        // North Leonida Shores waterfront resorts mixed with mid-rise & residential neighborhoods
         lawnPads.push([bx, bz, 48, 48]);
-        const h = 8.5 + rand() * 11;
+        const h = 11.5 + rand() * 16;
         decoBlocks.push({
           x: bx,
           z: bz,
-          w: 30 + rand() * 6,
+          w: 32 + rand() * 6,
           h,
-          d: 30 + rand() * 6,
+          d: 32 + rand() * 6,
           color: pastelDecoPalette[Math.floor(rand() * pastelDecoPalette.length)],
           neonColor: neonPalette[Math.floor(rand() * neonPalette.length)],
-          hasRoofPool: rand() > 0.65,
-          hasFinTower: false,
+          hasRoofPool: rand() > 0.52,
+          hasFinTower: rand() > 0.6,
           addPhysics: false,
         });
       } else {
@@ -1041,13 +1053,13 @@ export function buildLandmarksAndDistricts(
         const podiumH = distCore < 320 ? 13 + rand() * 6 : 9 + rand() * 5;
 
         let shaftH: number;
-        if (distCore < 260) {
-          // Downtown Leonida Supertalls! (130m - 305m)
+        if (distCore < 320) {
+          // Expanded Downtown Leonida Supertalls! (130m - 305m)
           shaftH = 125 + Math.pow(rand(), 0.72) * 165;
-        } else if (distCore < 620 || (bx >= 120 && bz < -400 && bz >= -1480)) {
-          // Midtown & North Beach Resort Condos (60m - 155m)
-          shaftH = 58 + rand() * 96;
-        } else if (bx < -480) {
+        } else if (distCore < 880 || (bx >= 40 && bz < -400 && bz >= -2360)) {
+          // Extended Midtown & North Beach Resort Skyline (52m - 150m)
+          shaftH = 52 + rand() * 96;
+        } else if (bx < -480 && bz > -1500) {
           // West Vice Industrial & Warehouses (16m - 52m)
           shaftH = 16 + rand() * 36;
         } else {
@@ -1092,10 +1104,10 @@ export function buildLandmarksAndDistricts(
     }
   }
 
-  // --- B) Port Gellhorn, Little Havana, West Suburbs & Grassrivers Wetlands (bx = -2520 .. -1160, bz = -2200 .. +1720) ---
+  // --- B) Port Gellhorn, Little Havana, North & West Suburbs & Grassrivers Wetlands (bx = -2520 .. -1160, bz = -2440 .. +1720) ---
   const marshLagoonPads: Array<[number, number, number, number]> = [];
   for (let bx = -2520; bx <= -1160; bx += 80) {
-    for (let bz = -2200; bz <= 1720; bz += 80) {
+    for (let bz = -2440; bz <= 1720; bz += 80) {
       if (isCityParkBlock(bx, bz)) continue;
       const customWest = getCustomNeighborhoodBlockInfo(bx, bz);
       if (customWest.occupied) {
@@ -1104,8 +1116,8 @@ export function buildLandmarksAndDistricts(
         }
         continue;
       }
-      // Skip outer corners slightly for organic urban edge
-      if (Math.abs(bz) > 1800 && bx < -2100 && rand() > 0.5) continue;
+      // Skip only extreme marsh corners far southwest
+      if (bz > 1640 && bx < -2280 && rand() > 0.5) continue;
 
       // Grassrivers Wetland Sawgrass & Airboat Marshland in Southwest Leonida!
       if (bx <= -1480 && bz >= 920) {
@@ -1167,11 +1179,12 @@ export function buildLandmarksAndDistricts(
     }
   }
 
-  // --- C) Star Island Mansions & Waterfront Condo Towers (bx = 840 .. 1480, bz = -840 .. +840) ---
+  // --- C) Star Island Mansions, North Bay Harbor & Waterfront Condo Towers ---
   for (let sx = 840; sx <= 1480; sx += 80) {
-    for (let sz = -840; sz <= 840; sz += 80) {
+    for (let sz = -2280; sz <= 840; sz += 80) {
+      if (sz > -1480 && sz < -840) continue;
       if (isReservedCorridorBlock(sx, sz) || isCityParkBlock(sx, sz)) continue;
-      if (Math.abs(sz) < 35 || Math.abs(sz - -640) < 35) continue; // Keep causeway avenues open!
+      if (Math.abs(sz) < 35 || Math.abs(sz - -640) < 35 || Math.abs(sz - -1920) < 35) continue; // Keep causeway avenues open!
 
       const customStar = getCustomNeighborhoodBlockInfo(sx, sz);
       if (customStar.occupied) {
@@ -1179,25 +1192,26 @@ export function buildLandmarksAndDistricts(
         continue;
       }
 
-      const onWaterfront = sx === 840 || sx === 1480 || Math.abs(sz) >= 760;
+      const isNorthHarbor = sz <= -1480;
+      const onWaterfront = sx === 840 || sx === 1480 || Math.abs(sz) >= 760 && !isNorthHarbor || sz <= -2200;
       if (onWaterfront) {
-        // Billionaire Waterfront Villa Estate (9m - 14.5m tall + backyard turquoise pool + lawn)
+        // Billionaire Waterfront Villa Estate / Coastal Harbor Low-Rise (9m - 15.5m + pool + lawn)
         lawnPads.push([sx, sz, 50, 50]);
         decoBlocks.push({
           x: sx,
           z: sz,
           w: 28 + rand() * 6,
-          h: 8.8 + rand() * 5.2,
+          h: 9.2 + rand() * 6.0,
           d: 26 + rand() * 6,
           color: pastelDecoPalette[Math.floor(rand() * pastelDecoPalette.length)],
           neonColor: neonPalette[Math.floor(rand() * neonPalette.length)],
           hasRoofPool: true,
-          hasFinTower: false,
+          hasFinTower: isNorthHarbor && rand() > 0.55,
           addPhysics: false,
         });
-      } else if (Math.abs(sz) <= 520 && sx >= 1000 && sx <= 1320) {
-        // Central Star Island Luxury Glass Sky-Condos
-        const shaftH = 65 + rand() * 115;
+      } else if ((isNorthHarbor || (Math.abs(sz) <= 520)) && sx >= 1000 && sx <= 1320) {
+        // Central Island & North Bay Harbor Luxury Glass Sky-Condos
+        const shaftH = 58 + rand() * 112;
         glassTowers.push({
           x: sx,
           z: sz,
@@ -1213,7 +1227,7 @@ export function buildLandmarksAndDistricts(
           archetype: towerArchetypes[Math.floor(rand() * towerArchetypes.length)],
           tint: glassTints[Math.floor(rand() * glassTints.length)],
           crownColor: neonPalette[Math.floor(rand() * neonPalette.length)],
-          hasSpire: shaftH > 130,
+          hasSpire: shaftH > 125,
           hasHelipad: false,
           addPhysics: false,
         });
@@ -1221,11 +1235,11 @@ export function buildLandmarksAndDistricts(
     }
   }
 
-  // --- D) East Atlantic Barrier Island / Vice Beach East (bx = 1800 .. 2360, bz = -1560 .. +1320) ---
+  // --- D) East Atlantic Barrier Island / North & East Vice Beach (bx = 1800 .. 2360, bz = -2360 .. +1320) ---
   for (let ex = 1800; ex <= 2360; ex += 80) {
-    for (let ez = -1560; ez <= 1320; ez += 80) {
+    for (let ez = -2360; ez <= 1320; ez += 80) {
       if (isReservedCorridorBlock(ex, ez)) continue;
-      if (Math.abs(ez) < 35 || Math.abs(ez - -640) < 35) continue;
+      if (Math.abs(ez) < 35 || Math.abs(ez - -640) < 35 || Math.abs(ez - -1280) < 35 || Math.abs(ez - -1920) < 35) continue;
       const customEast = getCustomNeighborhoodBlockInfo(ex, ez);
       if (customEast.occupied) {
         if (customEast.needsLawnPad) lawnPads.push([ex, ez, 50, 50]);
@@ -1238,7 +1252,7 @@ export function buildLandmarksAndDistricts(
           x: ex,
           z: ez,
           w: 36,
-          h: 15 + rand() * 16,
+          h: 15 + rand() * 18,
           d: 42,
           color: pastelDecoPalette[Math.floor(rand() * pastelDecoPalette.length)],
           neonColor: neonPalette[Math.floor(rand() * neonPalette.length)],
@@ -1247,8 +1261,8 @@ export function buildLandmarksAndDistricts(
           addPhysics: false,
         });
       } else if (ex === 1960 || ex === 2120) {
-        // Atlantic Resort Towers
-        const shaftH = 48 + rand() * 95;
+        // Atlantic Resort Glass Towers
+        const shaftH = 48 + rand() * 98;
         glassTowers.push({
           x: ex,
           z: ez,
@@ -1266,6 +1280,21 @@ export function buildLandmarksAndDistricts(
           crownColor: neonPalette[Math.floor(rand() * neonPalette.length)],
           hasSpire: shaftH > 115,
           hasHelipad: false,
+          addPhysics: false,
+        });
+      } else {
+        // Coastal residential blocks & bayfront mid-rises along previously empty Barrier Island interior!
+        lawnPads.push([ex, ez, 48, 48]);
+        decoBlocks.push({
+          x: ex,
+          z: ez,
+          w: 28 + rand() * 6,
+          h: 9.5 + rand() * 10.5,
+          d: 28 + rand() * 6,
+          color: pastelDecoPalette[Math.floor(rand() * pastelDecoPalette.length)],
+          neonColor: neonPalette[Math.floor(rand() * neonPalette.length)],
+          hasRoofPool: rand() > 0.55,
+          hasFinTower: false,
           addPhysics: false,
         });
       }
@@ -1371,16 +1400,16 @@ export function buildLandmarksAndDistricts(
     }
   }
 
-  // --- G) Port Vice Harbor Coastal Town (x = 3160..3480, z = -2040..-1160) ---
-  for (let px = 3240; px <= 3480; px += 80) {
-    for (let pz = -2040; pz <= -1160; pz += 80) {
-      if (Math.abs(pz - -1280) < 35) continue;
-      if (px === 3240) {
+  // --- G) Expanded Port Vice Harbor Coastal Town (x = 3160..3800, z = -2320..-1120) ---
+  for (let px = 3240; px <= 3800; px += 80) {
+    for (let pz = -2320; pz <= -1120; pz += 80) {
+      if (Math.abs(pz - -1280) < 35 || Math.abs(pz - -1920) < 35) continue;
+      if (px === 3240 || px === 3320) {
         decoBlocks.push({
           x: px,
           z: pz,
           w: 32,
-          h: 12 + rand() * 14,
+          h: 12 + rand() * 16,
           d: 36,
           color: pastelDecoPalette[Math.floor(rand() * pastelDecoPalette.length)],
           neonColor: neonPalette[Math.floor(rand() * neonPalette.length)],
@@ -2468,6 +2497,11 @@ export function buildLandmarksAndDistricts(
     registerInterior,
   );
   suburbanDriveways.push(...diverseWorld.extraDriveways);
+
+  // ============================================================================
+  // 8. LEONIDA HILLS & WESTRIDGE — TERRACED HILLSIDE SUBURBS & LEONIDA SIGN
+  // ============================================================================
+  buildHillsideSuburbs(scene, texLoader, registerCollider);
 
   return {
     yachts,

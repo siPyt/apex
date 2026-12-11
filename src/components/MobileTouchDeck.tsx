@@ -30,10 +30,19 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
   // fire twice — FLY toggled on and straight back off, LIFT grabbed then threw.)
   const isPrimary = (e: React.PointerEvent) => e.pointerType !== 'mouse' || e.button === 0;
 
+  const tryCapturePointer = (el: EventTarget & Element, pointerId: number) => {
+    try {
+      el.setPointerCapture(pointerId);
+    } catch {
+      // Android/iOS WebViews may drop touch pointerIds between fast multi-touch frames.
+    }
+  };
+
   const press = (action: () => void, heavy = false) => ({
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
       if (!isPrimary(e)) return;
       e.preventDefault();
+      e.stopPropagation();
       soundFX.unlock();
       pulseHaptic(heavy);
       action();
@@ -44,8 +53,9 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
       if (!isPrimary(e)) return;
       e.preventDefault();
+      e.stopPropagation();
       soundFX.unlock();
-      e.currentTarget.setPointerCapture(e.pointerId);
+      tryCapturePointer(e.currentTarget, e.pointerId);
       if (haptic) pulseHaptic(false);
       set(true);
     },
@@ -74,8 +84,9 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
   const handleStickStart = (e: React.PointerEvent<HTMLDivElement>) => {
     if (stickPointerId.current !== null || (e.pointerType === 'mouse' && e.button !== 0)) return;
     e.preventDefault();
+    e.stopPropagation();
     soundFX.unlock();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    tryCapturePointer(e.currentTarget, e.pointerId);
     stickPointerId.current = e.pointerId;
     const knob = e.currentTarget.querySelector<HTMLElement>('.mobile-joystick-knob');
     stickRadius.current = Math.max(
@@ -113,7 +124,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
     soundFX.unlock();
-    e.currentTarget.setPointerCapture(e.pointerId);
+    tryCapturePointer(e.currentTarget, e.pointerId);
     lookPointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (lookPointers.current.size >= 2) {
       pinchLastDist.current = pinchDistance();

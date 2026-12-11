@@ -1,6 +1,7 @@
 import { PlayerVitalState, createInitialPlayerState } from './combatMath';
 import { CITY_PARK_ZONES } from './world/worldLayout';
 import { resolveImportedDistrictName } from './world/importedDistricts';
+import { resolveHillsideDistrictName } from './world/hillsideSuburbs';
 
 export interface CharacterCustomSkin {
   id: string;
@@ -83,8 +84,13 @@ export function resolveDistrictName(x: number, z: number, altitude = 0): string 
   const importedDistrict = altitude <= 340 ? resolveImportedDistrictName(x, z) : null;
   if (importedDistrict) return importedDistrict;
 
+  if (altitude <= 215) {
+    const hillsideDistrict = resolveHillsideDistrictName(x, z);
+    if (hillsideDistrict) return hillsideDistrict;
+  }
+
   // Expanded Port Vice Harbor, Airport, Bahia Key & Fisher Reef Districts
-  if (altitude <= 120 && x >= 3100 && x <= 3620 && z >= -2120 && z <= -1080) {
+  if (altitude <= 120 && x >= 3100 && x <= 3920 && z >= -2400 && z <= -1060) {
     return 'PORT VICE HARBOR // MOUNT VICE BAY';
   }
   if (x >= 2960 && x <= 6280 && z >= -3840 && z <= -560) return 'MOUNT VICE VOLCANIC ISLAND';
@@ -116,6 +122,8 @@ export function resolveDistrictName(x: number, z: number, altitude = 0): string 
     return 'PORT GELLHORN & WEST SUBURBS';
   }
   if (x < -680) return 'STOCKYARD INDUSTRIAL DISTRICT';
+  if (x >= 700 && x <= 1560 && z >= -2400 && z <= -1400) return 'NORTH BAY HARBOR ISLAND';
+  if (x >= 1720 && z < -1400) return 'NORTH VICE BEACH & PALM SHORES';
   if (z < -1400) return 'NORTH LEONIDA SHORES';
   if (x >= 1720) return 'VICE BEACH EAST & ATLANTIC';
   if (x > 345 && x < 760 && z > 540 && z <= 1200) return 'VICE MARINA & YACHT BASIN';

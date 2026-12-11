@@ -27,6 +27,10 @@ import {
   getGroundHeightAt,
   isCityParkBlock,
 } from '../../../src/engine/world/worldLayout';
+import {
+  getHillsideLayout,
+  isHillsideDevelopmentAt,
+} from '../../../src/engine/world/hillsideSuburbs';
 
 describe('Apex Sovereign Open-World Combat, Invulnerability & Rescue Math (AAA)', () => {
   it('requires three police shots to eliminate a zombie at any health value', () => {
@@ -203,5 +207,27 @@ describe('Apex Sovereign Open-World Combat, Invulnerability & Rescue Math (AAA)'
     expect(staggerTilt).toBeGreaterThan(lethalFlip);
     expect(resolveNearestFlatPitch(-1.2)).toBeCloseTo(-Math.PI * 0.5, 4);
     expect(resolveNearestFlatPitch(-4.3)).toBeCloseTo(-Math.PI * 1.5, 4);
+  });
+
+  it('builds populated hillside suburbs and resolves expanded bay and hillside districts cleanly', () => {
+    const layout = getHillsideLayout();
+    expect(layout.lots.length).toBeGreaterThan(100);
+    expect(layout.roads.length).toBeGreaterThan(10);
+
+    const northLot = layout.lots.find((l) => l.z < -2500);
+    const westLot = layout.lots.find((l) => l.x < -2660);
+    expect(northLot).toBeDefined();
+    expect(westLot).toBeDefined();
+
+    expect(isHillsideDevelopmentAt(northLot!.x, northLot!.z)).toBe(true);
+    expect(isHillsideDevelopmentAt(westLot!.x, westLot!.z)).toBe(true);
+    expect(isHillsideDevelopmentAt(0, 0)).toBe(false);
+
+    expect(resolveDistrictName(northLot!.x, northLot!.z, 120)).toBe('LEONIDA HILLS ESTATES');
+    expect(resolveDistrictName(westLot!.x, westLot!.z, 120)).toBe('WESTRIDGE HILLS');
+    expect(resolveDistrictName(-220, -3160, 240)).toBe('LEONIDA FOOTHILLS & PINE FORESTS');
+    expect(resolveDistrictName(1120, -1840, 10)).toBe('NORTH BAY HARBOR ISLAND');
+    expect(resolveDistrictName(2080, -1840, 10)).toBe('NORTH VICE BEACH & PALM SHORES');
+    expect(resolveDistrictName(3400, -2200, 20)).toBe('PORT VICE HARBOR // MOUNT VICE BAY');
   });
 });

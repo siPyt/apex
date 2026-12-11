@@ -253,8 +253,6 @@ export function buildAmbientCityTraffic(
   const dirVec = new THREE.Vector3();
   const sideVec = new THREE.Vector3();
   const lightOffset = new THREE.Vector3();
-  const queues = new Map<string, AmbientCar[]>();
-  const leadGaps = new Map<AmbientCar, number>();
   const hideRadius = 234;
   const carCount = cars.length;
   const carX = new Float32Array(carCount);
@@ -262,61 +260,83 @@ export function buildAmbientCityTraffic(
   const carZ = new Float32Array(carCount);
   const carFx = new Float32Array(carCount);
   const carFz = new Float32Array(carCount);
-  const cellIndex = new Map<number, number[]>();
+  const leadGaps = new Float32Array(carCount);
+
+  // Pre-group static arterial+direction+lane queues once so stepAndRender makes zero Map/Array allocations per frame.
+  const queueByKey = new Map<string, { loopLen: number; dir: 1 | -1; indices: number[] }>();
+  for (let i = 0; i < carCount; i++) {
+    const car = cars[i];
+    const key = `${car.arterialIdx}:${car.dir}:${car.laneIndex}`;
+    let group = queueByKey.get(key);
+    if (!group) {
+      group = { loopLen: arterials[car.arterialIdx].totalLen, dir: car.dir, indices: [] };
+      queueByKey.set(key, group);
+    }
+    group.indices.push(i);
+  }
+  const laneQueues = Array.from(queueByKey.values());
+  for (let i = 0; i < carCount; i++) {
+    const car = cars[i];
+    const arterial = arterials[car.arterialIdx];
+    evalLoopAt(arterial, car.distance, pos, dirVec);
+    sideVec.set(-dirVec.z, 0, dirVec.x).normalize();
+    pos.addScaledVector(sideVec, car.laneOffset);
+    carX[i] = pos.x;
+    carY[i] = pos.y;
+    carZ[i] = pos.z;
+    carFx[i] = dirVec.x * car.dir;
+    carFz[i] = dirVec.z * car.dir;
+  }
+
+  // Zero-allocation fixed spatial hash grid across all arterial overlaps.
+  const CELL_HASH_SIZE = 16384;
+  const CELL_HASH_MASK = CELL_HASH_SIZE - 1;
+  const cellHead = new Int32Array(CELL_HASH_SIZE);
+  const cellNext = new Int32Array(carCount);
+  let frameParity = 0;
 
   const stepAndRender = (dt: number, playerX: number, playerY: number, playerZ: number) => {
-    queues.clear();
-    for (const car of cars) {
-      const key = `${car.arterialIdx}:${car.dir}:${car.laneIndex}`;
-      const q = queues.get(key);
-      if (q) q.push(car);
-      else queues.set(key, [car]);
-    }
+    const isInitPass = dt === 0;
+    if (!isInitPass) frameParity ^= 1;
 
-    leadGaps.clear();
-    for (const q of queues.values()) {
-      q.sort((a, b) => a.distance - b.distance);
-      const loopLen = arterials[q[0].arterialIdx].totalLen;
-      for (let i = 0; i < q.length; i++) {
-        const c = q[i];
-        const aheadIdx = c.dir > 0 ? (i + 1) % q.length : (i - 1 + q.length) % q.length;
-        let gap = (q[aheadIdx].distance - c.distance) * c.dir;
-        if (gap <= 0) gap += loopLen;
-        leadGaps.set(c, gap);
+    for (let qi = 0; qi < laneQueues.length; qi++) {
+      const q = laneQueues[qi];
+      const idxArr = q.indices;
+      idxArr.sort((a, b) => cars[a].distance - cars[b].distance);
+      const qLen = idxArr.length;
+      for (let i = 0; i < qLen; i++) {
+        const ci = idxArr[i];
+        const aheadIdx = q.dir > 0 ? (i + 1) % qLen : (i - 1 + qLen) % qLen;
+        let gap = (cars[idxArr[aheadIdx]].distance - cars[ci].distance) * q.dir;
+        if (gap <= 0) gap += q.loopLen;
+        leadGaps[ci] = gap;
       }
     }
 
     // Match active physics car culling bubble (185 / 205 / 228m) with headroom so ambient & physics cars NEVER overlap
     const hideRadiusSq = playerY < 360 ? hideRadius * hideRadius : 0;
+    const nearUpdateRadiusSq = 520 * 520;
 
     // Spatial grid across ALL overlapping & crossing arterial loops so ambient cars never ghost through each other
-    cellIndex.clear();
+    cellHead.fill(-1);
     for (let i = 0; i < carCount; i++) {
-      const car = cars[i];
-      const arterial = arterials[car.arterialIdx];
-      evalLoopAt(arterial, car.distance, pos, dirVec);
-      sideVec.set(-dirVec.z, 0, dirVec.x).normalize();
-      pos.addScaledVector(sideVec, car.laneOffset);
-      carX[i] = pos.x;
-      carY[i] = pos.y;
-      carZ[i] = pos.z;
-      carFx[i] = dirVec.x * car.dir;
-      carFz[i] = dirVec.z * car.dir;
-      const gx = Math.round(pos.x / 8);
-      const gz = Math.round(pos.z / 8);
-      const key = ((gx + 4096) << 14) ^ (gz + 4096);
-      let list = cellIndex.get(key);
-      if (!list) {
-        list = [];
-        cellIndex.set(key, list);
-      }
-      list.push(i);
+      const gx = Math.round(carX[i] / 8);
+      const gz = Math.round(carZ[i] / 8);
+      const bucket = ((gx * 73856093) ^ (gz * 19349663)) & CELL_HASH_MASK;
+      cellNext[i] = cellHead[bucket];
+      cellHead[bucket] = i;
     }
 
     for (let i = 0; i < carCount; i++) {
+      const pdx = carX[i] - playerX;
+      const pdz = carZ[i] - playerZ;
+      const isFar = !isInitPass && pdx * pdx + pdz * pdz > nearUpdateRadiusSq;
+      if (isFar && (i & 1) !== frameParity) continue;
+
+      const stepDt = isFar ? dt * 2 : dt;
       const car = cars[i];
       const arterial = arterials[car.arterialIdx];
-      const gap = leadGaps.get(car) ?? arterial.totalLen;
+      const gap = leadGaps[i] || arterial.totalLen;
       let safeSpeed =
         gap < 16 ? car.speed * THREE.MathUtils.clamp((gap - 7.5) / 8.5, 0, 1) : car.speed;
 
@@ -332,23 +352,26 @@ export function buildAmbientCityTraffic(
         let blocked = false;
         for (let ox = -1; ox <= 1 && !blocked; ox++) {
           for (let oz = -1; oz <= 1 && !blocked; oz++) {
-            const list = cellIndex.get(((pgx + ox + 4096) << 14) ^ (pgz + oz + 4096));
-            if (!list) continue;
-            for (const j of list) {
-              if (j === i || Math.abs(carY[j] - py0) > 2.2) continue;
-              const dx = carX[j] - px0;
-              const dz = carZ[j] - pz0;
-              const fwdDist = dx * fx + dz * fz;
-              if (fwdDist < 2.5 || fwdDist > 12.5) continue;
-              const latDist = Math.abs(-dx * fz + dz * fx);
-              if (latDist < 3.4) {
-                const sameWay = carFx[j] * fx + carFz[j] * fz;
-                // Always brake for a car directly in front of our lane; yield by deterministic priority on cross intersections
-                if (sameWay > 0.5 || fwdDist < 6.8 || j < i) {
-                  blocked = true;
-                  break;
+            const bucket = (((pgx + ox) * 73856093) ^ ((pgz + oz) * 19349663)) & CELL_HASH_MASK;
+            let j = cellHead[bucket];
+            while (j !== -1) {
+              if (j !== i && Math.abs(carY[j] - py0) <= 2.2) {
+                const dx = carX[j] - px0;
+                const dz = carZ[j] - pz0;
+                const fwdDist = dx * fx + dz * fz;
+                if (fwdDist >= 2.5 && fwdDist <= 12.5) {
+                  const latDist = Math.abs(-dx * fz + dz * fx);
+                  if (latDist < 3.4) {
+                    const sameWay = carFx[j] * fx + carFz[j] * fz;
+                    // Always brake for a car directly in front of our lane; yield by deterministic priority on cross intersections
+                    if (sameWay > 0.5 || fwdDist < 6.8 || j < i) {
+                      blocked = true;
+                      break;
+                    }
+                  }
                 }
               }
+              j = cellNext[j];
             }
           }
         }
@@ -365,11 +388,16 @@ export function buildAmbientCityTraffic(
       }
 
       car.distance =
-        (car.distance + safeSpeed * car.dir * dt + arterial.totalLen) % arterial.totalLen;
+        (car.distance + safeSpeed * car.dir * stepDt + arterial.totalLen) % arterial.totalLen;
       evalLoopAt(arterial, car.distance, pos, dirVec);
 
       sideVec.set(-dirVec.z, 0, dirVec.x).normalize();
       pos.addScaledVector(sideVec, car.laneOffset);
+      carX[i] = pos.x;
+      carY[i] = pos.y;
+      carZ[i] = pos.z;
+      carFx[i] = dirVec.x * car.dir;
+      carFz[i] = dirVec.z * car.dir;
 
       const dx = pos.x - playerX;
       const dz = pos.z - playerZ;
@@ -421,7 +449,7 @@ export function buildAmbientCityTraffic(
       const halfW = spec.width * 0.275;
       const halfL = spec.length * 0.476;
 
-      const lightSpecs: Array<[number, number, number]> = [
+      const lightSpecs: ReadonlyArray<readonly [number, number, number]> = [
         [-halfW, headY, halfL],
         [halfW, headY, halfL],
         [-halfW, tailY, -halfL],

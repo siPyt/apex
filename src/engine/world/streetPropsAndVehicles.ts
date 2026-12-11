@@ -1427,17 +1427,19 @@ export function buildStreetPropsAndAtmosphere(
   // ============================================================================
   const palmCoords: Array<[number, number, number, number]> = [];
 
-  for (const ax of [-1440, -1280, -800, -640, -480, -320, -240, -160, -80, 0, 80, 160, 240, 320]) {
-    const zSpan = Math.abs(ax) <= 320 ? 1360 : 880;
+  for (const ax of [-2400, -2080, -1760, -1440, -1280, -800, -640, -480, -320, -240, -160, -80, 0, 80, 160, 240, 320]) {
+    const zMin = ax >= -2400 && ax <= 320 ? -2400 : -1280;
+    const zMax = Math.abs(ax) <= 320 ? 1360 : ax <= -1440 ? 1880 : 880;
     const step = Math.abs(ax) <= 320 ? 28 : 48;
-    for (let z = -zSpan; z <= zSpan; z += step) {
+    for (let z = zMin; z <= zMax; z += step) {
       if (Math.abs(z % 80) < 16) continue;
       if (isReservedCorridorBlock(ax, z)) continue;
+      if (getGroundHeightAt(ax, z, 0) < -0.05) continue;
       palmCoords.push([ax - 15.2, 0, z, 0.92 + rand() * 0.28]);
       palmCoords.push([ax + 15.2, 0, z, 0.92 + rand() * 0.28]);
     }
   }
-  for (let z = -2200; z <= 1880; z += 22) {
+  for (let z = -2360; z <= 1880; z += 22) {
     if (z > 540 && z < 1180) continue;
     palmCoords.push([338, 0.2, z, 1.08 + rand() * 0.3]);
     palmCoords.push([356, 0.05, z + 10, 0.98 + rand() * 0.32]);
@@ -1446,7 +1448,11 @@ export function buildStreetPropsAndAtmosphere(
     palmCoords.push([812, 0, z, 1.05 + rand() * 0.25]);
     palmCoords.push([1508, 0, z, 1.05 + rand() * 0.25]);
   }
-  for (let z = -1480; z <= 1280; z += 38) {
+  for (let z = -2240; z <= -1520; z += 38) {
+    palmCoords.push([880, 0.1, z, 1.02 + rand() * 0.25]);
+    palmCoords.push([1440, 0.1, z, 1.02 + rand() * 0.25]);
+  }
+  for (let z = -2320; z <= 1280; z += 38) {
     palmCoords.push([2382, 0.15, z, 1.05 + rand() * 0.28]);
   }
   for (let kx = -320; kx <= 480; kx += 48) {
@@ -1541,9 +1547,9 @@ export function buildStreetPropsAndAtmosphere(
   const warmAmber = new THREE.Color(0xffdfa8);
 
   for (const ax of TRAFFIC_AVENUES_X) {
-    if (ax < -1600) continue;
+    if (ax < -2640) continue;
     for (const az of TRAFFIC_AVENUES_Z) {
-      if (Math.abs(az) > 1280 && az < 2000) continue;
+      if (az > 1920 && az < 2680) continue;
       if (Math.abs(ax) > 480 && (Math.abs(ax % 160) > 1 || Math.abs(az % 160) > 1)) continue;
       if (getGroundHeightAt(ax, az, 0) < -0.05) continue;
       const isOcean = ax >= 240;

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { BuildingCollider } from '../viceCityWorld';
+import { isHillsideDevelopmentAt } from './hillsideSuburbs';
 import {
   CITY_PARK_ZONES,
   PARK_GRID_STEP,
@@ -272,7 +273,7 @@ function createWildernessTerrainMaterial(
  * 2) Towering Mountain Pine / Conifer Trees
  * 3) Columnar Cypress Park Accent Trees
  */
-function buildTreeSpeciesGeometries(): {
+export function buildTreeSpeciesGeometries(): {
   oakTrunkGeo: THREE.BufferGeometry;
   oakCanopyGeo: THREE.BufferGeometry;
   pineTrunkGeo: THREE.BufferGeometry;
@@ -920,8 +921,11 @@ export function buildParksHillsAndMountains(
         const wx = gx + (r1 - 0.5) * cell * 0.88;
         const wz = gz + (r2 - 0.5) * cell * 0.88;
 
-        // Skip built city interior
+        // Skip built city interior, expanded islands, Port Vice, and developed hillside lots/roads
         if (wx >= -2645 && wx <= 360 && wz >= -2485 && wz <= 2010) continue;
+        if (wx >= 700 && wx <= 2420 && wz >= -2460 && wz <= 1400) continue;
+        if (wx >= 3100 && wx <= 3900 && wz >= -2400 && wz <= -1060) continue;
+        if (isHillsideDevelopmentAt(wx, wz)) continue;
 
         const wy = getGroundHeightAt(wx, wz);
         if (wy < 2.2) continue;

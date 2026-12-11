@@ -88,12 +88,12 @@ export const RECOMMENDED_FOG_DENSITY = 0.000024;
  * (West Mainland, East Peninsula, Star Island, East Barrier Island, Fisher Reef, Keys & Port Vice).
  */
 export const TRAFFIC_AVENUES_X: number[] = [
-  -2400, -2240, -2080, -1920, -1760, -1600, -1440, -1280, -1120,
+  -2560, -2400, -2240, -2080, -1920, -1760, -1600, -1440, -1280, -1120,
   -960, -880, -800, -720, -640, -560, -480, -400, -320, -240, -160, -80,
   0, 80, 160, 240, 320,
   880, 1040, 1200, 1360, 1440,
   1840, 2000, 2160, 2320,
-  3200, 3360, 3520,
+  3200, 3360, 3520, 3680, 3840,
 ];
 
 /**
@@ -101,7 +101,7 @@ export const TRAFFIC_AVENUES_X: number[] = [
  * (North Beach, Downtown, Midtown, Little Havana, Vice Port, Airport, Fisher Reef, Keys & Port Vice).
  */
 export const TRAFFIC_AVENUES_Z: number[] = [
-  -2240, -2080, -1920, -1760, -1600, -1440, -1280, -1120, -960, -800,
+  -2400, -2240, -2080, -1920, -1760, -1600, -1440, -1280, -1120, -960, -800,
   -640, -560, -480, -400, -320, -240, -160, -80, 0, 80, 160, 240, 320,
   400, 480, 560, 640, 800, 960, 1120, 1280, 1440, 1600, 1760,
   2080, 2240, 2880, 3040, 3200, 3840, 4000, 4160, 4320,
@@ -432,13 +432,13 @@ export function evalParkVertexHeight(zone: CityParkZone, x: number, z: number): 
 export function evalWildernessVertexHeight(x: number, z: number): number {
   // --- A) Mount Vice Offshore Volcanic Mountain Island (East Atlantic: x = 3000..6280, z = -3840..-560) ---
   if (x >= 2960 && x <= 6320 && z >= -3880 && z <= -520) {
-    // Keep the Port Vice western harbor resort pad (`x = 3120..3560, z = -2080..-1120`) cleanly underneath y = 0
-    // and smoothly slope the foothills upward east of the coastal avenue!
-    if (x < 3120 && z >= -2120 && z <= -1080) {
+    // Keep the expanded Port Vice coastal harbor & resort town (`x = 3120..3880, z = -2360..-1080`) flat at y = 0
+    // and smoothly slope the foothills upward east of the coastal avenues!
+    if (x < 3120 && z >= -2400 && z <= -1040) {
       return -2.2;
     }
-    const dzTown = Math.max(-2080 - z, 0, z - -1120);
-    if (x >= 3120 && x <= 3560 && dzTown === 0) {
+    const dzTown = Math.max(-2360 - z, 0, z - -1080);
+    if (x >= 3120 && x <= 3880 && dzTown === 0) {
       return -1.6;
     }
     const icx = 4640;
@@ -464,7 +464,7 @@ export function evalWildernessVertexHeight(x: number, z: number): number {
       h -= 52 * (1 - smoothRamp(dist / 220));
     }
     if (x >= 3120) {
-      const dTown = Math.hypot(Math.max(0, x - 3560), dzTown);
+      const dTown = Math.hypot(Math.max(0, x - 3880), dzTown);
       if (dTown < 260) {
         h = THREE.MathUtils.lerp(-0.1, h, smoothRamp(dTown / 260));
       }
@@ -660,7 +660,7 @@ export function getGroundHeightAt(x: number, z: number, currentY?: number): numb
     }
   }
 
-  // 5b. Grand Atlantic & North Biscayne Bay Causeway Bridges (z = -1280)
+  // 5b. Grand Atlantic & North Biscayne Bay Causeway Bridges (z = -1280 & North Bay Express z = -1920)
   // West span links North Beach (x=330) -> Vice Beach East (x=1780); East span links East Beach (x=2360) -> Port Vice (x=3140)
   if (Math.abs(z - -1280) <= 14) {
     if (x >= 330 && x <= 1780) {
@@ -668,6 +668,17 @@ export function getGroundHeightAt(x: number, z: number, currentY?: number): numb
     }
     if (x >= 2360 && x <= 3140) {
       return bridgeArchProfile(x, 2360, 3140, 4.6);
+    }
+  }
+  if (Math.abs(z - -1920) <= 14) {
+    if (x >= 330 && x <= 740) {
+      return bridgeArchProfile(x, 330, 740, 3.6);
+    }
+    if (x >= 1500 && x <= 1780) {
+      return bridgeArchProfile(x, 1500, 1780, 3.6);
+    }
+    if (x >= 2360 && x <= 3140) {
+      return bridgeArchProfile(x, 2360, 3140, 4.2);
     }
   }
 
@@ -745,12 +756,17 @@ export function getGroundHeightAt(x: number, z: number, currentY?: number): numb
     return 0;
   }
 
-  // 12. East Atlantic Barrier Island & Vice Beach East (x = 1760..2520, z = -1600..1400)
-  if (x >= 1760 && x <= 2520 && z >= -1600 && z <= 1400) {
+  // 12. East Atlantic Barrier Island & North Vice Beach (x = 1760..2520, z = -2440..1400)
+  if (x >= 1760 && x <= 2520 && z >= -2440 && z <= 1400) {
     if (x > 2380) {
       const eastSandT = (x - 2380) / 140;
       return THREE.MathUtils.lerp(0.08, -0.32, eastSandT);
     }
+    return 0;
+  }
+
+  // 12b. North Bay Harbor Island (upscale bayfront city blocks north of Star Island, z = -2360..-1440)
+  if (x >= 720 && x <= 1520 && z >= -2360 && z <= -1440) {
     return 0;
   }
 
@@ -778,8 +794,8 @@ export function getGroundHeightAt(x: number, z: number, currentY?: number): numb
     return 0;
   }
 
-  // 13e. Port Vice Harbor Coastal Resort Town at Mount Vice Bay (x = 3120..3560, z = -2080..-1120)
-  if (x >= 3120 && x <= 3560 && z >= -2080 && z <= -1120) {
+  // 13e. Expanded Port Vice Harbor & Resort Town at Mount Vice Bay (x = 3120..3880, z = -2360..-1080)
+  if (x >= 3120 && x <= 3880 && z >= -2360 && z <= -1080) {
     return 0;
   }
 

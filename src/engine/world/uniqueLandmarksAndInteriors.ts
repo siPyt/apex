@@ -7,6 +7,8 @@ import type {
   InteriorZone,
 } from '../viceCityWorld';
 import { isReservedCorridorBlock } from './worldLayout';
+import { createMarbleFloorMaterial } from './facadeMaterials';
+import { buildCityHallLandmark } from './cityHallLandmark';
 import {
   createArtDecoStuccoMaterial,
   createGroundContactShadowMaterial,
@@ -28,7 +30,8 @@ export type InteriorTheme =
   | 'church'
   | 'plant_control'
   | 'hospital'
-  | 'motel_room';
+  | 'motel_room'
+  | 'city_hall';
 
 export interface EnterableShellOptions {
   x: number;
@@ -1329,6 +1332,18 @@ export function createLandmarkAndInteriorBuilder(
     }
 
     // ==========================================================================
+    // 9b. (120, 40) — EXPLORABLE 2-STORY LEONIDA CITY HALL & ROTUNDA CLOCK TOWER
+    // ==========================================================================
+    buildCityHallLandmark(
+      scene,
+      physicsWorld,
+      texLoader,
+      registerCollider,
+      destructibles,
+      registerInterior,
+    );
+
+    // ==========================================================================
     // 10. STREET-LEVEL URBAN CLUTTER: UTILITY POLES + OVERHEAD POWER WIRES,
     // CONCRETE JERSEY BARRIERS, STEEL BOLLARDS, MAILBOXES & ROOF WATER TOWERS!
     // ==========================================================================
@@ -1750,7 +1765,7 @@ export function createLandmarkAndInteriorBuilder(
     buildBoxInst(twistedPlates, createWeatheredConcreteMaterial(texLoader, 0xffffff), true);
     buildBoxInst(
       interiorFloorBoxes,
-      new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45, metalness: 0.08 }),
+      createMarbleFloorMaterial('#eae5db', '#9f998e', 1.1),
       false,
     );
     buildBoxInst(

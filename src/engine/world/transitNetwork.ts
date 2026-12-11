@@ -195,7 +195,7 @@ interface MatrixBatch {
 }
 
 export interface TransitNetwork {
-  update(dt: number): void;
+  update(dt: number, playerX?: number, playerZ?: number): void;
   getHighwayHeightAt(x: number, z: number, currentY?: number): number | null;
   getSubwayHeightAt(x: number, z: number, currentY?: number): number | null;
 }
@@ -916,18 +916,24 @@ function buildMetroStations(
   return entrances;
 }
 
-function makeMovingVehicles(
-  scene: THREE.Scene,
-  routes: SampledRoute[],
-  count: number,
-  train: boolean,
-): {
+interface MovingVehicleBatch {
   mesh: THREE.InstancedMesh;
   glassMesh?: THREE.InstancedMesh;
   wheelMesh?: THREE.InstancedMesh;
   lightMesh?: THREE.InstancedMesh;
   vehicles: MovingTransitVehicle[];
-} {
+  laneQueues: Array<{ routeIndex: number; direction: 1 | -1; indices: number[] }>;
+  leadGaps: Float32Array;
+  posX: Float32Array;
+  posZ: Float32Array;
+}
+
+function makeMovingVehicles(
+  scene: THREE.Scene,
+  routes: SampledRoute[],
+  count: number,
+  train: boolean,
+): MovingVehicleBatch {
   const muscleGeos = train ? null : getSharedVehicleGeometries('muscle');
   const sharedAuto = train ? null : getSharedAutomotiveMaterials();
   const geometry = train
@@ -1021,41 +1027,55 @@ function makeMovingVehicles(
   }
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
   scene.add(mesh);
-  return { mesh, glassMesh, wheelMesh, lightMesh, vehicles };
+
+  const queueMap = new Map<string, { routeIndex: number; direction: 1 | -1; indices: number[] }>();
+  for (let i = 0; i < vehicles.length; i++) {
+    const v = vehicles[i];
+    const key = `${v.routeIndex}:${v.lane}`;
+    let q = queueMap.get(key);
+    if (!q) {
+      q = { routeIndex: v.routeIndex, direction: v.direction, indices: [] };
+      queueMap.set(key, q);
+    }
+    q.indices.push(i);
+  }
+  const laneQueues = Array.from(queueMap.values());
+  const leadGaps = new Float32Array(vehicles.length);
+  const posX = new Float32Array(vehicles.length);
+  const posZ = new Float32Array(vehicles.length);
+
+  return { mesh, glassMesh, wheelMesh, lightMesh, vehicles, laneQueues, leadGaps, posX, posZ };
 }
 
 const wheelDummy = new THREE.Object3D();
 const lightOffsetTmp = new THREE.Vector3();
 
 function updateMovingVehicles(
-  mesh: THREE.InstancedMesh,
+  batch: MovingVehicleBatch,
   routes: SampledRoute[],
-  vehicles: MovingTransitVehicle[],
   dt: number,
   verticalOffset: number,
-  glassMesh?: THREE.InstancedMesh,
-  wheelMesh?: THREE.InstancedMesh,
-  lightMesh?: THREE.InstancedMesh,
+  playerX?: number,
+  playerZ?: number,
+  frameParity = 0,
 ): void {
-  const queues = new Map<string, MovingTransitVehicle[]>();
-  for (const vehicle of vehicles) {
-    const key = `${vehicle.routeIndex}:${vehicle.lane}`;
-    const queue = queues.get(key);
-    if (queue) queue.push(vehicle);
-    else queues.set(key, [vehicle]);
-  }
-  const leadGaps = new Map<MovingTransitVehicle, number>();
-  for (const queue of queues.values()) {
-    queue.sort((a, b) => a.distance - b.distance);
-    const routeLength = routes[queue[0].routeIndex].totalLength;
-    for (let i = 0; i < queue.length; i++) {
-      const vehicle = queue[i];
-      const aheadIndex = vehicle.direction > 0
-        ? (i + 1) % queue.length
-        : (i - 1 + queue.length) % queue.length;
-      let gap = (queue[aheadIndex].distance - vehicle.distance) * vehicle.direction;
+  const { mesh, glassMesh, wheelMesh, lightMesh, vehicles, laneQueues, leadGaps, posX, posZ } = batch;
+  const isInitPass = dt === 0;
+  const hasPlayer = playerX !== undefined && playerZ !== undefined && !isInitPass;
+  const nearRadiusSq = 560 * 560;
+
+  for (let qi = 0; qi < laneQueues.length; qi++) {
+    const q = laneQueues[qi];
+    const idxArr = q.indices;
+    idxArr.sort((a, b) => vehicles[a].distance - vehicles[b].distance);
+    const routeLength = routes[q.routeIndex].totalLength;
+    const qLen = idxArr.length;
+    for (let i = 0; i < qLen; i++) {
+      const vi = idxArr[i];
+      const aheadIndex = q.direction > 0 ? (i + 1) % qLen : (i - 1 + qLen) % qLen;
+      let gap = (vehicles[idxArr[aheadIndex]].distance - vehicles[vi].distance) * q.direction;
       if (gap <= 0) gap += routeLength;
-      leadGaps.set(vehicle, gap);
+      leadGaps[vi] = gap;
     }
   }
 
@@ -1065,19 +1085,27 @@ function updateMovingVehicles(
   const hwHalfL = muscleSpec.length * 0.476;
 
   for (let i = 0; i < vehicles.length; i++) {
+    const isFar =
+      hasPlayer &&
+      (posX[i] - playerX) * (posX[i] - playerX) + (posZ[i] - playerZ) * (posZ[i] - playerZ) > nearRadiusSq;
+    if (isFar && (i & 1) !== frameParity) continue;
+
+    const stepDt = isFar ? dt * 2 : dt;
     const vehicle = vehicles[i];
     const route = routes[vehicle.routeIndex];
-    const leadGap = leadGaps.get(vehicle) ?? route.totalLength;
+    const leadGap = leadGaps[i] || route.totalLength;
     const safeSpeed = leadGap < 22
       ? vehicle.speed * THREE.MathUtils.clamp((leadGap - 7.5) / 14.5, 0, 1)
       : vehicle.speed;
     vehicle.distance =
-      (vehicle.distance + safeSpeed * vehicle.direction * dt + route.totalLength) %
+      (vehicle.distance + safeSpeed * vehicle.direction * stepDt + route.totalLength) %
       route.totalLength;
     const sampled = sampleRoute(route, vehicle.distance);
     transitSide.set(-sampled.direction.z, 0, sampled.direction.x).normalize();
     sampled.position.addScaledVector(transitSide, vehicle.lane);
     sampled.position.y += verticalOffset;
+    posX[i] = sampled.position.x;
+    posZ[i] = sampled.position.z;
     const yaw =
       Math.atan2(sampled.direction.x, sampled.direction.z) +
       (vehicle.direction < 0 ? Math.PI : 0);
@@ -1103,14 +1131,11 @@ function updateMovingVehicles(
       }
     }
     if (lightMesh) {
-      const lights: Array<[number, number, number]> = [
-        [-hwHalfW, 0.68, hwHalfL],
-        [hwHalfW, 0.68, hwHalfL],
-        [-hwHalfW, 0.82, -hwHalfL],
-        [hwHalfW, 0.82, -hwHalfL],
-      ];
       for (let li = 0; li < 4; li++) {
-        lightOffsetTmp.set(lights[li][0], lights[li][1], lights[li][2]).applyEuler(dummy.rotation).add(sampled.position);
+        const ox = li % 2 === 0 ? -hwHalfW : hwHalfW;
+        const oy = li < 2 ? 0.68 : 0.82;
+        const oz = li < 2 ? hwHalfL : -hwHalfL;
+        lightOffsetTmp.set(ox, oy, oz).applyEuler(dummy.rotation).add(sampled.position);
         wheelDummy.position.copy(lightOffsetTmp);
         wheelDummy.rotation.copy(dummy.rotation);
         wheelDummy.scale.set(0.28, 0.085, 0.06);
@@ -1152,31 +1177,15 @@ export function buildTransitNetwork(
   const metroTrains = makeMovingVehicles(scene, subwayRoutes, densityBudget.metroTrains, true);
 
   // Highway deck thickness is 1.35m centered on routeY (top road surface = routeY + 0.675m)
-  updateMovingVehicles(
-    highwayTraffic.mesh,
-    highwayRoutes,
-    highwayTraffic.vehicles,
-    0,
-    0.68,
-    highwayTraffic.glassMesh,
-    highwayTraffic.wheelMesh,
-    highwayTraffic.lightMesh,
-  );
-  updateMovingVehicles(metroTrains.mesh, subwayRoutes, metroTrains.vehicles, 0, 1.9);
+  updateMovingVehicles(highwayTraffic, highwayRoutes, 0, 0.68);
+  updateMovingVehicles(metroTrains, subwayRoutes, 0, 1.9);
 
+  let transitParity = 0;
   return {
-    update: (dt) => {
-      updateMovingVehicles(
-        highwayTraffic.mesh,
-        highwayRoutes,
-        highwayTraffic.vehicles,
-        dt,
-        0.68,
-        highwayTraffic.glassMesh,
-        highwayTraffic.wheelMesh,
-        highwayTraffic.lightMesh,
-      );
-      updateMovingVehicles(metroTrains.mesh, subwayRoutes, metroTrains.vehicles, dt, 1.9);
+    update: (dt: number, playerX?: number, playerZ?: number) => {
+      if (dt > 0) transitParity ^= 1;
+      updateMovingVehicles(highwayTraffic, highwayRoutes, dt, 0.68, playerX, playerZ, transitParity);
+      updateMovingVehicles(metroTrains, subwayRoutes, dt, 1.9, playerX, playerZ, transitParity);
     },
     getHighwayHeightAt: (x, z, currentY) => {
       for (const route of highwayRoutes) {

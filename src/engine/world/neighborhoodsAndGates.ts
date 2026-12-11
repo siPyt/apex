@@ -55,6 +55,7 @@ const SIGNATURE_LANDMARK_COORDS = new Set<string>([
   '-200:200',  // Santa Maria Old Little Havana Mission Church
   '40:-200',   // Leonida Trauma & Emergency Medical Center
   '120:120',   // Vice Exotic & Heavy Motors Showroom
+  '120:40',    // Leonida City Hall & Civic Rotunda
 ]);
 
 /**
@@ -82,7 +83,7 @@ export function getCustomNeighborhoodBlockInfo(
   // Keep Vice Port container terminal clear on East Peninsula south-east
   if (bx >= -920 && bx <= 280 && bz >= 840) return none;
   // Keep Ocean Drive beachfront row predominantly Art-Deco with sporadic motels/garages
-  if (bx === 280 && bz >= -1880 && bz <= 760) {
+  if (bx === 280 && bz >= -2360 && bz <= 760) {
     const rOcean = blockSporadicHash(bx, bz, 11);
     if (rOcean < 0.14) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'motel' };
     if (rOcean < 0.22) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'cyl_condo' };
@@ -155,34 +156,55 @@ export function getCustomNeighborhoodBlockInfo(
     return none;
   }
 
-  // 6. Outer North Peninsula (`bx = -1000..-200, bz < -760`) — Sporadic Fenced Suburbs, Gated Estates, Motels & Industrial Pockets
-  if (bx >= -1000 && bx <= -200 && bz < -760 && bz >= -1560) {
-    if (r < 0.42) return { occupied: true, needsLawnPad: true, needsDirtYard: false, kind: 'fenced_suburb' };
-    if (r < 0.58) return { occupied: true, needsLawnPad: true, needsDirtYard: false, kind: 'gated_estate' };
-    if (r < 0.70) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'brick_alley' };
-    if (r < 0.80) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'motel' };
-    if (r < 0.88) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'gas_station' };
+  // 6. Outer North Peninsula (`bx = -1000..200, bz = -2440..-760`) — Sporadic Fenced Suburbs, Gated Estates, Condos, Malls & Lofts
+  if (bx >= -1000 && bx <= 200 && bz < -760 && bz >= -2440) {
+    if (r < 0.34) return { occupied: true, needsLawnPad: true, needsDirtYard: false, kind: 'fenced_suburb' };
+    if (r < 0.50) return { occupied: true, needsLawnPad: true, needsDirtYard: false, kind: 'gated_estate' };
+    if (r < 0.64) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'brick_alley' };
+    if (r < 0.74) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'cyl_condo' };
+    if (r < 0.82) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'strip_mall' };
+    if (r < 0.89) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'motel' };
+    if (r < 0.94) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'gas_station' };
     return none;
   }
 
-  // 7. Star Island (`bx = 840..1480, bz = -840..840`) — Sporadic Waterfront Gated Estates & Cylindrical Towers
-  if (bx >= 840 && bx <= 1480 && Math.abs(bz) <= 760 && Math.abs(bz) >= 100 && Math.abs(bz - -640) >= 38) {
-    if (bx === 840 || bx === 1480) {
-      if (r2 < 0.68) return { occupied: true, needsLawnPad: true, needsDirtYard: false, kind: 'gated_estate' };
+  // 7. Star Island & North Bay Harbor Island — Sporadic Waterfront Gated Estates & Cylindrical Towers
+  if (bx >= 840 && bx <= 1480 && bz >= -2280 && bz <= 840) {
+    if (bz <= -1480) {
+      if (bx === 840 || bx === 1480 || bz <= -2200) {
+        if (r2 < 0.55) return { occupied: true, needsLawnPad: true, needsDirtYard: false, kind: 'gated_estate' };
+      }
+      if (r < 0.32) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'cyl_condo' };
+      if (r < 0.46) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'brick_alley' };
       return none;
     }
-    if (r < 0.28) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'cyl_condo' };
+    if (Math.abs(bz) <= 760 && Math.abs(bz) >= 100 && Math.abs(bz - -640) >= 38) {
+      if (bx === 840 || bx === 1480) {
+        if (r2 < 0.68) return { occupied: true, needsLawnPad: true, needsDirtYard: false, kind: 'gated_estate' };
+        return none;
+      }
+      if (r < 0.28) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'cyl_condo' };
+      return none;
+    }
+  }
+
+  // 8. West Mainland Port Gellhorn (`bx = -2520..-1160, bz = -2440..840`) — Sporadic Fenced Homes, Run-Down Pockets, Plants, Strip Malls & Motels
+  if (bx >= -2520 && bx <= -1160 && bz >= -2440 && bz <= 840) {
+    if (r < 0.26) return { occupied: true, needsLawnPad: true, needsDirtYard: false, kind: 'fenced_suburb' };
+    if (r < 0.38) return { occupied: true, needsLawnPad: false, needsDirtYard: true, kind: 'rundown_hood_alley' };
+    if (r < 0.46) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'industrial_plant' };
+    if (r < 0.54) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'strip_mall' };
+    if (r < 0.61) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'motel' };
+    if (r < 0.66) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'gas_station' };
+    if (r < 0.72) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'brick_alley' };
     return none;
   }
 
-  // 8. West Mainland Port Gellhorn (`bx = -2440..-1160, bz = -1400..840`) — Sporadic Fenced Homes, Run-Down Pockets, Plants & Motels
-  if (bx >= -2440 && bx <= -1160 && bz >= -1400 && bz <= 840) {
-    if (r < 0.22) return { occupied: true, needsLawnPad: true, needsDirtYard: false, kind: 'fenced_suburb' };
-    if (r < 0.34) return { occupied: true, needsLawnPad: false, needsDirtYard: true, kind: 'rundown_hood_alley' };
-    if (r < 0.42) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'industrial_plant' };
+  // 9. East Atlantic Barrier Island (`bx = 1800..2280, bz = -2360..1240`) — Urban Resort Mix
+  if (bx >= 1800 && bx <= 2280 && bz >= -2360 && bz <= 1240 && Math.abs(bz) >= 90 && Math.abs(bz - -640) >= 45 && Math.abs(bz - -1280) >= 45 && Math.abs(bz - -1920) >= 45) {
+    if (r < 0.24) return { occupied: true, needsLawnPad: true, needsDirtYard: false, kind: 'gated_estate' };
+    if (r < 0.38) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'cyl_condo' };
     if (r < 0.48) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'motel' };
-    if (r < 0.53) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'gas_station' };
-    if (r < 0.57) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'parking_garage' };
     return none;
   }
 
@@ -1623,17 +1645,24 @@ export function buildDiverseBuildingsAndNeighborhoods(
       dispatchBlock(bx, bz);
     }
   }
-  // West Mainland Port Gellhorn
+  // West Mainland Port Gellhorn (extended all the way north to z = -2440 foothills!)
   for (let bx = -2520; bx <= -1160; bx += 80) {
-    for (let bz = -2200; bz <= 1720; bz += 80) {
+    for (let bz = -2440; bz <= 1720; bz += 80) {
       dispatchBlock(bx, bz);
     }
   }
-  // Star Island
+  // Star Island & North Bay Harbor Island
   addNeighborhoodGuardhouse(806, 0, true);
   for (let sx = 840; sx <= 1480; sx += 80) {
-    for (let sz = -840; sz <= 840; sz += 80) {
+    for (let sz = -2280; sz <= 840; sz += 80) {
+      if (sz > -1480 && sz < -840) continue;
       dispatchBlock(sx, sz);
+    }
+  }
+  // East Atlantic Barrier Island
+  for (let ex = 1800; ex <= 2280; ex += 80) {
+    for (let ez = -2360; ez <= 1240; ez += 80) {
+      dispatchBlock(ex, ez);
     }
   }
 

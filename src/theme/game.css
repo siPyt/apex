@@ -454,6 +454,12 @@ ion-content {
 }
 
 @media (pointer: coarse) {
+  /* Avoid GPU compositor stalls and flicker from live WebGL backdrop blur on mobile */
+  .hud-corner-strip {
+    backdrop-filter: none;
+    background: rgba(9, 12, 22, 0.78);
+  }
+
   .power-key,
   .flight-only-mobile {
     display: none;
@@ -475,6 +481,8 @@ ion-content {
   }
 
   .power-bar-dock {
+    backdrop-filter: none;
+    background: rgba(11, 10, 22, 0.88);
     left: auto;
     right: max(14px, env(safe-area-inset-right));
     bottom: max(16px, env(safe-area-inset-bottom));
