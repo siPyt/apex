@@ -427,7 +427,8 @@ export class ApexOpenWorldEngine {
     this.isMobileDevice = isTouchDevice;
     this.maxDeviceDpr = 1.85;
     const dpr = Math.min(window.devicePixelRatio || 1, this.maxDeviceDpr);
-    this.frameCapMs = isTouchDevice ? 1000 / 60 : 0;
+    // Same frame pacing as desktop: render at the display's native refresh rate (adaptive DPR guards FPS).
+    this.frameCapMs = 0;
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(RECOMMENDED_FOG_HEX, RECOMMENDED_FOG_DENSITY);

@@ -8,9 +8,11 @@ interface MobileTouchDeckProps {
   /** Three.js engine or Unity WebGL host. */
   engine: GameControls | null;
   telemetry: TelemetrySnapshot;
+  /** Opens the pause menu (desktop uses [P] / [Esc]). */
+  onPause?: () => void;
 }
 
-export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, telemetry }) => {
+export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, telemetry, onPause }) => {
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
   const [audioMuted, setAudioMuted] = useState(() => soundFX.muted);
   const stickOrigin = useRef<{ x: number; y: number } | null>(null);
@@ -226,6 +228,11 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
         >
           {audioMuted ? 'MUTED' : 'SFX'}
         </button>
+        {onPause && (
+          <button type="button" className="mobile-util-btn" aria-label="Pause" {...press(onPause)}>
+            PAUSE
+          </button>
+        )}
       </div>
 
       {/* Contextual Action Bar: Driving Deck vs On-Foot Powers */}

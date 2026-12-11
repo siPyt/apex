@@ -180,7 +180,11 @@ export const App: React.FC = () => {
           />
 
           {/* Streamlined Touch & Action Controls */}
-          <MobileTouchDeck engine={controls} telemetry={telemetry} />
+          <MobileTouchDeck
+            engine={controls}
+            telemetry={telemetry}
+            onPause={() => setPauseMenuOpen(true)}
+          />
 
           {pauseMenuOpen && (
             <div className="pause-overlay" role="dialog" aria-modal="true" aria-label="Game Paused">
