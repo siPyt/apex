@@ -8,6 +8,7 @@ import {
 import { setWorldRoadWetness } from '../../../src/engine/world/worldMaterials';
 import { buildDiverseBuildingsAndNeighborhoods } from '../../../src/engine/world/neighborhoodsAndGates';
 import { buildParksHillsAndMountains } from '../../../src/engine/world/parksHillsAndMountains';
+import { buildHillsideSuburbs, LEONIDA_SIGN } from '../../../src/engine/world/hillsideSuburbs';
 import type { BuildingCollider, DestructibleProp } from '../../../src/engine/viceCityWorld';
 
 function createMock2dContext(): CanvasRenderingContext2D {
@@ -183,6 +184,12 @@ describe('GTA 6 walk-in interiors, doors, and Leonida atmosphere', () => {
         (c.minY ?? 0) >= 11.3,
     );
     expect(cityHallUpperRoof).toBeDefined();
+
+    // City Hall has 3 walk-in/blastable glass entrances (North Portico + West Civic Plaza + East Garden)
+    const cityHallDoors = destructibles.filter(
+      (d) => d.kind === 'glass_door' && Math.abs(d.x - 120) < 24 && Math.abs(d.z - 40) < 20,
+    );
+    expect(cityHallDoors.length).toBe(3);
   });
 
   it('keeps sun direction vectors normalized across elevations and clamps road wetness cleanly', () => {
@@ -214,6 +221,19 @@ describe('GTA 6 walk-in interiors, doors, and Leonida atmosphere', () => {
     const countWithSky = scene.children.length;
     ctrl.dispose?.();
     expect(scene.children.length).toBe(countWithSky - 1);
+
+    // Hillside suburbs & 3D extruded LEONIDA monument sign build valid 3D meshes and letter colliders
+    const hillColliders: BuildingCollider[] = [];
+    const hillScene = new THREE.Scene();
+    const hillOut = buildHillsideSuburbs(hillScene, texLoader, (b) => hillColliders.push(b));
+    expect(hillOut.roadCount).toBeGreaterThan(10);
+    expect(hillOut.houseCount).toBeGreaterThan(100);
+    const signColliders = hillColliders.filter(
+      (c) =>
+        Math.abs((c.minZ + c.maxZ) * 0.5 - LEONIDA_SIGN.z) < 2.5 &&
+        Math.abs((c.minX + c.maxX) * 0.5 - LEONIDA_SIGN.cx) < 60,
+    );
+    expect(signColliders.length).toBe(7);
     warnSpy.mockRestore();
   });
 });

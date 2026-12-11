@@ -13,8 +13,146 @@ interface BoxItem {
   w: number;
   h: number;
   d: number;
+  rotX?: number;
   rotY?: number;
+  rotZ?: number;
   color: THREE.Color;
+}
+
+/**
+ * Builds a unit-height (`y = -0.5 .. +0.5`), unit-radius true 3D fluted classical column
+ * with an Attic double-torus base, 16 concave carved vertical flutes with entasis,
+ * and a flared echinus + necking ring capital.
+ */
+function buildFlutedClassicalColumnGeometry(): THREE.BufferGeometry {
+  const radialSegs = 36;
+  const rings: Array<{ y: number; r: number; flute: number }> = [
+    { y: -0.5, r: 1.24, flute: 0 },
+    { y: -0.465, r: 1.24, flute: 0 },
+    { y: -0.45, r: 1.14, flute: 0 },
+    { y: -0.43, r: 1.18, flute: 0 },
+    { y: -0.405, r: 1.02, flute: 0.2 },
+    { y: -0.34, r: 1.0, flute: 1 },
+    { y: -0.1, r: 0.985, flute: 1 },
+    { y: 0.14, r: 0.945, flute: 1 },
+    { y: 0.36, r: 0.895, flute: 1 },
+    { y: 0.405, r: 0.91, flute: 0.2 },
+    { y: 0.425, r: 0.97, flute: 0 },
+    { y: 0.46, r: 1.18, flute: 0 },
+    { y: 0.5, r: 1.24, flute: 0 },
+  ];
+
+  const rowCount = rings.length;
+  const cols = radialSegs + 1;
+  const positions = new Float32Array(rowCount * cols * 3);
+  const uvs = new Float32Array(rowCount * cols * 2);
+  const indices: number[] = [];
+
+  for (let ri = 0; ri < rowCount; ri++) {
+    const ring = rings[ri];
+    for (let ci = 0; ci <= radialSegs; ci++) {
+      const u = ci / radialSegs;
+      const theta = u * Math.PI * 2;
+      const fluteGroove = ring.flute * 0.068 * Math.max(0, Math.sin(theta * 16));
+      const rad = ring.r * (1 - fluteGroove);
+      const idx = ri * cols + ci;
+      positions[idx * 3] = Math.cos(theta) * rad;
+      positions[idx * 3 + 1] = ring.y;
+      positions[idx * 3 + 2] = Math.sin(theta) * rad;
+      uvs[idx * 2] = u * 4;
+      uvs[idx * 2 + 1] = ring.y + 0.5;
+    }
+  }
+
+  for (let ri = 0; ri < rowCount - 1; ri++) {
+    for (let ci = 0; ci < radialSegs; ci++) {
+      const a = ri * cols + ci;
+      const b = a + 1;
+      const c = a + cols;
+      const d = c + 1;
+      indices.push(a, c, b, b, c, d);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds a true 3D extruded triangular neoclassical pediment with projecting raking cornices
+ * and a recessed triangular tympanum face.
+ */
+function buildTriangularPedimentGroup(
+  spanW: number,
+  peakH: number,
+  depthD: number,
+  stoneMat: THREE.Material,
+  brassMat: THREE.Material,
+): THREE.Group {
+  const group = new THREE.Group();
+  const halfW = spanW * 0.5;
+
+  // Outer projecting raking cornice prism
+  const outerShape = new THREE.Shape();
+  outerShape.moveTo(-halfW, 0);
+  outerShape.lineTo(halfW, 0);
+  outerShape.lineTo(0, peakH);
+  outerShape.closePath();
+
+  const innerInsetX = 1.65;
+  const innerFloorY = 0.42;
+  const innerPeakY = Math.max(innerFloorY + 0.5, peakH - 0.58);
+  const hole = new THREE.Path();
+  hole.moveTo(-(halfW - innerInsetX), innerFloorY);
+  hole.lineTo(0, innerPeakY);
+  hole.lineTo(halfW - innerInsetX, innerFloorY);
+  hole.closePath();
+  outerShape.holes.push(hole);
+
+  const frameGeo = new THREE.ExtrudeGeometry(outerShape, {
+    depth: depthD,
+    bevelEnabled: true,
+    bevelThickness: 0.12,
+    bevelSize: 0.1,
+    bevelSegments: 2,
+  });
+  frameGeo.translate(0, 0, -depthD * 0.5);
+  const frameMesh = new THREE.Mesh(frameGeo, stoneMat);
+  frameMesh.castShadow = true;
+  frameMesh.receiveShadow = true;
+  group.add(frameMesh);
+
+  // Recessed triangular tympanum backing wall
+  const tympShape = new THREE.Shape();
+  tympShape.moveTo(-halfW + 0.35, 0.1);
+  tympShape.lineTo(halfW - 0.35, 0.1);
+  tympShape.lineTo(0, peakH - 0.18);
+  tympShape.closePath();
+  const tympGeo = new THREE.ExtrudeGeometry(tympShape, { depth: depthD - 0.55, bevelEnabled: false });
+  tympGeo.translate(0, 0, -(depthD - 0.55) * 0.5 + 0.18);
+  const tympMesh = new THREE.Mesh(tympGeo, stoneMat);
+  tympMesh.castShadow = true;
+  tympMesh.receiveShadow = true;
+  group.add(tympMesh);
+
+  // Sculpted 3D Bronze Civic Seal & Sunburst Rays in center of tympanum
+  const sealDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.08, 0.28, 24), brassMat);
+  sealDisc.rotation.x = Math.PI / 2;
+  sealDisc.position.set(0, peakH * 0.44, -depthD * 0.5 + 0.22);
+  group.add(sealDisc);
+  for (let r = 0; r < 7; r++) {
+    const ang = ((r - 3) / 3) * 1.18;
+    const ray = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.6, 0.18), brassMat);
+    ray.position.set(Math.sin(ang) * 1.45, peakH * 0.44 + Math.cos(ang) * 0.65, -depthD * 0.5 + 0.24);
+    ray.rotation.z = -ang;
+    group.add(ray);
+  }
+
+  return group;
 }
 
 function createClockFaceMaterial(): THREE.MeshBasicMaterial {
@@ -299,41 +437,162 @@ export function buildCityHallLandmark(
     },
   });
 
-  // 8 Fluted Portico Limestone Columns (`z = cz - 20.2`) + Capitals + Entablature & Stepped Pediment
+  // 8 True 3D Fluted Portico Limestone Columns (`z = cz - 20.2`) + Abacus Plinths + Entablature & True 3D Triangular Pediment
   for (const colX of [-10.8, -7.8, -4.8, -2.6, 2.6, 4.8, 7.8, 10.8]) {
-    colSpecs.push({ x: cx + colX, y: 6.2, z: cz - 20.2, rTop: 0.46, rBot: 0.56, h: 11.4, color: paleCream });
+    colSpecs.push({ x: cx + colX, y: 6.2, z: cz - 20.2, rTop: 0.48, rBot: 0.56, h: 11.4, color: paleCream });
     trimStoneBoxes.push(
-      { x: cx + colX, y: 0.62, z: cz - 20.2, w: 1.35, h: 0.36, d: 1.35, color: warmStone },
-      { x: cx + colX, y: 12.05, z: cz - 20.2, w: 1.45, h: 0.42, d: 1.45, color: paleCream },
+      { x: cx + colX, y: 0.42, z: cz - 20.2, w: 1.42, h: 0.42, d: 1.42, color: warmStone },
+      { x: cx + colX, y: 12.06, z: cz - 20.2, w: 1.48, h: 0.36, d: 1.48, color: paleCream },
     );
+    registerCollider({
+      minX: cx + colX - 0.58,
+      maxX: cx + colX + 0.58,
+      minZ: cz - 20.78,
+      maxZ: cz - 19.62,
+      roofY: 12.2,
+      skipCameraCollide: true,
+    });
   }
-  // Stepped classical portico entablature & triangular gable pediment (hollow beneath up to `y = 12.2`)
-  addSolidWall(cx, 13.0, cz - 19.6, 25.4, 1.6, 3.6, paleCream, false, 12.1, 13.8);
-  trimStoneBoxes.push(
-    { x: cx, y: 14.3, z: cz - 19.8, w: 19.5, h: 1.1, d: 2.8, color: paleCream },
-    { x: cx, y: 15.3, z: cz - 19.8, w: 12.5, h: 1.0, d: 2.5, color: paleCream },
-    { x: cx, y: 16.2, z: cz - 19.8, w: 5.8, h: 0.9, d: 2.2, color: paleCream },
-  );
-  // Entablature Sign Board ("LEONIDA CITY HALL")
-  const signMesh = new THREE.Mesh(new THREE.BoxGeometry(15.5, 2.3, 0.28), createCivicEntablatureSignMaterial());
-  signMesh.position.set(cx, 13.2, cz - 21.45);
+  // Classical architrave, dentil frieze & true 3D extruded triangular gable pediment (hollow beneath up to `y = 12.1`)
+  addSolidWall(cx, 12.95, cz - 19.6, 25.6, 1.5, 3.6, paleCream, false, 12.1, 13.7);
+  for (let dx = -12.0; dx <= 12.0; dx += 0.9) {
+    trimStoneBoxes.push({ x: cx + dx, y: 13.78, z: cz - 21.38, w: 0.42, h: 0.28, d: 0.32, color: warmStone });
+  }
+  const sharedStoneMat = createWeatheredConcreteMaterial(texLoader, 0xf1ece1);
+  const sharedBrassMat = new THREE.MeshStandardMaterial({ color: brassCol, roughness: 0.3, metalness: 0.82 });
+  const pediment3D = buildTriangularPedimentGroup(26.2, 3.85, 3.5, sharedStoneMat, sharedBrassMat);
+  pediment3D.position.set(cx, 13.72, cz - 19.65);
+  scene.add(pediment3D);
+
+  // Entablature Sign Board ("LEONIDA CITY HALL") recessed flush into the frieze with bronze frame
+  const signMesh = new THREE.Mesh(new THREE.BoxGeometry(15.5, 1.38, 0.24), createCivicEntablatureSignMaterial());
+  signMesh.position.set(cx, 12.95, cz - 21.36);
   signMesh.rotation.y = Math.PI;
   scene.add(signMesh);
 
   // =========================================================================
-  // 3. EXTERIOR PERIMETER WALLS, WING SHELLS, ROTUNDA ROOF & CLOCK TOWER
+  // 3. EXTERIOR PERIMETER WALLS, SIDE ENTRANCES, ROOF BALUSTRADE & CLOCK TOWER
   // =========================================================================
   // Footprint: `x = cx - 22 .. cx + 22` (`44m`), `z = cz - 18 .. cz + 18` (`36m`)
-  // West, East & South solid exterior walls (h = 13.6m)
-  addSolidWall(cx - 21.64, 6.8, cz, 0.72, 13.6, 36.0, limestone, true);
-  addSolidWall(cx + 21.64, 6.8, cz, 0.72, 13.6, 36.0, limestone, true);
+  // West & East perimeter walls include secondary walk-in/blastable Civic Side Doors at `z = cz - 1.75`!
+  const sideDoorZ = cz - 1.75;
+  const sideDoorHalf = 1.85; // 3.7m opening
+  const northSegMinZ = cz - 18.0;
+  const northSegMaxZ = sideDoorZ - sideDoorHalf;
+  const southSegMinZ = sideDoorZ + sideDoorHalf;
+  const southSegMaxZ = cz + 18.0;
+  const northSegD = northSegMaxZ - northSegMinZ;
+  const southSegD = southSegMaxZ - southSegMinZ;
+
+  for (const sideSign of [-1, 1] as const) {
+    const wallX = cx + sideSign * 21.64;
+    addSolidWall(wallX, 6.8, (northSegMinZ + northSegMaxZ) * 0.5, 0.72, 13.6, northSegD, limestone, true);
+    addSolidWall(wallX, 6.8, (southSegMinZ + southSegMaxZ) * 0.5, 0.72, 13.6, southSegD, limestone, true);
+    // Header over side entrance (`y = 3.75 .. 13.6`)
+    addSolidWall(wallX, 8.68, sideDoorZ, 0.72, 9.85, sideDoorHalf * 2 + 0.1, limestone, true, 3.75, 13.6);
+
+    // 3D Stone Side-Entrance Portico Pilasters, Canopy Cornice & Steps
+    const outX = wallX + sideSign * 0.48;
+    trimStoneBoxes.push(
+      { x: outX, y: 0.08, z: sideDoorZ, w: 1.6, h: 0.16, d: 5.4, color: warmStone },
+      { x: outX, y: 2.0, z: sideDoorZ - 2.1, w: 0.58, h: 4.0, d: 0.58, color: paleCream },
+      { x: outX, y: 2.0, z: sideDoorZ + 2.1, w: 0.58, h: 4.0, d: 0.58, color: paleCream },
+      { x: outX + sideSign * 0.18, y: 4.22, z: sideDoorZ, w: 1.15, h: 0.48, d: 5.2, color: paleCream },
+    );
+    emissiveBoxes.push({ x: outX + sideSign * 0.1, y: 3.92, z: sideDoorZ, w: 0.25, h: 0.18, d: 3.0, color: warmBulb });
+
+    // Side Destructible/Auto-Opening Glass Doors
+    const sDoorInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.22, 3.68, 3.62), doorMat, 1);
+    dummy.position.set(wallX, 1.86, sideDoorZ);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    sDoorInst.setMatrixAt(0, dummy.matrix);
+    scene.add(sDoorInst);
+
+    const sDoorCol: BuildingCollider = {
+      minX: wallX - 0.38,
+      maxX: wallX + 0.38,
+      minZ: sideDoorZ - 1.82,
+      maxZ: sideDoorZ + 1.82,
+      roofY: 3.72,
+      disabled: false,
+      skipCameraCollide: true,
+    };
+    registerCollider(sDoorCol);
+    destructibles.push({
+      id: destructibles.length + 1,
+      kind: 'glass_door',
+      x: wallX,
+      y: 1.86,
+      z: sideDoorZ,
+      w: 0.22,
+      h: 3.68,
+      d: 3.62,
+      rotY: 0,
+      colorHex: 0xc59b43,
+      broken: false,
+      collider: sDoorCol,
+      hideInstance: () => {
+        sDoorInst.setMatrixAt(0, zeroMat);
+        sDoorInst.instanceMatrix.needsUpdate = true;
+      },
+    });
+  }
   addSolidWall(cx, 6.8, cz + 17.64, 44.0, 13.6, 0.72, limestone, true);
 
-  // Exterior Roof Deck & Parapet Cornice over interior rooms (`minY: 11.4` so BOTH Ground Floor y=0 and 2nd Floor y=4.6 are clear!)
+  // 3D Exterior Architectural Relief: Base Plinth, Belt Course (`y = 4.6m`), Corner Rusticated Quoins & Roof Balustrade!
   trimStoneBoxes.push(
-    { x: cx, y: 13.8, z: cz, w: 45.2, h: 0.6, d: 37.2, color: warmStone },
+    { x: cx - 12.5, y: 0.42, z: cz - 18.38, w: 19.0, h: 0.84, d: 0.26, color: warmStone },
+    { x: cx + 12.5, y: 0.42, z: cz - 18.38, w: 19.0, h: 0.84, d: 0.26, color: warmStone },
+    { x: cx, y: 0.42, z: cz + 18.06, w: 44.6, h: 0.84, d: 0.26, color: warmStone },
+    { x: cx, y: 4.62, z: cz + 18.08, w: 44.7, h: 0.36, d: 0.32, color: paleCream },
+    { x: cx - 22.08, y: 4.62, z: cz, w: 0.32, h: 0.36, d: 36.6, color: paleCream },
+    { x: cx + 22.08, y: 4.62, z: cz, w: 0.32, h: 0.36, d: 36.6, color: paleCream },
+  );
+  // Corner Rusticated Stone Quoin Blocks at all 4 exterior corners
+  for (const qx of [cx - 21.85, cx + 21.85]) {
+    for (const qz of [cz - 17.85, cz + 17.85]) {
+      for (let qy = 0.8; qy < 13.2; qy += 1.15) {
+        const longX = Math.round(qy) % 2 === 0;
+        trimStoneBoxes.push({
+          x: qx,
+          y: qy,
+          z: qz,
+          w: longX ? 1.15 : 0.75,
+          h: 0.52,
+          d: longX ? 0.75 : 1.15,
+          color: paleCream,
+        });
+      }
+    }
+  }
+
+  // Exterior Roof Deck, Dentil Cornice & 3D Classical Roof Stone Balustrade (`minY: 11.4`)
+  trimStoneBoxes.push(
+    { x: cx, y: 13.8, z: cz, w: 45.4, h: 0.62, d: 37.4, color: warmStone },
     { x: cx, y: 12.5, z: cz, w: 43.2, h: 2.0, d: 35.2, color: limestone },
   );
+  // Roof perimeter stone balustrade rails & piers
+  trimStoneBoxes.push(
+    { x: cx, y: 15.05, z: cz + 18.1, w: 44.6, h: 0.22, d: 0.42, color: paleCream },
+    { x: cx - 17.2, y: 15.05, z: cz - 18.1, w: 10.2, h: 0.22, d: 0.42, color: paleCream },
+    { x: cx + 17.2, y: 15.05, z: cz - 18.1, w: 10.2, h: 0.22, d: 0.42, color: paleCream },
+    { x: cx - 22.1, y: 15.05, z: cz, w: 0.42, h: 0.22, d: 36.6, color: paleCream },
+    { x: cx + 22.1, y: 15.05, z: cz, w: 0.42, h: 0.22, d: 36.6, color: paleCream },
+  );
+  for (let bx = -21.5; bx <= 21.5; bx += 1.8) {
+    trimStoneBoxes.push({ x: cx + bx, y: 14.55, z: cz + 18.1, w: 0.26, h: 0.85, d: 0.26, color: paleCream });
+    if (Math.abs(bx) > 12.4) {
+      trimStoneBoxes.push({ x: cx + bx, y: 14.55, z: cz - 18.1, w: 0.26, h: 0.85, d: 0.26, color: paleCream });
+    }
+  }
+  for (let bz = -17.0; bz <= 17.0; bz += 1.8) {
+    trimStoneBoxes.push(
+      { x: cx - 22.1, y: 14.55, z: cz + bz, w: 0.26, h: 0.85, d: 0.26, color: paleCream },
+      { x: cx + 22.1, y: 14.55, z: cz + bz, w: 0.26, h: 0.85, d: 0.26, color: paleCream },
+    );
+  }
   registerCollider({
     minX: cx - 22.0,
     maxX: cx + 22.0,
@@ -352,17 +611,22 @@ export function buildCityHallLandmark(
     }),
   );
 
-  // Iconic Clock & Rotunda Civic Tower (`y = 14.1 .. 43.0m`)
-  // Lower Tower Tier (`13.6m × 13.6m`, `y = 14.1 .. 25.5`)
+  // Iconic Clock & Rotunda Civic Tower (`y = 14.1 .. 43.0m`) with Corner Pilasters, Belfry Columns & Ribbed Copper Dome!
   facadeBoxes.push({ x: cx, y: 19.8, z: cz, w: 13.6, h: 11.4, d: 13.6, color: limestone });
-  trimStoneBoxes.push({ x: cx, y: 25.7, z: cz, w: 14.4, h: 0.6, d: 14.4, color: paleCream });
+  for (const tx of [-6.85, 6.85]) {
+    for (const tz of [-6.85, 6.85]) {
+      trimStoneBoxes.push({ x: cx + tx, y: 19.8, z: cz + tz, w: 0.92, h: 11.4, d: 0.92, color: paleCream });
+    }
+  }
+  trimStoneBoxes.push({ x: cx, y: 25.7, z: cz, w: 14.8, h: 0.65, d: 14.8, color: paleCream });
   // Clock Housing Tier (`10.2m × 10.2m`, `y = 26.0 .. 32.0`)
   facadeBoxes.push({ x: cx, y: 29.0, z: cz, w: 10.2, h: 6.0, d: 10.2, color: paleCream });
-  trimStoneBoxes.push({ x: cx, y: 32.2, z: cz, w: 11.0, h: 0.55, d: 11.0, color: paleCream });
+  trimStoneBoxes.push({ x: cx, y: 32.2, z: cz, w: 11.4, h: 0.58, d: 11.4, color: paleCream });
 
-  // 4 Illuminated Clock Faces (N / S / E / W)
+  // 4 Illuminated Clock Faces (N / S / E / W) + True 3D Projecting Bronze Bezels & 3D Physical Clock Hands!
   const clockMat = createClockFaceMaterial();
   const clockGeo = new THREE.PlaneGeometry(4.2, 4.2);
+  const bezelGeo = new THREE.TorusGeometry(2.12, 0.16, 10, 28);
   for (const [dx, dz, ry] of [
     [0, -5.18, Math.PI],
     [0, 5.18, 0],
@@ -372,21 +636,56 @@ export function buildCityHallLandmark(
     const face = new THREE.Mesh(clockGeo, clockMat);
     face.position.set(cx + dx, 29.2, cz + dz);
     face.rotation.y = ry;
-    scene.add(face);
+    const bezel = new THREE.Mesh(bezelGeo, sharedBrassMat);
+    bezel.position.set(cx + dx * 1.02, 29.2, cz + dz * 1.02);
+    bezel.rotation.y = ry;
+    // Physical 3D Hour & Minute Hands projecting 0.16m out from dial
+    const handHub = new THREE.Group();
+    handHub.position.set(cx + dx * 1.03, 29.2, cz + dz * 1.03);
+    handHub.rotation.y = ry;
+    const hourHand = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.15, 0.12), sharedBrassMat);
+    hourHand.position.set(0.36, 0.24, 0.08);
+    hourHand.rotation.z = -0.95;
+    const minHand = new THREE.Mesh(new THREE.BoxGeometry(0.13, 1.68, 0.12), sharedBrassMat);
+    minHand.position.set(-0.2, 0.68, 0.12);
+    minHand.rotation.z = 0.24;
+    handHub.add(hourHand, minHand);
+    scene.add(face, bezel, handHub);
   }
 
-  // Patinated Verde-Copper Dome & Golden Civic Beacon Lantern (`y = 32.5 .. 43.2`)
+  // Open 3D Belfry Colonnade (8 fluted columns encircling the lantern drum!) + Ribbed Verde-Copper Dome
   const domeMat = new THREE.MeshStandardMaterial({ color: copperGreen, roughness: 0.42, metalness: 0.58 });
-  const lanternDrum = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 4.8, 3.2, 16), domeMat);
+  for (let bi = 0; bi < 8; bi++) {
+    const ba = (bi / 8) * Math.PI * 2 + Math.PI / 8;
+    colSpecs.push({
+      x: cx + Math.cos(ba) * 4.55,
+      y: 33.9,
+      z: cz + Math.sin(ba) * 4.55,
+      rTop: 0.24,
+      rBot: 0.28,
+      h: 3.0,
+      color: paleCream,
+    });
+  }
+  const lanternDrum = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 4.1, 3.2, 16), sharedStoneMat);
   lanternDrum.position.set(cx, 33.9, cz);
-  const domeCupola = new THREE.Mesh(new THREE.SphereGeometry(4.5, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.55), domeMat);
+  const domeCupola = new THREE.Mesh(new THREE.SphereGeometry(4.65, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.55), domeMat);
   domeCupola.position.set(cx, 35.3, cz);
-  const spireShaft = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.14, 0.45, 5.2, 8),
-    new THREE.MeshStandardMaterial({ color: brassCol, metalness: 0.85, roughness: 0.25 }),
-  );
+  // 8 Sculpted 3D Raised Copper Ribs converging to the cupola lantern!
+  const domeGroup = new THREE.Group();
+  domeGroup.add(lanternDrum, domeCupola);
+  const ribArchGeo = new THREE.TorusGeometry(4.68, 0.11, 8, 20, Math.PI * 0.52);
+  for (let ri = 0; ri < 8; ri++) {
+    const rib = new THREE.Mesh(ribArchGeo, domeMat);
+    rib.position.set(cx, 35.3, cz);
+    rib.rotation.y = (ri / 8) * Math.PI;
+    // Torus in XY plane from 0..PI/2; rotate so arcs crest over +Y!
+    rib.rotation.z = Math.PI * 0.24;
+    domeGroup.add(rib);
+  }
+  const spireShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.48, 5.2, 10), sharedBrassMat);
   spireShaft.position.set(cx, 41.2, cz);
-  scene.add(lanternDrum, domeCupola, spireShaft);
+  scene.add(domeGroup, spireShaft);
   emissiveBoxes.push({ x: cx, y: 44.0, z: cz, w: 0.5, h: 0.5, d: 0.5, color: goldCol });
 
   registerCollider({
@@ -435,30 +734,114 @@ export function buildCityHallLandmark(
     });
   }
 
-  // Warm Interior Coffered Rotunda Ceiling & Glowing Brass Ring Chandelier (`y = 10.6m`)
+  // 3D Coffered Octagonal Rotunda Skylight Oculus & Multi-Tier Brass Chandelier (`y = 8.4 .. 11.4m`)
+  for (let oi = 0; oi < 8; oi++) {
+    const oa = (oi / 8) * Math.PI;
+    trimStoneBoxes.push({ x: cx, y: 11.28, z: cz - 2, w: 19.6, h: 0.34, d: 0.46, rotY: oa, color: paleCream });
+  }
+  const oculusFrame = new THREE.Mesh(new THREE.TorusGeometry(4.6, 0.32, 10, 28), sharedStoneMat);
+  oculusFrame.rotation.x = Math.PI / 2;
+  oculusFrame.position.set(cx, 11.24, cz - 2);
+  scene.add(oculusFrame);
+  glassRailBoxes.push({ x: cx, y: 11.34, z: cz - 2, w: 8.6, h: 0.08, d: 8.6, color: new THREE.Color(0xdcf3ff) });
   emissiveBoxes.push(
-    { x: cx, y: 11.35, z: cz - 2, w: 8.5, h: 0.14, d: 8.5, color: warmBulb },
-    { x: cx - 15.5, y: 4.35, z: cz, w: 3.5, h: 0.10, d: 22.0, color: warmBulb },
-    { x: cx + 15.5, y: 4.35, z: cz, w: 3.5, h: 0.10, d: 22.0, color: warmBulb },
-    { x: cx, y: 9.8, z: cz + 12.0, w: 14.0, h: 0.12, d: 2.2, color: warmBulb },
+    { x: cx, y: 11.42, z: cz - 2, w: 8.2, h: 0.08, d: 8.2, color: new THREE.Color(0xfff3d6) },
+    { x: cx - 15.5, y: 4.24, z: cz, w: 2.8, h: 0.10, d: 24.0, color: warmBulb },
+    { x: cx + 15.5, y: 4.24, z: cz, w: 2.8, h: 0.10, d: 24.0, color: warmBulb },
+    { x: cx, y: 11.15, z: cz + 13.4, w: 14.0, h: 0.12, d: 2.4, color: warmBulb },
   );
-  const chRing = new THREE.Mesh(
-    new THREE.TorusGeometry(2.6, 0.14, 8, 24),
-    new THREE.MeshStandardMaterial({ color: brassCol, metalness: 0.85, roughness: 0.22 }),
-  );
-  chRing.rotation.x = Math.PI / 2;
-  chRing.position.set(cx, 8.9, cz - 2);
-  scene.add(chRing);
-  emissiveBoxes.push({ x: cx, y: 8.9, z: cz - 2, w: 3.4, h: 0.18, d: 3.4, color: warmBulb });
+  // Coffered ground-wing ceiling beams under the 2nd-floor mezzanine slabs
+  for (let bz = -14; bz <= 14; bz += 4.0) {
+    trimStoneBoxes.push(
+      { x: cx - 15.8, y: 4.18, z: cz + bz, w: 10.8, h: 0.24, d: 0.38, color: paleCream },
+      { x: cx + 15.8, y: 4.18, z: cz + bz, w: 10.8, h: 0.24, d: 0.38, color: paleCream },
+    );
+  }
+  const chRingOuter = new THREE.Mesh(new THREE.TorusGeometry(2.8, 0.14, 10, 28), sharedBrassMat);
+  chRingOuter.rotation.x = Math.PI / 2;
+  chRingOuter.position.set(cx, 8.75, cz - 2);
+  const chRingInner = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.11, 10, 24), sharedBrassMat);
+  chRingInner.rotation.x = Math.PI / 2;
+  chRingInner.position.set(cx, 8.15, cz - 2);
+  scene.add(chRingOuter, chRingInner);
+  for (let ci = 0; ci < 12; ci++) {
+    const ca = (ci / 12) * Math.PI * 2;
+    emissiveBoxes.push({
+      x: cx + Math.cos(ca) * 2.8,
+      y: 8.95,
+      z: cz - 2 + Math.sin(ca) * 2.8,
+      w: 0.22,
+      h: 0.34,
+      d: 0.22,
+      color: warmBulb,
+    });
+    if (ci % 3 === 0) {
+      brassMetalBoxes.push({
+        x: cx + Math.cos(ca) * 1.55,
+        y: 9.75,
+        z: cz - 2 + Math.sin(ca) * 1.55,
+        w: 0.06,
+        h: 3.1,
+        d: 0.06,
+        color: brassCol,
+      });
+    }
+  }
 
-  // Interior Partition Walls separating Rotunda Atrium from West Treasury & East Archives (with open 4.2m Archways!)
+  // Interior Partition Walls with TRUE 3D Semicircular Stone Voussoir Arches & Keystones (`z = cz - 6.0 .. cz + 2.5`)!
   for (const wallX of [cx - 10.2, cx + 10.2]) {
-    // North wing partition (`z = cz - 17.5 .. cz - 6.0`)
-    addSolidWall(wallX, 2.3, cz - 11.8, 0.45, 4.6, 11.4, warmStone, false, 0, 4.6);
-    // South wing partition (`z = cz + 2.5 .. cz + 17.4`)
-    addSolidWall(wallX, 2.3, cz + 10.0, 0.45, 4.6, 14.8, warmStone, false, 0, 4.6);
-    // Archway lintel over middle opening (`z = cz - 6.0 .. cz + 2.5`, height `3.6 .. 4.6m`)
-    trimStoneBoxes.push({ x: wallX, y: 4.15, z: cz - 1.75, w: 0.48, h: 0.9, d: 8.6, color: paleCream });
+    addSolidWall(wallX, 2.3, cz - 11.8, 0.48, 4.6, 11.4, warmStone, false, 0, 4.6);
+    addSolidWall(wallX, 2.3, cz + 10.0, 0.48, 4.6, 14.8, warmStone, false, 0, 4.6);
+    // Archway pilasters & semicircular stone voussoir ring spanning `z = cz - 6.0 .. cz + 2.5` (center `cz - 1.75`, R = 3.6m)
+    trimStoneBoxes.push(
+      { x: wallX, y: 1.75, z: cz - 5.85, w: 0.68, h: 3.5, d: 0.68, color: paleCream },
+      { x: wallX, y: 1.75, z: cz + 2.35, w: 0.68, h: 3.5, d: 0.68, color: paleCream },
+    );
+    const archSegments = 11;
+    for (let ai = 0; ai < archSegments; ai++) {
+      const t = (ai + 0.5) / archSegments;
+      const theta = (t - 0.5) * Math.PI * 0.86; // gentle Roman segmental arch clearing y=3.2..4.45m
+      const az = cz - 1.75 + Math.sin(theta) * 4.35;
+      const ay = 2.95 + Math.cos(theta) * 1.42;
+      const isKeystone = ai === Math.floor(archSegments / 2);
+      trimStoneBoxes.push({
+        x: wallX,
+        y: ay,
+        z: az,
+        w: isKeystone ? 0.66 : 0.54,
+        h: isKeystone ? 0.68 : 0.48,
+        d: 0.82,
+        rotX: theta,
+        color: isKeystone ? paleCream : warmStone,
+      });
+    }
+  }
+
+  // 3D Interior Wall Wainscoting, Recessed Sunlit Clerestory Windows & Pilasters (so inside walls look 3D, never flat!)
+  for (const sideSign of [-1, 1] as const) {
+    const inX = cx + sideSign * 21.18;
+    // Walnut wainscoting rail along both Ground Floor & 2nd Floor outer walls
+    woodBoxes.push(
+      { x: inX, y: 0.6, z: cz - 10.0, w: 0.12, h: 1.2, d: 14.0, color: walnutWood },
+      { x: inX, y: 0.6, z: cz + 8.5, w: 0.12, h: 1.2, d: 16.5, color: walnutWood },
+      { x: inX, y: 5.15, z: cz, w: 0.12, h: 1.1, d: 34.0, color: walnutWood },
+    );
+    for (const wz of [-13.2, -8.2, 4.8, 9.8, 14.4]) {
+      // Ground-floor & 2nd-floor interior 3D stone window casings + translucent sunlit glass + mullions
+      for (const wy of [2.45, 7.25]) {
+        trimStoneBoxes.push(
+          { x: inX, y: wy - 1.18, z: cz + wz, w: 0.34, h: 0.18, d: 2.45, color: paleCream },
+          { x: inX, y: wy + 1.18, z: cz + wz, w: 0.34, h: 0.24, d: 2.55, color: paleCream },
+          { x: inX, y: wy, z: cz + wz - 1.12, w: 0.28, h: 2.3, d: 0.22, color: warmStone },
+          { x: inX, y: wy, z: cz + wz + 1.12, w: 0.28, h: 2.3, d: 0.22, color: warmStone },
+        );
+        glassRailBoxes.push({ x: inX + sideSign * 0.06, y: wy, z: cz + wz, w: 0.06, h: 2.15, d: 2.02, color: new THREE.Color(0xdaf1ff) });
+        brassMetalBoxes.push(
+          { x: inX, y: wy, z: cz + wz, w: 0.12, h: 2.15, d: 0.06, color: brassCol },
+          { x: inX, y: wy + 0.35, z: cz + wz, w: 0.12, h: 0.06, d: 2.02, color: brassCol },
+        );
+      }
+    }
   }
 
   // --- GROUND WEST WING (`x = 99..109.5`): MUNICIPAL TREASURY & PERMIT COUNTERS ---
@@ -517,7 +900,7 @@ export function buildCityHallLandmark(
     skipCameraCollide: true,
   });
 
-  // --- WALKABLE GRAND IMPERIAL MARBLE STAIRCASE (`z = cz + 3.5 .. cz + 9.4`, climbing y=0 -> y=4.55m!) ---
+  // --- WALKABLE GRAND IMPERIAL MARBLE STAIRCASE (`z = cz + 3.2 .. cz + 9.36`, climbing y=0 -> y=4.48m!) ---
   const stepCount = 14;
   const stairStartZ = cz + 3.2;
   const stairRun = 0.44;
@@ -525,28 +908,51 @@ export function buildCityHallLandmark(
   for (let s = 0; s < stepCount; s++) {
     const syTop = (s + 1) * stepRise;
     const sz = stairStartZ + s * stairRun;
-    trimStoneBoxes.push({
-      x: cx,
-      y: syTop * 0.5,
-      z: sz + stairRun * 0.5,
-      w: 5.4,
-      h: syTop,
-      d: stairRun + 0.04,
-      color: s % 2 === 0 ? paleCream : warmStone,
-    });
+    trimStoneBoxes.push(
+      {
+        x: cx,
+        y: syTop * 0.5,
+        z: sz + stairRun * 0.5,
+        w: 5.4,
+        h: syTop,
+        d: stairRun + 0.04,
+        color: s % 2 === 0 ? paleCream : warmStone,
+      },
+      // Crimson velvet stair carpet runner climbing center of marble treads!
+      {
+        x: cx,
+        y: syTop + 0.012,
+        z: sz + stairRun * 0.5,
+        w: 2.2,
+        h: 0.025,
+        d: stairRun + 0.05,
+        color: redVelvet,
+      },
+    );
+    // Turned brass stair balusters on each tread
+    for (const sx of [-2.82, 2.82]) {
+      brassMetalBoxes.push({ x: cx + sx, y: syTop + 0.48, z: sz + stairRun * 0.5, w: 0.09, h: 0.96, d: 0.09, color: brassCol });
+    }
     registerCollider({
       minX: cx - 2.7,
       maxX: cx + 2.7,
       minZ: sz,
       maxZ: sz + stairRun + 0.08,
-      minY: Math.max(0, syTop - 0.6),
+      minY: 0,
       roofY: syTop,
       skipCameraCollide: true,
     });
   }
-  // Staircase stone stringers & brass handrails
+  // Sloped 3D stone stair stringer cheek-walls, sloped brass handrails & carved marble newel globe posts at bottom!
+  const stairSlopeAngle = -Math.atan2(4.48, stepCount * stairRun);
+  const stairHypot = Math.hypot(4.48, stepCount * stairRun);
   for (const sx of [-2.85, 2.85]) {
-    woodBoxes.push({ x: cx + sx, y: 2.35, z: stairStartZ + 3.0, w: 0.22, h: 0.18, d: 7.4, color: brassCol });
+    trimStoneBoxes.push(
+      { x: cx + sx, y: 2.15, z: stairStartZ + 3.08, w: 0.34, h: 0.55, d: stairHypot + 0.4, rotX: stairSlopeAngle, color: paleCream },
+      { x: cx + sx, y: 0.68, z: stairStartZ - 0.25, w: 0.62, h: 1.36, d: 0.62, color: paleCream },
+    );
+    brassMetalBoxes.push({ x: cx + sx, y: 3.22, z: stairStartZ + 3.08, w: 0.16, h: 0.12, d: stairHypot + 0.4, rotX: stairSlopeAngle, color: brassCol });
+    emissiveBoxes.push({ x: cx + sx, y: 1.54, z: stairStartZ - 0.25, w: 0.36, h: 0.36, d: 0.36, color: warmBulb });
   }
 
   // --- 2ND-FLOOR MEZZANINE GALLERY & MAYOR'S CITY COUNCIL CHAMBER (`y = 4.59m` 360° walkable loop!) ---
@@ -579,7 +985,22 @@ export function buildCityHallLandmark(
     [cx + 6.45, cz + 9.3, 7.5, 0.16],
   ];
   for (const [rx, rz, rw, rd] of atriumRailSpecs) {
-    brassMetalBoxes.push({ x: rx, y: 5.12, z: rz, w: rw, h: 1.05, d: rd, color: brassCol });
+    // Molded top & bottom balustrade rails + individual 3D turned balusters every 0.72m!
+    trimStoneBoxes.push({ x: rx, y: 4.68, z: rz, w: rw + 0.08, h: 0.18, d: rd + 0.08, color: paleCream });
+    brassMetalBoxes.push({ x: rx, y: 5.58, z: rz, w: rw + 0.06, h: 0.12, d: rd + 0.06, color: brassCol });
+    if (rd > rw) {
+      const count = Math.max(2, Math.floor(rd / 0.72));
+      for (let bi = 0; bi <= count; bi++) {
+        const bz = rz - rd * 0.5 + (bi / count) * rd;
+        colSpecs.push({ x: rx, y: 5.14, z: bz, rTop: 0.055, rBot: 0.068, h: 0.78, color: paleCream });
+      }
+    } else {
+      const count = Math.max(2, Math.floor(rw / 0.72));
+      for (let bi = 0; bi <= count; bi++) {
+        const bx = rx - rw * 0.5 + (bi / count) * rw;
+        colSpecs.push({ x: bx, y: 5.14, z: rz, rTop: 0.055, rBot: 0.068, h: 0.78, color: paleCream });
+      }
+    }
     registerCollider({
       minX: rx - rw * 0.5,
       maxX: rx + rw * 0.5,
@@ -591,14 +1012,40 @@ export function buildCityHallLandmark(
     });
   }
 
-  // 2nd-Floor Council Chamber Dais, Mayor's Curved Bench & Spectator Pews (`y = 4.59`)
+  // 2nd-Floor Council Chamber Dais, Mayor's Curved Bench, Council Chairs, Podium & Gallery Display Cases (`y = 4.59`)
   woodBoxes.push(
     { x: cx, y: 4.95, z: cz + 15.8, w: 12.0, h: 0.72, d: 2.2, color: walnutWood }, // Mayor/Council Bench
-    { x: cx, y: 5.35, z: cz + 16.9, w: 4.2, h: 2.6, d: 0.2, color: walnutWood },   // Backdrop Seal Panel
+    { x: cx, y: 5.42, z: cz + 16.9, w: 5.4, h: 2.8, d: 0.22, color: walnutWood },  // Backdrop Seal Panel
+    { x: cx, y: 5.12, z: cz + 13.5, w: 1.15, h: 1.06, d: 0.78, color: walnutWood }, // Speaker's Lectern Podium
     { x: cx - 5.2, y: 5.0, z: cz + 12.2, w: 4.2, h: 0.84, d: 0.9, color: oakWood }, // Gallery Spectator Pew L
+    { x: cx - 5.2, y: 5.45, z: cz + 11.82, w: 4.2, h: 0.55, d: 0.14, color: walnutWood },
     { x: cx + 5.2, y: 5.0, z: cz + 12.2, w: 4.2, h: 0.84, d: 0.9, color: oakWood }, // Gallery Spectator Pew R
+    { x: cx + 5.2, y: 5.45, z: cz + 11.82, w: 4.2, h: 0.55, d: 0.14, color: walnutWood },
     { x: cx, y: 4.62, z: cz + 13.6, w: 6.4, h: 0.04, d: 4.8, color: redVelvet },   // Crimson Council Carpet Runner!
   );
+  // 7 High-Back Leather Council Chairs + Brass Desk Microphones behind the Dais
+  for (const chX of [-4.8, -3.2, -1.6, 0, 1.6, 3.2, 4.8]) {
+    const isMayor = chX === 0;
+    woodBoxes.push(
+      { x: cx + chX, y: 5.12, z: cz + 16.55, w: 0.74, h: 0.14, d: 0.68, color: redVelvet },
+      { x: cx + chX, y: isMayor ? 5.82 : 5.66, z: cz + 16.82, w: 0.76, h: isMayor ? 1.32 : 1.02, d: 0.16, color: redVelvet },
+    );
+    brassMetalBoxes.push({ x: cx + chX, y: 5.46, z: cz + 15.35, w: 0.05, h: 0.32, d: 0.05, color: brassCol });
+  }
+  // 2nd-Floor West & East Mezzanine Gallery Museum Display Cases, Benches & Framed Historical Portraits
+  for (const sideSign of [-1, 1] as const) {
+    const galX = cx + sideSign * 15.6;
+    for (const gz of [-9.5, 0.0, 9.5]) {
+      woodBoxes.push({ x: galX, y: 5.02, z: cz + gz, w: 1.4, h: 0.86, d: 2.6, color: walnutWood });
+      glassRailBoxes.push({ x: galX, y: 5.65, z: cz + gz, w: 1.32, h: 0.42, d: 2.52, color: new THREE.Color(0xdcf3ff) });
+      trimStoneBoxes.push({ x: galX, y: 5.5, z: cz + gz, w: 0.9, h: 0.06, d: 1.8, color: paleCream });
+    }
+    for (const pz of [-11.0, -3.5, 3.5, 11.0]) {
+      const wallFaceX = cx + sideSign * 21.14;
+      brassMetalBoxes.push({ x: wallFaceX, y: 6.65, z: cz + pz, w: 0.08, h: 1.85, d: 1.45, color: brassCol });
+      woodBoxes.push({ x: wallFaceX - sideSign * 0.03, y: 6.65, z: cz + pz, w: 0.06, h: 1.58, d: 1.18, color: oakWood });
+    }
+  }
   for (const [fx, fz, fw, fd] of [
     [cx, cz + 15.8, 12.0, 2.2],
     [cx - 5.2, cz + 12.2, 4.2, 0.9],
@@ -640,9 +1087,10 @@ export function buildCityHallLandmark(
     inst.frustumCulled = false;
     inst.castShadow = castShadow;
     inst.receiveShadow = true;
+    dummy.rotation.order = 'YXZ';
     items.forEach((it, i) => {
       dummy.position.set(it.x, it.y, it.z);
-      dummy.rotation.set(0, it.rotY ?? 0, 0);
+      dummy.rotation.set(it.rotX ?? 0, it.rotY ?? 0, it.rotZ ?? 0);
       dummy.scale.set(it.w, it.h, it.d);
       dummy.updateMatrix();
       inst.setMatrixAt(i, dummy.matrix);
@@ -688,7 +1136,7 @@ export function buildCityHallLandmark(
   flushBoxes(emissiveBoxes, new THREE.MeshBasicMaterial({ color: 0xffffff }), false);
 
   if (colSpecs.length > 0) {
-    const cylGeo = new THREE.CylinderGeometry(0.92, 1.0, 1, 18);
+    const cylGeo = buildFlutedClassicalColumnGeometry();
     const colInst = new THREE.InstancedMesh(
       cylGeo,
       createWeatheredConcreteMaterial(texLoader, 0xffffff),

@@ -402,7 +402,7 @@ export function createLandmarkAndInteriorBuilder(
       color: new THREE.Color(floorHex),
     });
 
-    // Overhead warm/cool interior ceiling light panels so rooms glow invitingly from the street!
+    // Overhead warm/cool interior ceiling light panels + 3D dropped fixture frames & ceiling beams
     const lightHex =
       theme === 'club'
         ? 0xf43f5e
@@ -413,109 +413,239 @@ export function createLandmarkAndInteriorBuilder(
             : 0xffe4b5;
     for (const lx of innerW > 12 ? [-innerW * 0.26, innerW * 0.26] : [0]) {
       for (const lz of [-innerD * 0.22, innerD * 0.22]) {
-        addLight(lx, ceilY - 0.14, lz, 2.2, 0.1, 0.85, lightHex);
+        addFurn(lx, ceilY - 0.08, lz, 2.45, 0.12, 1.05, 0x334155, true, false);
+        addLight(lx, ceilY - 0.15, lz, 2.2, 0.08, 0.85, lightHex);
+      }
+    }
+    // 3D Exposed Ceiling Coffer Beams, Interior Baseboard Wainscoting & Structural Columns in Large Halls
+    const trimTone = theme === 'club' ? 0x1e293b : theme === 'hood_house' ? 0x4a3728 : 0x78716c;
+    addFurn(0, 0.35, -innerD * 0.485, innerW - 0.3, 0.7, 0.08, trimTone, false, false);
+    addFurn(-innerW * 0.485, 0.35, 0, 0.08, 0.7, innerD - 0.3, trimTone, false, false);
+    addFurn(innerW * 0.485, 0.35, 0, 0.08, 0.7, innerD - 0.3, trimTone, false, false);
+    for (const bz of [-innerD * 0.25, 0, innerD * 0.25]) {
+      addFurn(0, ceilY - 0.12, bz, innerW - 0.2, 0.22, 0.28, trimTone, false, false);
+    }
+    if (innerW >= 18 && innerD >= 16) {
+      for (const cxOff of [-innerW * 0.28, innerW * 0.28]) {
+        const [wx, wz] = toWorld(cxOff, 0);
+        cylColumns.push({
+          x: wx,
+          y: ceilY * 0.5,
+          z: wz,
+          rTop: 0.28,
+          rBot: 0.32,
+          h: ceilY,
+          color: new THREE.Color(theme === 'club' ? 0x1e293b : 0xe7e2d8),
+        });
       }
     }
 
     switch (theme) {
       case 'bank': {
-        // Polished marble teller counter + brass security screen + rear glowing gold vault & bullion!
-        addFurn(0, 0.58, -innerD * 0.08, innerW * 0.68, 1.15, 1.1, 0xd6cfc2, false, true);
-        addFurn(0, 1.45, -innerD * 0.08, innerW * 0.66, 0.58, 0.12, 0xcbd5e1, true, false);
-        // Circular stainless steel bank vault door at back wall + stacks of gold bars!
-        addFurn(0, 1.65, -innerD * 0.42, 3.2, 3.1, 0.65, 0x94a3b8, true, false);
-        addFurn(-2.8, 0.55, -innerD * 0.36, 1.6, 0.95, 1.1, 0xfacc15, true, false);
-        addFurn(2.8, 0.55, -innerD * 0.36, 1.6, 0.95, 1.1, 0xfacc15, true, false);
-        addLight(0, 2.8, -innerD * 0.38, 2.6, 0.22, 0.22, 0xfef08a);
+        // Polished marble teller counter + individual teller glass dividers + monitors + velvet queue stanchions!
+        addFurn(0, 0.58, -innerD * 0.08, innerW * 0.68, 1.15, 1.15, 0xd6cfc2, false, true);
+        addFurn(0, 1.18, -innerD * 0.08, innerW * 0.70, 0.08, 1.28, 0xf5f2eb, false, false);
+        addFurn(0, 1.52, -innerD * 0.08, innerW * 0.66, 0.62, 0.08, 0xcbd5e1, true, false);
+        for (const tx of [-innerW * 0.22, 0, innerW * 0.22]) {
+          addFurn(tx, 1.52, -innerD * 0.08, 0.1, 0.66, 0.45, 0xb45309, true, false); // Brass teller dividers
+          addFurn(tx, 1.34, -innerD * 0.12, 0.48, 0.32, 0.08, 0x1e293b, true, false); // Teller monitor
+          addFurn(tx, 0.48, -innerD * 0.20, 0.55, 0.92, 0.55, 0x292524, false, false); // Teller chair
+        }
+        // Velvet rope queue stanchions in front of counter
+        for (const sx of [-3.2, 0, 3.2]) {
+          addFurn(sx, 0.48, innerD * 0.16, 0.12, 0.96, 0.12, 0xd97706, true, false);
+        }
+        addFurn(0, 0.82, innerD * 0.16, 6.4, 0.07, 0.07, 0x991b1b, false, false);
+        // 3D Circular Stainless Bank Vault Door + Spoke Handle + Hinge Bars + Safety Deposit Grid + Bullion!
+        addFurn(0, 1.68, -innerD * 0.43, 3.6, 3.25, 0.55, 0x64748b, true, false);
+        addFurn(0, 1.68, -innerD * 0.40, 2.55, 2.55, 0.32, 0xcbd5e1, true, false);
+        addFurn(0, 1.68, -innerD * 0.37, 1.1, 0.12, 0.16, 0xeab308, true, false);
+        addFurn(0, 1.68, -innerD * 0.37, 0.12, 1.1, 0.16, 0xeab308, true, false);
+        addFurn(1.45, 1.68, -innerD * 0.39, 0.22, 2.6, 0.28, 0x475569, true, false);
+        addFurn(-3.2, 0.55, -innerD * 0.36, 1.6, 0.95, 1.1, 0xfacc15, true, false);
+        addFurn(3.2, 0.55, -innerD * 0.36, 1.6, 0.95, 1.1, 0xfacc15, true, false);
+        // Side executive loan desk + chairs
+        addFurn(-innerW * 0.36, 0.42, innerD * 0.22, 1.8, 0.82, 1.0, 0x573b26, false, false);
+        addLight(0, 2.9, -innerD * 0.38, 2.8, 0.22, 0.22, 0xfef08a);
         break;
       }
       case 'bodega': {
-        // Checkout counter on side + stocked grocery gondola shelves + glowing cold drink fridges along back!
-        addFurn(-innerW * 0.32, 0.55, innerD * 0.12, 1.2, 1.1, 3.4, 0x7c2d12, false, true);
-        addLight(-innerW * 0.32, 1.25, innerD * 0.05, 0.45, 0.35, 0.45, 0x38bdf8); // Cash register screen
-        addFurn(innerW * 0.22, 0.95, 0, 1.0, 1.9, innerD * 0.45, 0x334155, true, true);
-        addFurn(0, 1.15, -innerD * 0.41, innerW * 0.65, 2.3, 0.85, 0x1e293b, true, false);
-        addLight(0, 1.2, -innerD * 0.37, innerW * 0.58, 1.85, 0.08, 0x7dd3fc); // Glowing beverage coolers!
+        // Checkout counter + conveyor + POS register + dual stocked grocery aisles + colorful shelves + ATM!
+        addFurn(-innerW * 0.32, 0.55, innerD * 0.14, 1.2, 1.1, 3.6, 0x7c2d12, false, true);
+        addFurn(-innerW * 0.32, 1.14, innerD * 0.14, 1.28, 0.06, 3.68, 0x1e293b, true, false);
+        addLight(-innerW * 0.32, 1.32, innerD * 0.04, 0.46, 0.36, 0.42, 0x38bdf8); // POS screen
+        for (const gx of [0.0, innerW * 0.26]) {
+          addFurn(gx, 0.95, -0.2, 0.95, 1.9, innerD * 0.46, 0x334155, true, true);
+          addFurn(gx, 0.65, -0.2, 1.04, 0.28, innerD * 0.44, 0xdc2626, false, false);
+          addFurn(gx, 1.25, -0.2, 1.04, 0.28, innerD * 0.44, 0xeab308, false, false);
+          addFurn(gx, 1.72, -0.2, 1.04, 0.24, innerD * 0.44, 0x16a34a, false, false);
+        }
+        // ATM kiosk near front corner + rear illuminated cold beverage fridge wall
+        addFurn(innerW * 0.38, 0.85, innerD * 0.28, 0.78, 1.7, 0.78, 0x1e3a8a, true, false);
+        addLight(innerW * 0.35, 1.18, innerD * 0.28, 0.08, 0.36, 0.42, 0x34d399);
+        addFurn(0, 1.18, -innerD * 0.42, innerW * 0.72, 2.36, 0.85, 0x1e293b, true, false);
+        addLight(0, 1.2, -innerD * 0.37, innerW * 0.66, 1.9, 0.08, 0x7dd3fc);
         break;
       }
       case 'chop_shop': {
-        // Hydraulic two-post lift columns + red mechanic tool chests + workbenches + tire stacks!
-        addFurn(-2.4, 1.45, -0.5, 0.38, 2.9, 0.38, 0xdc2626, true, false);
-        addFurn(2.4, 1.45, -0.5, 0.38, 2.9, 0.38, 0xdc2626, true, false);
-        addFurn(-innerW * 0.38, 0.62, -innerD * 0.28, 1.1, 1.24, 3.2, 0xb91c1c, true, true);
+        // 3D Hydraulic Vehicle Lift Posts + Overhead Crossbeam + Steel Wheel Ramps + Tool Chests + Tire Racks!
+        addFurn(-2.4, 1.55, -0.5, 0.38, 3.1, 0.38, 0xdc2626, true, false);
+        addFurn(2.4, 1.55, -0.5, 0.38, 3.1, 0.38, 0xdc2626, true, false);
+        addFurn(0, 3.05, -0.5, 5.2, 0.24, 0.32, 0xdc2626, true, false);
+        addFurn(-1.25, 0.14, -0.5, 0.62, 0.14, 4.4, 0x64748b, true, false);
+        addFurn(1.25, 0.14, -0.5, 0.62, 0.14, 4.4, 0x64748b, true, false);
+        addFurn(-innerW * 0.38, 0.62, -innerD * 0.26, 1.1, 1.24, 3.4, 0xb91c1c, true, true);
+        addFurn(-innerW * 0.44, 1.85, -innerD * 0.26, 0.12, 1.1, 3.2, 0x334155, true, false); // Pegboard tool wall
         addFurn(innerW * 0.36, 0.52, -innerD * 0.25, 1.2, 1.04, 3.6, 0x475569, true, true);
+        addLight(innerW * 0.36, 1.32, -innerD * 0.25, 0.45, 0.34, 0.55, 0x38bdf8); // Diagnostic scope
+        // Stacked tires in corner
+        for (let ty = 0.2; ty <= 1.2; ty += 0.32) {
+          addFurn(innerW * 0.38, ty, innerD * 0.26, 0.86, 0.28, 0.86, 0x18181b, false, false);
+        }
         break;
       }
       case 'precinct': {
-        // Desk Sergeant podium + briefing desks + iron-barred holding cell at rear!
-        addFurn(0, 0.62, innerD * 0.06, innerW * 0.52, 1.24, 1.15, 0x475569, false, true);
-        addFurn(-innerW * 0.26, 0.42, -innerD * 0.14, 2.2, 0.82, 1.4, 0x94a3b8, false, false);
-        addFurn(innerW * 0.26, 0.42, -innerD * 0.14, 2.2, 0.82, 1.4, 0x94a3b8, false, false);
-        // Holding cell Partition bars at rear
-        for (let bx = -innerW * 0.36; bx <= innerW * 0.36; bx += 0.85) {
+        // Raised Desk Sergeant Podium + Duty Monitors + Detective Bullpen Desks/Chairs + Full Iron Holding Cell!
+        addFurn(0, 0.64, innerD * 0.08, innerW * 0.52, 1.28, 1.2, 0x475569, false, true);
+        addFurn(0, 1.32, innerD * 0.08, innerW * 0.54, 0.08, 1.32, 0x1e293b, false, false);
+        addLight(-0.9, 1.52, innerD * 0.05, 0.52, 0.34, 0.08, 0x38bdf8);
+        addLight(0.9, 1.52, innerD * 0.05, 0.52, 0.34, 0.08, 0x38bdf8);
+        for (const dx of [-innerW * 0.28, innerW * 0.28]) {
+          addFurn(dx, 0.42, -innerD * 0.10, 2.2, 0.82, 1.3, 0x94a3b8, false, false);
+          addFurn(dx, 0.48, -innerD * 0.18, 0.58, 0.92, 0.58, 0x1e293b, false, false);
+          addLight(dx, 1.0, -innerD * 0.10, 0.46, 0.3, 0.08, 0x93c5fd);
+        }
+        // Holding cell vertical bars + horizontal transom rail + cell steel bunk
+        addFurn(0, 2.95, -innerD * 0.30, innerW * 0.74, 0.12, 0.12, 0x1e293b, true, false);
+        addFurn(0, 1.5, -innerD * 0.30, innerW * 0.74, 0.08, 0.1, 0x1e293b, true, false);
+        for (let bx = -innerW * 0.36; bx <= innerW * 0.36; bx += 0.75) {
           addFurn(bx, 1.5, -innerD * 0.30, 0.08, 3.0, 0.08, 0x1e293b, true, false);
         }
+        addFurn(-innerW * 0.22, 0.36, -innerD * 0.41, 2.1, 0.12, 0.9, 0x64748b, true, false);
         break;
       }
       case 'club': {
-        // Backlit neon magenta/cyan bar + raised DJ booth stage + VIP velvet lounge booths!
-        addFurn(0, 0.58, -innerD * 0.32, innerW * 0.62, 1.16, 1.1, 0x0f172a, false, true);
-        addLight(0, 0.95, -innerD * 0.38, innerW * 0.58, 1.4, 0.14, 0x06b6d4);
-        addFurn(-innerW * 0.34, 0.42, 0, 1.5, 0.84, 4.2, 0x881337, false, false);
-        addFurn(innerW * 0.34, 0.42, 0, 1.5, 0.84, 4.2, 0x881337, false, false);
+        // Tiered Backlit Neon Bottle Wall + Barstools + Raised DJ Stage & Twin Turntables + VIP Velvet Booths!
+        addFurn(0, 0.58, -innerD * 0.30, innerW * 0.62, 1.16, 1.1, 0x0f172a, false, true);
+        addLight(0, 1.16, -innerD * 0.30, innerW * 0.63, 0.06, 1.16, 0xf43f5e);
+        addLight(0, 1.15, -innerD * 0.42, innerW * 0.58, 1.75, 0.12, 0x06b6d4);
+        for (const sy of [0.85, 1.35, 1.85]) {
+          addFurn(0, sy, -innerD * 0.40, innerW * 0.56, 0.08, 0.32, 0x1e293b, true, false);
+        }
+        for (let sx = -innerW * 0.24; sx <= innerW * 0.24; sx += 1.3) {
+          addFurn(sx, 0.42, -innerD * 0.20, 0.38, 0.84, 0.38, 0x334155, true, false);
+        }
+        // Raised DJ Booth & Speakers + VIP Lounge Booths & Tables
+        addFurn(0, 0.22, 0.2, 3.2, 0.44, 2.2, 0x1e1b4b, false, false);
+        addFurn(0, 0.88, 0.0, 2.2, 0.92, 0.85, 0x0f172a, true, false);
+        addLight(0, 1.38, 0.0, 1.6, 0.08, 0.55, 0xa855f7);
+        for (const side of [-1, 1]) {
+          addFurn(side * innerW * 0.35, 0.42, 0.4, 1.5, 0.84, 4.4, 0x881337, false, false);
+          addFurn(side * innerW * 0.41, 0.85, 0.4, 0.28, 0.72, 4.4, 0x9f1239, false, false);
+          addFurn(side * innerW * 0.23, 0.34, 0.4, 0.85, 0.68, 2.6, 0x1e293b, true, false);
+        }
         break;
       }
       case 'lobby': {
-        // Concierge marble desk + twin leather sofas + bronze elevator doors at rear!
-        addFurn(0, 0.56, -innerD * 0.08, 4.2, 1.12, 1.2, 0xd6d3d1, false, true);
-        addFurn(-innerW * 0.28, 0.42, innerD * 0.14, 1.4, 0.82, 3.2, 0x292524, false, false);
-        addFurn(innerW * 0.28, 0.42, innerD * 0.14, 1.4, 0.82, 3.2, 0x292524, false, false);
-        addFurn(-1.8, 1.4, -innerD * 0.45, 1.8, 2.7, 0.18, 0xb45309, true, false);
-        addFurn(1.8, 1.4, -innerD * 0.45, 1.8, 2.7, 0.18, 0xb45309, true, false);
+        // Concierge Marble Desk + Monitors + Leather Sofas & Coffee Tables + Potted Planters + Bronze Elevators!
+        addFurn(0, 0.56, -innerD * 0.08, 4.4, 1.12, 1.25, 0xd6d3d1, false, true);
+        addFurn(0, 1.15, -innerD * 0.08, 4.55, 0.08, 1.36, 0xf5f5f4, false, false);
+        addLight(0, 1.75, -innerD * 0.44, 5.2, 1.8, 0.1, 0xfde68a); // Backlit corporate directory crest
+        for (const side of [-1, 1]) {
+          addFurn(side * innerW * 0.30, 0.36, innerD * 0.14, 1.35, 0.72, 3.4, 0x292524, false, false);
+          addFurn(side * innerW * 0.35, 0.76, innerD * 0.14, 0.3, 0.55, 3.4, 0x1c1917, false, false);
+          addFurn(side * innerW * 0.18, 0.24, innerD * 0.14, 0.9, 0.46, 1.8, 0x78716c, true, false);
+          // Lobby marble planters + indoor greenery
+          addFurn(side * innerW * 0.36, 0.42, -innerD * 0.32, 0.95, 0.84, 0.95, 0xd6d3d1, false, false);
+          addFurn(side * innerW * 0.36, 1.25, -innerD * 0.32, 0.82, 1.15, 0.82, 0x166534, false, false);
+          // Twin Bronze Elevator Doors + Floor Indicator Lanterns
+          addFurn(side * 1.85, 1.4, -innerD * 0.45, 1.85, 2.75, 0.18, 0xb45309, true, false);
+          addLight(side * 1.85, 2.95, -innerD * 0.44, 0.65, 0.18, 0.12, 0xfbbf24);
+        }
         break;
       }
       case 'mansion': {
-        // White designer sectional sofa + coffee table + grand dining table + warm chandelier!
-        addFurn(-innerW * 0.24, 0.42, -0.5, 2.2, 0.84, 3.8, 0xf5f5f4, false, false);
-        addFurn(innerW * 0.24, 0.45, -innerD * 0.18, 1.8, 0.88, 3.2, 0x573b26, false, false);
-        addLight(0, ceilY - 0.45, 0, 1.4, 0.45, 1.4, 0xfde68a);
+        // Designer L-Sectional + Marble Coffee Table + Rug + Dining Table w/ 4 Chairs + Bookshelf + Chandelier!
+        addFurn(0, 0.03, 0.2, innerW * 0.62, 0.04, innerD * 0.54, 0xd6cfc2, false, false);
+        addFurn(-innerW * 0.26, 0.38, 0.0, 2.0, 0.76, 4.0, 0xf5f5f4, false, false);
+        addFurn(-innerW * 0.33, 0.78, 0.0, 0.34, 0.52, 4.0, 0xe7e5e4, false, false);
+        addFurn(-innerW * 0.11, 0.24, 0.0, 1.1, 0.46, 2.0, 0xd6d3d1, false, false);
+        addFurn(innerW * 0.24, 0.44, -innerD * 0.16, 1.8, 0.84, 3.2, 0x573b26, false, false);
+        for (const czOff of [-0.9, 0.9]) {
+          addFurn(innerW * 0.12, 0.45, -innerD * 0.16 + czOff, 0.55, 0.9, 0.55, 0x44403c, false, false);
+          addFurn(innerW * 0.36, 0.45, -innerD * 0.16 + czOff, 0.55, 0.9, 0.55, 0x44403c, false, false);
+        }
+        addFurn(0, 1.3, -innerD * 0.43, 4.2, 2.5, 0.55, 0x452c1e, false, false);
+        addLight(0, ceilY - 0.45, 0, 1.5, 0.42, 1.5, 0xfde68a);
         break;
       }
       case 'hood_house': {
-        // Worn couch + flickering blue CRT TV + old fridge & stove in back corner!
-        addFurn(-innerW * 0.25, 0.40, 0.2, 1.2, 0.80, 2.6, 0x5c4033, false, false);
-        addFurn(innerW * 0.28, 0.55, 0.2, 0.65, 1.1, 1.1, 0x27272a, false, false);
-        addLight(innerW * 0.24, 0.78, 0.2, 0.08, 0.48, 0.72, 0x60a5fa); // TV glow!
-        addFurn(innerW * 0.28, 0.92, -innerD * 0.34, 0.95, 1.84, 0.95, 0xd4d4d8, true, false);
+        // Worn Couch w/ Backrest + Coffee Table + Flickering CRT TV + Kitchen Counter, Stove & Fridge!
+        addFurn(-innerW * 0.25, 0.36, 0.3, 1.15, 0.72, 2.7, 0x5c4033, false, false);
+        addFurn(-innerW * 0.31, 0.72, 0.3, 0.28, 0.52, 2.7, 0x4a3228, false, false);
+        addFurn(-innerW * 0.04, 0.22, 0.3, 0.75, 0.44, 1.4, 0x3f2e21, false, false);
+        addFurn(innerW * 0.28, 0.55, 0.3, 0.65, 1.1, 1.2, 0x27272a, false, false);
+        addLight(innerW * 0.24, 0.78, 0.3, 0.08, 0.48, 0.76, 0x60a5fa);
+        addFurn(innerW * 0.28, 0.94, -innerD * 0.35, 0.95, 1.88, 0.95, 0xd4d4d8, true, false);
+        addFurn(-0.4, 0.46, -innerD * 0.38, 2.6, 0.92, 0.78, 0x78716c, false, false);
         break;
       }
       case 'church': {
-        // Left & right rows of wooden pews flanking central walkable nave + raised altar & candles!
-        for (const pz of [-2.5, 0.5, 3.5]) {
-          addFurn(-innerW * 0.24, 0.44, pz, innerW * 0.28, 0.88, 0.95, 0x5c3a21, false, false);
-          addFurn(innerW * 0.24, 0.44, pz, innerW * 0.28, 0.88, 0.95, 0x5c3a21, false, false);
+        // Carved Wooden Pews w/ Backrests + Raised Chancel Dais + Altar + 3D Golden Cross & Stained-Glass Lancets!
+        for (const pz of [-2.6, -0.4, 1.8, 3.8]) {
+          for (const side of [-1, 1]) {
+            addFurn(side * innerW * 0.25, 0.38, pz, innerW * 0.30, 0.68, 0.82, 0x5c3a21, false, false);
+            addFurn(side * innerW * 0.25, 0.78, pz + 0.34, innerW * 0.30, 0.52, 0.14, 0x4a2e19, false, false);
+          }
         }
-        addFurn(0, 0.65, -innerD * 0.36, 3.6, 1.1, 1.5, 0xe7e5e4, false, true);
-        addLight(0, 1.45, -innerD * 0.36, 1.8, 0.32, 0.32, 0xfbbf24);
+        addFurn(0, 0.16, -innerD * 0.34, innerW * 0.68, 0.32, 3.4, 0xd6cfc2, false, false);
+        addFurn(0, 0.78, -innerD * 0.36, 3.6, 1.05, 1.4, 0xe7e5e4, false, true);
+        // 3D Sculpted Golden Cross & Flanking Altar Candlesticks + Stained Glass Wall Panels
+        addFurn(0, 2.15, -innerD * 0.44, 0.2, 1.9, 0.2, 0xeab308, true, false);
+        addFurn(0, 2.45, -innerD * 0.44, 1.15, 0.2, 0.2, 0xeab308, true, false);
+        addLight(-1.2, 1.48, -innerD * 0.36, 0.18, 0.36, 0.18, 0xfef08a);
+        addLight(1.2, 1.48, -innerD * 0.36, 0.18, 0.36, 0.18, 0xfef08a);
+        for (const sz of [-2.4, 1.6]) {
+          addLight(-innerW * 0.47, 2.25, sz, 0.08, 1.85, 0.95, 0xf59e0b);
+          addLight(innerW * 0.47, 2.25, sz, 0.08, 1.85, 0.95, 0x38bdf8);
+        }
         break;
       }
       case 'plant_control': {
-        // SCADA Industrial Control Consoles + Glowing Amber/Emerald Status Screens + Turbine Core!
-        addFurn(0, 0.65, -innerD * 0.15, innerW * 0.56, 1.3, 1.2, 0x334155, true, true);
-        addLight(0, 1.45, -innerD * 0.18, innerW * 0.50, 0.42, 0.12, 0x10b981);
-        addFurn(0, 1.35, -innerD * 0.38, innerW * 0.44, 2.7, 1.8, 0x475569, true, false);
+        // SCADA Control Consoles + Multi-Screen Telemetry Array + Server Racks + Turbine Generator Core!
+        addFurn(0, 0.65, -innerD * 0.12, innerW * 0.58, 1.28, 1.2, 0x334155, true, true);
+        addLight(-1.4, 1.52, -innerD * 0.16, 1.4, 0.48, 0.1, 0x10b981);
+        addLight(0, 1.52, -innerD * 0.16, 1.4, 0.48, 0.1, 0x38bdf8);
+        addLight(1.4, 1.52, -innerD * 0.16, 1.4, 0.48, 0.1, 0xf59e0b);
+        addFurn(0, 1.4, -innerD * 0.39, innerW * 0.46, 2.8, 1.8, 0x475569, true, false);
+        addFurn(-innerW * 0.38, 1.1, 0.4, 0.9, 2.2, 2.4, 0x1e293b, true, false);
+        addFurn(innerW * 0.38, 1.1, 0.4, 0.9, 2.2, 2.4, 0x1e293b, true, false);
         break;
       }
       case 'hospital': {
-        // ER Triage desk + privacy curtains + hospital gurneys!
-        addFurn(0, 0.58, innerD * 0.08, 3.8, 1.15, 1.1, 0xe2e8f0, false, true);
-        addFurn(-innerW * 0.28, 0.48, -innerD * 0.22, 1.3, 0.92, 2.4, 0xf8fafc, true, false);
-        addFurn(innerW * 0.28, 0.48, -innerD * 0.22, 1.3, 0.92, 2.4, 0xf8fafc, true, false);
+        // ER Triage Station + Monitors + Gurneys w/ Mattresses & IV Stands + X-Ray Lightboxes + Waiting Chairs!
+        addFurn(0, 0.58, innerD * 0.08, 4.0, 1.15, 1.15, 0xe2e8f0, false, true);
+        addFurn(0, 1.18, innerD * 0.08, 4.15, 0.08, 1.26, 0x0ea5e9, false, false);
+        addLight(-0.9, 1.42, innerD * 0.06, 0.48, 0.34, 0.08, 0x38bdf8);
+        addLight(0.9, 1.42, innerD * 0.06, 0.48, 0.34, 0.08, 0x34d399);
+        for (const side of [-1, 1]) {
+          addFurn(side * innerW * 0.28, 0.42, -innerD * 0.22, 1.25, 0.78, 2.4, 0x94a3b8, true, false);
+          addFurn(side * innerW * 0.28, 0.86, -innerD * 0.22, 1.18, 0.16, 2.32, 0xf8fafc, false, false);
+          addFurn(side * innerW * 0.38, 1.05, -innerD * 0.32, 0.08, 2.1, 0.08, 0xcbd5e1, true, false); // IV pole
+          addLight(side * innerW * 0.46, 1.85, -innerD * 0.18, 0.08, 0.85, 1.2, 0xe0f2fe); // X-ray viewer
+          addFurn(side * innerW * 0.32, 0.42, innerD * 0.28, 1.8, 0.78, 0.7, 0x0284c7, false, false);
+        }
         break;
       }
       case 'motel_room': {
-        addFurn(-innerW * 0.18, 0.38, -innerD * 0.18, 2.1, 0.72, 2.4, 0x9f1239, false, false);
-        addFurn(innerW * 0.28, 0.45, innerD * 0.1, 0.7, 0.9, 1.4, 0x573b26, false, false);
+        // Bed w/ Headboard & Pillows + Nightstand Lamp + Dresser + Wall TV!
+        addFurn(-innerW * 0.18, 0.36, -innerD * 0.18, 2.1, 0.68, 2.4, 0x9f1239, false, false);
+        addFurn(-innerW * 0.18, 0.88, -innerD * 0.35, 2.15, 0.95, 0.16, 0x452c1e, false, false);
+        addFurn(-innerW * 0.18, 0.74, -innerD * 0.28, 1.6, 0.14, 0.45, 0xf8fafc, false, false);
+        addFurn(innerW * 0.18, 0.35, -innerD * 0.30, 0.65, 0.7, 0.65, 0x573b26, false, false);
+        addLight(innerW * 0.18, 0.85, -innerD * 0.30, 0.28, 0.3, 0.28, 0xfde68a);
+        addFurn(innerW * 0.28, 0.45, innerD * 0.12, 0.7, 0.9, 1.5, 0x573b26, false, false);
+        addLight(innerW * 0.25, 1.15, innerD * 0.12, 0.08, 0.55, 0.95, 0x38bdf8);
         break;
       }
     }

@@ -528,28 +528,178 @@ function mergeGeos(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return out;
 }
 
-function createSignLetterTexture(letter: string): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 320;
-  const ctx = c.getContext('2d');
-  if (ctx) {
-    ctx.clearRect(0, 0, 256, 320);
-    ctx.fillStyle = '#f2efe8';
-    ctx.font = 'bold 300px Arial Black, Arial, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'alphabetic';
-    ctx.fillText(letter, 128, 300);
-    // Weathered sheet-metal panel seams
-    ctx.globalCompositeOperation = 'source-atop';
-    ctx.fillStyle = 'rgba(120,110,95,0.25)';
-    for (let y = 0; y < 320; y += 40) ctx.fillRect(0, y, 256, 2);
-    ctx.fillStyle = 'rgba(90,70,50,0.18)';
-    for (let k = 0; k < 30; k++) ctx.fillRect(Math.random() * 256, Math.random() * 320, 2, 10 + Math.random() * 30);
+/**
+ * Builds a true 3D pitched hip-ridge roof with a horizontal ridge line, overhanging eave fascia band,
+ * and flat soffit underside (normalized to `[-1..1]` X/Z footprint and `[-0.5..+0.5]` height so it drops
+ * directly into the existing `hipRoofs` scaling convention without looking like a 4-triangle pyramid cone!).
+ */
+function buildPitchedHipRoofGeometry(): THREE.BufferGeometry {
+  // Base eaves sit at `[-0.71, +0.71]` (`1 / sqrt(2)`) so existing `w * 0.5 * Math.SQRT2` callers fit 1:1!
+  const ex = Math.SQRT1_2;
+  const ez = Math.SQRT1_2;
+  const rx = ex * 0.38; // Horizontal ridge span!
+  const yBot = -0.5;
+  const yFascia = -0.38;
+  const yTop = 0.5;
+
+  const pos: number[] = [];
+  const uvs: number[] = [];
+  const pushTri = (
+    ax: number, ay: number, az: number,
+    bx: number, by: number, bz: number,
+    cx: number, cy: number, cz: number,
+  ) => {
+    pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    uvs.push(ax + 0.75, az + 0.75, bx + 0.75, bz + 0.75, cx + 0.75, cz + 0.75);
+  };
+  const pushQuad = (
+    ax: number, ay: number, az: number,
+    bx: number, by: number, bz: number,
+    cx: number, cy: number, cz: number,
+    dx: number, dy: number, dz: number,
+  ) => {
+    pushTri(ax, ay, az, bx, by, bz, cx, cy, cz);
+    pushTri(ax, ay, az, cx, cy, cz, dx, dy, dz);
+  };
+
+  // Front (+Z) & Back (-Z) sloped trapezoidal roof faces
+  pushQuad(-ex, yFascia, ez, ex, yFascia, ez, rx, yTop, 0, -rx, yTop, 0);
+  pushQuad(ex, yFascia, -ez, -ex, yFascia, -ez, -rx, yTop, 0, rx, yTop, 0);
+  // Left (-X) & Right (+X) triangular hip end faces
+  pushTri(-ex, yFascia, -ez, -ex, yFascia, ez, -rx, yTop, 0);
+  pushTri(ex, yFascia, ez, ex, yFascia, -ez, rx, yTop, 0);
+  // Vertical 3D fascia trim around all 4 eaves
+  pushQuad(-ex, yBot, ez, ex, yBot, ez, ex, yFascia, ez, -ex, yFascia, ez);
+  pushQuad(ex, yBot, -ez, -ex, yBot, -ez, -ex, yFascia, -ez, ex, yFascia, -ez);
+  pushQuad(-ex, yBot, -ez, -ex, yBot, ez, -ex, yFascia, ez, -ex, yFascia, -ez);
+  pushQuad(ex, yBot, ez, ex, yBot, -ez, ex, yFascia, -ez, ex, yFascia, ez);
+  // Underside soffit closure so looking up from downhill decks shows solid eaves!
+  pushQuad(-ex, yBot, -ez, ex, yBot, -ez, ex, yBot, ez, -ex, yBot, ez);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Builds true 3D extruded vector geometry (`THREE.ExtrudeGeometry`) for each letter of `LEONIDA`
+ * with physical 1.35m thickness and chamfered bevels (zero flat 2D alpha-cutout planes!).
+ */
+function build3DLeonidaLetterShape(ch: string, w: number, h: number): THREE.Shape {
+  const s = new THREE.Shape();
+  const hw = w * 0.5;
+  const t = w * 0.24; // stroke width
+
+  switch (ch) {
+    case 'L': {
+      s.moveTo(-hw, 0);
+      s.lineTo(hw, 0);
+      s.lineTo(hw, t);
+      s.lineTo(-hw + t, t);
+      s.lineTo(-hw + t, h);
+      s.lineTo(-hw, h);
+      s.closePath();
+      break;
+    }
+    case 'E': {
+      const midY = h * 0.46;
+      s.moveTo(-hw, 0);
+      s.lineTo(hw, 0);
+      s.lineTo(hw, t * 0.9);
+      s.lineTo(-hw + t, t * 0.9);
+      s.lineTo(-hw + t, midY);
+      s.lineTo(hw * 0.72, midY);
+      s.lineTo(hw * 0.72, midY + t * 0.85);
+      s.lineTo(-hw + t, midY + t * 0.85);
+      s.lineTo(-hw + t, h - t * 0.9);
+      s.lineTo(hw, h - t * 0.9);
+      s.lineTo(hw, h);
+      s.lineTo(-hw, h);
+      s.closePath();
+      break;
+    }
+    case 'O': {
+      s.moveTo(-hw + t * 0.35, 0);
+      s.lineTo(hw - t * 0.35, 0);
+      s.lineTo(hw, t * 0.45);
+      s.lineTo(hw, h - t * 0.45);
+      s.lineTo(hw - t * 0.35, h);
+      s.lineTo(-hw + t * 0.35, h);
+      s.lineTo(-hw, h - t * 0.45);
+      s.lineTo(-hw, t * 0.45);
+      s.closePath();
+      const hole = new THREE.Path();
+      hole.moveTo(-hw + t, t * 0.95);
+      hole.lineTo(-hw + t, h - t * 0.95);
+      hole.lineTo(hw - t, h - t * 0.95);
+      hole.lineTo(hw - t, t * 0.95);
+      hole.closePath();
+      s.holes.push(hole);
+      break;
+    }
+    case 'N': {
+      s.moveTo(-hw, 0);
+      s.lineTo(-hw + t, 0);
+      s.lineTo(-hw + t, h * 0.62);
+      s.lineTo(hw - t, 0);
+      s.lineTo(hw, 0);
+      s.lineTo(hw, h);
+      s.lineTo(hw - t, h);
+      s.lineTo(hw - t, h * 0.38);
+      s.lineTo(-hw + t, h);
+      s.lineTo(-hw, h);
+      s.closePath();
+      break;
+    }
+    case 'I': {
+      const iw = t * 0.55;
+      s.moveTo(-iw, 0);
+      s.lineTo(iw, 0);
+      s.lineTo(iw, h);
+      s.lineTo(-iw, h);
+      s.closePath();
+      break;
+    }
+    case 'D': {
+      s.moveTo(-hw, 0);
+      s.lineTo(hw * 0.55, 0);
+      s.lineTo(hw, t * 0.65);
+      s.lineTo(hw, h - t * 0.65);
+      s.lineTo(hw * 0.55, h);
+      s.lineTo(-hw, h);
+      s.closePath();
+      const hole = new THREE.Path();
+      hole.moveTo(-hw + t, t * 0.95);
+      hole.lineTo(-hw + t, h - t * 0.95);
+      hole.lineTo(hw - t, h - t * 0.95);
+      hole.lineTo(hw - t, t * 0.95);
+      hole.closePath();
+      s.holes.push(hole);
+      break;
+    }
+    default: {
+      // 'A'
+      s.moveTo(-hw, 0);
+      s.lineTo(-hw + t, 0);
+      s.lineTo(-hw * 0.36, h * 0.34);
+      s.lineTo(hw * 0.36, h * 0.34);
+      s.lineTo(hw - t, 0);
+      s.lineTo(hw, 0);
+      s.lineTo(t * 0.55, h);
+      s.lineTo(-t * 0.55, h);
+      s.closePath();
+      const hole = new THREE.Path();
+      hole.moveTo(-hw * 0.22, h * 0.52);
+      hole.lineTo(0, h * 0.78);
+      hole.lineTo(hw * 0.22, h * 0.52);
+      hole.closePath();
+      s.holes.push(hole);
+      break;
+    }
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
+  return s;
 }
 
 /**
@@ -641,10 +791,23 @@ export function buildHillsideSuburbs(
       if (seed > 0.5) {
         add(concrete, w * 0.16, base + 0.28, deckZ, w * 0.5, 0.18, 3.6, new THREE.Color(0xd8d3ca));
         add(pools, w * 0.16, base + 0.32, deckZ, w * 0.44, 0.14, 3.0);
+        // 3D Poolside Sun-Loungers on cantilevered deck
+        add(wood, -w * 0.22, base + 0.38, deckZ - 0.6, 0.75, 0.28, 1.85, new THREE.Color(0xf5f5f4));
+        add(wood, -w * 0.32, base + 0.38, deckZ - 0.6, 0.75, 0.28, 1.85, new THREE.Color(0xf5f5f4));
       }
-      // Garage door & pivot front door facing the street
+      // 3D Cedar Pergola Sun-Louvers over upper front roof terrace!
+      for (let lx = -w * 0.36; lx <= w * 0.36; lx += 1.15) {
+        add(wood, lx, base + 3.74, d * 0.32, 0.16, 0.22, d * 0.28, woodCol);
+      }
+      // 3D Paneled Garage Door Ribs, Entry Canopy & Warm Porch Sconces facing the street
       add(darkTrim, w * 0.24, base + 1.3, d / 2 + 0.04, 4.8, 2.6, 0.12, garageCol);
+      for (const gy of [0.55, 1.15, 1.75, 2.32]) {
+        add(metal, w * 0.24, base + gy, d / 2 + 0.11, 4.65, 0.06, 0.05);
+      }
       add(wood, -w * 0.18, base + 1.25, d / 2 + 0.05, 1.2, 2.5, 0.1, doorCol);
+      add(darkTrim, -w * 0.18, base + 2.68, d / 2 + 0.65, 2.4, 0.16, 1.3, trimCol);
+      add(lampHeads, -w * 0.18 - 0.95, base + 1.95, d / 2 + 0.14, 0.18, 0.32, 0.18);
+      add(lampHeads, w * 0.24 + 2.68, base + 2.05, d / 2 + 0.14, 0.18, 0.32, 0.18);
       footD = d + 5.4;
       roofTop = base + 7.15;
     } else if (type === 'villa') {
@@ -654,17 +817,28 @@ export function buildHillsideSuburbs(
       if (foundH > 0.25) add(concrete, 0, low + foundH / 2, terrace ? -2.6 : 0, w, foundH, terrace ? d + 5.2 : d, stoneWallCol);
       add(villaWalls, 0, base + 3.2, 0, w, 6.4, d, wallCol);
       add(hipRoofs, 0, base + 6.4 + 1.35, 0, (w / 2 + 0.7) * Math.SQRT2, 2.7, (d / 2 + 0.7) * Math.SQRT2, roofCol);
-      // Balcony with wrought-iron rail over the entry
-      add(concrete, 0, base + 3.25, d / 2 + 0.7, w * 0.38, 0.2, 1.4, new THREE.Color(0xe6dccb));
-      add(darkTrim, 0, base + 3.8, d / 2 + 1.35, w * 0.38, 0.9, 0.05, trimCol);
+      // 3D Stucco Chimney Stack + Clay Chimney Pots!
+      add(concrete, -w * 0.32, base + 7.4, -d * 0.18, 1.15, 2.6, 1.15, wallCol);
+      add(darkTrim, -w * 0.32, base + 8.76, -d * 0.18, 1.32, 0.16, 1.32, roofCol);
+      // 3D Entry Portico Columns supporting the 2nd-floor balcony + Coach Lanterns
+      add(concrete, 0, base + 3.25, d / 2 + 0.75, w * 0.38, 0.22, 1.5, new THREE.Color(0xe6dccb));
+      add(concrete, -w * 0.16, base + 1.58, d / 2 + 1.32, 0.34, 3.16, 0.34, new THREE.Color(0xe6dccb));
+      add(concrete, w * 0.16, base + 1.58, d / 2 + 1.32, 0.34, 3.16, 0.34, new THREE.Color(0xe6dccb));
+      add(darkTrim, 0, base + 3.8, d / 2 + 1.42, w * 0.38, 0.9, 0.06, trimCol);
       add(wood, 0, base + 1.3, d / 2 + 0.05, 1.6, 2.6, 0.1, doorCol);
-      // Attached garage wing
+      add(lampHeads, -1.15, base + 2.0, d / 2 + 0.14, 0.18, 0.34, 0.18);
+      add(lampHeads, 1.15, base + 2.0, d / 2 + 0.14, 0.18, 0.34, 0.18);
+      // Attached garage wing with 3D horizontal panel seams
       add(villaWalls, w / 2 + 3.2, base + 1.6, d / 2 - 3.6, 6.4, 3.2, 7.2, wallCol);
       add(hipRoofs, w / 2 + 3.2, base + 3.2 + 0.7, d / 2 - 3.6, 4.6 * Math.SQRT2 * 0.82, 1.4, 4.4 * Math.SQRT2, roofCol);
       add(darkTrim, w / 2 + 3.2, base + 1.25, d / 2 + 0.05, 4.6, 2.5, 0.1, garageCol);
+      for (const gy of [0.55, 1.15, 1.75]) {
+        add(metal, w / 2 + 3.2, base + gy, d / 2 + 0.11, 4.45, 0.06, 0.05);
+      }
       if (terrace) {
         add(concrete, -w * 0.12, base + 0.06, -d / 2 - 3.4, w * 0.5, 0.14, 3.6, new THREE.Color(0xd8d3ca));
         add(pools, -w * 0.12, base + 0.1, -d / 2 - 3.4, w * 0.44, 0.14, 3.0);
+        add(wood, w * 0.24, base + 0.2, -d / 2 - 3.4, 0.75, 0.26, 1.85, new THREE.Color(0xf5f5f4));
       }
       footW = w + 6.4;
       footD = terrace ? d + 5.2 : d;
@@ -678,7 +852,15 @@ export function buildHillsideSuburbs(
       add(hipRoofs, 0, base + 3.6 + 0.9, 0, (rw / 2 + 0.9) * Math.SQRT2, 1.8, (d / 2 + 0.9) * Math.SQRT2, roofCol);
       add(concrete, rw * 0.3, base + 5.2, -d * 0.1, 1.1, 2.4, 1.1, new THREE.Color(0x8a6a58));
       add(darkTrim, -rw * 0.26, base + 1.25, d / 2 + 0.05, 4.8, 2.5, 0.1, garageCol);
+      for (const gy of [0.55, 1.15, 1.75]) {
+        add(metal, -rw * 0.26, base + gy, d / 2 + 0.11, 4.65, 0.06, 0.05);
+      }
       add(wood, rw * 0.12, base + 1.2, d / 2 + 0.05, 1.1, 2.4, 0.1, doorCol);
+      // 3D Covered Front Porch Overhang & Timber Posts!
+      add(wood, rw * 0.16, base + 2.75, d / 2 + 0.95, rw * 0.38, 0.18, 1.9, roofCol);
+      add(wood, rw * 0.0, base + 1.38, d / 2 + 1.75, 0.22, 2.76, 0.22, woodCol);
+      add(wood, rw * 0.32, base + 1.38, d / 2 + 1.75, 0.22, 2.76, 0.22, woodCol);
+      add(lampHeads, rw * 0.12 + 0.85, base + 1.9, d / 2 + 0.14, 0.18, 0.3, 0.18);
       footW = rw;
       roofTop = base + 5.4;
     }
@@ -852,8 +1034,7 @@ export function buildHillsideSuburbs(
     unitBox,
     false,
   );
-  const hipGeo = new THREE.ConeGeometry(1, 1, 4);
-  hipGeo.rotateY(Math.PI / 4);
+  const hipGeo = buildPitchedHipRoofGeometry();
   const roofMat = createWeatheredConcreteMaterial(texLoader, 0xffffff);
   roofMat.roughness = 0.8;
   flush(hipRoofs, roofMat, hipGeo);
@@ -891,38 +1072,75 @@ export function buildHillsideSuburbs(
   species.pineCanopyGeo.dispose();
   species.boulderGeo.dispose();
 
-  // ---------- The LEONIDA hillside sign ----------
+  // ---------- True 3D Extruded LEONIDA Hillside Monument Sign (1.35m thick 3D letters + A-frame steel trusses + uplights!) ----------
   {
     const letters = 'LEONIDA'.split('');
     const { cx, z, letterW, letterH, gap } = LEONIDA_SIGN;
     const total = letters.length * letterW + (letters.length - 1) * gap;
     const signGroup = new THREE.Group();
+    const signMat = createWeatheredConcreteMaterial(texLoader, 0xf5f2ea);
+    signMat.roughness = 0.54;
+    signMat.metalness = 0.18;
     const posts: BoxSpec[] = [];
+    const signLights: BoxSpec[] = [];
+
     letters.forEach((ch, i) => {
       const lx = cx - total / 2 + letterW / 2 + i * (letterW + gap);
-      const ly = Math.min(hAt(lx - letterW / 2, z), hAt(lx + letterW / 2, z), hAt(lx, z)) + 0.6;
-      const mat = new THREE.MeshStandardMaterial({
-        map: createSignLetterTexture(ch),
-        transparent: true,
-        alphaTest: 0.45,
-        side: THREE.DoubleSide,
-        roughness: 0.62,
-        metalness: 0.3,
+      const ly = Math.min(hAt(lx - letterW / 2, z), hAt(lx + letterW / 2, z), hAt(lx, z)) + 0.85;
+      const shape = build3DLeonidaLetterShape(ch, letterW, letterH * 1.15);
+      const extrudeGeo = new THREE.ExtrudeGeometry(shape, {
+        depth: 1.35,
+        bevelEnabled: true,
+        bevelThickness: 0.16,
+        bevelSize: 0.14,
+        bevelSegments: 2,
       });
-      const plane = new THREE.Mesh(new THREE.PlaneGeometry(letterW, letterH * 1.25), mat);
-      plane.position.set(lx, ly + letterH * 0.6, z);
-      plane.rotation.x = -0.12;
-      plane.castShadow = true;
-      signGroup.add(plane);
-      for (const off of [-letterW * 0.3, letterW * 0.3]) {
-        const backY = hAt(lx + off, z - 2);
-        const h = ly + letterH - backY;
-        posts.push({ x: lx + off, y: backY + h / 2, z: z - 2, w: 0.25, h, d: 0.25, rotY: 0 });
-        posts.push({ x: lx + off, y: backY + h * 0.35, z: z - 1, w: 0.14, h: h * 0.7, d: 0.14, rotY: 0, rotX: -0.35 });
+      extrudeGeo.translate(0, 0, -0.68);
+      const letterMesh = new THREE.Mesh(extrudeGeo, signMat);
+      letterMesh.position.set(lx, ly, z);
+      letterMesh.rotation.x = -0.08;
+      letterMesh.castShadow = true;
+      letterMesh.receiveShadow = true;
+      signGroup.add(letterMesh);
+
+      registerCollider({
+        minX: lx - (ch === 'I' ? letterW * 0.22 : letterW * 0.5),
+        maxX: lx + (ch === 'I' ? letterW * 0.22 : letterW * 0.5),
+        minZ: z - 0.9,
+        maxZ: z + 0.9,
+        roofY: ly + letterH * 1.16,
+      });
+
+      // Concrete footings + Rear A-frame steel truss braces + Horizontal crossbars + Solar ground uplights!
+      const spanOffs = ch === 'I' ? [0] : [-letterW * 0.3, letterW * 0.3];
+      for (const off of spanOffs) {
+        const frontFootY = hAt(lx + off, z);
+        const backY = hAt(lx + off, z - 2.6);
+        const mastH = ly + letterH * 1.05 - backY;
+        posts.push(
+          { x: lx + off, y: frontFootY + 0.35, z, w: 0.95, h: 1.1, d: 1.3, rotY: 0 },
+          { x: lx + off, y: backY + mastH / 2, z: z - 2.4, w: 0.28, h: mastH, d: 0.28, rotY: 0 },
+          { x: lx + off, y: backY + mastH * 0.45, z: z - 1.2, w: 0.18, h: mastH * 0.82, d: 0.18, rotY: 0, rotX: -0.32 },
+        );
       }
+      if (spanOffs.length > 1) {
+        posts.push(
+          { x: lx, y: ly + letterH * 0.35, z: z - 1.5, w: letterW * 0.72, h: 0.18, d: 0.18, rotY: 0 },
+          { x: lx, y: ly + letterH * 0.78, z: z - 1.9, w: letterW * 0.72, h: 0.18, d: 0.18, rotY: 0 },
+        );
+      }
+      const frontGround = hAt(lx, z + 2.2);
+      posts.push({ x: lx, y: frontGround + 0.22, z: z + 2.2, w: 0.85, h: 0.45, d: 0.55, rotY: 0 });
+      signLights.push({ x: lx, y: frontGround + 0.48, z: z + 2.15, w: 0.68, h: 0.16, d: 0.32, rotY: 0, rotX: -0.45 });
     });
     scene.add(signGroup);
-    flush(posts, new THREE.MeshStandardMaterial({ color: 0x4a4d52, roughness: 0.6, metalness: 0.6 }));
+    flush(posts, new THREE.MeshStandardMaterial({ color: 0x4a4d52, roughness: 0.58, metalness: 0.65 }));
+    flush(
+      signLights,
+      new THREE.MeshStandardMaterial({ color: 0xfff5dc, emissive: new THREE.Color(0xffe0a3), emissiveIntensity: 0.9, roughness: 0.25 }),
+      unitBox,
+      false,
+    );
   }
 
   return { roadCount: roads.length, houseCount: lots.length };

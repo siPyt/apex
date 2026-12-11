@@ -107,6 +107,56 @@ export function createBoxFacadeMaterial(
            return fract(p.x * p.y);
          }
          float gFacGlass = 0.0;
+         vec2 gFacBevel = vec2(0.0);
+
+         // True 3D ray-box interior room mapping: casts view ray into a 3D room behind each window pane!
+         vec3 sampleInteriorRoom3D(vec2 paneUV, vec3 worldPos, vec3 worldN, vec3 tangU, float lit, float seed) {
+           vec3 V = normalize(worldPos - cameraPosition);
+           float rx = dot(V, tangU);
+           float ry = V.y;
+           float rz = max(0.08, dot(V, -worldN));
+           float roomDepth = 0.85;
+
+           float tx = ((rx > 0.0 ? 0.5 : -0.5) - (paneUV.x - 0.5)) / (abs(rx) < 1e-4 ? 1e-4 : rx);
+           float ty = ((ry > 0.0 ? 0.5 : -0.5) - (paneUV.y - 0.5)) / (abs(ry) < 1e-4 ? 1e-4 : ry);
+           float tz = roomDepth / rz;
+           float tHit = min(min(tx, ty), tz);
+
+           vec3 hit = vec3(paneUV.x - 0.5, paneUV.y - 0.5, 0.0) + vec3(rx, ry, rz) * tHit;
+           float isCeil = step(0.495, hit.y);
+           float isFloor = step(hit.y, -0.495);
+           float isBack = step(roomDepth - 0.01, hit.z);
+
+           vec3 backCol = mix(vec3(0.56, 0.51, 0.44), vec3(0.42, 0.47, 0.52), fract(seed * 7.3));
+           vec3 sideCol = backCol * 0.76;
+           vec3 floorCol = mix(vec3(0.26, 0.19, 0.14), vec3(0.38, 0.35, 0.31), fract(seed * 3.7));
+           vec3 ceilCol = vec3(0.76, 0.73, 0.67);
+
+           float ceilLamp = smoothstep(0.32, 0.06, length(vec2(hit.x * 0.85, hit.z - roomDepth * 0.48)));
+           ceilCol += vec3(0.55, 0.46, 0.30) * ceilLamp;
+           float wallArt = step(abs(hit.x), 0.24) * step(abs(hit.y - 0.06), 0.18);
+           backCol = mix(backCol, backCol * 0.52 + vec3(0.12, 0.09, 0.06), wallArt * 0.65);
+           float deskSil = step(hit.y, -0.18);
+           backCol = mix(backCol, floorCol * 0.72, deskSil * 0.7);
+
+           vec3 roomCol = sideCol;
+           if (isBack > 0.5) roomCol = backCol;
+           if (isFloor > 0.5) roomCol = floorCol;
+           if (isCeil > 0.5) roomCol = ceilCol;
+
+           float ao = 1.0 - smoothstep(0.0, roomDepth * 1.15, hit.z) * 0.42;
+           roomCol *= ao;
+           float blindDrop = 0.78 + 0.18 * fract(seed * 11.1);
+           if (paneUV.y > blindDrop) {
+             float slats = 0.72 + 0.28 * sin(paneUV.y * 95.0);
+             roomCol = mix(roomCol, vec3(0.68, 0.64, 0.57) * slats, 0.85);
+           }
+
+           float lum = mix(0.24, 1.18, lit);
+           float fresnel = pow(1.0 - clamp(rz, 0.0, 1.0), 3.0);
+           vec3 skyRefl = vec3(0.36, 0.50, 0.66) * (0.28 + 0.55 * fresnel);
+           return roomCol * lum + skyRefl * mix(0.55, 0.22, lit);
+         }
         `,
       )
       .replace(
@@ -138,6 +188,13 @@ export function createBoxFacadeMaterial(
              float winMask = 0.0;
              float frameMask = 0.0;
              float litSeed = 0.0;
+             vec2 paneUV = vec2(0.5);
+             vec3 wNorm = normalize(vFacWorldN);
+             vec3 tangU = alongZ ? vec3(0.0, 0.0, sign(vFacObjN.x)) : vec3(-sign(vFacObjN.z), 0.0, 0.0);
+             gFacBevel = vec2(0.0);
+             ${opts.ashlar ? `
+             gFacBevel.y += (smoothstep(0.0, 0.04, jy) - smoothstep(0.96, 1.0, jy)) * 0.18;
+             ` : ''}
              if (faceW >= ${(opts.minFaceForWindows ?? 2.4).toFixed(2)}) {
                float nBays = max(1.0, floor(faceW / ${opts.bayW.toFixed(2)}));
                float bayW = faceW / nBays;
@@ -156,6 +213,10 @@ export function createBoxFacadeMaterial(
                wb = vFacSize.y * ${(opts.winBottomFrac ?? 0.16).toFixed(3)};
                wt = vFacSize.y * ${(opts.winTopFrac ?? 0.82).toFixed(3)};
                `}
+               paneUV = vec2(
+                 clamp((bx + halfWin) / max(0.05, halfWin * 2.0), 0.0, 1.0),
+                 clamp((sv - wb) / max(0.1, wt - wb), 0.0, 1.0)
+               );
                float inX = step(abs(bx), halfWin);
                float inY = step(wb, sv) * step(sv, wt);
                ${opts.arched ? `
@@ -167,13 +228,13 @@ export function createBoxFacadeMaterial(
                }
                ` : ''}
                float rect = inX * inY;
-               float fw = 0.09 / bayW;
+               float fw = 0.11 / bayW;
                float innerX = step(abs(bx), halfWin - fw);
-               float innerY = step(wb + 0.09, sv) * step(sv, wt - 0.09);
+               float innerY = step(wb + 0.11, sv) * step(sv, wt - 0.11);
                ${opts.arched ? `
                if (sv > archC) {
                  float ax2 = bx * bayW;
-                 float r2 = max(0.0, archR - 0.09);
+                 float r2 = max(0.0, archR - 0.11);
                  innerY *= step(ax2 * ax2 + (sv - archC) * (sv - archC), r2 * r2);
                }
                ` : ''}
@@ -182,13 +243,25 @@ export function createBoxFacadeMaterial(
                winMask = inner * (1.0 - clamp(mullion, 0.0, 1.0));
                frameMask = clamp(rect - winMask, 0.0, 1.0);
                litSeed = facHash(vec2(bayId + floor(vFacWorld.x * 0.07), storyId + floor(vFacWorld.z * 0.07)));
-               // Stone sill shadow under each window
-               float sill = inX * step(wb - 0.16, sv) * step(sv, wb);
-               wallCol *= 1.0 - sill * 0.35;
+
+               // 3D reveal AO & projecting stone sill/lintel bevels
+               float revealShadow = inner * (
+                 (1.0 - smoothstep(0.0, 0.14, paneUV.x)) * 0.38 +
+                 (1.0 - smoothstep(0.0, 0.18, 1.0 - paneUV.y)) * 0.45
+               );
+               float sill = step(abs(bx), halfWin + 0.04) * step(wb - 0.18, sv) * step(sv, wb);
+               float lintel = step(abs(bx), halfWin + 0.05) * step(wt, sv) * step(sv, wt + 0.16);
+               wallCol *= 1.0 - sill * 0.36;
+               wallCol *= 1.0 + lintel * 0.12;
+               wallCol *= 1.0 - revealShadow * 0.25;
+               gFacBevel.x += frameMask * sign(bx) * 0.55;
+               gFacBevel.y += sill * 0.65 - lintel * 0.45;
              }
-             vec3 paneCol = litSeed < ${(opts.litChance ?? 0.18).toFixed(3)}
-               ? vec3(0.86, 0.68, 0.42) * (0.75 + 0.25 * fract(v * 0.7))
-               : uGlassCol * (0.9 + 0.3 * g.b);
+             float isLit = step(litSeed, ${(opts.litChance ?? 0.18).toFixed(3)});
+             vec3 room3D = sampleInteriorRoom3D(paneUV, vFacWorld, wNorm, tangU, isLit, litSeed);
+             vec3 paneCol = uGlassCol * (0.14 + 0.12 * g.b) + room3D * 0.88;
+             float paneEdgeAO = smoothstep(0.0, 0.09, min(min(paneUV.x, 1.0 - paneUV.x), min(paneUV.y, 1.0 - paneUV.y)));
+             paneCol *= 0.62 + 0.38 * paneEdgeAO;
              vec3 col = mix(wallCol, uFrameCol, frameMask);
              col = mix(col, paneCol, winMask);
              // Rain streaks & grime under sills, darker grounded base
@@ -228,7 +301,7 @@ export function createBoxFacadeMaterial(
              vec3 tn = texture2D(uFacNor, vec2(hx, vFacWorld.y) / 1.6).xyz * 2.0 - 1.0;
              vec3 up = vec3(0.0, 1.0, 0.0);
              vec3 tang = normalize(cross(up, wN));
-             vec3 pn = normalize(wN + tang * tn.x * 0.42 + up * tn.y * 0.42);
+             vec3 pn = normalize(wN + tang * (tn.x * 0.42 + gFacBevel.x) + up * (tn.y * 0.42 + gFacBevel.y));
              normal = normalize(mat3(viewMatrix) * pn);
            }
          }`,
