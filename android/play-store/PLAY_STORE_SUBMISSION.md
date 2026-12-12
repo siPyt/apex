@@ -74,5 +74,9 @@ npm run android:bundle
    - Violence: **Fantasy / Realistic violence against zombie horde & urban combat** (no sexual content, no gambling, no user-generated chat/sharing, no real-money purchases) → Expected rating: **Teen (ESRB T) / PEGI 16**.
 6. **Target Audience & Content**:
    - Select age groups **13–15, 16–17, 18+** (do **not** select under-13 so Families Policy / COPPA restrictions are not triggered).
-7. **Production Release Note (Personal Google Play Accounts Created After Nov 2023)**:
-   - Upload `app-release.aab` to **Closed Testing** first with at least **12 opted-in testers for 14 consecutive days**, then click **Apply for Production** in Play Console Dashboard. Organization developer accounts can publish straight to **Production**.
+7. **Pricing & Monetization (`Monetize with Play → Products → App pricing`)**:
+   - When creating the app, select **Paid** (not Free).
+   - Link your **Payments profile (Merchant account)** and enroll in Google Play's **15% service fee tier** (first \$1M/year).
+   - Under **Monetize with Play → Products → App pricing**, click **Set price** → enter **`2.99` USD** → click **Update exchange rates / Apply prices** (auto-converts across all supported countries) → **Save**.
+8. **Production Release Note (Personal Google Play Accounts Created After Nov 2023)**:
+   - Upload `app-release.aab` to **Closed Testing** first with at least **12 opted-in testers for 14 consecutive days** (tip: add your 12 tester emails under **Settings → License testing** or create a promo code list so testers can install the \$2.99 closed-test build for free!), then click **Apply for Production** in Play Console Dashboard. Organization developer accounts can publish straight to **Production**.
