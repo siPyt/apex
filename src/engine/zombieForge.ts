@@ -334,6 +334,7 @@ interface TripoTemplate {
   materials: Record<ZombieArchetype, THREE.Material>;
   joints: Record<string, V3>;
   isLeaperSculpt: boolean;
+  sculptVariant: TripoZombieSculptVariant;
 }
 
 const templateCache = new WeakMap<GLTF, TripoTemplate | null>();
@@ -420,6 +421,7 @@ function getTripoTemplate(
         bounds,
         joints,
         isLeaperSculpt: isAdditiveSculpt,
+        sculptVariant: resolvedVariant,
         materials: {
           sprinter: zombieMaterial(base, ARCHETYPE_TINT.sprinter),
           leaper: zombieMaterial(base, ARCHETYPE_TINT.leaper),
@@ -438,6 +440,7 @@ export interface TripoZombieRig extends RealZombieRig {
     /** World metres per model unit. */
     scale: number;
     isLeaperSculpt?: boolean;
+    sculptVariant?: TripoZombieSculptVariant;
   };
 }
 
@@ -546,7 +549,7 @@ export function buildTripoZombie(
     hpBarGroup,
     hpBarFill,
     shadowMeshes: [mesh],
-    tripo: { bones, scale, isLeaperSculpt: tpl.isLeaperSculpt },
+    tripo: { bones, scale, isLeaperSculpt: tpl.isLeaperSculpt, sculptVariant: tpl.sculptVariant },
   };
 }
 
@@ -611,7 +614,13 @@ export function animateTripoZombie(rig: TripoZombieRig, p: ZombieAnimParams): vo
     const calm = 1 - stride;
     const breath = Math.sin(p.time * 3.1 + seed);
     const sway = Math.sin(p.time * 1.45 + seed * 2.1);
-    pivot.position.y = Math.max(0, Math.abs(s) * 0.042 * stride) - 0.025 * lurk * calm - 0.28 * getUp;
+    const isShamblerSculpt = rig.tripo.sculptVariant === 'shambler';
+    const isStalkerSculpt = rig.tripo.sculptVariant === 'stalker';
+    // Grounded stride sink on wide-stance shambler/stalker sculpts so bent swinging legs plant into asphalt instead of floating
+    pivot.position.y =
+      isShamblerSculpt || isStalkerSculpt
+        ? -Math.abs(s) * 0.032 * stride - 0.025 * lurk * calm - 0.28 * getUp
+        : Math.max(0, Math.abs(s) * 0.042 * stride) - 0.025 * lurk * calm - 0.28 * getUp;
     pivot.position.x = sway * 0.018 * calm + s * 0.018 * stride;
     pivot.rotation.z = -turnBank * 0.14 * stride;
     b.spine.rotation.x = 0.04 * breath + 0.09 * Math.sin(phi * 2) * stride + hunger * 0.12 + lurk * 0.10 * calm + 0.38 * getUp;
@@ -623,6 +632,17 @@ export function animateTripoZombie(rig: TripoZombieRig, p: ZombieAnimParams): vo
     b.rShin.rotation.x = Math.max(0, -c) * 0.36 * stride + 0.48 * getUp;
     b.lUpperArm.rotation.x = -0.35 * c * stride + breath * 0.05 - hunger * 0.48;
     b.rUpperArm.rotation.x = 0.35 * c * stride - breath * 0.05 - hunger * 0.48;
+    if (isShamblerSculpt) {
+      // Fold Zombies.glb's horizontal +X left arm forward & down into a natural shambling/reaching claw posture
+      b.lUpperArm.rotation.y = -0.82 - hunger * 0.22 + 0.18 * s * stride;
+      b.lUpperArm.rotation.z = -0.34 + 0.08 * breath * calm;
+      b.lForeArm.rotation.y = -0.28 - hunger * 0.18;
+      b.rForeArm.rotation.x = -0.18 * Math.max(0, -c) * stride - hunger * 0.24;
+    } else if (isStalkerSculpt) {
+      b.lUpperArm.rotation.y = -0.38 - hunger * 0.20 + 0.16 * s * stride;
+      b.lForeArm.rotation.x = -0.22 * stride - hunger * 0.24;
+      b.rForeArm.rotation.x = -0.20 * Math.max(0, -c) * stride - hunger * 0.26;
+    }
     b.head.rotation.x += -0.06 * breath - 0.08 * stride + lurk * 0.12 * calm - 0.28 * getUp;
     b.head.rotation.y += Math.sin(p.time * 1.1 + seed * 3.1) * 0.16 * (calm + lurk * 0.6);
     if (p.clawProgress > 0.001) {

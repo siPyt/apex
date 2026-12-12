@@ -28,7 +28,7 @@ export interface LoadedGameGLBs {
   blackSuvTripo: GLTF | null;
   tofasKartalTripo: GLTF | null;
   hyundaiI10Tripo: GLTF | null;
-  glassBuildings: ReadonlyArray<GLTF | null>;
+  glassBuildings: Array<GLTF | null>;
   pizzaRestaurantTripo: GLTF | null;
   lodgeRestaurant1Tripo: GLTF | null;
   lodgeRestaurant2Tripo: GLTF | null;
@@ -43,134 +43,189 @@ export interface LoadedGameGLBs {
   districtEnergyPlant: GLTF | null;
 }
 
-let cachedPromise: Promise<LoadedGameGLBs> | null = null;
+export interface ProgressiveGLBCallbacks {
+  onStreetFleetReady?: (glbs: LoadedGameGLBs) => void;
+  onArchitectureReady?: (glbs: LoadedGameGLBs) => void;
+  onDistrictsReady?: (glbs: LoadedGameGLBs) => void;
+}
 
-/**
- * Loads core HD 3D GLB models plus optional Tripo3D exports with bounded concurrency
- * so phones, tablets, and desktops stream smoothly without memory spikes.
- */
-export function loadCoreGLBAssets(): Promise<LoadedGameGLBs> {
-  if (cachedPromise) return cachedPromise;
+let cachedCorePromise: Promise<LoadedGameGLBs> | null = null;
+let sharedLoader: GLTFLoader | null = null;
+let extendedStreamPromise: Promise<void> | null = null;
 
+function getSharedGLTFLoader(): GLTFLoader {
+  if (sharedLoader) return sharedLoader;
   const draco = new DRACOLoader();
   draco.setDecoderPath('/assets/draco/');
   draco.preload();
-
   const loader = new GLTFLoader();
   loader.setDRACOLoader(draco);
+  sharedLoader = loader;
+  return loader;
+}
 
-  const loadOne = (url: string): Promise<GLTF> =>
+function loadOptionalGlb(url: string): Promise<GLTF | null> {
+  const loader = getSharedGLTFLoader();
+  return new Promise((resolve) => {
+    loader.load(
+      url,
+      (gltf) => resolve(gltf),
+      undefined,
+      () => resolve(null),
+    );
+  });
+}
+
+async function runBoundedQueue(tasks: ReadonlyArray<() => Promise<void>>, concurrency = 4): Promise<void> {
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(concurrency, tasks.length) }, async () => {
+    while (cursor < tasks.length) {
+      const idx = cursor++;
+      await tasks[idx]();
+    }
+  });
+  await Promise.all(workers);
+}
+
+/**
+ * Stage 1 (Fast Core Boot): Loads ONLY the essential hero, core rigs, and first-wave Downtown
+ * vehicles/characters so APEX, combat, zombies, and street traffic begin flowing immediately
+ * without waiting on 30+ megabytes of secondary skyline/building/traffic variety GLBs!
+ */
+export function loadCoreGLBAssets(): Promise<LoadedGameGLBs> {
+  if (cachedCorePromise) return cachedCorePromise;
+
+  const loader = getSharedGLTFLoader();
+  const loadRequired = (url: string): Promise<GLTF> =>
     new Promise((resolve, reject) => {
       loader.load(url, resolve, undefined, reject);
     });
 
-  const loadOptionalBatch = async (
-    urls: readonly string[],
-    concurrency = 6,
-  ): Promise<Array<GLTF | null>> => {
-    const results: Array<GLTF | null> = new Array(urls.length).fill(null);
-    let cursor = 0;
-    const workers = Array.from({ length: Math.min(concurrency, urls.length) }, async () => {
-      while (cursor < urls.length) {
-        const idx = cursor++;
-        try {
-          results[idx] = await loadOne(urls[idx]);
-        } catch {
-          results[idx] = null;
-        }
-      }
-    });
-    await Promise.all(workers);
-    return results;
-  };
+  cachedCorePromise = Promise.all([
+    loadRequired('/assets/models/readyplayer.me.glb'),
+    loadRequired('/assets/models/Flamingo.glb'),
+    loadRequired('/assets/models/ferrari.glb'),
+    loadOptionalGlb('/assets/models/apex_tripo.glb'),
+    loadOptionalGlb(ZOMBIE_TRIPO_URL),
+    loadOptionalGlb('/assets/models/zombie_leaper_tripo.glb'),
+    loadOptionalGlb('/assets/models/police_officer_tripo.glb'),
+    loadOptionalGlb('/assets/models/swat_officer_rigged.glb'),
+    loadOptionalGlb('/assets/models/swat_vehicle_tripo.glb'),
+    loadOptionalGlb('/assets/models/blue_city_bus_tripo.glb'),
+  ]).then(
+    ([
+      readyPlayer,
+      flamingo,
+      ferrari,
+      apexTripo,
+      zombieTripo,
+      zombieLeaperTripo,
+      policeOfficerTripo,
+      swatOfficerRigged,
+      swatVehicleTripo,
+      blueCityBusTripo,
+    ]) => ({
+      readyPlayer,
+      flamingo,
+      ferrari,
+      apexTripo,
+      zombieTripo,
+      zombieRiggedTripo: null,
+      zombieLeaperTripo,
+      zombieBruteTripo: null,
+      zombieShamblerTripo: null,
+      zombieStalkerTripo: null,
+      policeOfficerTripo,
+      swatAgentTripo: null,
+      swatOfficerRigged,
+      swatOfficerCarbineTripo: null,
+      scifiSoldierTripo: null,
+      swatVehicleTripo,
+      swatPoliceVehicleTripo: null,
+      blueCityBusTripo,
+      rockTourBusTripo: null,
+      mercedesSuvTripo: null,
+      blackSuvTripo: null,
+      tofasKartalTripo: null,
+      hyundaiI10Tripo: null,
+      glassBuildings: new Array<GLTF | null>(9).fill(null),
+      pizzaRestaurantTripo: null,
+      lodgeRestaurant1Tripo: null,
+      lodgeRestaurant2Tripo: null,
+      npcLineupTripo: null,
+      michelleGltf: null,
+      soldierGltf: null,
+      districtCoast: null,
+      districtUrban: null,
+      districtNewYork: null,
+      districtMelbourne: null,
+      districtSkyline: null,
+      districtEnergyPlant: null,
+    }),
+  );
 
-  const optionalUrls = [
-    '/assets/models/apex_tripo.glb',
-    ZOMBIE_TRIPO_URL,
-    '/assets/models/zombie_rigged_tripo.glb',
-    '/assets/models/zombie_leaper_tripo.glb',
-    '/assets/models/zombie_brute_tripo.glb',
-    '/assets/models/zombie_shambler_tripo.glb',
-    '/assets/models/zombie_stalker_tripo.glb',
-    '/assets/models/police_officer_tripo.glb',
-    '/assets/models/swat_agent_tripo.glb',
-    '/assets/models/swat_officer_rigged.glb',
-    '/assets/models/swat_officer_carbine_tripo.glb',
-    '/assets/models/scifi_soldier_tripo.glb',
-    '/assets/models/swat_vehicle_tripo.glb',
-    '/assets/models/swat_police_vehicle_tripo.glb',
-    '/assets/models/blue_city_bus_tripo.glb',
-    '/assets/models/rock_tour_bus_tripo.glb',
-    '/assets/models/mercedes_suv_tripo.glb',
-    '/assets/models/black_suv_tripo.glb',
-    '/assets/models/tofas_kartal_tripo.glb',
-    '/assets/models/hyundai_i10_tripo.glb',
-    '/assets/models/glass_building_0.glb',
-    '/assets/models/glass_building_1.glb',
-    '/assets/models/glass_building_2.glb',
-    '/assets/models/glass_building_3.glb',
-    '/assets/models/glass_building_4.glb',
-    '/assets/models/glass_building_5.glb',
-    '/assets/models/glass_building_6.glb',
-    '/assets/models/glass_building_7.glb',
-    '/assets/models/glass_building_8.glb',
-    '/assets/models/pizza_restaurant_tripo.glb',
-    '/assets/models/lodge_restaurant_1_tripo.glb',
-    '/assets/models/lodge_restaurant_2_tripo.glb',
-    '/assets/models/npc_lineup_tripo.glb',
-    '/assets/models/Michelle.glb',
-    '/assets/models/Soldier.glb',
-    '/assets/models/district_coast.glb',
-    '/assets/models/district_urban.glb',
-    '/assets/models/district_new_york.glb',
-    '/assets/models/district_melbourne.glb',
-    '/assets/models/district_skyline.glb',
-    '/assets/models/district_energy_plant.glb',
-  ] as const;
+  return cachedCorePromise;
+}
 
-  cachedPromise = Promise.all([
-    loadOne('/assets/models/readyplayer.me.glb'),
-    loadOne('/assets/models/Flamingo.glb'),
-    loadOne('/assets/models/ferrari.glb'),
-    loadOptionalBatch(optionalUrls, 6),
-  ]).then(([readyPlayer, flamingo, ferrari, opt]) => ({
-    readyPlayer,
-    flamingo,
-    ferrari,
-    apexTripo: opt[0],
-    zombieTripo: opt[1],
-    zombieRiggedTripo: opt[2],
-    zombieLeaperTripo: opt[3],
-    zombieBruteTripo: opt[4],
-    zombieShamblerTripo: opt[5],
-    zombieStalkerTripo: opt[6],
-    policeOfficerTripo: opt[7],
-    swatAgentTripo: opt[8],
-    swatOfficerRigged: opt[9],
-    swatOfficerCarbineTripo: opt[10],
-    scifiSoldierTripo: opt[11],
-    swatVehicleTripo: opt[12],
-    swatPoliceVehicleTripo: opt[13],
-    blueCityBusTripo: opt[14],
-    rockTourBusTripo: opt[15],
-    mercedesSuvTripo: opt[16],
-    blackSuvTripo: opt[17],
-    tofasKartalTripo: opt[18],
-    hyundaiI10Tripo: opt[19],
-    glassBuildings: opt.slice(20, 29),
-    pizzaRestaurantTripo: opt[29],
-    lodgeRestaurant1Tripo: opt[30],
-    lodgeRestaurant2Tripo: opt[31],
-    npcLineupTripo: opt[32],
-    michelleGltf: opt[33],
-    soldierGltf: opt[34],
-    districtCoast: opt[35],
-    districtUrban: opt[36],
-    districtNewYork: opt[37],
-    districtMelbourne: opt[38],
-    districtSkyline: opt[39],
-    districtEnergyPlant: opt[40],
-  }));
+/**
+ * Stage 2 (Background World Streaming): Streams all secondary SWAT/zombie/civilian rigs,
+ * 6 extra street vehicle models, 12 architectural buildings & restaurants, and 6 horizon
+ * skyline districts smoothly in the background while gameplay is already running at 60 FPS!
+ */
+export function streamExtendedGLBAssets(
+  glbs: LoadedGameGLBs,
+  callbacks: ProgressiveGLBCallbacks = {},
+): Promise<void> {
+  if (!extendedStreamPromise) {
+    extendedStreamPromise = (async () => {
+      // Wave A: Immediate street characters & vehicles (enriches ongoing traffic & horde spawns within ~1s)
+      const waveATasks: Array<() => Promise<void>> = [
+        async () => { glbs.swatPoliceVehicleTripo = await loadOptionalGlb('/assets/models/swat_police_vehicle_tripo.glb'); },
+        async () => { glbs.rockTourBusTripo = await loadOptionalGlb('/assets/models/rock_tour_bus_tripo.glb'); },
+        async () => { glbs.mercedesSuvTripo = await loadOptionalGlb('/assets/models/mercedes_suv_tripo.glb'); },
+        async () => { glbs.blackSuvTripo = await loadOptionalGlb('/assets/models/black_suv_tripo.glb'); },
+        async () => { glbs.tofasKartalTripo = await loadOptionalGlb('/assets/models/tofas_kartal_tripo.glb'); },
+        async () => { glbs.hyundaiI10Tripo = await loadOptionalGlb('/assets/models/hyundai_i10_tripo.glb'); },
+        async () => { glbs.swatOfficerCarbineTripo = await loadOptionalGlb('/assets/models/swat_officer_carbine_tripo.glb'); },
+        async () => { glbs.swatAgentTripo = await loadOptionalGlb('/assets/models/swat_agent_tripo.glb'); },
+        async () => { glbs.scifiSoldierTripo = await loadOptionalGlb('/assets/models/scifi_soldier_tripo.glb'); },
+        async () => { glbs.zombieShamblerTripo = await loadOptionalGlb('/assets/models/zombie_shambler_tripo.glb'); },
+        async () => { glbs.zombieStalkerTripo = await loadOptionalGlb('/assets/models/zombie_stalker_tripo.glb'); },
+        async () => { glbs.zombieRiggedTripo = await loadOptionalGlb('/assets/models/zombie_rigged_tripo.glb'); },
+        async () => { glbs.zombieBruteTripo = await loadOptionalGlb('/assets/models/zombie_brute_tripo.glb'); },
+        async () => { glbs.michelleGltf = await loadOptionalGlb('/assets/models/Michelle.glb'); },
+        async () => { glbs.soldierGltf = await loadOptionalGlb('/assets/models/Soldier.glb'); },
+      ];
+      await runBoundedQueue(waveATasks, 4);
 
-  return cachedPromise;
+      // Wave B: 9 Modern Glass Skyscrapers + 3 Realistic Restaurants
+      const waveBTasks: Array<() => Promise<void>> = [
+        ...Array.from({ length: 9 }, (_, idx) => async () => {
+          glbs.glassBuildings[idx] = await loadOptionalGlb(`/assets/models/glass_building_${idx}.glb`);
+        }),
+        async () => { glbs.pizzaRestaurantTripo = await loadOptionalGlb('/assets/models/pizza_restaurant_tripo.glb'); },
+        async () => { glbs.lodgeRestaurant1Tripo = await loadOptionalGlb('/assets/models/lodge_restaurant_1_tripo.glb'); },
+        async () => { glbs.lodgeRestaurant2Tripo = await loadOptionalGlb('/assets/models/lodge_restaurant_2_tripo.glb'); },
+      ];
+      await runBoundedQueue(waveBTasks, 4);
+
+      // Wave C: Far horizon skyline districts
+      const waveCTasks: Array<() => Promise<void>> = [
+        async () => { glbs.districtCoast = await loadOptionalGlb('/assets/models/district_coast.glb'); },
+        async () => { glbs.districtUrban = await loadOptionalGlb('/assets/models/district_urban.glb'); },
+        async () => { glbs.districtNewYork = await loadOptionalGlb('/assets/models/district_new_york.glb'); },
+        async () => { glbs.districtMelbourne = await loadOptionalGlb('/assets/models/district_melbourne.glb'); },
+        async () => { glbs.districtSkyline = await loadOptionalGlb('/assets/models/district_skyline.glb'); },
+        async () => { glbs.districtEnergyPlant = await loadOptionalGlb('/assets/models/district_energy_plant.glb'); },
+        async () => { glbs.npcLineupTripo = await loadOptionalGlb('/assets/models/npc_lineup_tripo.glb'); },
+      ];
+      await runBoundedQueue(waveCTasks, 3);
+    })();
+  }
+
+  return extendedStreamPromise.then(() => {
+    callbacks.onStreetFleetReady?.(glbs);
+    callbacks.onArchitectureReady?.(glbs);
+    callbacks.onDistrictsReady?.(glbs);
+  });
 }

@@ -813,6 +813,9 @@ export function createSwatBearcatArmorMaterial(): THREE.MeshPhysicalMaterial {
     clearcoatRoughness: 0.24,
     envMapIntensity: 1.38,
   });
+  mat.userData.baseRoughness = mat.roughness;
+  mat.userData.baseMetalness = mat.metalness;
+  mat.userData.baseClearcoat = mat.clearcoat;
   mat.customProgramCacheKey = () => 'apex-swat-bearcat-armor-v1';
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader

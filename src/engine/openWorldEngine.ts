@@ -82,7 +82,11 @@ import {
   type LeonidaAtmosphereMode,
 } from './hdriEnvironment';
 import { createLeonidaColorGradePass } from './leonidaColorGradePass';
-import { loadCoreGLBAssets, LoadedGameGLBs } from './glbAssetLoader';
+import {
+  loadCoreGLBAssets,
+  streamExtendedGLBAssets,
+  type LoadedGameGLBs,
+} from './glbAssetLoader';
 import { type FootstepSurface, soundFX } from './audioSynth';
 import { GrittyLightningSystem } from './lightningFX';
 import {
@@ -123,7 +127,10 @@ import {
   spawnTripoWorldVehicle,
   type TripoVehiclePresetKey,
 } from './world/tripoVehicles';
-import { spawnTripoArchitecturalBuildings } from './world/tripoBuildings';
+import {
+  spawnSingleTripoBuildingPlot,
+  TRIPO_BUILDING_PLOTS,
+} from './world/tripoBuildings';
 import { setWorldShaderTime, setWorldWindStrength } from './world/worldMaterials';
 
 /** One-handed car lift state machine (realistic body mechanics). */
@@ -383,6 +390,7 @@ export class ApexOpenWorldEngine {
   private cameraShake = 0;
 
   private isFlying = false;
+  private heroPivotPitch = 0;
   private wasGrounded = true;
   private landingTimer = 0;
   private landingImpact = 0;
@@ -804,18 +812,102 @@ export class ApexOpenWorldEngine {
         if (this.disposed) return;
         this.glbs = glbs;
 
-        // 1. Spawn Helghast-Style Tactical Armored APEX (auto-uses `/assets/models/apex_tripo.glb` if exported from Tripo3D!)
+        // 1. Spawn Helghast-Style Tactical Armored APEX immediately on fast Stage-1 core boot (zero startup stall!)
         this.hero = buildApexHero(glbs.readyPlayer, glbs.apexTripo);
         this.hero.root.position.copy(this.playerPos);
         this.scene.add(this.hero.root);
-        this.spawnImportedDistricts(glbs);
-        spawnTripoArchitecturalBuildings(
-          glbs,
-          this.scene,
-          this.physicsWorld,
-          this.worldEnv.getGroundHeightAt,
-          this.worldEnv.registerCollider,
-        );
+
+        // Stream secondary vehicles, extra SWAT/zombie models, 15 human-scale restaurants/glass towers,
+        // and 18 distant horizon districts smoothly in the background (1 plot per frame -> zero frame hitches!)
+        void streamExtendedGLBAssets(glbs, {
+          onStreetFleetReady: (readyGlbs) => {
+            if (this.disposed) return;
+            const fleetUpgrades: Array<{
+              key: TripoVehiclePresetKey;
+              gltf: NonNullable<LoadedGameGLBs['swatPoliceVehicleTripo']>;
+            }> = [];
+            const pushIfLoaded = (
+              key: TripoVehiclePresetKey,
+              g: LoadedGameGLBs['swatPoliceVehicleTripo'],
+              copies: number,
+            ) => {
+              if (!g) return;
+              for (let c = 0; c < copies; c++) fleetUpgrades.push({ key, gltf: g });
+            };
+            pushIfLoaded('swat_cruiser', readyGlbs.swatPoliceVehicleTripo, 2);
+            pushIfLoaded('rock_tour_bus', readyGlbs.rockTourBusTripo, 2);
+            pushIfLoaded('mercedes_suv', readyGlbs.mercedesSuvTripo, 3);
+            pushIfLoaded('black_suv', readyGlbs.blackSuvTripo, 3);
+            pushIfLoaded('tofas_kartal', readyGlbs.tofasKartalTripo, 2);
+            pushIfLoaded('hyundai_i10', readyGlbs.hyundaiI10Tripo, 2);
+
+            for (const item of fleetUpgrades) {
+              this.pendingSpawnQueue.push(() => {
+                if (this.disposed) return;
+                // Upgrade a distant non-special procedural traffic car (>48m away) so new models roll naturally into view
+                const idx = this.vehicles.findIndex(
+                  (v) =>
+                    !v.isHeld &&
+                    !v.isThrown &&
+                    !v.playerDriven &&
+                    !v.exploded &&
+                    !v.mesh.userData.isTripoVehicle &&
+                    v.vehicleKind !== 'swat_apc' &&
+                    v.vehicleKind !== 'swat_cruiser' &&
+                    Math.hypot(
+                      v.body.position.x - this.playerPos.x,
+                      v.body.position.z - this.playerPos.z,
+                    ) > 48,
+                );
+                if (idx < 0) return;
+                const old = this.vehicles[idx];
+                const ox = old.body.position.x;
+                const oz = old.body.position.z;
+                this.scene.remove(old.mesh);
+                this.physicsWorld.removeBody(old.body);
+                this.vehicles[idx] = spawnTripoWorldVehicle(
+                  old.id,
+                  item.key,
+                  item.gltf,
+                  readyGlbs.readyPlayer,
+                  ox,
+                  oz,
+                  old.driveAxis,
+                  old.laneCoord,
+                  old.driveDir,
+                  this.scene,
+                  this.physicsWorld,
+                  false,
+                  old.roadCoord,
+                  old.laneIndex ?? 0,
+                );
+              });
+            }
+          },
+          onArchitectureReady: (readyGlbs) => {
+            if (this.disposed) return;
+            for (const plot of TRIPO_BUILDING_PLOTS) {
+              this.pendingSpawnQueue.push(() => {
+                if (this.disposed) return;
+                spawnSingleTripoBuildingPlot(
+                  plot,
+                  readyGlbs,
+                  this.scene,
+                  this.physicsWorld,
+                  this.worldEnv.getGroundHeightAt,
+                  this.worldEnv.registerCollider,
+                );
+              });
+            }
+          },
+          onDistrictsReady: (readyGlbs) => {
+            if (this.disposed) return;
+            this.pendingSpawnQueue.push(() => {
+              if (this.disposed) return;
+              this.spawnImportedDistricts(readyGlbs);
+            });
+          },
+        });
 
         // 2. Fill the avenues with a diverse, fast-flowing GTA 6 vehicle fleet across multi-lane roads (unified across Desktop, Tablet & Phone).
         const densityBudget = getCityDensityBudget('desktop');
@@ -1826,11 +1918,16 @@ export class ApexOpenWorldEngine {
 
     for (const v of this.vehicles) {
       if (v.exploded || v.isHeld || v.isThrown || v === this.drivingVehicle) continue;
-      const d = Math.hypot(
+      const shape = v.body.shapes[0];
+      const halfSpan =
+        shape instanceof CANNON.Box ? Math.max(shape.halfExtents.x, shape.halfExtents.z) : 2.25;
+      const centerDist = Math.hypot(
         v.body.position.x - this.playerPos.x,
         v.body.position.y - (this.playerPos.y + 1.0),
         v.body.position.z - this.playerPos.z,
       );
+      // Account for 10.8m-11.4m transit/tour bus length so boarding works from the front cab door as well as mid-hull
+      const d = Math.max(0, centerDist - Math.max(0, halfSpan - 2.15) * 0.82);
       if (d < bestDist) {
         bestDist = d;
         bestVeh = v;
@@ -1865,11 +1962,14 @@ export class ApexOpenWorldEngine {
     soundFX.updateVehicleEngine(false, 0);
 
     const q = v.mesh.quaternion;
-    const leftVec = new THREE.Vector3(-2.35, 0, 0).applyQuaternion(q);
+    const shape = v.body.shapes[0];
+    const exitSideDist =
+      shape instanceof CANNON.Box ? Math.max(2.35, shape.halfExtents.x + 1.25) : 2.35;
+    const leftVec = new THREE.Vector3(-exitSideDist, 0, 0).applyQuaternion(q);
     let ex = v.body.position.x + leftVec.x;
     let ez = v.body.position.z + leftVec.z;
     if (this.worldEnv.queryBuildingAt(ex, ez, 0.5, this.playerPos.y)) {
-      const rightVec = new THREE.Vector3(2.35, 0, 0).applyQuaternion(q);
+      const rightVec = new THREE.Vector3(exitSideDist, 0, 0).applyQuaternion(q);
       ex = v.body.position.x + rightVec.x;
       ez = v.body.position.z + rightVec.z;
     }
@@ -4253,9 +4353,24 @@ export class ApexOpenWorldEngine {
         if (impactSpeed > 4.8) {
           soundFX.playFootstep(this.getGroundSurfaceAt(this.playerPos.x, this.playerPos.z), true, true);
         }
-        if (this.isFlying && (this.keys.has('KeyC') || this.keys.has('ControlLeft') || this.mobileAscend < 0)) {
+        if (
+          this.isFlying &&
+          this.keys.has('Space') === false &&
+          this.mobileAscend <= 0 &&
+          this.playerVel.y < -1.2
+        ) {
           this.isFlying = false;
         }
+      } else if (
+        this.isFlying &&
+        this.playerVel.y < -0.8 &&
+        !this.keys.has('Space') &&
+        this.mobileAscend <= 0
+      ) {
+        // Smooth rooftop/street touchdown when descending without holding Ascend (prevents horizontal pavement skating!)
+        this.isFlying = false;
+        this.landingTimer = 0.18;
+        this.landingImpact = 0.35;
       }
       this.playerVel.y = Math.max(0, this.playerVel.y);
     } else if (
@@ -4559,13 +4674,17 @@ export class ApexOpenWorldEngine {
     relHeadYaw = THREE.MathUtils.clamp(relHeadYaw * 0.65, -0.52, 0.52);
     const relHeadPitch = THREE.MathUtils.clamp(this.camPitch * 0.45, -0.36, 0.4);
 
-    // Smoothly blend into horizontal two-fist Superman pose when Mach flying!
-    const wantsMachSuperman =
-      this.isFlying && !this.heldVehicle && boosting && totalSpeed > 28;
+    // Smoothly blend from poised hover -> angled aerodynamic cruise -> horizontal Mach Superman flight!
+    const aeroCruiseTarget =
+      this.isFlying && !this.heldVehicle
+        ? boosting && totalSpeed > 16
+          ? 1.0
+          : THREE.MathUtils.smoothstep(totalSpeed, 22, 52) * 0.72
+        : 0.0;
     this.machPoseBlend = THREE.MathUtils.lerp(
       this.machPoseBlend,
-      wantsMachSuperman ? 1.0 : 0.0,
-      Math.min(1, dt * 7.0),
+      aeroCruiseTarget,
+      Math.min(1, dt * 6.5),
     );
     const m = this.machPoseBlend;
 
@@ -4576,20 +4695,27 @@ export class ApexOpenWorldEngine {
     this.prevPlayerYaw = this.playerYaw;
     const turnRate = -yawDelta / Math.max(0.001, dt);
     const targetBank = this.isFlying
-      ? THREE.MathUtils.clamp(turnRate * 0.14, -0.52, 0.52)
+      ? THREE.MathUtils.clamp(turnRate * 0.15 * Math.min(1, 0.35 + totalSpeed / 28), -0.58, 0.58)
       : THREE.MathUtils.clamp(turnRate * 0.045 * Math.min(1, horizSpeed / 14), -0.16, 0.16);
     this.bankRoll = THREE.MathUtils.lerp(this.bankRoll, targetBank, Math.min(1, dt * 8));
+
+    const applyPivotPitchAndBank = (pitchRad: number, bankRad: number): void => {
+      this.heroPivotPitch = pitchRad;
+      // Compose R_z(bank) * R_x(pitch) via quaternions so banking at 90° horizontal Mach flight
+      // rolls APEX's shoulders cleanly around his forward flight vector (zero Euler 'XYZ' compass yaw!)
+      const qPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitchRad);
+      const qBank = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), bankRad);
+      this.hero!.modelPivot.quaternion.copy(qBank).multiply(qPitch);
+    };
+    const prevPivotPitch = this.heroPivotPitch;
 
     if (this.isSlamming) {
       // Aggressive downward fist-first Meteor Slam dive posture!
       this.machPoseBlend = 0;
-      this.hero.modelPivot.rotation.x = THREE.MathUtils.lerp(
-        this.hero.modelPivot.rotation.x,
-        0.48,
-        Math.min(1, dt * 12),
-      );
-      this.hero.modelPivot.rotation.z = 0;
+      const slamPitch = THREE.MathUtils.lerp(prevPivotPitch, 0.48, Math.min(1, dt * 12));
+      applyPivotPitchAndBank(slamPitch, 0);
       this.hero.modelPivot.position.set(0, 0, 0);
+      poseCalibratedBone(b.hips, 0, 0, 0);
       poseCalibratedBone(b.spine, 0.36, 0, -0.18);
       poseCalibratedBone(b.head, 0.25);
       poseCalibratedBone(b.rightArm, -2.55, 0.22);
@@ -4598,107 +4724,168 @@ export class ApexOpenWorldEngine {
       poseCalibratedBone(b.leftForeArm, -0.85);
       poseCalibratedBone(b.leftUpLeg, -0.78);
       poseCalibratedBone(b.leftLeg, 1.15);
+      poseCalibratedBone(b.leftFoot, 0.24);
       poseCalibratedBone(b.rightUpLeg, -0.32);
       poseCalibratedBone(b.rightLeg, 0.65);
+      poseCalibratedBone(b.rightFoot, 0.22);
     } else if (this.isFlying) {
-      // Natural weightless levitation sway + velocity-driven cruise lean -> full 90° horizontal Mach Superman!
+      // Natural weightless levitation sway + 3D climb/dive trajectory alignment -> horizontal Mach Superman!
       const t = this.elapsedTotal;
       const breath = Math.sin(t * 2.1);
       const drift = Math.sin(t * 1.35 + 0.9);
 
       const climbAngle =
-        totalSpeed > 5
-          ? Math.asin(THREE.MathUtils.clamp(this.playerVel.y / totalSpeed, -0.98, 0.98))
+        totalSpeed > 3.5
+          ? Math.asin(THREE.MathUtils.clamp(this.playerVel.y / totalSpeed, -0.96, 0.96))
           : 0;
-      const cruiseRatio = THREE.MathUtils.clamp(horizSpeed / 54, 0, 1);
-      const hoverLean = THREE.MathUtils.lerp(0.05 + breath * 0.02, 0.38, cruiseRatio);
+      const cruiseRatio = THREE.MathUtils.clamp(horizSpeed / 48, 0, 1);
+      // Couple climb/dive pitch smoothly into both low-speed hover/cruise and full horizontal flight
+      const hoverLean =
+        THREE.MathUtils.lerp(0.05 + breath * 0.02, 0.56, cruiseRatio) -
+        climbAngle * THREE.MathUtils.lerp(0.28, 0.65, cruiseRatio);
       const supermanPitch = Math.PI * 0.5 - climbAngle;
-      const targetLean = THREE.MathUtils.lerp(hoverLean, supermanPitch, m);
+      const targetLean = THREE.MathUtils.clamp(
+        THREE.MathUtils.lerp(hoverLean, supermanPitch, m),
+        -0.55,
+        Math.PI * 0.88,
+      );
 
-      this.hero.modelPivot.rotation.x = THREE.MathUtils.lerp(
-        this.hero.modelPivot.rotation.x,
+      const appliedPitch = THREE.MathUtils.lerp(
+        prevPivotPitch,
         targetLean,
         Math.min(1, dt * 8.5),
       );
-      this.hero.modelPivot.rotation.z = this.bankRoll + drift * 0.022 * (1 - m);
+      const appliedBank = this.bankRoll + drift * 0.022 * (1 - m);
+      applyPivotPitchAndBank(appliedPitch, appliedBank);
 
       // Rotate smoothly around APEX's chest center-of-mass (y = 1.1m) instead of his ankles!
-      const appliedPitch = this.hero.modelPivot.rotation.x;
-      const hoverBob = (breath * 0.065 + drift * 0.025) * (1 - m * 0.8);
-      const turb = m * Math.sin(t * 38) * 0.008; // Subtle supersonic airframe vibration!
-      this.hero.modelPivot.position.y = 1.1 * (1 - Math.cos(appliedPitch)) + hoverBob + turb;
-      this.hero.modelPivot.position.z = -1.1 * Math.sin(appliedPitch);
+      const hoverBob = (breath * 0.06 + drift * 0.024) * (1 - m * 0.82);
+      const turb = m * Math.sin(t * 34) * 0.006;
+      const comLocal = new THREE.Vector3(0, 1.1, 0);
+      const comRotated = comLocal.clone().applyQuaternion(this.hero.modelPivot.quaternion);
+      this.hero.modelPivot.position.set(
+        comLocal.x - comRotated.x,
+        comLocal.y - comRotated.y + hoverBob + turb,
+        comLocal.z - comRotated.z,
+      );
+
+      // Reset hips & toes so stale ground-sprint/punch twists never freeze onto APEX mid-flight!
+      poseCalibratedBone(
+        b.hips,
+        THREE.MathUtils.lerp(0.02, 0, m),
+        this.bankRoll * 0.08 * (1 - m),
+        0,
+      );
 
       // Spine, Chest, Clavicles & Head: Natural breathing & bank-coupled gaze in hover -> aerodynamic Mach posture!
       poseCalibratedBone(
         b.spineLower,
-        THREE.MathUtils.lerp(0.02 + breath * 0.012, -0.03, m),
-        this.bankRoll * 0.16 * (1 - m),
+        THREE.MathUtils.lerp(0.02 + breath * 0.012, -0.04, m),
+        this.bankRoll * 0.14 * (1 - m),
         relHeadYaw * 0.12 * (1 - m),
       );
       poseCalibratedBone(
         b.spine,
-        THREE.MathUtils.lerp(0.04 + breath * 0.022, -0.05, m),
-        (drift * 0.02 + this.bankRoll * 0.22) * (1 - m),
+        THREE.MathUtils.lerp(0.04 + breath * 0.022, -0.06, m),
+        (drift * 0.02 + this.bankRoll * 0.20) * (1 - m),
         relHeadYaw * 0.22 * (1 - m),
       );
       poseCalibratedBone(
         b.chest,
-        THREE.MathUtils.lerp(0.02 + breath * 0.018, -0.03, m),
-        this.bankRoll * 0.18 * (1 - m),
+        THREE.MathUtils.lerp(0.02 + breath * 0.018, -0.04, m),
+        this.bankRoll * 0.16 * (1 - m),
         relHeadYaw * 0.16 * (1 - m),
       );
       const hoverClav = Math.max(0, breath) * 0.03 * (1 - m);
-      poseCalibratedBone(b.leftShoulder, 0, -hoverClav, 0.05 * m);
-      poseCalibratedBone(b.rightShoulder, 0, hoverClav, -0.05 * m);
+      poseCalibratedBone(b.leftShoulder, 0, -hoverClav, -0.06 * m);
+      poseCalibratedBone(b.rightShoulder, 0, hoverClav, -0.08 * m);
+
+      // Head always looks cleanly forward along the flight trajectory (compensating body pitch!)
+      const headPitchComp = -THREE.MathUtils.clamp(appliedPitch * 0.72, -0.35, 1.16);
       poseCalibratedBone(
         b.neck,
-        THREE.MathUtils.lerp(-hoverLean * 0.22, -0.35, m),
-        this.bankRoll * 0.14 * (1 - m),
-        THREE.MathUtils.lerp(relHeadYaw * 0.25, 0, m),
+        THREE.MathUtils.lerp(-hoverLean * 0.18, -0.34, m),
+        this.bankRoll * 0.12 * (1 - m),
+        THREE.MathUtils.lerp(relHeadYaw * 0.25, relHeadYaw * 0.10, m),
       );
       poseCalibratedBone(
         b.head,
-        THREE.MathUtils.lerp(relHeadPitch - hoverLean * 0.45, -1.12, m),
-        this.bankRoll * 0.10 * (1 - m),
-        THREE.MathUtils.lerp(relHeadYaw * 0.65, 0, m),
+        THREE.MathUtils.lerp(relHeadPitch * 0.85 + headPitchComp * 0.55, -1.08 + relHeadPitch * 0.35, m),
+        this.bankRoll * 0.08 * (1 - m),
+        THREE.MathUtils.lerp(relHeadYaw * 0.65, relHeadYaw * 0.25, m),
       );
 
-      // Legs: Iconic asymmetric superhero levitation (left knee raised, right leg trailing) -> sleek straight legs in Mach!
-      const hoverKneeBlend = Math.max(m, cruiseRatio * 0.45);
+      // Legs & Boots: Poised asymmetric superhero levitation (left knee raised, toes pointed) -> streamlined straight legs in Mach!
+      const legStreamline = THREE.MathUtils.clamp(Math.max(m, cruiseRatio * 0.65), 0, 1);
       poseCalibratedBone(
         b.leftUpLeg,
-        THREE.MathUtils.lerp(-0.44 + breath * 0.04, 0.02, hoverKneeBlend),
-        0.03 * (1 - m),
+        THREE.MathUtils.lerp(-0.42 + breath * 0.035, 0.03, legStreamline),
+        0.025 * (1 - legStreamline),
       );
       poseCalibratedBone(
         b.leftLeg,
-        THREE.MathUtils.lerp(0.72 + drift * 0.05, 0.02, hoverKneeBlend),
+        THREE.MathUtils.lerp(0.68 + drift * 0.04, 0.04, legStreamline),
       );
       poseCalibratedBone(
+        b.leftFoot,
+        THREE.MathUtils.lerp(0.24, 0.38, legStreamline),
+      );
+      poseCalibratedBone(b.leftToe, 0);
+
+      poseCalibratedBone(
         b.rightUpLeg,
-        THREE.MathUtils.lerp(0.1 - breath * 0.03, 0.02, hoverKneeBlend),
-        -0.03 * (1 - m),
+        THREE.MathUtils.lerp(0.08 - breath * 0.025, 0.03, legStreamline),
+        -0.025 * (1 - legStreamline),
       );
       poseCalibratedBone(
         b.rightLeg,
-        THREE.MathUtils.lerp(0.22 + breath * 0.03, 0.02, hoverKneeBlend),
+        THREE.MathUtils.lerp(0.20 + breath * 0.025, 0.04, legStreamline),
       );
+      poseCalibratedBone(
+        b.rightFoot,
+        THREE.MathUtils.lerp(0.20, 0.38, legStreamline),
+      );
+      poseCalibratedBone(b.rightToe, 0);
 
-      // Organic air-current arm float in hover -> BOTH clenched fists punching straight forward in Mach!
+      // Arms: Sweep smoothly FORWARD (+Z) in a circular sagittal arc from poised hover into heroic Superman flight
+      // (Right lead fist extends forward first in fast cruise, joined by left fist at full Mach boost — zero backward chicken-wing!)
       for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
         const isL = sideIdx === 0;
         const sgn = isL ? 1 : -1;
         const armBone = isL ? b.leftArm : b.rightArm;
         const foreBone = isL ? b.leftForeArm : b.rightForeArm;
-        const uX = sgn * THREE.MathUtils.lerp(0.16, 0.05, m);
-        const uY = THREE.MathUtils.lerp(-0.94, 0.98, m);
-        const uZ = THREE.MathUtils.lerp(-0.08 - cruiseRatio * 0.22 + sgn * drift * 0.03, 0.06, m);
-        const fX = -sgn * THREE.MathUtils.lerp(0.08, 0.05, m);
-        const fY = THREE.MathUtils.lerp(-0.82 - breath * 0.03, 0.99, m);
-        const fZ = THREE.MathUtils.lerp(0.46, 0.04, m);
-        aimCalibratedLimb(armBone, b.modelRoot, uX, uY, uZ, 0, 0.3, 1, 0, 0, 1);
-        aimCalibratedLimb(foreBone, b.modelRoot, fX, fY, fZ, -sgn * 0.2, 1, 0.2, -sgn, 0, 0);
+        const handBone = isL ? b.leftHand : b.rightHand;
+
+        // Right arm leads earlier in cruise; left arm stays swept cleanly beside hip until high-Mach lock!
+        const armReach = isL
+          ? THREE.MathUtils.smoothstep(m, 0.42, 1.0)
+          : THREE.MathUtils.smoothstep(m, 0.08, 0.88);
+        const upperAng = THREE.MathUtils.lerp(-1.42 + (isL ? 0 : 0.08), 1.48, armReach);
+        const foreAng = THREE.MathUtils.lerp(-1.02 + breath * 0.03, 1.53, armReach);
+
+        const sweepFwdBoost = Math.sin(armReach * Math.PI) * 0.55;
+        const trailDrag = (1 - armReach) * (-0.06 - cruiseRatio * 0.16);
+        const uX = sgn * THREE.MathUtils.lerp(0.18, 0.08, armReach);
+        const uY = Math.sin(upperAng);
+        const uZ = Math.max(trailDrag, Math.cos(upperAng) * 0.34 + sweepFwdBoost);
+
+        const fX = sgn * THREE.MathUtils.lerp(0.06, -0.04, armReach);
+        const fY = Math.sin(foreAng);
+        const fZ = Math.max(0.12 * (1 - armReach), Math.cos(foreAng) * 0.52 + sweepFwdBoost * 0.75);
+
+        // Continuous twist-free sagittal up-normal (0, cos(ang), -sin(ang)) rotates smoothly from +Z at rest (-90°)
+        // to +Y forward (0°) to -Z overhead (+90°, skyward in horizontal Superman flight!) with ZERO 180° shoulder wring!
+        const uUpY = Math.cos(upperAng);
+        const uUpZ = -Math.sin(upperAng);
+        const fUpX = -sgn * 0.28 * armReach;
+        const fUpY = Math.cos(foreAng);
+        const fUpZ = -Math.sin(foreAng);
+
+        aimCalibratedLimb(armBone, b.modelRoot, uX, uY, uZ, 0, uUpY, uUpZ, 0, 0, 1);
+        aimCalibratedLimb(foreBone, b.modelRoot, fX, fY, fZ, fUpX, fUpY, fUpZ, 0, 0, 1);
+        if (handBone) {
+          handBone.bone.quaternion.copy(handBone.restQuat);
+        }
       }
     } else {
       // Grounded gritty combat stance, dynamic acceleration/braking weight shift, corner banking & jump suspension!
@@ -4721,21 +4908,22 @@ export class ApexOpenWorldEngine {
         Math.min(1, dt * 14),
       );
 
+      let appliedPitch = 0;
       if (this.punchAnimTimer > 0) {
-        this.hero.modelPivot.rotation.x = 0;
+        appliedPitch = 0;
       } else {
         const cruiseLean = isMoving
           ? (boosting ? 0.18 : 0.09) * moveIntensity * loadFactor
           : 0;
         const accelTilt = this.heroAccelPitch * 0.075 * loadFactor;
         const targetGroundLean = THREE.MathUtils.clamp(cruiseLean + accelTilt, -0.06, 0.25);
-        this.hero.modelPivot.rotation.x = THREE.MathUtils.lerp(
-          this.hero.modelPivot.rotation.x,
+        appliedPitch = THREE.MathUtils.lerp(
+          prevPivotPitch,
           targetGroundLean,
           Math.min(1, dt * 10),
         );
       }
-      this.hero.modelPivot.rotation.z = this.bankRoll;
+      applyPivotPitchAndBank(appliedPitch, this.bankRoll);
 
       if (isMoving || horizSpeed > 0.8) {
         this.heroAnimPhase += dt * (4.3 + horizSpeed * 0.42);
@@ -4763,10 +4951,11 @@ export class ApexOpenWorldEngine {
           ? Math.sin((this.landingTimer / 0.24) * Math.PI) * this.landingImpact
           : 0;
 
-      const appliedPitch = this.hero.modelPivot.rotation.x;
-      this.hero.modelPivot.position.y =
-        1.02 * (1 - Math.cos(appliedPitch)) + strideBob - 0.16 * landComp;
-      this.hero.modelPivot.position.z = -1.02 * Math.sin(appliedPitch);
+      this.hero.modelPivot.position.set(
+        0,
+        1.02 * (1 - Math.cos(appliedPitch)) + strideBob - 0.16 * landComp,
+        -1.02 * Math.sin(appliedPitch),
+      );
 
       animateHumanLocomotion(
         b,
@@ -4862,23 +5051,29 @@ export class ApexOpenWorldEngine {
       }
     }
 
-    this.contrailLeft.visible = this.isFlying && totalSpeed > 25;
-    this.contrailRight.visible = this.contrailLeft.visible;
-    if (this.contrailLeft.visible) {
-      const rightOff = new THREE.Vector3(
-        Math.cos(this.playerYaw) * 0.38,
-        1.02,
-        -Math.sin(this.playerYaw) * 0.38,
-      );
-      const leftOff = new THREE.Vector3(
-        -Math.cos(this.playerYaw) * 0.38,
-        1.02,
-        Math.sin(this.playerYaw) * 0.38,
-      );
-      this.contrailHistoryL.pop();
-      this.contrailHistoryL.unshift(this.playerPos.clone().add(leftOff));
-      this.contrailHistoryR.pop();
-      this.contrailHistoryR.unshift(this.playerPos.clone().add(rightOff));
+    const showContrails = this.isFlying && totalSpeed > 25;
+    const wasShowingContrails = this.contrailLeft.visible;
+    this.contrailLeft.visible = showContrails;
+    this.contrailRight.visible = showContrails;
+    if (showContrails) {
+      this.hero.root.updateMatrixWorld(true);
+      const lAnchor = this.hero.leftHand
+        ? this.hero.leftHand.getWorldPosition(new THREE.Vector3())
+        : this.playerPos.clone().add(new THREE.Vector3(-Math.cos(this.playerYaw) * 0.38, 1.02, Math.sin(this.playerYaw) * 0.38));
+      const rAnchor = this.hero.rightHand
+        ? this.hero.rightHand.getWorldPosition(new THREE.Vector3())
+        : this.playerPos.clone().add(new THREE.Vector3(Math.cos(this.playerYaw) * 0.38, 1.02, -Math.sin(this.playerYaw) * 0.38));
+      if (!wasShowingContrails) {
+        for (let i = 0; i < this.contrailHistoryL.length; i++) {
+          this.contrailHistoryL[i].copy(lAnchor);
+          this.contrailHistoryR[i].copy(rAnchor);
+        }
+      } else {
+        this.contrailHistoryL.pop();
+        this.contrailHistoryL.unshift(lAnchor);
+        this.contrailHistoryR.pop();
+        this.contrailHistoryR.unshift(rAnchor);
+      }
       this.contrailLeft.geometry.setFromPoints(this.contrailHistoryL);
       this.contrailRight.geometry.setFromPoints(this.contrailHistoryR);
     }
@@ -4913,11 +5108,12 @@ export class ApexOpenWorldEngine {
       THREE.MathUtils.clamp(-this.bankRoll * 1.45 + punchWhip, -0.55, 0.55),
       Math.min(1, dt * 7.5),
     );
-    const fallBillow = THREE.MathUtils.clamp(-this.playerVel.y * 0.022, -0.14, 0.42) * (1 - m * 0.75);
+    const fallBillow = THREE.MathUtils.clamp(-this.playerVel.y * 0.022, -0.04, 0.38) * (1 - m * 0.8);
     const capeAttr = this.hero.capeMesh.geometry.attributes.position as THREE.BufferAttribute;
     const base = this.hero.capeBasePositions;
     const capeLen = this.hero.capeLength || 1.32;
-    const windAmp = 0.042 + Math.min(0.3, totalSpeed * 0.0038);
+    // Tighten flutter amplitude into a sleek laminar slipstream during fast horizontal flight so the cape NEVER clips through APEX's back/legs!
+    const windAmp = (0.04 + Math.min(0.22, totalSpeed * 0.0032)) * (1 - m * 0.58);
     for (let i = 0; i < capeAttr.count; i++) {
       const bx = base[i * 3];
       const by = base[i * 3 + 1]; // 0.0 at collar -> -capeLen at frayed hem
@@ -4933,9 +5129,13 @@ export class ApexOpenWorldEngine {
           (windAmp * 0.35) *
           dCollar +
         this.capeTurnLag * dQuad;
-      const trail = -dCollar * Math.min(0.64, totalSpeed * 0.011) * (1 - m * 0.88) - fallBillow * dQuad * 0.65;
-      const billowY = by + fallBillow * dQuad * 0.38;
-      capeAttr.setXYZ(i, bx + waveX, Math.min(0, billowY), bz + waveZ + trail);
+      const trail =
+        -dCollar * (Math.min(0.58, totalSpeed * 0.01) * (1 - m * 0.72) + m * 0.14) -
+        fallBillow * dQuad * 0.6;
+      const billowY = by + fallBillow * dQuad * 0.36;
+      // Hard back-clearance floor: cape local Z stays strictly behind back/calves (-0.015 - dCollar * 0.085) at all speeds & pitches!
+      const safeZ = Math.min(-0.015 * dCollar - dQuad * 0.075, bz + waveZ + trail);
+      capeAttr.setXYZ(i, bx + waveX, Math.min(0, billowY), safeZ);
     }
     capeAttr.needsUpdate = true;
     if (!this.isPhoneDevice || (this.animTick & 1) === 0) {
@@ -5637,11 +5837,11 @@ export class ApexOpenWorldEngine {
     v.exploded = false;
     v.isThrown = false;
     v.hasDriver = true;
-    v.driverMesh.visible = true;
+    v.driverMesh.visible = !v.mesh.userData.isTripoVehicle;
     v.paintMat.color.setHex(v.originalColor);
-    v.paintMat.roughness = 0.20;
-    v.paintMat.metalness = 0.34;
-    v.paintMat.clearcoat = 1.0;
+    v.paintMat.roughness = (v.paintMat.userData.baseRoughness as number | undefined) ?? 0.20;
+    v.paintMat.metalness = (v.paintMat.userData.baseMetalness as number | undefined) ?? 0.34;
+    v.paintMat.clearcoat = (v.paintMat.userData.baseClearcoat as number | undefined) ?? 1.0;
     v.body.collisionResponse = true;
     v.body.collisionFilterGroup = 2;
     v.body.collisionFilterMask = 1;

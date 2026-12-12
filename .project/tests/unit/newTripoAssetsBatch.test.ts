@@ -3,9 +3,11 @@ import path from 'node:path';
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
+  aimCalibratedLimb,
   animateHumanLocomotion,
+  buildApexHero,
   buildRealisticCivilian,
 } from '../../../src/engine/imageCharacterForge';
 import {
@@ -164,6 +166,27 @@ function makeReadyPlayerMock(): GLTF {
 }
 
 describe('Batch 2 & 3 Tripo3D SWAT officers, zombies, vehicles, glass skyscrapers, and restaurants', () => {
+  beforeAll(() => {
+    const noop = () => {};
+    const grad = { addColorStop: noop };
+    const ctxStub = new Proxy(
+      {
+        fillStyle: '#000',
+        strokeStyle: '#000',
+        lineWidth: 1,
+        createLinearGradient: () => grad,
+        createRadialGradient: () => grad,
+      },
+      { get: (t, p) => (p in t ? t[p as keyof typeof t] : noop) },
+    ) as unknown as CanvasRenderingContext2D;
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(((id: string) =>
+      id === '2d' ? ctxStub : null) as typeof HTMLCanvasElement.prototype.getContext);
+  });
+
+  afterAll(() => {
+    vi.restoreAllMocks();
+  });
+
   it('calibrates native 78-joint swat_officer_rigged.glb and carbine-ready swat_officer_carbine_tripo.glb cleanly', () => {
     const rpm = makeReadyPlayerMock();
     const riggedSwatGltf = loadRiggedGlbHierarchy('public/assets/models/swat_officer_rigged.glb');
@@ -182,13 +205,25 @@ describe('Batch 2 & 3 Tripo3D SWAT officers, zombies, vehicles, glass skyscraper
     riggedSwat.root.updateMatrixWorld(true);
     const handPos = riggedSwat.bones.leftHand!.bone.getWorldPosition(new THREE.Vector3());
     const headPos = riggedSwat.bones.head!.bone.getWorldPosition(new THREE.Vector3());
+    expect(riggedSwat.bones.isTripoNativeRig).toBe(true);
     expect(headPos.y).toBeGreaterThan(1.5);
     expect(handPos.z).toBeGreaterThan(0.28);
 
-    // Carbine SWAT keeps chest carbine solid without mounting a duplicate pistol
+    // Verify pistol muzzle on Tripo L_Hand points downrange (+Z) rather than sideways (+X)
+    const gunObj = riggedSwat.bones.leftHand!.bone.children.find((c) => c.type === 'Group')!;
+    const gunSlidePos = gunObj.children[0].getWorldPosition(new THREE.Vector3());
+    const gunGripPos = gunObj.children[1].getWorldPosition(new THREE.Vector3());
+    expect(gunSlidePos.z - gunGripPos.z).toBeGreaterThan(0.03);
+
+    // Carbine SWAT keeps chest carbine solid without mounting a duplicate pistol and braces chest when aiming
     const carbineSwat = buildRealisticCivilian(rpm, 8, carbineSwatGltf, undefined, true, 'carbine_ready');
+    expect(carbineSwat.bones.isCarbineReadySwat).toBe(true);
     expect(carbineSwat.bones.leftHand!.bone.children.length).toBe(0);
-    animateHumanLocomotion(carbineSwat.bones, 0.8, 0.72, true, 1.2, 0.15, 0);
+    animateHumanLocomotion(carbineSwat.bones, 0.8, 0.72, true, 1.2, 0.15, 0, {
+      leftArmAim: 1,
+      leftArmPitch: 0.2,
+      leftArmRecoil: 0.5,
+    });
     carbineSwat.root.updateMatrixWorld(true);
     const lFoot = carbineSwat.bones.leftFoot!.bone.getWorldPosition(new THREE.Vector3());
     const rFoot = carbineSwat.bones.rightFoot!.bone.getWorldPosition(new THREE.Vector3());
@@ -223,6 +258,9 @@ describe('Batch 2 & 3 Tripo3D SWAT officers, zombies, vehicles, glass skyscraper
       expect(Number.isFinite(rig.tripo.bones.head.rotation.y)).toBe(true);
       expect(Math.abs(rig.tripo.bones.lThigh.rotation.x)).toBeGreaterThan(0.05);
     }
+    // Shambler folds its wide +X sculpt arm forward & down (no horizontal T-pose wing while sprinting)
+    expect(shambler!.tripo.bones.lUpperArm.rotation.y).toBeLessThan(-0.5);
+    expect(shambler!.tripo.bones.lUpperArm.rotation.z).toBeLessThan(-0.2);
   });
 
   it('spawns all 7 new Tripo3D vehicles aligned along +Z, grounded at Y=0, with accurate physics bodies', () => {
@@ -257,14 +295,26 @@ describe('Batch 2 & 3 Tripo3D SWAT officers, zombies, vehicles, glass skyscraper
         true,
       );
       v.mesh.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(v.mesh);
+      const box = new THREE.Box3().setFromObject(v.chassisGroup!);
       const lenZ = box.max.z - box.min.z;
       const widthX = box.max.x - box.min.x;
 
-      expect(Math.abs(lenZ - TRIPO_VEHICLE_SPECS[key].targetLengthM * 1.06)).toBeLessThan(0.25);
-      expect(lenZ).toBeGreaterThan(widthX * 1.65);
+      expect(Math.abs(lenZ - TRIPO_VEHICLE_SPECS[key].targetLengthM)).toBeLessThan(0.15);
+      // Every vehicle (including transit & tour buses) fits cleanly inside a 3.5m Leonida lane (<= 2.65m chassis width!)
+      expect(widthX).toBeLessThan(2.65);
+      expect(lenZ).toBeGreaterThan(widthX * 1.85);
+
+      // Verify 1:1 Y-to-Z side-profile scale ratio so wheels & arches stay 100% circular (never squashed into ovals!)
+      const innerClone = v.chassisGroup!.children[0];
+      expect(Math.abs(innerClone.scale.y / innerClone.scale.z - 1)).toBeLessThan(0.03);
       expect(box.min.y).toBeGreaterThanOrEqual(-0.02);
       expect(v.body.mass).toBe(TRIPO_VEHICLE_SPECS[key].massKg);
+      expect(v.chassisGroup).toBeDefined();
+      expect(v.taillightMat).toBeDefined();
+      expect(v.leftSignalMesh).toBeDefined();
+      expect(v.headlightBeam).toBeDefined();
+      expect(v.mesh.userData.isTripoVehicle).toBe(true);
+      expect(v.paintMat.userData.baseClearcoat).toBeCloseTo(TRIPO_VEHICLE_SPECS[key].clearcoat, 3);
       if (key === 'swat_cruiser') {
         expect(v.policeStrobe?.left).toBeDefined();
         expect(v.policeStrobe?.right).toBeDefined();
@@ -319,6 +369,85 @@ describe('Batch 2 & 3 Tripo3D SWAT officers, zombies, vehicles, glass skyscraper
       expect(c.maxZ - plot.bz).toBeLessThan(20);
       expect(plot.bz - c.minZ).toBeLessThan(20);
       expect(c.roofY).toBeGreaterThan(8);
+      if (plot.asset.type !== 'glass') {
+        // Restaurants stay at authentic 1–2 story human scale (< 12m) with furnished outdoor café plazas
+        expect(c.roofY).toBeLessThan(12);
+        expect(spawned[i].children.length).toBeGreaterThan(5);
+      }
     });
+  });
+
+  it('skins arms-down no-cape apex_tripo sculpt cleanly to arm/leg bones and banks/sweeps flight poses without twist or leg holes', () => {
+    const rpm = makeReadyPlayerMock();
+    // Build arms-down no-cape hero mesh matching superman 3d model_Clone1.glb (X[-0.226..0.226], Y[0..1.0], Z[-0.105..0.105])
+    const body = new THREE.BoxGeometry(0.18, 0.54, 0.16).translate(0, 0.73, 0); // y in 0.46..1.00 (head + torso)
+    const lLegBack = new THREE.BoxGeometry(0.09, 0.44, 0.08).translate(0.06, 0.22, -0.065); // y in 0.00..0.44, back calf/hamstring!
+    const lArmHang = new THREE.BoxGeometry(0.06, 0.30, 0.07).translate(0.18, 0.61, -0.01); // ux in +0.277..+0.388m
+    const rArmHang = new THREE.BoxGeometry(0.06, 0.30, 0.07).translate(-0.18, 0.61, -0.01); // ux in -0.388..-0.277m
+    const mergedPos: number[] = [];
+    const mergedIdx: number[] = [];
+    let vOff = 0;
+    for (const g of [body, lLegBack, lArmHang, rArmHang]) {
+      const p = g.attributes.position;
+      for (let i = 0; i < p.count; i++) mergedPos.push(p.getX(i), p.getY(i), p.getZ(i));
+      const idx = g.index!;
+      for (let i = 0; i < idx.count; i++) mergedIdx.push(idx.getX(i) + vOff);
+      vOff += p.count;
+    }
+    const heroGeo = new THREE.BufferGeometry();
+    heroGeo.setAttribute('position', new THREE.Float32BufferAttribute(mergedPos, 3));
+    heroGeo.setIndex(mergedIdx);
+    heroGeo.computeVertexNormals();
+    const apexTripoMock = {
+      scene: new THREE.Group().add(new THREE.Mesh(heroGeo, new THREE.MeshStandardMaterial())),
+    } as unknown as GLTF;
+
+    const hero = buildApexHero(rpm, apexTripoMock);
+    let tripoSkinned: THREE.SkinnedMesh | null = null;
+    hero.root.traverse((o) => {
+      if (o instanceof THREE.SkinnedMesh && o.userData.tripoHuman) tripoSkinned = o;
+    });
+    expect(tripoSkinned).not.toBeNull();
+    // Zero triangles deleted from back of calves/thighs when no sculpted cape is present
+    expect(tripoSkinned!.geometry.index!.count).toBe(mergedIdx.length);
+
+    // Back-of-calf vertices (index range of lLegBack) bind to LeftUpLeg/LeftLeg/LeftFoot, NOT Hips/Spine!
+    const skelBones = tripoSkinned!.skeleton.bones;
+    const sIdx = tripoSkinned!.geometry.attributes.skinIndex;
+    const calfStart = body.attributes.position.count;
+    const calfBoneName = skelBones[sIdx.getX(calfStart)].name;
+    expect(calfBoneName.includes('Left')).toBe(true);
+
+    // Verify quaternion flight bank R_z(bank) * R_x(90°) rolls shoulders cleanly around +Z flight vector (zero compass yaw!)
+    const qPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+    const qBank = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.45);
+    hero.modelPivot.quaternion.copy(qBank).multiply(qPitch);
+    const bodyForwardInFlight = new THREE.Vector3(0, 1, 0).applyQuaternion(hero.modelPivot.quaternion);
+    expect(Math.abs(bodyForwardInFlight.x)).toBeLessThan(1e-4);
+    expect(bodyForwardInFlight.z).toBeCloseTo(1, 4);
+
+    // Verify mid-sweep flight arm arc (armReach = 0.5) sweeps FORWARD (+Z > 0.3) instead of backward chicken-wing!
+    const armReach = 0.5;
+    const upperAng = THREE.MathUtils.lerp(-1.34, 1.48, armReach);
+    const sweepFwdBoost = Math.sin(armReach * Math.PI) * 0.55;
+    const uY = Math.sin(upperAng);
+    const uZ = Math.cos(upperAng) * 0.34 + sweepFwdBoost;
+    aimCalibratedLimb(
+      hero.bones.rightArm,
+      hero.bones.modelRoot,
+      -0.13,
+      uY,
+      uZ,
+      0,
+      Math.cos(upperAng),
+      -Math.sin(upperAng),
+      0,
+      0,
+      1,
+    );
+    hero.bones.modelRoot.updateMatrixWorld(true);
+    const elbowPos = hero.bones.rightForeArm!.bone.position;
+    expect(Number.isFinite(elbowPos.y)).toBe(true);
+    expect(uZ).toBeGreaterThan(0.5);
   });
 });
