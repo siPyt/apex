@@ -218,6 +218,7 @@ export interface ViceCityEnvironment {
     cz: number,
   ) => number;
   getGroundHeightAt: (x: number, z: number, currentY?: number) => number;
+  registerCollider: (b: BuildingCollider) => void;
   worldBounds: WorldBounds;
 }
 
@@ -588,6 +589,7 @@ export function buildViceCityWorld(
     queryInteriorAt,
     queryCameraSafeFraction,
     getGroundHeightAt: integratedGroundHeight,
+    registerCollider,
     worldBounds: WORLD_BOUNDS,
   };
 }

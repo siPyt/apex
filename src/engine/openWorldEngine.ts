@@ -119,6 +119,11 @@ import {
   pickTrafficVehicleKind,
   spawnSculptedDrivingVehicle,
 } from './world/vehicleModels';
+import {
+  spawnTripoWorldVehicle,
+  type TripoVehiclePresetKey,
+} from './world/tripoVehicles';
+import { spawnTripoArchitecturalBuildings } from './world/tripoBuildings';
 import { setWorldShaderTime, setWorldWindStrength } from './world/worldMaterials';
 
 /** One-handed car lift state machine (realistic body mechanics). */
@@ -804,6 +809,13 @@ export class ApexOpenWorldEngine {
         this.hero.root.position.copy(this.playerPos);
         this.scene.add(this.hero.root);
         this.spawnImportedDistricts(glbs);
+        spawnTripoArchitecturalBuildings(
+          glbs,
+          this.scene,
+          this.physicsWorld,
+          this.worldEnv.getGroundHeightAt,
+          this.worldEnv.registerCollider,
+        );
 
         // 2. Fill the avenues with a diverse, fast-flowing GTA 6 vehicle fleet across multi-lane roads (unified across Desktop, Tablet & Phone).
         const densityBudget = getCityDensityBudget('desktop');
@@ -834,17 +846,54 @@ export class ApexOpenWorldEngine {
           const vehicleIndex = i + 1;
 
           const spawnCar = () => {
-            // Ensure no active car is already parked/driving within 7m of spawn coordinates
+            const pickTripoPreset = (): { key: TripoVehiclePresetKey; gltf: NonNullable<LoadedGameGLBs['swatPoliceVehicleTripo']> } | null => {
+              if (glbs.swatPoliceVehicleTripo && (vehicleIndex === 3 || vehicleIndex % 16 === 3)) {
+                return { key: 'swat_cruiser', gltf: glbs.swatPoliceVehicleTripo };
+              }
+              if (glbs.blueCityBusTripo && (vehicleIndex === 4 || vehicleIndex % 18 === 4)) {
+                return { key: 'blue_city_bus', gltf: glbs.blueCityBusTripo };
+              }
+              if (glbs.rockTourBusTripo && (vehicleIndex === 6 || vehicleIndex % 22 === 6)) {
+                return { key: 'rock_tour_bus', gltf: glbs.rockTourBusTripo };
+              }
+              if (glbs.mercedesSuvTripo && vehicleIndex % 13 === 1) {
+                return { key: 'mercedes_suv', gltf: glbs.mercedesSuvTripo };
+              }
+              if (glbs.blackSuvTripo && vehicleIndex % 13 === 5) {
+                return { key: 'black_suv', gltf: glbs.blackSuvTripo };
+              }
+              if (glbs.tofasKartalTripo && vehicleIndex % 13 === 8) {
+                return { key: 'tofas_kartal', gltf: glbs.tofasKartalTripo };
+              }
+              if (glbs.hyundaiI10Tripo && vehicleIndex % 13 === 10) {
+                return { key: 'hyundai_i10', gltf: glbs.hyundaiI10Tripo };
+              }
+              return null;
+            };
+
+            const spawnAsSwatApc =
+              Boolean(glbs.swatVehicleTripo) && (vehicleIndex === 2 || vehicleIndex % 16 === 0);
+            const tripoPreset = spawnAsSwatApc ? null : pickTripoPreset();
+            const isLongBus =
+              tripoPreset?.key === 'blue_city_bus' || tripoPreset?.key === 'rock_tour_bus';
+            const minGap = isLongBus ? 14.5 : 8.2;
+            const shiftStep = isLongBus ? 15.5 : 9.5;
+
+            // Ensure no active car or bus is already parked/driving within safe bumper clearance
             let spawnX = vx;
             let spawnZ = vz;
-            for (const other of this.vehicles) {
-              if (Math.hypot(other.body.position.x - spawnX, other.body.position.z - spawnZ) < 7.2) {
-                if (axis === 'z') spawnZ += dir * 9.5;
-                else spawnX += dir * 9.5;
+            for (let pass = 0; pass < 3; pass++) {
+              let shifted = false;
+              for (const other of this.vehicles) {
+                if (Math.hypot(other.body.position.x - spawnX, other.body.position.z - spawnZ) < minGap) {
+                  if (axis === 'z') spawnZ += dir * shiftStep;
+                  else spawnX += dir * shiftStep;
+                  shifted = true;
+                }
               }
+              if (!shifted) break;
             }
-            const spawnAsSwatApc =
-              Boolean(glbs.swatVehicleTripo) && (vehicleIndex === 2 || vehicleIndex % 11 === 0);
+
             const car = spawnAsSwatApc
               ? spawnSwatBearcatVehicle(
                   vehicleIndex,
@@ -861,10 +910,11 @@ export class ApexOpenWorldEngine {
                   roadCoord,
                   laneIndex,
                 )
-              : vehicleIndex % 7 === 0
-                ? spawnFerrariVehicle(
+              : tripoPreset
+                ? spawnTripoWorldVehicle(
                     vehicleIndex,
-                    glbs.ferrari,
+                    tripoPreset.key,
+                    tripoPreset.gltf,
                     glbs.readyPlayer,
                     spawnX,
                     spawnZ,
@@ -877,21 +927,37 @@ export class ApexOpenWorldEngine {
                     roadCoord,
                     laneIndex,
                   )
-                : spawnSculptedDrivingVehicle(
-                    vehicleIndex,
-                    pickTrafficVehicleKind(vehicleIndex),
-                    glbs.readyPlayer,
-                    spawnX,
-                    spawnZ,
-                    axis,
-                    roadCoord,
-                    laneCoord,
-                    laneIndex,
-                    dir,
-                    this.scene,
-                    this.physicsWorld,
-                    false,
-                  );
+                : vehicleIndex % 7 === 0
+                  ? spawnFerrariVehicle(
+                      vehicleIndex,
+                      glbs.ferrari,
+                      glbs.readyPlayer,
+                      spawnX,
+                      spawnZ,
+                      axis,
+                      laneCoord,
+                      dir,
+                      this.scene,
+                      this.physicsWorld,
+                      false,
+                      roadCoord,
+                      laneIndex,
+                    )
+                  : spawnSculptedDrivingVehicle(
+                      vehicleIndex,
+                      pickTrafficVehicleKind(vehicleIndex),
+                      glbs.readyPlayer,
+                      spawnX,
+                      spawnZ,
+                      axis,
+                      roadCoord,
+                      laneCoord,
+                      laneIndex,
+                      dir,
+                      this.scene,
+                      this.physicsWorld,
+                      false,
+                    );
             this.vehicles.push(car);
           };
           if (i < initRoadCars) {
@@ -2608,15 +2674,42 @@ export class ApexOpenWorldEngine {
     if (isPolice) {
       const highAlert = this.vitals.threatLevel >= 2 || this.wantedLevel >= 2;
       const hasNewSwat = Boolean(
-        this.glbs!.swatAgentTripo || this.glbs!.scifiSoldierTripo || this.glbs!.soldierGltf,
+        this.glbs!.swatOfficerRigged ||
+          this.glbs!.swatOfficerCarbineTripo ||
+          this.glbs!.swatAgentTripo ||
+          this.glbs!.scifiSoldierTripo ||
+          this.glbs!.soldierGltf,
       );
-      // Deploy the new SWAT Agent & Sci-Fi Tactical SWAT units right onto outbreak avenues (and 80%+ under Wanted/high threat!)
+      // Deploy all 5 SWAT tactical models onto outbreak avenues (and 80%+ under Wanted/high threat!)
       const deploySwat =
         hasNewSwat && (highAlert ? seed % 5 !== 0 : seed % 3 !== 2);
 
       if (deploySwat) {
-        const swatSlot = Math.abs(seed) % 3;
-        if (swatSlot === 0 && this.glbs!.swatAgentTripo) {
+        const swatSlot = Math.abs(seed) % 5;
+        if (swatSlot === 0 && this.glbs!.swatOfficerRigged) {
+          const created = buildRealisticCivilian(
+            this.glbs!.swatOfficerRigged,
+            seed,
+            null,
+            undefined,
+            true,
+          );
+          this.scene.add(created.root);
+          return created;
+        }
+        if (swatSlot === 1 && this.glbs!.swatOfficerCarbineTripo) {
+          const created = buildRealisticCivilian(
+            this.glbs!.readyPlayer,
+            seed,
+            this.glbs!.swatOfficerCarbineTripo,
+            undefined,
+            true,
+            'carbine_ready',
+          );
+          this.scene.add(created.root);
+          return created;
+        }
+        if (swatSlot === 2 && this.glbs!.swatAgentTripo) {
           const created = buildRealisticCivilian(
             this.glbs!.readyPlayer,
             seed,
@@ -2627,7 +2720,7 @@ export class ApexOpenWorldEngine {
           this.scene.add(created.root);
           return created;
         }
-        if (swatSlot === 1 && this.glbs!.scifiSoldierTripo) {
+        if (swatSlot === 3 && this.glbs!.scifiSoldierTripo) {
           const created = buildRealisticCivilian(
             this.glbs!.readyPlayer,
             seed,
@@ -2638,11 +2731,11 @@ export class ApexOpenWorldEngine {
           this.scene.add(created.root);
           return created;
         }
-        if (this.glbs!.swatAgentTripo && !this.glbs!.soldierGltf) {
+        if (this.glbs!.swatOfficerRigged && !this.glbs!.soldierGltf) {
           const created = buildRealisticCivilian(
-            this.glbs!.readyPlayer,
+            this.glbs!.swatOfficerRigged,
             seed,
-            this.glbs!.swatAgentTripo,
+            null,
             undefined,
             true,
           );
@@ -2780,20 +2873,31 @@ export class ApexOpenWorldEngine {
     const variantSeed = this.nextEntityId++;
     let created: RealZombieRig | null = null;
     if (archetype === 'brute') {
-      if (variantSeed % 3 === 0 && this.glbs!.soldierGltf) {
+      const brutePick = variantSeed % 4;
+      if (brutePick === 0 && this.glbs!.soldierGltf) {
         created = buildRealZombie(this.glbs!.soldierGltf, archetype, null, variantSeed);
+      } else if (brutePick === 1 && this.glbs!.zombieShamblerTripo) {
+        created = buildTripoZombie(this.glbs!.zombieShamblerTripo, archetype, 'shambler');
       } else if (this.glbs!.zombieBruteTripo) {
         created = buildRealZombie(this.glbs!.readyPlayer, archetype, this.glbs!.zombieBruteTripo, variantSeed);
       }
-    } else if (archetype === 'leaper' && this.glbs!.zombieLeaperTripo) {
-      created = buildTripoZombie(this.glbs!.zombieLeaperTripo, archetype);
+    } else if (archetype === 'leaper') {
+      if (variantSeed % 2 === 1 && this.glbs!.zombieStalkerTripo) {
+        created = buildTripoZombie(this.glbs!.zombieStalkerTripo, archetype, 'stalker');
+      } else if (this.glbs!.zombieLeaperTripo) {
+        created = buildTripoZombie(this.glbs!.zombieLeaperTripo, archetype, 'leaper');
+      }
     } else if (archetype === 'sprinter') {
-      const pick = variantSeed % 5;
+      const pick = variantSeed % 7;
       if (pick === 0 && this.glbs!.zombieRiggedTripo) {
         created = buildRealZombie(this.glbs!.zombieRiggedTripo, archetype, null, variantSeed);
-      } else if (pick === 1 && this.glbs!.michelleGltf) {
+      } else if (pick === 1 && this.glbs!.zombieShamblerTripo) {
+        created = buildTripoZombie(this.glbs!.zombieShamblerTripo, archetype, 'shambler');
+      } else if (pick === 2 && this.glbs!.zombieStalkerTripo) {
+        created = buildTripoZombie(this.glbs!.zombieStalkerTripo, archetype, 'stalker');
+      } else if (pick === 3 && this.glbs!.michelleGltf) {
         created = buildRealZombie(this.glbs!.michelleGltf, archetype, null, variantSeed);
-      } else if (pick === 2 && this.glbs!.soldierGltf) {
+      } else if (pick === 4 && this.glbs!.soldierGltf) {
         created = buildRealZombie(this.glbs!.soldierGltf, archetype, null, variantSeed);
       } else if (this.glbs!.zombieTripo) {
         created = buildTripoZombie(this.glbs!.zombieTripo, archetype);
@@ -6237,10 +6341,10 @@ export class ApexOpenWorldEngine {
       return;
     }
 
-    // Find a nearby patrolling SWAT BearCat APC close to active zombies or Wanted player
+    // Find a nearby patrolling SWAT BearCat APC or SWAT Tactical Interceptor close to active zombies or Wanted player
     for (const v of this.vehicles) {
       if (
-        v.vehicleKind !== 'swat_apc' ||
+        (v.vehicleKind !== 'swat_apc' && v.vehicleKind !== 'swat_cruiser') ||
         v.exploded ||
         v.isHeld ||
         v.isThrown ||

@@ -47,6 +47,8 @@ export const TRIPO_ZOMBIE_JOINTS: Record<string, V3> = {
   rToe: [-0.04, 0.04, -0.45],
 };
 
+export type TripoZombieSculptVariant = 'default' | 'leaper' | 'shambler' | 'stalker';
+
 /** Joint centres in normalised `zombie_leaper_tripo.glb` (+31 deg Y aligned down +Z). */
 const TRIPO_LEAPER_JOINTS: Record<string, V3> = {
   hips: [0.02, 0.42, -0.22],
@@ -71,6 +73,58 @@ const TRIPO_LEAPER_JOINTS: Record<string, V3> = {
   rKnee: [-0.23, 0.24, -0.14],
   rAnkle: [-0.29, 0.09, -0.20],
   rToe: [-0.30, 0.04, -0.27],
+};
+
+/** Joint centres in normalised `zombie_shambler_tripo.glb` (`Zombies.glb`, natively facing +Z). */
+export const TRIPO_SHAMBLER_JOINTS: Record<string, V3> = {
+  hips: [0.005, 0.467, -0.016],
+  spine: [0.032, 0.579, 0.0],
+  chest: [0.044, 0.705, -0.038],
+  neck: [0.060, 0.797, -0.064],
+  head: [0.041, 0.895, -0.043],
+  crown: [0.038, 0.985, -0.040],
+  lShoulder: [0.195, 0.755, -0.095],
+  lElbow: [0.352, 0.725, -0.125],
+  lWrist: [0.445, 0.698, -0.102],
+  lFingers: [0.515, 0.690, -0.092],
+  rShoulder: [-0.185, 0.745, 0.012],
+  rElbow: [-0.335, 0.680, 0.065],
+  rWrist: [-0.415, 0.545, 0.142],
+  rFingers: [-0.475, 0.435, 0.195],
+  lHip: [0.115, 0.445, -0.018],
+  lKnee: [0.185, 0.272, 0.002],
+  lAnkle: [0.328, 0.089, 0.010],
+  lToe: [0.345, 0.024, 0.085],
+  rHip: [-0.120, 0.445, -0.028],
+  rKnee: [-0.177, 0.265, -0.083],
+  rAnkle: [-0.303, 0.088, -0.194],
+  rToe: [-0.325, 0.026, -0.105],
+};
+
+/** Joint centres in normalised `zombie_stalker_tripo.glb` (`Zombies (1).glb`, natively facing +Z). */
+export const TRIPO_STALKER_JOINTS: Record<string, V3> = {
+  hips: [0.016, 0.476, -0.127],
+  spine: [0.039, 0.583, -0.077],
+  chest: [0.032, 0.693, -0.059],
+  neck: [0.072, 0.802, -0.027],
+  head: [0.138, 0.892, -0.030],
+  crown: [0.165, 0.985, -0.020],
+  lShoulder: [0.185, 0.748, -0.088],
+  lElbow: [0.295, 0.715, -0.122],
+  lWrist: [0.355, 0.625, -0.152],
+  lFingers: [0.405, 0.595, -0.175],
+  rShoulder: [-0.165, 0.735, -0.035],
+  rElbow: [-0.245, 0.665, -0.010],
+  rWrist: [-0.325, 0.525, 0.045],
+  rFingers: [-0.375, 0.415, 0.115],
+  lHip: [0.145, 0.445, -0.105],
+  lKnee: [0.269, 0.274, -0.043],
+  lAnkle: [0.323, 0.098, -0.081],
+  lToe: [0.368, 0.022, -0.018],
+  rHip: [-0.145, 0.445, -0.055],
+  rKnee: [-0.248, 0.256, 0.078],
+  rAnkle: [-0.229, 0.102, -0.001],
+  rToe: [-0.178, 0.022, -0.160],
 };
 
 export type TripoZombieBoneName =
@@ -124,6 +178,7 @@ export function skinTripoZombieGeometry(
   const pos = geometry.attributes.position;
   const bones = TRIPO_ZOMBIE_BONES;
   const isLeaper = joints === TRIPO_LEAPER_JOINTS;
+  const isWidePackZombie = joints === TRIPO_SHAMBLER_JOINTS || joints === TRIPO_STALKER_JOINTS;
   const segs = bones.map(
     (b) => new THREE.Line3(new THREE.Vector3(...joints[b.from]), new THREE.Vector3(...joints[b.to])),
   );
@@ -147,6 +202,19 @@ export function skinTripoZombieGeometry(
       ) {
         dist[b] = 1e6;
       } else if (isLeaper && p.x < -0.145 && p.z > 0.25 && (bName === 'head' || bName === 'chest')) {
+        dist[b] = 1e6;
+      } else if (
+        isWidePackZombie &&
+        Math.abs(p.x) < 0.15 &&
+        (bName.includes('Arm') || bName.includes('Hand'))
+      ) {
+        dist[b] = 1e6;
+      } else if (
+        isWidePackZombie &&
+        Math.abs(p.x) > 0.29 &&
+        p.y > 0.34 &&
+        (bName.includes('Thigh') || bName.includes('Shin') || bName === 'hips' || bName === 'spine')
+      ) {
         dist[b] = 1e6;
       } else {
         dist[b] = segs[b].closestPointToPoint(p, true, q).distanceTo(p) / bones[b].radius;
@@ -303,7 +371,10 @@ function zombieMaterial(base: THREE.Material, tint: number): THREE.Material {
   return m;
 }
 
-function getTripoTemplate(gltf: GLTF): TripoTemplate | null {
+function getTripoTemplate(
+  gltf: GLTF,
+  sculptVariant?: TripoZombieSculptVariant,
+): TripoTemplate | null {
   const cached = templateCache.get(gltf);
   if (cached !== undefined) return cached;
   let tpl: TripoTemplate | null = null;
@@ -314,15 +385,31 @@ function getTripoTemplate(gltf: GLTF): TripoTemplate | null {
     geometry.computeBoundingBox();
     const box = geometry.boundingBox!;
     const h = box.max.y - box.min.y;
-    const isLeaperSculpt =
+    const autoLeaper =
       src.name.includes('6093d7be') ||
       (src.parent?.name?.includes('6093d7be') ?? false) ||
       (h > 1e-4 && (box.max.z - box.min.z) / h > 0.92 && (box.max.x - box.min.x) / h > 0.85);
-    const joints = isLeaperSculpt ? TRIPO_LEAPER_JOINTS : TRIPO_ZOMBIE_JOINTS;
+    const resolvedVariant: TripoZombieSculptVariant =
+      sculptVariant ?? (autoLeaper ? 'leaper' : 'default');
+    const isAdditiveSculpt = resolvedVariant !== 'default';
+    const joints =
+      resolvedVariant === 'shambler'
+        ? TRIPO_SHAMBLER_JOINTS
+        : resolvedVariant === 'stalker'
+          ? TRIPO_STALKER_JOINTS
+          : resolvedVariant === 'leaper'
+            ? TRIPO_LEAPER_JOINTS
+            : TRIPO_ZOMBIE_JOINTS;
+    const yawRad =
+      resolvedVariant === 'leaper'
+        ? LEAPER_YAW
+        : resolvedVariant === 'default'
+          ? MODEL_YAW
+          : 0;
     if (h > 1e-4) {
       geometry.translate(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
       geometry.scale(1 / h, 1 / h, 1 / h);
-      geometry.rotateY(isLeaperSculpt ? LEAPER_YAW : MODEL_YAW);
+      if (yawRad !== 0) geometry.rotateY(yawRad);
       skinTripoZombieGeometry(geometry, joints);
       geometry.computeBoundingSphere();
       const bounds = geometry.boundingSphere!.clone();
@@ -332,7 +419,7 @@ function getTripoTemplate(gltf: GLTF): TripoTemplate | null {
         geometry,
         bounds,
         joints,
-        isLeaperSculpt,
+        isLeaperSculpt: isAdditiveSculpt,
         materials: {
           sprinter: zombieMaterial(base, ARCHETYPE_TINT.sprinter),
           leaper: zombieMaterial(base, ARCHETYPE_TINT.leaper),
@@ -396,8 +483,12 @@ function getContactMaterial(): THREE.MeshBasicMaterial {
 }
 
 /** Builds one zombie from the Tripo GLB (null when the GLB holds no usable mesh, so callers can fall back). */
-export function buildTripoZombie(gltf: GLTF, archetype: ZombieArchetype): TripoZombieRig | null {
-  const tpl = getTripoTemplate(gltf);
+export function buildTripoZombie(
+  gltf: GLTF,
+  archetype: ZombieArchetype,
+  sculptVariant?: TripoZombieSculptVariant,
+): TripoZombieRig | null {
+  const tpl = getTripoTemplate(gltf, sculptVariant);
   if (!tpl) return null;
   const scale = ARCHETYPE_SCALE[archetype];
 

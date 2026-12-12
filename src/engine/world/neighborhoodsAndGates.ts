@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import type { BuildingCollider, DestructibleProp, DestructiblePropKind } from '../viceCityWorld';
 import { isCityParkBlock, isReservedCorridorBlock } from './worldLayout';
+import { isTripoReservedBuildingBlock } from './tripoBuildings';
 import {
   createArtDecoStuccoMaterial,
   createGroundContactShadowMaterial,
@@ -31,6 +32,7 @@ export function blockSporadicHash(bx: number, bz: number, salt = 0): number {
 export type CustomBlockKind =
   | 'none'
   | 'signature_landmark'
+  | 'tripo_building'
   | 'twisted_condo'
   | 'cyl_condo'
   | 'brick_alley'
@@ -78,6 +80,14 @@ export function getCustomNeighborhoodBlockInfo(
       needsLawnPad: bx === -200 && bz === 200,
       needsDirtYard: false,
       kind: 'signature_landmark',
+    };
+  }
+  if (isTripoReservedBuildingBlock(bx, bz)) {
+    return {
+      occupied: true,
+      needsLawnPad: false,
+      needsDirtYard: false,
+      kind: 'tripo_building',
     };
   }
   // Keep Vice Port container terminal clear on East Peninsula south-east

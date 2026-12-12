@@ -168,9 +168,36 @@ function calibrateHumanSkeleton(modelRoot: THREE.Object3D): CalibratedHumanSkele
     };
   };
 
+  const TRIPO_BONE_ALIASES: Record<string, string> = {
+    Hip: 'Hips',
+    Waist: 'Spine',
+    Spine01: 'Spine1',
+    Spine02: 'Spine2',
+    NeckTwist01: 'Neck',
+    L_Eye: 'LeftEye',
+    R_Eye: 'RightEye',
+    L_Clavicle: 'LeftShoulder',
+    L_Upperarm: 'LeftArm',
+    L_Forearm: 'LeftForeArm',
+    L_Hand: 'LeftHand',
+    R_Clavicle: 'RightShoulder',
+    R_Upperarm: 'RightArm',
+    R_Forearm: 'RightForeArm',
+    R_Hand: 'RightHand',
+    L_Thigh: 'LeftUpLeg',
+    L_Calf: 'LeftLeg',
+    L_Foot: 'LeftFoot',
+    L_ToeBase: 'LeftToeBase',
+    R_Thigh: 'RightUpLeg',
+    R_Calf: 'RightLeg',
+    R_Foot: 'RightFoot',
+    R_ToeBase: 'RightToeBase',
+  };
+
   const found: Record<string, THREE.Object3D> = {};
   modelRoot.traverse((obj) => {
-    const clean = obj.name.replace(/^mixamorig:/, '');
+    const stripped = obj.name.replace(/^mixamorig:/, '');
+    const clean = TRIPO_BONE_ALIASES[stripped] ?? stripped;
     if (
       [
         'Hips',
@@ -3504,6 +3531,7 @@ interface TripoHumanMountOptions {
   apexCleanup?: boolean;
   meshName?: string;
   policeRig?: boolean;
+  poseHint?: 'carbine_ready';
 }
 
 /**
@@ -3616,8 +3644,9 @@ function mountTripoGlbOnApexSkeleton(
 
   const isPolice = Boolean(options.policeRig);
   const normWidth = (rawBox.max.x - rawBox.min.x) * normScale;
-  const isWideAPosePolice = isPolice && normWidth >= 0.95; // e.g. sci-fi soldier 45-deg A-pose (1.10m span)
-  const isWideStanceSwat = isPolice && !isWideAPosePolice && normWidth >= 0.74; // e.g. agente swat wide tactical stance (0.785m span)
+  const isCarbineReadySwat = isPolice && options.poseHint === 'carbine_ready';
+  const isWideAPosePolice = isPolice && !isCarbineReadySwat && normWidth >= 0.95; // e.g. sci-fi soldier 45-deg A-pose (1.10m span)
+  const isWideStanceSwat = isPolice && !isCarbineReadySwat && !isWideAPosePolice && normWidth >= 0.74; // e.g. agente swat wide tactical stance (0.785m span)
   const isArmsDown = !options.apexCleanup && (isPolice || normWidth < 0.78);
 
   // Align central spine X/Z to torso/head centroid when asymmetric feet skew the raw AABB
@@ -3686,6 +3715,12 @@ function mountTripoGlbOnApexSkeleton(
       aimBoneSegmentInCloned(cloned, boneMap.get('LeftLeg'), boneMap.get('LeftFoot'), new THREE.Vector3(0.28, 0.10, -0.09), fwdZ);
       aimBoneSegmentInCloned(cloned, boneMap.get('RightUpLeg'), boneMap.get('RightLeg'), new THREE.Vector3(-0.20, 0.54, -0.06), fwdZ);
       aimBoneSegmentInCloned(cloned, boneMap.get('RightLeg'), boneMap.get('RightFoot'), new THREE.Vector3(-0.25, 0.10, -0.08), fwdZ);
+    } else if (isCarbineReadySwat) {
+      // Conform legs to carbine-ready SWAT boots (`swat_officer_carbine_tripo.glb`) while keeping two-handed chest carbine solid on Spine2
+      aimBoneSegmentInCloned(cloned, boneMap.get('LeftUpLeg'), boneMap.get('LeftLeg'), new THREE.Vector3(0.20, 0.54, -0.05), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('LeftLeg'), boneMap.get('LeftFoot'), new THREE.Vector3(0.28, 0.10, -0.05), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('RightUpLeg'), boneMap.get('RightLeg'), new THREE.Vector3(-0.18, 0.54, -0.09), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('RightLeg'), boneMap.get('RightFoot'), new THREE.Vector3(-0.24, 0.10, -0.14), fwdZ);
     } else {
       // Conform RPM A-pose arms straight down beside the ribs so shoulders/elbows/wrists/gun bind accurately
       aimBoneSegmentInCloned(cloned, boneMap.get('LeftShoulder'), boneMap.get('LeftArm'), new THREE.Vector3(0.185, 1.44, -0.04), fwdZ);
@@ -3865,6 +3900,7 @@ function mountTripoGlbOnApexSkeleton(
       // Partition outer arms/hands cleanly from torso/hips/thighs on arms-down, wide-SWAT & A-pose Tripo sculpts
       const isBackpackAntenna = isWideAPosePolice && uy > 1.48 && uz < -0.10;
       const inLeftArm =
+        !isCarbineReadySwat &&
         !isBackpackAntenna &&
         ((isWideAPosePolice && uy >= 0.78 && uy <= 1.48 && ux >= 0.19) ||
           (!isWideAPosePolice &&
@@ -3877,6 +3913,7 @@ function mountTripoGlbOnApexSkeleton(
               (isPolice && uy < 0.56 && ux >= 0.196))) ||
           (isBroadBrute && uy >= 0.63 && uy <= 1.42 && ux >= 0.27));
       const inRightArm =
+        !isCarbineReadySwat &&
         !isBackpackAntenna &&
         ((isWideAPosePolice && uy >= 0.78 && uy <= 1.48 && ux <= -0.19) ||
           (!isWideAPosePolice &&
@@ -3902,6 +3939,9 @@ function mountTripoGlbOnApexSkeleton(
           continue;
         }
         if (isBackpackAntenna && (s.name.includes('Shoulder') || s.name.includes('Arm') || s.name.includes('Hand'))) {
+          continue;
+        }
+        if (isCarbineReadySwat && (s.name.includes('Shoulder') || s.name.includes('Arm') || s.name.includes('Hand'))) {
           continue;
         }
         // Keep central broad neck/traps & head purely on Head/Neck/Spine2 so brute shoulder swings don't shear the neck
@@ -4164,7 +4204,7 @@ function mountTripoGlbOnApexSkeleton(
   });
 
   if (mountedCount > 0 && isPolice) {
-    if (isWideStanceSwat || isWideAPosePolice) {
+    if (isWideStanceSwat || isWideAPosePolice || isCarbineReadySwat) {
       // Straighten wide-stance SWAT boots symmetrically under hips so gait tracks straight
       aimBoneSegmentInCloned(cloned, boneMap.get('LeftUpLeg'), boneMap.get('LeftLeg'), new THREE.Vector3(0.118, 0.55, -0.01), fwdZ);
       aimBoneSegmentInCloned(cloned, boneMap.get('LeftLeg'), boneMap.get('LeftFoot'), new THREE.Vector3(0.128, 0.10, 0.005), fwdZ);
@@ -5314,6 +5354,7 @@ export function buildRealisticCivilian(
   tripoGltf?: GLTF | null,
   tripoMeshName?: string,
   isPolice = false,
+  poseHint?: 'carbine_ready',
 ): CivilianExactRig {
   const root = new THREE.Group();
 
@@ -5330,6 +5371,11 @@ export function buildRealisticCivilian(
     !isSoldierBase &&
     (cloned.getObjectByName('Ch03') !== undefined ||
       cloned.getObjectByName('mixamorig:Hips') !== undefined);
+  const isTripoNativeRigBase =
+    !isRPMBase &&
+    !isSoldierBase &&
+    !isMichelleBase &&
+    cloned.getObjectByName('Hip') !== undefined;
   if (isSoldierBase) {
     const charNode = cloned.getObjectByName('Character') ?? cloned.children[0];
     if (charNode) {
@@ -5338,14 +5384,28 @@ export function buildRealisticCivilian(
       );
     }
   }
-  // Realistic human stature diversity: 5'6"–5'9" women (Michelle), 6'0" SWAT Vanguard, 5'8"–6'0" men (RPM)
+  let baseUnitNormalize = 1;
+  if (isTripoNativeRigBase) {
+    cloned.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(cloned);
+    const rawH = box.max.y - box.min.y;
+    if (rawH > 0.1 && rawH < 1.35) {
+      baseUnitNormalize = 1.85 / rawH;
+      cloned.position.y = -box.min.y * baseUnitNormalize;
+    }
+  }
+  // Realistic human stature diversity: 5'6"–5'9" women (Michelle), 6'0" SWAT Vanguard / Tripo SWAT, 5'8"–6'0" men (RPM)
   const heightScale = isMichelleBase
     ? 1.04 + (seed % 4) * 0.022
-    : isSoldierBase
+    : isSoldierBase || isTripoNativeRigBase
       ? 0.99 + (seed % 3) * 0.015
       : 0.95 + (seed % 4) * 0.02;
   const widthTaper = isPolice ? 1.03 : 0.96 + (seed % 5) * 0.022;
-  cloned.scale.set(heightScale * widthTaper, heightScale, heightScale * widthTaper);
+  cloned.scale.set(
+    heightScale * widthTaper * baseUnitNormalize,
+    heightScale * baseUnitNormalize,
+    heightScale * widthTaper * baseUnitNormalize,
+  );
   root.add(cloned);
 
   let bones = calibrateHumanSkeleton(cloned);
@@ -5360,12 +5420,14 @@ export function buildRealisticCivilian(
   cloned.traverse((obj) => {
     // Natural anatomical finger cascade (eliminates stiff flat T-pose mannequin paddles) + snug prop/weapon grip!
     const cleanFinger = obj.name.replace(/^mixamorig:/, '');
-    const fingerMatch = /^(Left|Right)Hand(Thumb|Index|Middle|Ring|Pinky)([123])$/.exec(cleanFinger);
+    const fingerMatch =
+      /^(Left|Right)Hand(Thumb|Index|Middle|Ring|Pinky)([123])$/.exec(cleanFinger) ??
+      /^(L|R)_(Thumb|Index|Middle|Ring|Pinky)0([123])$/.exec(cleanFinger);
     if (fingerMatch) {
-      const isLeftHand = fingerMatch[1] === 'Left';
+      const isLeftHand = fingerMatch[1] === 'Left' || fingerMatch[1] === 'L';
       const digit = fingerMatch[2];
       const jointIdx = Number(fingerMatch[3]);
-      const grippingGun = isPolice && isSoldierBase && isLeftHand;
+      const grippingGun = isPolice && (isSoldierBase || isTripoNativeRigBase) && isLeftHand;
       const grippingProp = !isPolice && hasRightHandProp && !isLeftHand;
       if (grippingGun) {
         if (digit === 'Thumb') {
@@ -5419,6 +5481,34 @@ export function buildRealisticCivilian(
           swatMat.roughness = Math.max(0.46, orig.roughness);
         }
         obj.material = swatMat;
+        obj.castShadow = true;
+        shadowMeshes.push(obj);
+      } else if (isTripoNativeRigBase && orig) {
+        const tripoRigMat = orig.clone();
+        tripoRigMat.envMapIntensity = 1.32;
+        if (tripoRigMat.normalMap) {
+          tripoRigMat.normalScale = new THREE.Vector2(1.38, 1.38);
+        }
+        tripoRigMat.customProgramCacheKey = () => 'apex-tripo-rigged-swat-v1';
+        tripoRigMat.onBeforeCompile = (shader) => {
+          shader.fragmentShader = shader.fragmentShader
+            .replace(
+              '#include <color_fragment>',
+              `#include <color_fragment>
+               float trLuma = max(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+               diffuseColor.rgb *= mix(1.22, 1.0, smoothstep(0.04, 0.34, trLuma));
+              `,
+            )
+            .replace(
+              '#include <lights_fragment_end>',
+              `#include <lights_fragment_end>
+               float trRimF = 1.0 - saturate(dot(geometryNormal, geometryViewDir));
+               float trRim = trRimF * trRimF * trRimF;
+               reflectedLight.indirectDiffuse += diffuseColor.rgb * trRim * 0.24 + vec3(0.028, 0.036, 0.048) * trRim;
+              `,
+            );
+        };
+        obj.material = tripoRigMat;
         obj.castShadow = true;
         shadowMeshes.push(obj);
       } else if (isMichelleBase && orig) {
@@ -5526,12 +5616,13 @@ export function buildRealisticCivilian(
     }
   });
 
-  let needsHandgunProp = isSoldierBase;
+  let needsHandgunProp = isSoldierBase || isTripoNativeRigBase;
   const mountedHead = cloned.getObjectByName('Wolf3D_Head') as THREE.SkinnedMesh | null;
   if (tripoGltf && mountedHead?.skeleton) {
     const mounted = mountTripoGlbOnApexSkeleton(tripoGltf, cloned, mountedHead.skeleton, {
       meshName: tripoMeshName,
       policeRig: isPolice,
+      poseHint,
     });
     if (mounted) {
       bones = calibrateHumanSkeleton(cloned);
