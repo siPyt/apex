@@ -117,7 +117,9 @@ import {
   evaluateBezierTurn,
   getVehicleHalfExtents,
   resolveActiveVehicleCollisions,
+  resolveCharacterVsVehicles,
   testVehicleHitCharacter,
+  type VehicleOBBContact,
 } from './world/trafficPhysicsHelpers';
 import {
   pickTrafficVehicleKind,
@@ -132,6 +134,65 @@ import {
   TRIPO_BUILDING_PLOTS,
 } from './world/tripoBuildings';
 import { setWorldShaderTime, setWorldWindStrength } from './world/worldMaterials';
+
+/**
+ * Builds a zombie rig exclusively from the user's Tripo3D zombie graphics (`zombie_tripo`,
+ * `zombie_shambler_tripo`, `zombie_stalker_tripo`, `zombie_leaper_tripo`, `zombie_rigged_tripo`,
+ * `zombie_brute_tripo`) whenever any of them are loaded — never generic Michelle/Soldier NPC meshes.
+ */
+export function buildUserZombieGraphicRig(
+  glbs: LoadedGameGLBs,
+  archetype: ZombieArchetype,
+  variantSeed: number,
+): RealZombieRig {
+  const builders: Array<() => RealZombieRig | null> = [];
+
+  if (archetype === 'brute') {
+    if (glbs.zombieBruteTripo) {
+      builders.push(() => buildRealZombie(glbs.readyPlayer, archetype, glbs.zombieBruteTripo, variantSeed));
+    }
+    if (glbs.zombieShamblerTripo) {
+      builders.push(() => buildTripoZombie(glbs.zombieShamblerTripo!, archetype, 'shambler'));
+    }
+  } else if (archetype === 'leaper') {
+    if (glbs.zombieLeaperTripo) {
+      builders.push(() => buildTripoZombie(glbs.zombieLeaperTripo!, archetype, 'leaper'));
+    }
+    if (glbs.zombieStalkerTripo) {
+      builders.push(() => buildTripoZombie(glbs.zombieStalkerTripo!, archetype, 'stalker'));
+    }
+  }
+
+  if (builders.length === 0) {
+    if (glbs.zombieTripo) {
+      builders.push(() => buildTripoZombie(glbs.zombieTripo!, archetype, 'default'));
+    }
+    if (glbs.zombieShamblerTripo) {
+      builders.push(() => buildTripoZombie(glbs.zombieShamblerTripo!, archetype, 'shambler'));
+    }
+    if (glbs.zombieStalkerTripo) {
+      builders.push(() => buildTripoZombie(glbs.zombieStalkerTripo!, archetype, 'stalker'));
+    }
+    if (glbs.zombieRiggedTripo) {
+      builders.push(() => buildRealZombie(glbs.zombieRiggedTripo!, archetype, null, variantSeed));
+    }
+    if (glbs.zombieLeaperTripo) {
+      builders.push(() => buildTripoZombie(glbs.zombieLeaperTripo!, archetype, 'leaper'));
+    }
+    if (glbs.zombieBruteTripo) {
+      builders.push(() => buildRealZombie(glbs.readyPlayer, archetype, glbs.zombieBruteTripo, variantSeed));
+    }
+  }
+
+  if (builders.length > 0) {
+    const start = Math.abs(variantSeed) % builders.length;
+    for (let offset = 0; offset < builders.length; offset++) {
+      const built = builders[(start + offset) % builders.length]();
+      if (built) return built;
+    }
+  }
+  return buildRealZombie(glbs.readyPlayer, archetype, null, variantSeed);
+}
 
 /** One-handed car lift state machine (realistic body mechanics). */
 type CarLiftPhase = 'none' | 'reach' | 'press' | 'hold' | 'windup' | 'follow';
@@ -267,9 +328,19 @@ interface TransientVFX {
   flickerSeed?: number;
 }
 
+export interface EngineLoadProgress {
+  /** Normalized 0..1 loading progress. */
+  progress: number;
+  /** Human-readable loading stage for the loading screen readout. */
+  stage: string;
+  /** True once APEX, initial traffic/hordes, shaders, and first 3D frame are rendered. */
+  ready: boolean;
+}
+
 export interface EngineCallbacks {
   onTelemetry: (snapshot: TelemetrySnapshot) => void;
   onAnnouncement: (headline: string, subtext?: string) => void;
+  onLoadProgress?: (info: EngineLoadProgress) => void;
 }
 
 export class ApexOpenWorldEngine {
@@ -378,6 +449,7 @@ export class ApexOpenWorldEngine {
   private punchAnimTimer = 0;
   private punchHandSide = -1;
   private punchFovKick = 0;
+  private carImpactAudioCooldown = 0;
   private adaptiveDprScale = 1.0;
   private camOcclusionFrac = 1.0;
   // Start grounded right on Downtown Leonida / Neon Palm Boulevard surrounded by bustling city life.
@@ -442,6 +514,8 @@ export class ApexOpenWorldEngine {
   private rafId = 0;
   private disposed = false;
   private paused = false;
+  private awaitingReadyRender = false;
+  private loadReadyEmitted = false;
   private webglContextLost = false;
   private clock = new THREE.Clock();
   private telemetryTimer = 0;
@@ -457,10 +531,21 @@ export class ApexOpenWorldEngine {
   constructor(container: HTMLElement, callbacks: EngineCallbacks) {
     this.container = container;
     this.callbacks = callbacks;
+    this.reportLoadProgress(0.10, 'INITIALIZING HDR PIPELINE & LIGHTING');
     this.initScene();
+    this.reportLoadProgress(0.18, 'BUILDING GREATER LEONIDA METROPOLIS');
     this.initWorldAndEntities();
     this.bindInputs();
     this.animate();
+  }
+
+  private reportLoadProgress(progress: number, stage: string, ready = false): void {
+    if (this.disposed) return;
+    this.callbacks.onLoadProgress?.({
+      progress: Math.max(0, Math.min(1, progress)),
+      stage,
+      ready,
+    });
   }
 
   private initScene(): void {
@@ -807,10 +892,18 @@ export class ApexOpenWorldEngine {
     this.contrailRight.frustumCulled = false;
     this.scene.add(this.contrailLeft, this.contrailRight);
 
-    loadCoreGLBAssets()
+    this.reportLoadProgress(0.24, 'STREAMING 3D MODELS (0 / 10)');
+
+    loadCoreGLBAssets((p) => {
+      this.reportLoadProgress(
+        0.24 + p.fraction * 0.56,
+        `STREAMING 3D MODELS (${p.loadedCount} / ${p.totalCount}) · ${p.label}`,
+      );
+    })
       .then((glbs) => {
         if (this.disposed) return;
         this.glbs = glbs;
+        this.reportLoadProgress(0.84, 'SPAWNING APEX, TRAFFIC FLEET & OUTBREAK HORDES');
 
         // 1. Spawn Helghast-Style Tactical Armored APEX immediately on fast Stage-1 core boot (zero startup stall!)
         this.hero = buildApexHero(glbs.readyPlayer, glbs.apexTripo);
@@ -1122,6 +1215,14 @@ export class ApexOpenWorldEngine {
 
         this.flamingos = spawnSouthBeachFlamingos(glbs.flamingo, this.scene);
 
+        this.reportLoadProgress(0.95, 'COMPILING GPU SHADERS & RENDERING LEONIDA');
+        try {
+          this.renderer.compile(this.scene, this.camera);
+        } catch {
+          // Ignore shader precompile errors in headless test contexts
+        }
+        this.awaitingReadyRender = true;
+
         this.callbacks.onAnnouncement(
           'APEX // GREATER LEONIDA OUTBREAK',
           `6'2" Street Scale • [Click] Forked Lightning • [F / Space] Fly Across 35 km²`,
@@ -1129,6 +1230,8 @@ export class ApexOpenWorldEngine {
       })
       .catch((err) => {
         console.error('Failed loading GLB assets:', err);
+        this.loadReadyEmitted = true;
+        this.reportLoadProgress(1, 'READY', true);
       });
   }
 
@@ -2053,8 +2156,7 @@ export class ApexOpenWorldEngine {
     const fwdX = Math.sin(newYaw);
     const fwdZ = Math.cos(newYaw);
 
-    const shape = v.body.shapes[0];
-    const halfH = shape instanceof CANNON.Box ? shape.halfExtents.y : (v.halfHeight ?? 0.58);
+    const { halfW, halfH, halfL } = getVehicleHalfExtents(v);
     const nextX = THREE.MathUtils.clamp(
       v.body.position.x + fwdX * this.drivingSpeed * dt,
       -WORLD_BOUNDS.clampExtent,
@@ -2066,25 +2168,40 @@ export class ApexOpenWorldEngine {
       WORLD_BOUNDS.clampExtent,
     );
     const groundY = Math.max(-0.1, this.worldEnv.getGroundHeightAt(nextX, nextZ, v.body.position.y));
-    const hitB = this.worldEnv.queryBuildingAt(nextX, nextZ, 1.35, groundY);
-
-    if (!hitB || groundY >= hitB.roofY - 1.1) {
-      v.body.position.x = nextX;
-      v.body.position.z = nextZ;
-    } else {
-      const curX = v.body.position.x;
-      const curZ = v.body.position.z;
-      const hitX = this.worldEnv.queryBuildingAt(nextX, curZ, 1.35, groundY);
-      const hitZ = this.worldEnv.queryBuildingAt(curX, nextZ, 1.35, groundY);
-      if (!hitX || groundY >= hitX.roofY - 1.1) {
-        v.body.position.x = nextX;
-        this.drivingSpeed *= 0.88;
-      } else if (!hitZ || groundY >= hitZ.roofY - 1.1) {
-        v.body.position.z = nextZ;
-        this.drivingSpeed *= 0.88;
+    const axle = Math.max(0.15, halfL - halfW);
+    const prevX = v.body.position.x;
+    const prevZ = v.body.position.z;
+    const frontStep = this.worldEnv.resolveCharacterWallStep(
+      prevX + fwdX * axle,
+      prevZ + fwdZ * axle,
+      nextX + fwdX * axle,
+      nextZ + fwdZ * axle,
+      halfW + 0.08,
+      groundY,
+    );
+    let resolvedX = frontStep.x - fwdX * axle;
+    let resolvedZ = frontStep.z - fwdZ * axle;
+    const rearStep = this.worldEnv.resolveCharacterWallStep(
+      prevX - fwdX * axle,
+      prevZ - fwdZ * axle,
+      resolvedX - fwdX * axle,
+      resolvedZ - fwdZ * axle,
+      halfW + 0.08,
+      groundY,
+    );
+    resolvedX = rearStep.x + fwdX * axle;
+    resolvedZ = rearStep.z + fwdZ * axle;
+    v.body.position.x = resolvedX;
+    v.body.position.z = resolvedZ;
+    if (frontStep.hitWall || rearStep.hitWall) {
+      const wnX = frontStep.hitWall ? frontStep.normalX : rearStep.normalX;
+      const wnZ = frontStep.hitWall ? frontStep.normalZ : rearStep.normalZ;
+      const headOn = Math.abs(fwdX * wnX + fwdZ * wnZ);
+      if (headOn > 0.72) {
+        this.drivingSpeed *= -0.22;
+        this.cameraShake = Math.max(this.cameraShake, 0.22);
       } else {
-        this.drivingSpeed *= -0.25;
-        this.cameraShake = Math.max(this.cameraShake, 0.25);
+        this.drivingSpeed *= 0.88;
       }
     }
     v.body.position.y = THREE.MathUtils.lerp(v.body.position.y, groundY + halfH + 0.04, Math.min(1, dt * 20));
@@ -2326,9 +2443,30 @@ export class ApexOpenWorldEngine {
     }
 
     if (!primaryTarget) {
+      // If APEX throws a punch right into a blocking car, knock that car skidding out of his way!
+      const probeX = this.playerPos.x + camFwdX * 1.15;
+      const probeZ = this.playerPos.z + camFwdZ * 1.15;
+      this.promoteNearbyParkedVehiclesForApex(probeX, this.playerPos.y, probeZ, 1.35);
+      const carPunch = resolveCharacterVsVehicles(
+        probeX,
+        this.playerPos.y,
+        probeZ,
+        1.15,
+        this.vehicles,
+        camFwdX,
+        camFwdZ,
+      );
       const aimYaw = Math.atan2(-Math.sin(this.camYaw), -Math.cos(this.camYaw));
       this.playerYaw = aimYaw;
       this.prevPlayerYaw = aimYaw;
+      if (carPunch.hit) {
+        this.knockVehicleWithApexForce(carPunch.hit, camFwdX, camFwdZ, 23.5);
+        soundFX.playSuperPunch(true);
+        soundFX.playCarStrain();
+        this.punchFovKick = 1.8;
+        this.cameraShake = Math.max(this.cameraShake, 0.24);
+        return;
+      }
       soundFX.playSuperPunch(false);
       return;
     }
@@ -2421,6 +2559,8 @@ export class ApexOpenWorldEngine {
       angularDamping: 0.32,
     });
     body.quaternion.setFromEuler(0, asset.rotY, 0);
+    body.collisionFilterGroup = 2;
+    body.collisionFilterMask = 1;
     this.physicsWorld.addBody(body);
 
     const veh: WorldVehicle = {
@@ -2971,41 +3111,7 @@ export class ApexOpenWorldEngine {
       return pooled;
     }
     const variantSeed = this.nextEntityId++;
-    let created: RealZombieRig | null = null;
-    if (archetype === 'brute') {
-      const brutePick = variantSeed % 4;
-      if (brutePick === 0 && this.glbs!.soldierGltf) {
-        created = buildRealZombie(this.glbs!.soldierGltf, archetype, null, variantSeed);
-      } else if (brutePick === 1 && this.glbs!.zombieShamblerTripo) {
-        created = buildTripoZombie(this.glbs!.zombieShamblerTripo, archetype, 'shambler');
-      } else if (this.glbs!.zombieBruteTripo) {
-        created = buildRealZombie(this.glbs!.readyPlayer, archetype, this.glbs!.zombieBruteTripo, variantSeed);
-      }
-    } else if (archetype === 'leaper') {
-      if (variantSeed % 2 === 1 && this.glbs!.zombieStalkerTripo) {
-        created = buildTripoZombie(this.glbs!.zombieStalkerTripo, archetype, 'stalker');
-      } else if (this.glbs!.zombieLeaperTripo) {
-        created = buildTripoZombie(this.glbs!.zombieLeaperTripo, archetype, 'leaper');
-      }
-    } else if (archetype === 'sprinter') {
-      const pick = variantSeed % 7;
-      if (pick === 0 && this.glbs!.zombieRiggedTripo) {
-        created = buildRealZombie(this.glbs!.zombieRiggedTripo, archetype, null, variantSeed);
-      } else if (pick === 1 && this.glbs!.zombieShamblerTripo) {
-        created = buildTripoZombie(this.glbs!.zombieShamblerTripo, archetype, 'shambler');
-      } else if (pick === 2 && this.glbs!.zombieStalkerTripo) {
-        created = buildTripoZombie(this.glbs!.zombieStalkerTripo, archetype, 'stalker');
-      } else if (pick === 3 && this.glbs!.michelleGltf) {
-        created = buildRealZombie(this.glbs!.michelleGltf, archetype, null, variantSeed);
-      } else if (pick === 4 && this.glbs!.soldierGltf) {
-        created = buildRealZombie(this.glbs!.soldierGltf, archetype, null, variantSeed);
-      } else if (this.glbs!.zombieTripo) {
-        created = buildTripoZombie(this.glbs!.zombieTripo, archetype);
-      }
-    } else if (this.glbs!.zombieTripo) {
-      created = buildTripoZombie(this.glbs!.zombieTripo, archetype);
-    }
-    created ??= buildRealZombie(this.glbs!.readyPlayer, archetype, null, variantSeed);
+    const created = buildUserZombieGraphicRig(this.glbs!, archetype, variantSeed);
     this.scene.add(created.root);
     return created;
   }
@@ -3147,7 +3253,29 @@ export class ApexOpenWorldEngine {
   ): void {
     const baseMax = 150;
     const maxZombies = allowConversionOverflow ? baseMax + 65 : baseMax;
-    if (!this.glbs || this.zombies.length >= maxZombies) return;
+    if (!this.glbs) return;
+    if (this.zombies.length >= maxZombies) {
+      if (!allowConversionOverflow) return;
+      // Guarantee an infected civilian ALWAYS becomes a visible zombie on the spot by recycling the furthest distant zombie!
+      let evictIdx = -1;
+      let maxDistSq = -1;
+      for (let zi = 0; zi < this.zombies.length; zi++) {
+        const cand = this.zombies[zi];
+        if (cand.grappledTargetId) continue;
+        const dSq = (cand.x - this.playerPos.x) ** 2 + (cand.z - this.playerPos.z) ** 2;
+        if (dSq > maxDistSq) {
+          maxDistSq = dSq;
+          evictIdx = zi;
+        }
+      }
+      if (evictIdx >= 0) {
+        const evicted = this.zombies[evictIdx];
+        this.releaseZombieRig(evicted.archetype, evicted.rig);
+        this.zombies.splice(evictIdx, 1);
+      } else {
+        return;
+      }
+    }
 
     const archetype = pickZombieArchetype(this.vitals.threatLevel, Math.random());
     const stats = getScaledZombieStats(archetype, this.vitals.threatLevel);
@@ -3266,8 +3394,11 @@ export class ApexOpenWorldEngine {
       ragdollTimer: 0,
       burnTimer: 0,
       animPhase: Math.random() * Math.PI * 2,
-      lurkPauseTimer: role === 'lone_prowler' && Math.random() < 0.35 ? 0.8 + Math.random() * 1.4 : 0,
-      getUpTimer: 0,
+      lurkPauseTimer:
+        !allowConversionOverflow && role === 'lone_prowler' && Math.random() < 0.35
+          ? 0.8 + Math.random() * 1.4
+          : 0,
+      getUpTimer: allowConversionOverflow ? 0.34 : 0,
       wasAggro: false,
       turnBank: 0,
       headTrackYaw: 0,
@@ -3418,10 +3549,14 @@ export class ApexOpenWorldEngine {
 
     const nx = z.x + z.vx * dt;
     const nz = z.z + z.vz * dt;
-    if (!this.worldEnv.queryBuildingAt(nx, nz, 0.5, z.y)) {
-      z.x = nx;
-      z.z = nz;
-    } else {
+    const wallStep = this.worldEnv.resolveCharacterWallStep(z.x, z.z, nx, nz, 0.48, z.y);
+    const carStep = resolveCharacterVsVehicles(wallStep.x, z.y, wallStep.z, 0.45, this.vehicles);
+    const finalWall = carStep.hit
+      ? this.worldEnv.resolveCharacterWallStep(z.x, z.z, carStep.x, carStep.z, 0.48, z.y)
+      : wallStep;
+    z.x = finalWall.x;
+    z.z = finalWall.z;
+    if (finalWall.hitWall || carStep.hit) {
       if (!z.cleanPunchFlight && Math.hypot(z.vx, z.vz) > 14) {
         this.spawnSparkBurst(new THREE.Vector3(z.x, z.y + 1.0, z.z), 0xcbd5e1, 10);
         if (z.hp <= 0) this.spawnBloodBurst(new THREE.Vector3(z.x, z.y + 1.0, z.z), 8);
@@ -4121,6 +4256,11 @@ export class ApexOpenWorldEngine {
     } else {
       this.renderer.render(this.scene, this.camera);
     }
+    if (this.awaitingReadyRender && !this.loadReadyEmitted) {
+      this.awaitingReadyRender = false;
+      this.loadReadyEmitted = true;
+      this.reportLoadProgress(1, 'LEONIDA READY', true);
+    }
     this.emitTelemetryIfDue(rawDt);
   };
 
@@ -4264,6 +4404,8 @@ export class ApexOpenWorldEngine {
       }
     }
 
+    this.carImpactAudioCooldown = Math.max(0, this.carImpactAudioCooldown - dt);
+
     const nextX = THREE.MathUtils.clamp(
       this.playerPos.x + this.playerVel.x * dt,
       -WORLD_BOUNDS.clampExtent,
@@ -4276,44 +4418,97 @@ export class ApexOpenWorldEngine {
     );
     let nextY = Math.min(WORLD_BOUNDS.maxAltitude, this.playerPos.y + this.playerVel.y * dt);
 
-    let supportFloor = this.getGroundSupportHeight(nextX, nextZ);
-    const playerRadius = 0.42;
-    const bHit: BuildingCollider | null = this.worldEnv.queryBuildingAt(
-      nextX,
-      nextZ,
-      playerRadius,
-      this.playerPos.y,
-    );
+    const camFwdMoveX = -Math.sin(this.camYaw);
+    const camFwdMoveZ = -Math.cos(this.camYaw);
+    const camRightMoveX = Math.cos(this.camYaw);
+    const camRightMoveZ = -Math.sin(this.camYaw);
+    const rawWishX = camFwdMoveX * moveForward + camRightMoveX * moveRight;
+    const rawWishZ = camFwdMoveZ * moveForward + camRightMoveZ * moveRight;
+    const wishMag = Math.hypot(rawWishX, rawWishZ);
+    const wishDirX = wishMag > 0.02 ? rawWishX / wishMag : 0;
+    const wishDirZ = wishMag > 0.02 ? rawWishZ / wishMag : 0;
+    const wishSpeed = this.isFlying
+      ? Math.hypot(this.playerVel.x, this.playerVel.z)
+      : wishMag * (boostRequested ? 19.0 : 8.2);
 
-    if (bHit) {
-      if (this.playerPos.y >= bHit.roofY - 1.1) {
-        supportFloor = Math.max(supportFloor, bHit.roofY);
-        this.playerPos.x = nextX;
-        this.playerPos.z = nextZ;
-      } else {
-        const xHit = this.worldEnv.queryBuildingAt(
-          nextX,
-          this.playerPos.z,
-          playerRadius,
-          this.playerPos.y,
-        );
-        if (!xHit || this.playerPos.y >= xHit.roofY - 1.1) {
-          this.playerPos.x = nextX;
-        }
-        const zHit = this.worldEnv.queryBuildingAt(
-          this.playerPos.x,
-          nextZ,
-          playerRadius,
-          this.playerPos.y,
-        );
-        if (!zHit || this.playerPos.y >= zHit.roofY - 1.1) {
-          this.playerPos.z = nextZ;
+    const playerRadius = 0.42;
+    const totalMoveDist = Math.hypot(nextX - this.playerPos.x, nextZ - this.playerPos.z);
+    const subSteps = Math.min(24, Math.max(1, Math.ceil(totalMoveDist / 0.52)));
+    const subDt = dt / subSteps;
+    let curX = this.playerPos.x;
+    let curZ = this.playerPos.z;
+    let vehicleRoofSupport: number | null = null;
+    let wallRoofSupport: number | null = null;
+
+    for (let s = 1; s <= subSteps; s++) {
+      const frac = s / subSteps;
+      const candX = THREE.MathUtils.lerp(this.playerPos.x, nextX, frac);
+      const candZ = THREE.MathUtils.lerp(this.playerPos.z, nextZ, frac);
+
+      // Wake any static parked street/lot car touched by APEX so he can push or knock parked cars too!
+      this.promoteNearbyParkedVehiclesForApex(candX, this.playerPos.y, candZ, playerRadius + 0.14);
+
+      const carRes = resolveCharacterVsVehicles(
+        candX,
+        this.playerPos.y,
+        candZ,
+        playerRadius,
+        this.vehicles,
+        wishDirX,
+        wishDirZ,
+      );
+      if (carRes.roofSupportY !== null) {
+        vehicleRoofSupport =
+          vehicleRoofSupport === null ? carRes.roofSupportY : Math.max(vehicleRoofSupport, carRes.roofSupportY);
+      }
+      if (carRes.hit) {
+        this.handleApexVehicleContact(carRes.hit, wishDirX, wishDirZ, wishSpeed, boostRequested, subDt);
+      }
+
+      const wallRes = this.worldEnv.resolveCharacterWallStep(
+        curX,
+        curZ,
+        carRes.x,
+        carRes.z,
+        playerRadius,
+        this.playerPos.y,
+      );
+      curX = wallRes.x;
+      curZ = wallRes.z;
+      if (wallRes.roofSupportY !== null) {
+        wallRoofSupport =
+          wallRoofSupport === null ? wallRes.roofSupportY : Math.max(wallRoofSupport, wallRes.roofSupportY);
+      }
+      if (wallRes.hitWall) {
+        const intoWall = this.playerVel.x * wallRes.normalX + this.playerVel.z * wallRes.normalZ;
+        if (intoWall < 0) {
+          this.playerVel.x -= wallRes.normalX * intoWall;
+          this.playerVel.z -= wallRes.normalZ * intoWall;
         }
       }
-    } else {
-      this.playerPos.x = nextX;
-      this.playerPos.z = nextZ;
     }
+
+    // Final guarantee against being wedged into a car after sliding off an adjacent wall
+    const postCar = resolveCharacterVsVehicles(curX, this.playerPos.y, curZ, playerRadius, this.vehicles);
+    if (postCar.hit) {
+      const postWall = this.worldEnv.resolveCharacterWallStep(
+        curX,
+        curZ,
+        postCar.x,
+        postCar.z,
+        playerRadius,
+        this.playerPos.y,
+      );
+      curX = postWall.x;
+      curZ = postWall.z;
+    }
+
+    this.playerPos.x = curX;
+    this.playerPos.z = curZ;
+
+    let supportFloor = this.getGroundSupportHeight(this.playerPos.x, this.playerPos.z);
+    if (wallRoofSupport !== null) supportFloor = Math.max(supportFloor, wallRoofSupport);
+    if (vehicleRoofSupport !== null) supportFloor = Math.max(supportFloor, vehicleRoofSupport);
 
     // Always retain walkable elevated slab/stair/mezzanine support even when brushing against a taller wall or railing!
     const slabSupport = this.worldEnv.querySupportFloorAt(
@@ -4413,6 +4608,168 @@ export class ApexOpenWorldEngine {
 
     if (this.heldVehicle || this.liftPhase !== 'none') {
       this.updateOneHandCarLift(dt);
+    }
+  }
+
+  /**
+   * Promotes any unclaimed static parked car/truck/bus touched by APEX into a live physics
+   * `WorldVehicle` so parked vehicles can be pushed or knocked out of the way seamlessly.
+   */
+  private promoteNearbyParkedVehiclesForApex(
+    px: number,
+    footY: number,
+    pz: number,
+    radius: number,
+  ): void {
+    const gx = Math.floor(px / 32);
+    const gz = Math.floor(pz / 32);
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oz = -1; oz <= 1; oz++) {
+        const bucket = this.parkedAssetGrid.get(((gx + ox + 2048) << 12) ^ (gz + oz + 2048));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const a = bucket[i];
+          if (
+            a.claimed ||
+            (a.category !== 'car' && a.category !== 'truck' && a.category !== 'bus')
+          ) {
+            continue;
+          }
+          if (footY >= a.y + a.halfH - 0.35 || footY + 1.72 <= a.y - a.halfH + 0.1) continue;
+          const dx = px - a.x;
+          const dz = pz - a.z;
+          if (Math.abs(dx) > a.halfL + radius + 0.6 || Math.abs(dz) > a.halfL + radius + 0.6) {
+            continue;
+          }
+          const fx = Math.sin(a.rotY);
+          const fz = Math.cos(a.rotY);
+          const localFwd = Math.abs(dx * fx + dz * fz);
+          const localSide = Math.abs(dx * fz - dz * fx);
+          if (localSide <= a.halfW + radius && localFwd <= a.halfL + radius) {
+            this.promoteLiftableAsset(a);
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Knocks a vehicle skidding and spinning out of APEX's path with realistic lever-arm yaw torque
+   * and mass-scaled momentum (used by sprint/boost/low-flight ramming and direct car punches).
+   */
+  private knockVehicleWithApexForce(
+    hit: VehicleOBBContact,
+    travelDirX: number,
+    travelDirZ: number,
+    impactSpeed: number,
+  ): void {
+    const v = hit.vehicle;
+    const inX = -hit.nx;
+    const inZ = -hit.nz;
+    const massScale = THREE.MathUtils.clamp(1550 / Math.max(600, v.body.mass), 0.38, 1.22);
+
+    // Blend surface-inward normal with APEX's travel direction + slight lateral lane-clearing bias
+    let dirX = inX * 0.62 + travelDirX * 0.38;
+    let dirZ = inZ * 0.62 + travelDirZ * 0.38;
+    const sideCross = travelDirX * (v.body.position.z - this.playerPos.z) - travelDirZ * (v.body.position.x - this.playerPos.x);
+    const latSign = sideCross >= 0 ? 1 : -1;
+    dirX += -travelDirZ * latSign * 0.28;
+    dirZ += travelDirX * latSign * 0.28;
+    const dMag = Math.hypot(dirX, dirZ) || 1;
+    dirX /= dMag;
+    dirZ /= dMag;
+
+    const knockSpeed = THREE.MathUtils.clamp(impactSpeed * 1.15 * massScale, 11.5, 30.0);
+    const hopVelY = THREE.MathUtils.clamp(2.1 + impactSpeed * 0.11, 2.1, 5.6) * massScale;
+    const armX = hit.contactX - v.body.position.x;
+    const armZ = hit.contactZ - v.body.position.z;
+    const yawSpin = THREE.MathUtils.clamp((armZ * dirX - armX * dirZ) * 1.35 * massScale, -5.2, 5.2);
+
+    v.body.wakeUp();
+    v.body.collisionFilterMask = 1;
+    v.body.velocity.set(dirX * knockSpeed, Math.max(v.body.velocity.y, hopVelY), dirZ * knockSpeed);
+    v.body.angularVelocity.set(-dirZ * 0.75 * massScale, yawSpin, dirX * 0.75 * massScale);
+    v.shoveTimer = Math.max(v.shoveTimer ?? 0, 2.1);
+    v.turnState = null;
+    v.hasDriver = false;
+    v.brakeHoldTimer = Math.max(v.brakeHoldTimer ?? 0, 2.5);
+  }
+
+  /**
+   * Handles APEX on-foot / low-flight contact with a vehicle:
+   * - Glancing angle (`pushAlign < 0.38`): smoothly glides around the car's rounded bumper/fender.
+   * - Walking into car (`pushAlign >= 0.38`): physically pushes and rotates the car out of the way.
+   * - Sprinting / boosting / flying into car: knocks the car skidding & spinning out of the way!
+   */
+  private handleApexVehicleContact(
+    hit: VehicleOBBContact,
+    wishDirX: number,
+    wishDirZ: number,
+    wishSpeed: number,
+    boostRequested: boolean,
+    dt: number,
+  ): void {
+    const v = hit.vehicle;
+    const inX = -hit.nx;
+    const inZ = -hit.nz;
+    const pushAlign = wishDirX * inX + wishDirZ * inZ;
+    const relInSpeed =
+      (this.playerVel.x - v.body.velocity.x) * inX + (this.playerVel.z - v.body.velocity.z) * inZ;
+
+    const isKnockRam =
+      (boostRequested && pushAlign > 0.25 && (relInSpeed > 7.2 || wishSpeed > 11.5)) ||
+      relInSpeed >= 11.0;
+
+    if (isKnockRam) {
+      const travelMag = Math.hypot(this.playerVel.x, this.playerVel.z);
+      const tX = travelMag > 0.2 ? this.playerVel.x / travelMag : (wishDirX || inX);
+      const tZ = travelMag > 0.2 ? this.playerVel.z / travelMag : (wishDirZ || inZ);
+      this.knockVehicleWithApexForce(hit, tX, tZ, Math.max(relInSpeed, wishSpeed));
+      if (this.carImpactAudioCooldown <= 0) {
+        this.carImpactAudioCooldown = 0.28;
+        soundFX.playCarStrain();
+        this.cameraShake = Math.max(this.cameraShake, 0.18);
+      }
+      const vDotIn = this.playerVel.x * inX + this.playerVel.z * inZ;
+      if (vDotIn > 0) {
+        this.playerVel.x -= inX * vDotIn * 0.28;
+        this.playerVel.z -= inZ * vDotIn * 0.28;
+      }
+      return;
+    }
+
+    if (pushAlign >= 0.38) {
+      // Steady superhero push: slides & pivots the car smoothly across the pavement
+      const massScale = THREE.MathUtils.clamp(1550 / Math.max(600, v.body.mass), 0.42, 1.12);
+      const pushSpeed = Math.min(5.8, Math.max(2.5, wishSpeed * 0.68) * massScale);
+      const armX = hit.contactX - v.body.position.x;
+      const armZ = hit.contactZ - v.body.position.z;
+      const targetYawVel = THREE.MathUtils.clamp((armZ * inX - armX * inZ) * 0.68 * massScale, -2.2, 2.2);
+
+      v.body.wakeUp();
+      v.body.collisionFilterMask = 1;
+      const blend = Math.min(1, dt * 15);
+      v.body.velocity.x = THREE.MathUtils.lerp(v.body.velocity.x, inX * pushSpeed, blend);
+      v.body.velocity.z = THREE.MathUtils.lerp(v.body.velocity.z, inZ * pushSpeed, blend);
+      v.body.angularVelocity.y = THREE.MathUtils.lerp(v.body.angularVelocity.y, targetYawVel, blend);
+      v.shoveTimer = Math.max(v.shoveTimer ?? 0, 0.48);
+      v.turnState = null;
+      v.brakeHoldTimer = Math.max(v.brakeHoldTimer ?? 0, 1.2);
+
+      const vDotIn = this.playerVel.x * inX + this.playerVel.z * inZ;
+      if (vDotIn > pushSpeed * 0.94) {
+        const excess = vDotIn - pushSpeed * 0.94;
+        this.playerVel.x -= inX * excess;
+        this.playerVel.z -= inZ * excess;
+      }
+      return;
+    }
+
+    // Glancing contact: strip inward velocity only so APEX glides seamlessly around the car!
+    const vDotIn = this.playerVel.x * inX + this.playerVel.z * inZ;
+    if (vDotIn > 0) {
+      this.playerVel.x -= inX * vDotIn;
+      this.playerVel.z -= inZ * vDotIn;
     }
   }
 
@@ -5421,6 +5778,81 @@ export class ApexOpenWorldEngine {
         if (isGroundedOnRoad && v.playerDriven) {
           // Player controls `this.drivingVehicle` directly in `updateDrivenVehicleControls`!
           v.body.collisionFilterMask = 1;
+        } else if ((v.shoveTimer ?? 0) > 0) {
+          // Vehicle is being physically pushed or knocked out of the way by APEX!
+          v.shoveTimer = Math.max(0, (v.shoveTimer ?? 0) - dt);
+          v.body.collisionFilterMask = 1;
+          const minBodyY = roadFloorY + halfH + 0.02;
+          if (v.body.position.y <= minBodyY + 0.05) {
+            v.body.position.y = Math.max(minBodyY, v.body.position.y);
+            if (v.body.velocity.y < 0) v.body.velocity.y = Math.max(0, -v.body.velocity.y * 0.2);
+            const tireDrag = Math.exp(-3.3 * dt);
+            v.body.velocity.x *= tireDrag;
+            v.body.velocity.z *= tireDrag;
+            v.body.angularVelocity.x *= Math.exp(-6.5 * dt);
+            v.body.angularVelocity.z *= Math.exp(-6.5 * dt);
+            v.body.angularVelocity.y *= Math.exp(-3.8 * dt);
+            // Settle body roll/pitch back onto tires while preserving knocked compass yaw
+            const eSettle = new THREE.Euler().setFromQuaternion(
+              new THREE.Quaternion(
+                v.body.quaternion.x,
+                v.body.quaternion.y,
+                v.body.quaternion.z,
+                v.body.quaternion.w,
+              ),
+              'YXZ',
+            );
+            eSettle.x = THREE.MathUtils.lerp(eSettle.x, 0, Math.min(1, dt * 7.5));
+            eSettle.z = THREE.MathUtils.lerp(eSettle.z, 0, Math.min(1, dt * 7.5));
+            targetQuat.setFromEuler(eSettle);
+            v.body.quaternion.set(targetQuat.x, targetQuat.y, targetQuat.z, targetQuat.w);
+          }
+
+          // Keep pushed/knocked cars strictly outside building walls!
+          const { halfW: sHalfW, halfL: sHalfL } = getVehicleHalfExtents(v);
+          const q = v.body.quaternion;
+          const rawFx = 2 * (q.x * q.z + q.w * q.y);
+          const rawFz = 1 - 2 * (q.x * q.x + q.y * q.y);
+          const fMag = Math.hypot(rawFx, rawFz) || 1;
+          const fx = rawFx / fMag;
+          const fz = rawFz / fMag;
+          const axle = Math.max(0.15, sHalfL - sHalfW);
+          const fWall = this.worldEnv.resolveCharacterWallStep(
+            vx + fx * axle,
+            vz + fz * axle,
+            v.body.position.x + fx * axle,
+            v.body.position.z + fz * axle,
+            sHalfW + 0.08,
+            roadFloorY,
+          );
+          let rxPos = fWall.x - fx * axle;
+          let rzPos = fWall.z - fz * axle;
+          const rWall = this.worldEnv.resolveCharacterWallStep(
+            vx - fx * axle,
+            vz - fz * axle,
+            rxPos - fx * axle,
+            rzPos - fz * axle,
+            sHalfW + 0.08,
+            roadFloorY,
+          );
+          v.body.position.x = rWall.x + fx * axle;
+          v.body.position.z = rWall.z + fz * axle;
+          if (fWall.hitWall || rWall.hitWall) {
+            const wnX = fWall.hitWall ? fWall.normalX : rWall.normalX;
+            const wnZ = fWall.hitWall ? fWall.normalZ : rWall.normalZ;
+            const vInto = v.body.velocity.x * wnX + v.body.velocity.z * wnZ;
+            if (vInto < 0) {
+              v.body.velocity.x -= wnX * vInto * 1.25;
+              v.body.velocity.z -= wnZ * vInto * 1.25;
+            }
+          }
+
+          if ((v.shoveTimer ?? 0) <= 0 && v.hasDriver) {
+            const latDisp = Math.abs((v.driveAxis === 'z' ? v.body.position.x : v.body.position.z) - v.laneCoord);
+            if (latDisp > 3.6) {
+              v.hasDriver = false;
+            }
+          }
         } else if (isGroundedOnRoad && v.hasDriver) {
           // Suspend ground/slab contact drag while driven on validated road corridors
           v.body.collisionFilterMask = 0;
@@ -5840,7 +6272,7 @@ export class ApexOpenWorldEngine {
         v.body.quaternion.z,
         v.body.quaternion.w,
       );
-      if (v.isThrown) {
+      if (v.isThrown || (v.shoveTimer ?? 0) > 0) {
         const off = new THREE.Vector3(0, -halfH, 0).applyQuaternion(v.mesh.quaternion);
         v.mesh.position.set(
           v.body.position.x + off.x,
@@ -5856,6 +6288,7 @@ export class ApexOpenWorldEngine {
   private recycleCarNearPlayer(v: WorldVehicle): void {
     v.exploded = false;
     v.isThrown = false;
+    v.shoveTimer = 0;
     v.hasDriver = true;
     v.driverMesh.visible = !v.mesh.userData.isTripoVehicle;
     v.paintMat.color.setHex(v.originalColor);
@@ -6002,8 +6435,23 @@ export class ApexOpenWorldEngine {
       if (civ.deadTimer > 0) {
         civ.deadTimer -= dt;
         civ.deadVy -= 26 * dt;
-        civ.x += civ.deadVx * dt;
-        civ.z += civ.deadVz * dt;
+        const nextDeadX = civ.x + civ.deadVx * dt;
+        const nextDeadZ = civ.z + civ.deadVz * dt;
+        const deadCar = resolveCharacterVsVehicles(nextDeadX, civ.deadY, nextDeadZ, 0.42, this.vehicles);
+        const deadWall = this.worldEnv.resolveCharacterWallStep(
+          civ.x,
+          civ.z,
+          deadCar.x,
+          deadCar.z,
+          0.44,
+          civ.deadY,
+        );
+        civ.x = deadWall.x;
+        civ.z = deadWall.z;
+        if (deadWall.hitWall || deadCar.hit) {
+          civ.deadVx *= -0.25;
+          civ.deadVz *= -0.25;
+        }
         civ.deadY += civ.deadVy * dt;
         const floorY = Math.max(0, this.worldEnv.getGroundHeightAt(civ.x, civ.z, 0));
         if (civ.deadY <= floorY) {
@@ -6252,7 +6700,7 @@ export class ApexOpenWorldEngine {
 
         let desiredX = civ.targetDirX;
         let desiredZ = civ.targetDirZ;
-        if (civ.isPolice && (civ.wallSteerTimer ?? 0) > 0 && civ.policeState !== 'engage') {
+        if ((civ.wallSteerTimer ?? 0) > 0 && (!civ.isPolice || civ.policeState !== 'engage')) {
           desiredX = civ.wallSteerX ?? civ.targetDirX;
           desiredZ = civ.wallSteerZ ?? civ.targetDirZ;
         }
@@ -6370,53 +6818,67 @@ export class ApexOpenWorldEngine {
             civ.targetDirZ = oldX;
           }
         }
-        const canStepTo = (tx: number, tz: number): boolean => {
-          const g = this.worldEnv.getGroundHeightAt(tx, tz, prevGround);
-          return (
-            !this.worldEnv.queryBuildingAt(tx, tz, 0.75, g) &&
-            g >= -0.04 &&
-            Math.abs(g - prevGround) <= 1.8
-          );
-        };
-        if (canStepTo(nx, nz)) {
-          civ.x = nx;
-          civ.z = nz;
-        } else {
-          // Axis-separated wall sliding + brief tangent memory so police don't vibrate headfirst into buildings
-          const sxOk = canStepTo(nx, civ.z);
-          const szOk = canStepTo(civ.x, nz);
-          const stepX = nx - civ.x;
-          const stepZ = nz - civ.z;
-          const dxSlide = sxOk ? Math.abs(stepX) : 0;
-          const dzSlide = szOk ? Math.abs(stepZ) : 0;
-          if (dxSlide > 0.0005 || dzSlide > 0.0005) {
-            if (dxSlide >= dzSlide) {
-              civ.x = nx;
-              if (inCombatPolice && dxSlide < Math.hypot(velocity.x, velocity.z) * dt * 0.45) {
-                civ.wallSteerTimer = 0.45;
-                civ.wallSteerX = Math.sign(stepX) || 1;
-                civ.wallSteerZ = 0;
-              }
-            } else {
-              civ.z = nz;
-              if (inCombatPolice && dzSlide < Math.hypot(velocity.x, velocity.z) * dt * 0.45) {
-                civ.wallSteerTimer = 0.45;
-                civ.wallSteerX = 0;
-                civ.wallSteerZ = Math.sign(stepZ) || 1;
-              }
-            }
-          } else {
-            const side = civ.id % 2 === 0 ? 1 : -1;
-            const perpX = -civ.targetDirZ * side;
-            const perpZ = civ.targetDirX * side;
-            const plen = Math.hypot(perpX, perpZ) || 1;
-            civ.targetDirX = perpX / plen;
-            civ.targetDirZ = perpZ / plen;
-            civ.wallSteerX = civ.targetDirX;
-            civ.wallSteerZ = civ.targetDirZ;
-            civ.wallSteerTimer = 0.65;
-            civ.currentSpeed *= 0.45;
+        const civCarStep = resolveCharacterVsVehicles(
+          nx,
+          prevGround,
+          nz,
+          0.44,
+          this.vehicles,
+          desiredX,
+          desiredZ,
+        );
+        if (civCarStep.hit) {
+          civ.wallSteerX = civCarStep.hit.tangentX;
+          civ.wallSteerZ = civCarStep.hit.tangentZ;
+          civ.wallSteerTimer = Math.max(civ.wallSteerTimer ?? 0, 0.55);
+          if (!inCombatPolice) {
+            civ.targetDirX = civCarStep.hit.tangentX;
+            civ.targetDirZ = civCarStep.hit.tangentZ;
           }
+        }
+        const civWallStep = this.worldEnv.resolveCharacterWallStep(
+          civ.x,
+          civ.z,
+          civCarStep.x,
+          civCarStep.z,
+          0.48,
+          prevGround,
+        );
+        const postCivCar = civWallStep.hitWall
+          ? resolveCharacterVsVehicles(civWallStep.x, prevGround, civWallStep.z, 0.44, this.vehicles)
+          : civCarStep;
+        const resolvedCivX = civWallStep.hitWall ? postCivCar.x : civWallStep.x;
+        const resolvedCivZ = civWallStep.hitWall ? postCivCar.z : civWallStep.z;
+        const resolvedGround = this.worldEnv.getGroundHeightAt(resolvedCivX, resolvedCivZ, prevGround);
+
+        if (resolvedGround >= -0.04 && Math.abs(resolvedGround - prevGround) <= 1.8) {
+          civ.x = resolvedCivX;
+          civ.z = resolvedCivZ;
+          if (civWallStep.hitWall) {
+            const t1x = -civWallStep.normalZ;
+            const t1z = civWallStep.normalX;
+            const sign = t1x * desiredX + t1z * desiredZ >= 0 ? 1 : -1;
+            const tx = t1x * sign;
+            const tz = t1z * sign;
+            civ.wallSteerX = tx;
+            civ.wallSteerZ = tz;
+            civ.wallSteerTimer = Math.max(civ.wallSteerTimer ?? 0, 0.55);
+            if (!inCombatPolice) {
+              civ.targetDirX = tx;
+              civ.targetDirZ = tz;
+            }
+          }
+        } else {
+          const side = civ.id % 2 === 0 ? 1 : -1;
+          const perpX = -civ.targetDirZ * side;
+          const perpZ = civ.targetDirX * side;
+          const plen = Math.hypot(perpX, perpZ) || 1;
+          civ.targetDirX = perpX / plen;
+          civ.targetDirZ = perpZ / plen;
+          civ.wallSteerX = civ.targetDirX;
+          civ.wallSteerZ = civ.targetDirZ;
+          civ.wallSteerTimer = 0.65;
+          civ.currentSpeed *= 0.45;
         }
 
         // Biomechanical gait cadence locked cleanly to speed so standing still stays rock-steady
@@ -6524,8 +6986,26 @@ export class ApexOpenWorldEngine {
         dt,
       );
       civ.currentSpeed = Math.hypot(velocity.x, velocity.z);
-      civ.x += velocity.x * dt;
-      civ.z += velocity.z * dt;
+      const rescuedGround = Math.max(0, this.worldEnv.getGroundHeightAt(civ.x, civ.z, 0));
+      const rescCar = resolveCharacterVsVehicles(
+        civ.x + velocity.x * dt,
+        rescuedGround,
+        civ.z + velocity.z * dt,
+        0.44,
+        this.vehicles,
+        desiredX,
+        desiredZ,
+      );
+      const rescWall = this.worldEnv.resolveCharacterWallStep(
+        civ.x,
+        civ.z,
+        rescCar.x,
+        rescCar.z,
+        0.48,
+        rescuedGround,
+      );
+      civ.x = rescWall.x;
+      civ.z = rescWall.z;
       civ.rig.animPhase += humanCadenceStep(civ.currentSpeed, dt);
       const rescuedLod = computeAnimationLod(distPlayer, this.animTick, civ.id, this.qualityProfile);
       syncCharacterShadowLod(civ.rig.root, rescuedLod.castShadow);
@@ -7062,7 +7542,14 @@ export class ApexOpenWorldEngine {
         if (fLen > 0.04 && moveSpeed > 0.2) {
           const nxDir = finalX / fLen;
           const nzDir = finalZ / fLen;
-          if (this.worldEnv.queryBuildingAt(z.x + nxDir * 2.1, z.z + nzDir * 2.1, 0.6, z.y)) {
+          const probeX = z.x + nxDir * 2.0;
+          const probeZ = z.z + nzDir * 2.0;
+          const probeCar = resolveCharacterVsVehicles(probeX, z.y, probeZ, 0.52, this.vehicles, nxDir, nzDir);
+          if (probeCar.hit) {
+            steerX = (nxDir * 0.25 + probeCar.hit.tangentX * 0.95) * fLen;
+            steerZ = (nzDir * 0.25 + probeCar.hit.tangentZ * 0.95) * fLen;
+            if (!isAggroNow) z.wanderAngle = Math.atan2(steerZ, steerX);
+          } else if (this.worldEnv.queryBuildingAt(probeX, probeZ, 0.6, z.y)) {
             const cosF = 0.743; // ~42 deg feeler fan
             const sinF = 0.669;
             const lx = nxDir * cosF - nzDir * sinF;
@@ -7096,22 +7583,41 @@ export class ApexOpenWorldEngine {
         );
         z.moveVx = movementVelocity.x;
         z.moveVz = movementVelocity.z;
-        if (Math.hypot(z.moveVx, z.moveVz) > 0.08) {
-          const stepX = z.moveVx * dt;
-          const stepZ = z.moveVz * dt;
-
-          if (!this.worldEnv.queryBuildingAt(z.x + stepX, z.z + stepZ, 0.55, z.y)) {
-            z.x += stepX;
-            z.z += stepZ;
-          } else if (!this.worldEnv.queryBuildingAt(z.x + stepX, z.z, 0.55, z.y)) {
-            z.x += stepX;
-          } else if (!this.worldEnv.queryBuildingAt(z.x, z.z + stepZ, 0.55, z.y)) {
-            z.z += stepZ;
-          } else {
-            z.wanderAngle += 1.6;
-            z.moveVx *= 0.2;
-            z.moveVz *= 0.2;
-          }
+        const zRadius = z.archetype === 'brute' ? 0.56 : 0.44;
+        const candZX = z.x + z.moveVx * dt;
+        const candZZ = z.z + z.moveVz * dt;
+        const zCarStep = resolveCharacterVsVehicles(
+          candZX,
+          z.y,
+          candZZ,
+          zRadius,
+          this.vehicles,
+          dirX,
+          dirZ,
+        );
+        if (zCarStep.hit) {
+          const spd = Math.hypot(z.moveVx, z.moveVz);
+          z.moveVx = zCarStep.hit.tangentX * spd;
+          z.moveVz = zCarStep.hit.tangentZ * spd;
+          if (!isAggroNow) z.wanderAngle = Math.atan2(zCarStep.hit.tangentZ, zCarStep.hit.tangentX);
+        }
+        const zWallStep = this.worldEnv.resolveCharacterWallStep(
+          z.x,
+          z.z,
+          zCarStep.x,
+          zCarStep.z,
+          zRadius + 0.02,
+          z.y,
+        );
+        const postZCar = zWallStep.hitWall
+          ? resolveCharacterVsVehicles(zWallStep.x, z.y, zWallStep.z, zRadius, this.vehicles)
+          : zCarStep;
+        z.x = zWallStep.hitWall ? postZCar.x : zWallStep.x;
+        z.z = zWallStep.hitWall ? postZCar.z : zWallStep.z;
+        if (zWallStep.hitWall && Math.hypot(z.x - prevX, z.z - prevZ) < 0.01 * dt) {
+          z.wanderAngle += 1.6;
+          z.moveVx *= 0.25;
+          z.moveVz *= 0.25;
         }
 
         const actualSpeed = Math.hypot(z.x - prevX, z.z - prevZ) / Math.max(0.001, dt);
@@ -7194,10 +7700,10 @@ export class ApexOpenWorldEngine {
           const spreadAng = baseAng + ((z.id % 5) - 2) * 0.42;
           const slotX = chasedCiv.x - Math.cos(spreadAng) * 0.84;
           const slotZ = chasedCiv.z - Math.sin(spreadAng) * 0.84;
-          if (!this.worldEnv.queryBuildingAt(slotX, slotZ, 0.45, z.y)) {
-            z.x = THREE.MathUtils.lerp(z.x, slotX, Math.min(1, dt * 16));
-            z.z = THREE.MathUtils.lerp(z.z, slotZ, Math.min(1, dt * 16));
-          }
+          const gCar = resolveCharacterVsVehicles(slotX, z.y, slotZ, 0.44, this.vehicles);
+          const gWall = this.worldEnv.resolveCharacterWallStep(z.x, z.z, gCar.x, gCar.z, 0.46, z.y);
+          z.x = THREE.MathUtils.lerp(z.x, gWall.x, Math.min(1, dt * 16));
+          z.z = THREE.MathUtils.lerp(z.z, gWall.z, Math.min(1, dt * 16));
           z.facingYaw = Math.atan2(chasedCiv.x - z.x, chasedCiv.z - z.z);
           z.rig.root.rotation.y = z.facingYaw;
           z.grappledTargetId = chasedCiv.id;
@@ -7240,10 +7746,10 @@ export class ApexOpenWorldEngine {
             const spreadAng = baseAng + ((z.id % 5) - 2) * 0.42;
             const slotX = chasedCiv.x - Math.cos(spreadAng) * 0.84;
             const slotZ = chasedCiv.z - Math.sin(spreadAng) * 0.84;
-            if (!this.worldEnv.queryBuildingAt(slotX, slotZ, 0.45, z.y)) {
-              z.x = THREE.MathUtils.lerp(z.x, slotX, Math.min(1, dt * 16));
-              z.z = THREE.MathUtils.lerp(z.z, slotZ, Math.min(1, dt * 16));
-            }
+            const gCar = resolveCharacterVsVehicles(slotX, z.y, slotZ, 0.44, this.vehicles);
+            const gWall = this.worldEnv.resolveCharacterWallStep(z.x, z.z, gCar.x, gCar.z, 0.46, z.y);
+            z.x = THREE.MathUtils.lerp(z.x, gWall.x, Math.min(1, dt * 16));
+            z.z = THREE.MathUtils.lerp(z.z, gWall.z, Math.min(1, dt * 16));
           }
         } else {
           z.grappledTargetId = null;

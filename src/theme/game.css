@@ -748,3 +748,301 @@ ion-content {
     padding: 9px 16px;
   }
 }
+
+/* Vercel Web Login Gate */
+.vercel-login-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: radial-gradient(circle at 50% 34%, #111c35 0%, #070b16 58%, #03050a 100%);
+  overflow-y: auto;
+}
+
+.vercel-login-card {
+  width: 100%;
+  max-width: 390px;
+  background: rgba(12, 16, 30, 0.95);
+  border: 1px solid rgba(0, 229, 255, 0.35);
+  border-radius: 18px;
+  padding: 28px 26px 26px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72), 0 0 36px rgba(0, 229, 255, 0.09);
+  text-align: left;
+}
+
+.vercel-login-badge {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(0, 229, 255, 0.1);
+  color: #7dd3fc;
+  font-family: var(--font-hud);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  margin-bottom: 10px;
+}
+
+.vercel-login-card h1 {
+  margin: 0 0 6px;
+  font-family: var(--font-display);
+  font-size: 38px;
+  letter-spacing: 0.1em;
+  color: var(--vice-cyan);
+}
+
+.vercel-login-subtitle {
+  margin: 0 0 20px;
+  font-family: var(--font-hud);
+  font-size: 13px;
+  color: #94a3b8;
+}
+
+.vercel-login-error {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(244, 63, 94, 0.55);
+  background: rgba(127, 29, 29, 0.38);
+  color: #fecdd3;
+  font-family: var(--font-hud);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.vercel-login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.vercel-login-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vercel-login-field label {
+  font-family: var(--font-hud);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #cbd5e1;
+}
+
+.vercel-login-field input {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: rgba(7, 10, 20, 0.9);
+  color: #f8fafc;
+  font-family: var(--font-hud);
+  font-size: 15px;
+  outline: none;
+}
+
+.vercel-login-field input:focus {
+  border-color: var(--vice-cyan);
+  box-shadow: 0 0 0 3px rgba(0, 229, 255, 0.2);
+}
+
+.vercel-login-submit {
+  width: 100%;
+  margin-top: 6px;
+}
+
+@media (max-height: 520px) {
+  .vercel-login-backdrop {
+    padding: 10px;
+  }
+
+  .vercel-login-card {
+    padding: 16px 20px;
+  }
+
+  .vercel-login-card h1 {
+    font-size: 28px;
+  }
+
+  .vercel-login-subtitle {
+    margin-bottom: 12px;
+  }
+
+  .vercel-login-form {
+    gap: 10px;
+  }
+
+  .vercel-login-field input {
+    padding: 9px 12px;
+  }
+
+  .vercel-login-submit {
+    padding: 10px 18px;
+  }
+}
+
+/* Full-Screen Game Loading Curtain */
+.game-loading-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: radial-gradient(circle at 50% 36%, #111e38 0%, #070b16 58%, #03050a 100%);
+  color: #f1f5f9;
+  opacity: 1;
+  transition: opacity 0.38s ease-out;
+}
+
+.game-loading-overlay.is-fading-out {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.game-loading-glow {
+  position: absolute;
+  width: min(74vw, 560px);
+  height: min(74vw, 560px);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(0, 229, 255, 0.14) 0%, rgba(255, 183, 3, 0.05) 45%, transparent 72%);
+  pointer-events: none;
+}
+
+.game-loading-content {
+  position: relative;
+  width: 100%;
+  max-width: 540px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.game-loading-badge {
+  display: inline-block;
+  padding: 5px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  background: rgba(0, 229, 255, 0.1);
+  color: #7dd3fc;
+  font-family: var(--font-hud);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  margin-bottom: 12px;
+}
+
+.game-loading-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(44px, 10vmin, 84px);
+  line-height: 1;
+  letter-spacing: 0.14em;
+  color: var(--vice-cyan);
+  text-shadow: 0 0 32px rgba(0, 229, 255, 0.42);
+}
+
+.game-loading-tagline {
+  margin: 8px 0 26px;
+  font-family: var(--font-hud);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.24em;
+  color: #94a3b8;
+}
+
+.game-loading-progress-card {
+  width: 100%;
+  padding: 18px 20px;
+  border-radius: 16px;
+  background: rgba(12, 16, 30, 0.9);
+  border: 1px solid rgba(0, 229, 255, 0.3);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.6);
+}
+
+.game-loading-status-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.game-loading-stage {
+  font-family: var(--font-hud);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  color: #cbd5e1;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.game-loading-percent {
+  font-family: var(--font-hud);
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--kahndaq-gold);
+  flex-shrink: 0;
+}
+
+.game-loading-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.18);
+  overflow: hidden;
+}
+
+.game-loading-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #00e5ff 0%, #38bdf8 55%, #ffb703 100%);
+  box-shadow: 0 0 16px rgba(0, 229, 255, 0.55);
+  transition: width 0.2s ease-out;
+}
+
+.game-loading-tips {
+  margin-top: 18px;
+  font-family: var(--font-hud);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #64748b;
+  line-height: 1.5;
+}
+
+@media (max-height: 520px) {
+  .game-loading-overlay {
+    padding: 12px 18px;
+  }
+
+  .game-loading-badge {
+    margin-bottom: 6px;
+  }
+
+  .game-loading-tagline {
+    margin: 4px 0 14px;
+  }
+
+  .game-loading-progress-card {
+    padding: 12px 16px;
+  }
+
+  .game-loading-tips {
+    margin-top: 10px;
+    font-size: 10px;
+  }
+}

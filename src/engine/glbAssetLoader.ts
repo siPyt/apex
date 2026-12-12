@@ -49,7 +49,23 @@ export interface ProgressiveGLBCallbacks {
   onDistrictsReady?: (glbs: LoadedGameGLBs) => void;
 }
 
+export interface CoreGLBProgress {
+  loadedCount: number;
+  totalCount: number;
+  /** Smooth 0..1 progress combining per-file byte progress and completed file count. */
+  fraction: number;
+  label: string;
+}
+
 let cachedCorePromise: Promise<LoadedGameGLBs> | null = null;
+let cachedCoreResolved: LoadedGameGLBs | null = null;
+const coreProgressListeners = new Set<(info: CoreGLBProgress) => void>();
+let lastCoreProgress: CoreGLBProgress = {
+  loadedCount: 0,
+  totalCount: 10,
+  fraction: 0,
+  label: 'CORE RIGS',
+};
 let sharedLoader: GLTFLoader | null = null;
 let extendedStreamPromise: Promise<void> | null = null;
 
@@ -64,14 +80,27 @@ function getSharedGLTFLoader(): GLTFLoader {
   return loader;
 }
 
-function loadOptionalGlb(url: string): Promise<GLTF | null> {
+function loadOptionalGlb(
+  url: string,
+  onByteProgress?: (fraction: number) => void,
+): Promise<GLTF | null> {
   const loader = getSharedGLTFLoader();
   return new Promise((resolve) => {
     loader.load(
       url,
-      (gltf) => resolve(gltf),
-      undefined,
-      () => resolve(null),
+      (gltf) => {
+        onByteProgress?.(1);
+        resolve(gltf);
+      },
+      (evt) => {
+        if (onByteProgress && evt.lengthComputable && evt.total > 0) {
+          onByteProgress(Math.min(0.98, Math.max(0, evt.loaded / evt.total)));
+        }
+      },
+      () => {
+        onByteProgress?.(1);
+        resolve(null);
+      },
     );
   });
 }
@@ -92,77 +121,150 @@ async function runBoundedQueue(tasks: ReadonlyArray<() => Promise<void>>, concur
  * vehicles/characters so APEX, combat, zombies, and street traffic begin flowing immediately
  * without waiting on 30+ megabytes of secondary skyline/building/traffic variety GLBs!
  */
-export function loadCoreGLBAssets(): Promise<LoadedGameGLBs> {
-  if (cachedCorePromise) return cachedCorePromise;
+export function loadCoreGLBAssets(
+  onProgress?: (info: CoreGLBProgress) => void,
+): Promise<LoadedGameGLBs> {
+  if (cachedCoreResolved) {
+    onProgress?.({
+      loadedCount: 10,
+      totalCount: 10,
+      fraction: 1,
+      label: 'CORE 3D MODELS READY',
+    });
+    return Promise.resolve(cachedCoreResolved);
+  }
+
+  if (onProgress) {
+    coreProgressListeners.add(onProgress);
+    onProgress(lastCoreProgress);
+  }
+
+  if (cachedCorePromise) {
+    return cachedCorePromise.finally(() => {
+      if (onProgress) coreProgressListeners.delete(onProgress);
+    });
+  }
 
   const loader = getSharedGLTFLoader();
-  const loadRequired = (url: string): Promise<GLTF> =>
-    new Promise((resolve, reject) => {
-      loader.load(url, resolve, undefined, reject);
+  const totalCount = 10;
+  const slotFractions = new Float32Array(totalCount);
+  const slotDone = new Uint8Array(totalCount);
+  let loadedCount = 0;
+
+  const emitProgress = (label: string) => {
+    let sum = 0;
+    for (let i = 0; i < totalCount; i++) sum += slotFractions[i];
+    lastCoreProgress = {
+      loadedCount,
+      totalCount,
+      fraction: Math.min(1, sum / totalCount),
+      label,
+    };
+    for (const listener of coreProgressListeners) {
+      listener(lastCoreProgress);
+    }
+  };
+
+  const trackSlot = (slotIdx: number, label: string) => (frac: number) => {
+    if (frac >= 1 && !slotDone[slotIdx]) {
+      slotDone[slotIdx] = 1;
+      loadedCount++;
+    }
+    if (frac > slotFractions[slotIdx]) {
+      slotFractions[slotIdx] = frac;
+      emitProgress(label);
+    }
+  };
+
+  const loadRequired = (url: string, slotIdx: number, label: string): Promise<GLTF> => {
+    const update = trackSlot(slotIdx, label);
+    return new Promise((resolve, reject) => {
+      loader.load(
+        url,
+        (gltf) => {
+          update(1);
+          resolve(gltf);
+        },
+        (evt) => {
+          if (evt.lengthComputable && evt.total > 0) {
+            update(Math.min(0.98, Math.max(0, evt.loaded / evt.total)));
+          }
+        },
+        reject,
+      );
     });
+  };
 
   cachedCorePromise = Promise.all([
-    loadRequired('/assets/models/readyplayer.me.glb'),
-    loadRequired('/assets/models/Flamingo.glb'),
-    loadRequired('/assets/models/ferrari.glb'),
-    loadOptionalGlb('/assets/models/apex_tripo.glb'),
-    loadOptionalGlb(ZOMBIE_TRIPO_URL),
-    loadOptionalGlb('/assets/models/zombie_leaper_tripo.glb'),
-    loadOptionalGlb('/assets/models/police_officer_tripo.glb'),
-    loadOptionalGlb('/assets/models/swat_officer_rigged.glb'),
-    loadOptionalGlb('/assets/models/swat_vehicle_tripo.glb'),
-    loadOptionalGlb('/assets/models/blue_city_bus_tripo.glb'),
-  ]).then(
-    ([
-      readyPlayer,
-      flamingo,
-      ferrari,
-      apexTripo,
-      zombieTripo,
-      zombieLeaperTripo,
-      policeOfficerTripo,
-      swatOfficerRigged,
-      swatVehicleTripo,
-      blueCityBusTripo,
-    ]) => ({
-      readyPlayer,
-      flamingo,
-      ferrari,
-      apexTripo,
-      zombieTripo,
-      zombieRiggedTripo: null,
-      zombieLeaperTripo,
-      zombieBruteTripo: null,
-      zombieShamblerTripo: null,
-      zombieStalkerTripo: null,
-      policeOfficerTripo,
-      swatAgentTripo: null,
-      swatOfficerRigged,
-      swatOfficerCarbineTripo: null,
-      scifiSoldierTripo: null,
-      swatVehicleTripo,
-      swatPoliceVehicleTripo: null,
-      blueCityBusTripo,
-      rockTourBusTripo: null,
-      mercedesSuvTripo: null,
-      blackSuvTripo: null,
-      tofasKartalTripo: null,
-      hyundaiI10Tripo: null,
-      glassBuildings: new Array<GLTF | null>(9).fill(null),
-      pizzaRestaurantTripo: null,
-      lodgeRestaurant1Tripo: null,
-      lodgeRestaurant2Tripo: null,
-      npcLineupTripo: null,
-      michelleGltf: null,
-      soldierGltf: null,
-      districtCoast: null,
-      districtUrban: null,
-      districtNewYork: null,
-      districtMelbourne: null,
-      districtSkyline: null,
-      districtEnergyPlant: null,
-    }),
-  );
+    loadRequired('/assets/models/readyplayer.me.glb', 0, 'HUMAN SKELETON RIG'),
+    loadRequired('/assets/models/Flamingo.glb', 1, 'COASTAL WILDLIFE'),
+    loadRequired('/assets/models/ferrari.glb', 2, 'EXOTIC STREET FLEET'),
+    loadOptionalGlb('/assets/models/apex_tripo.glb', trackSlot(3, 'APEX HERO ARMOR')),
+    loadOptionalGlb(ZOMBIE_TRIPO_URL, trackSlot(4, 'INFECTED HORDE MESH')),
+    loadOptionalGlb('/assets/models/zombie_leaper_tripo.glb', trackSlot(5, 'FERAL LEAPER MESH')),
+    loadOptionalGlb('/assets/models/police_officer_tripo.glb', trackSlot(6, 'LEONIDA PD PATROL')),
+    loadOptionalGlb('/assets/models/swat_officer_rigged.glb', trackSlot(7, 'SWAT TACTICAL TEAM')),
+    loadOptionalGlb('/assets/models/swat_vehicle_tripo.glb', trackSlot(8, 'SWAT BEARCAT APC')),
+    loadOptionalGlb('/assets/models/blue_city_bus_tripo.glb', trackSlot(9, 'METRO TRANSIT BUS')),
+  ])
+    .then(
+      ([
+        readyPlayer,
+        flamingo,
+        ferrari,
+        apexTripo,
+        zombieTripo,
+        zombieLeaperTripo,
+        policeOfficerTripo,
+        swatOfficerRigged,
+        swatVehicleTripo,
+        blueCityBusTripo,
+      ]) => {
+        const result: LoadedGameGLBs = {
+          readyPlayer,
+          flamingo,
+          ferrari,
+          apexTripo,
+          zombieTripo,
+          zombieRiggedTripo: null,
+          zombieLeaperTripo,
+          zombieBruteTripo: null,
+          zombieShamblerTripo: null,
+          zombieStalkerTripo: null,
+          policeOfficerTripo,
+          swatAgentTripo: null,
+          swatOfficerRigged,
+          swatOfficerCarbineTripo: null,
+          scifiSoldierTripo: null,
+          swatVehicleTripo,
+          swatPoliceVehicleTripo: null,
+          blueCityBusTripo,
+          rockTourBusTripo: null,
+          mercedesSuvTripo: null,
+          blackSuvTripo: null,
+          tofasKartalTripo: null,
+          hyundaiI10Tripo: null,
+          glassBuildings: new Array<GLTF | null>(9).fill(null),
+          pizzaRestaurantTripo: null,
+          lodgeRestaurant1Tripo: null,
+          lodgeRestaurant2Tripo: null,
+          npcLineupTripo: null,
+          michelleGltf: null,
+          soldierGltf: null,
+          districtCoast: null,
+          districtUrban: null,
+          districtNewYork: null,
+          districtMelbourne: null,
+          districtSkyline: null,
+          districtEnergyPlant: null,
+        };
+        cachedCoreResolved = result;
+        return result;
+      },
+    )
+    .finally(() => {
+      if (onProgress) coreProgressListeners.delete(onProgress);
+    });
 
   return cachedCorePromise;
 }

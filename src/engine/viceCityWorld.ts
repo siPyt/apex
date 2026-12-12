@@ -180,6 +180,18 @@ export interface WorldVehicle {
   halfHeight?: number;
   hitRadius?: number;
   isPromotedAsset?: boolean;
+  shoveTimer?: number;
+}
+
+export const WALL_STEP_UP_CLEARANCE = 0.52;
+
+export interface WallStepResolution {
+  x: number;
+  z: number;
+  hitWall: boolean;
+  normalX: number;
+  normalZ: number;
+  roofSupportY: number | null;
 }
 
 export interface AnimatedFlamingo {
@@ -208,6 +220,14 @@ export interface ViceCityEnvironment {
   roadAvenuesZ: number[];
   queryBuildingAt: (x: number, z: number, pad?: number, actorFootY?: number) => BuildingCollider | null;
   querySupportFloorAt: (x: number, z: number, pad?: number, actorFootY?: number) => number | null;
+  resolveCharacterWallStep: (
+    startX: number,
+    startZ: number,
+    targetX: number,
+    targetZ: number,
+    radius?: number,
+    actorFootY?: number,
+  ) => WallStepResolution;
   queryInteriorAt: (x: number, y: number, z: number) => InteriorZone | null;
   queryCameraSafeFraction: (
     ax: number,
@@ -231,37 +251,8 @@ export interface ViceCityEnvironment {
  * - Sidewalk Bus Shelters, Lifeguard Towers, Café Umbrellas, Palms & Towering Cumulonimbus Sunset Clouds
  * - Glare-free dielectric asphalt & Turquoise South Florida Shallow Lagoon / Gulf Stream Water
  */
-export function buildViceCityWorld(
-  scene: THREE.Scene,
-  physicsWorld: CANNON.World,
-  deviceTier: DeviceTier = 'desktop',
-): ViceCityEnvironment {
-  const cellSize = 80;
+export function createSpatialColliderSolver(cellSize = 80) {
   const spatialCells = new Map<string, BuildingCollider[]>();
-  const destructibles: DestructibleProp[] = [];
-  const liftableAssets: LiftableWorldAsset[] = [];
-  const interiorZones: InteriorZone[] = [];
-
-  const registerInterior = (z: InteriorZone) => {
-    interiorZones.push(z);
-  };
-
-  const queryInteriorAt = (x: number, y: number, z: number): InteriorZone | null => {
-    for (let i = 0; i < interiorZones.length; i++) {
-      const zone = interiorZones[i];
-      if (
-        y >= zone.floorY - 0.5 &&
-        y < zone.ceilY - 0.1 &&
-        x > zone.minX &&
-        x < zone.maxX &&
-        z > zone.minZ &&
-        z < zone.maxZ
-      ) {
-        return zone;
-      }
-    }
-    return null;
-  };
 
   const registerCollider = (b: BuildingCollider) => {
     const minCX = Math.floor((b.minX - 4) / cellSize);
@@ -301,7 +292,7 @@ export function buildViceCityWorld(
           if (b.minY !== undefined && actorFootY + 1.72 < b.minY) {
             continue;
           }
-          if (actorFootY < b.roofY - 1.1) {
+          if (actorFootY < b.roofY - WALL_STEP_UP_CLEARANCE) {
             if (!bestWallBlocker || b.roofY > bestWallBlocker.roofY) {
               bestWallBlocker = b;
             }
@@ -333,7 +324,7 @@ export function buildViceCityWorld(
       if (b.disabled) continue;
       if (x > b.minX - pad && x < b.maxX + pad && z > b.minZ - pad && z < b.maxZ + pad) {
         if (b.minY !== undefined && actorFootY + 1.72 < b.minY) continue;
-        if (actorFootY >= b.roofY - 1.1) {
+        if (actorFootY >= b.roofY - WALL_STEP_UP_CLEARANCE) {
           if (bestY === null || b.roofY > bestY) {
             bestY = b.roofY;
           }
@@ -341,6 +332,161 @@ export function buildViceCityWorld(
       }
     }
     return bestY;
+  };
+
+  const resolveCharacterWallStep = (
+    startX: number,
+    startZ: number,
+    targetX: number,
+    targetZ: number,
+    radius = 0.42,
+    actorFootY = 0,
+  ): WallStepResolution => {
+    const totalDx = targetX - startX;
+    const totalDz = targetZ - startZ;
+    const totalDist = Math.hypot(totalDx, totalDz);
+    const maxStep = Math.max(0.20, radius * 0.60);
+    const steps = Math.min(48, Math.max(1, Math.ceil(totalDist / maxStep)));
+    const stepDx = totalDx / steps;
+    const stepDz = totalDz / steps;
+
+    let curX = startX;
+    let curZ = startZ;
+    let effectiveFootY = actorFootY;
+    let hitWall = false;
+    let accumNx = 0;
+    let accumNz = 0;
+    let roofSupportY: number | null = null;
+
+    for (let s = 0; s < steps; s++) {
+      curX += stepDx;
+      curZ += stepDz;
+
+      // Promote intermediate stair/terrace support first so 0.32m marble stair treads climb smoothly
+      const stepSupport = querySupportFloorAt(curX, curZ, radius, effectiveFootY);
+      if (stepSupport !== null) {
+        effectiveFootY = Math.max(effectiveFootY, stepSupport);
+        roofSupportY = roofSupportY === null ? stepSupport : Math.max(roofSupportY, stepSupport);
+      }
+
+      for (let pass = 0; pass < 2; pass++) {
+        const list = spatialCells.get(`${Math.floor(curX / cellSize)}:${Math.floor(curZ / cellSize)}`);
+        if (!list) break;
+        for (let i = 0; i < list.length; i++) {
+          const b = list[i];
+          if (b.disabled) continue;
+          if (
+            curX <= b.minX - radius ||
+            curX >= b.maxX + radius ||
+            curZ <= b.minZ - radius ||
+            curZ >= b.maxZ + radius
+          ) {
+            continue;
+          }
+          if (b.minY !== undefined && effectiveFootY + 1.72 < b.minY) continue;
+          if (effectiveFootY >= b.roofY - WALL_STEP_UP_CLEARANCE) {
+            roofSupportY = roofSupportY === null ? b.roofY : Math.max(roofSupportY, b.roofY);
+            continue;
+          }
+
+          const clampedX = Math.max(b.minX, Math.min(b.maxX, curX));
+          const clampedZ = Math.max(b.minZ, Math.min(b.maxZ, curZ));
+          const ox = curX - clampedX;
+          const oz = curZ - clampedZ;
+          const distSq = ox * ox + oz * oz;
+
+          if (distSq >= radius * radius) continue;
+
+          hitWall = true;
+          if (distSq > 1e-8) {
+            const dist = Math.sqrt(distSq);
+            const nx = ox / dist;
+            const nz = oz / dist;
+            const pen = radius - dist + 1e-4;
+            curX += nx * pen;
+            curZ += nz * pen;
+            accumNx += nx;
+            accumNz += nz;
+          } else {
+            const penMinX = curX - (b.minX - radius);
+            const penMaxX = b.maxX + radius - curX;
+            const penMinZ = curZ - (b.minZ - radius);
+            const penMaxZ = b.maxZ + radius - curZ;
+            const minPen = Math.min(penMinX, penMaxX, penMinZ, penMaxZ);
+            if (minPen === penMinX) {
+              curX = b.minX - radius - 1e-4;
+              accumNx -= 1;
+            } else if (minPen === penMaxX) {
+              curX = b.maxX + radius + 1e-4;
+              accumNx += 1;
+            } else if (minPen === penMinZ) {
+              curZ = b.minZ - radius - 1e-4;
+              accumNz -= 1;
+            } else {
+              curZ = b.maxZ + radius + 1e-4;
+              accumNz += 1;
+            }
+          }
+        }
+      }
+    }
+
+    const nMag = Math.hypot(accumNx, accumNz);
+    return {
+      x: curX,
+      z: curZ,
+      hitWall,
+      normalX: nMag > 1e-5 ? accumNx / nMag : 0,
+      normalZ: nMag > 1e-5 ? accumNz / nMag : 0,
+      roofSupportY,
+    };
+  };
+
+  return {
+    spatialCells,
+    registerCollider,
+    queryBuildingAt,
+    querySupportFloorAt,
+    resolveCharacterWallStep,
+  };
+}
+
+export function buildViceCityWorld(
+  scene: THREE.Scene,
+  physicsWorld: CANNON.World,
+  deviceTier: DeviceTier = 'desktop',
+): ViceCityEnvironment {
+  const cellSize = 80;
+  const {
+    spatialCells,
+    registerCollider,
+    queryBuildingAt,
+    querySupportFloorAt,
+    resolveCharacterWallStep,
+  } = createSpatialColliderSolver(cellSize);
+  const destructibles: DestructibleProp[] = [];
+  const liftableAssets: LiftableWorldAsset[] = [];
+  const interiorZones: InteriorZone[] = [];
+
+  const registerInterior = (z: InteriorZone) => {
+    interiorZones.push(z);
+  };
+
+  const queryInteriorAt = (x: number, y: number, z: number): InteriorZone | null => {
+    for (let i = 0; i < interiorZones.length; i++) {
+      const zone = interiorZones[i];
+      if (
+        y >= zone.floorY - 0.5 &&
+        y < zone.ceilY - 0.1 &&
+        x > zone.minX &&
+        x < zone.maxX &&
+        z > zone.minZ &&
+        z < zone.maxZ
+      ) {
+        return zone;
+      }
+    }
+    return null;
   };
 
   /**
@@ -586,6 +732,7 @@ export function buildViceCityWorld(
     roadAvenuesZ: TRAFFIC_AVENUES_Z,
     queryBuildingAt,
     querySupportFloorAt,
+    resolveCharacterWallStep,
     queryInteriorAt,
     queryCameraSafeFraction,
     getGroundHeightAt: integratedGroundHeight,

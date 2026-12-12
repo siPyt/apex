@@ -7,6 +7,7 @@ import {
   createBridgeSafeTurnArc,
   evaluateBezierTurn,
   resolveActiveVehicleCollisions,
+  resolveCharacterVsVehicles,
   testVehicleHitCharacter,
 } from '../../../src/engine/world/trafficPhysicsHelpers';
 import { findCorridorAt } from '../../../src/engine/world/roadNetwork';
@@ -136,5 +137,34 @@ describe('Bridge-safe vehicle turns, car collisions, roadkill, and calm sidewalk
     bus.body.shapes[0] = new CANNON.Box(new CANNON.Vec3(1.22, 1.38, 5.4));
     resolveActiveVehicleCollisions([sedan, bus]);
     expect(Math.abs(bus.body.position.z - sedan.body.position.z)).toBeGreaterThan(6.4);
+  });
+
+  it('blocks APEX, civilians, SWAT, and zombies from walking through stopped or rotated cars and guides go-around tangents', () => {
+    const parkedCar = makeDummyVehicle(8, 0, 0.65, 10, 0, 0, 'z', 1);
+    // Rotate parked car 35 deg diagonally to exercise full 2D oriented OBB math
+    const yaw = THREE.MathUtils.degToRad(35);
+    parkedCar.body.quaternion.setFromEuler(0, yaw, 0);
+
+    // Stepping into the side/front-quarter of the rotated car pushes strictly outside its hull
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    const rx = fz;
+    const rz = -fx;
+    const tryX = rx * 0.55 + fx * 0.8;
+    const tryZ = 10 + rz * 0.55 + fz * 0.8;
+
+    const res = resolveCharacterVsVehicles(tryX, 0, tryZ, 0.42, [parkedCar], fx, fz);
+    expect(res.hit).not.toBeNull();
+    const outDx = res.x - parkedCar.body.position.x;
+    const outDz = res.z - parkedCar.body.position.z;
+    const outSide = Math.abs(outDx * rx + outDz * rz);
+    expect(outSide).toBeGreaterThanOrEqual(0.95 + 0.42 - 1e-3);
+    // Go-around tangent guides toward the nearer (+front) bumper
+    expect(res.hit!.tangentX * fx + res.hit!.tangentZ * fz).toBeGreaterThan(0.5);
+
+    // Standing on top of the car roof (y >= carTopY - 0.38 = 1.30 - 0.38 = 0.92) gives solid roof support
+    const onRoof = resolveCharacterVsVehicles(0, 1.28, 10, 0.42, [parkedCar]);
+    expect(onRoof.hit).toBeNull();
+    expect(onRoof.roofSupportY).toBeCloseTo(1.3, 3);
   });
 });

@@ -14,7 +14,10 @@ import {
 import {
   animateTripoZombie,
   buildTripoZombie,
+  isTripoZombieRig,
 } from '../../../src/engine/zombieForge';
+import { buildUserZombieGraphicRig } from '../../../src/engine/openWorldEngine';
+import { createSpatialColliderSolver } from '../../../src/engine/viceCityWorld';
 import {
   spawnTripoWorldVehicle,
   TRIPO_VEHICLE_SPECS,
@@ -530,5 +533,74 @@ describe('Batch 2 & 3 Tripo3D SWAT officers, zombies, vehicles, glass skyscraper
       expect(flightCollarY).toBeGreaterThan(1.52);
       expect(flightCollarZ).toBeLessThan(flightUpperBackMinZ - 0.004);
     }
+  });
+
+  it('uses exclusively Tripo zombie graphics when people become zombies and blocks swept wall/barrier tunneling while climbing stairs', () => {
+    const rpm = makeReadyPlayerMock();
+    const shambler = loadFloat32GlbMesh('public/assets/models/zombie_shambler_tripo.glb');
+    const stalker = loadFloat32GlbMesh('public/assets/models/zombie_stalker_tripo.glb');
+    // Populate michelleGltf & soldierGltf with tagged dummy scenes to prove they are NEVER chosen for zombies!
+    const fakeNpc = makeReadyPlayerMock();
+    fakeNpc.scene.userData.forbiddenNpc = true;
+
+    const mockGlbs = {
+      readyPlayer: rpm,
+      zombieTripo: shambler,
+      zombieShamblerTripo: shambler,
+      zombieStalkerTripo: stalker,
+      zombieLeaperTripo: stalker,
+      zombieRiggedTripo: null,
+      zombieBruteTripo: null,
+      michelleGltf: fakeNpc,
+      soldierGltf: fakeNpc,
+    } as unknown as LoadedGameGLBs;
+
+    for (const arch of ['sprinter', 'leaper', 'brute'] as const) {
+      for (let seed = 0; seed < 6; seed++) {
+        const rig = buildUserZombieGraphicRig(mockGlbs, arch, seed);
+        expect(isTripoZombieRig(rig)).toBe(true);
+      }
+    }
+
+    // Verify swept wall solver blocks high-speed Mach dashes through thin walls & waist-high 1.05m barriers while climbing 0.32m stair treads
+    const world = createSpatialColliderSolver();
+    world.registerCollider({
+      minX: 500.0,
+      maxX: 500.45, // 0.45m thin wall!
+      minZ: 495.0,
+      maxZ: 505.0,
+      roofY: 3.2,
+    });
+    // High-speed 8m single-frame dash from x=498 -> x=506 cannot tunnel through the 0.45m wall!
+    const swept = world.resolveCharacterWallStep(498.0, 500.0, 506.0, 500.0, 0.42, 0);
+    expect(swept.hitWall).toBe(true);
+    expect(swept.x).toBeLessThanOrEqual(500.0 - 0.42 + 1e-3);
+
+    // Waist-high 1.05m barrier/car hood also blocks walking on foot (no 1.1m step-up teleport!)
+    world.registerCollider({
+      minX: 520.0,
+      maxX: 522.0,
+      minZ: 498.0,
+      maxZ: 502.0,
+      roofY: 1.05,
+    });
+    const lowWall = world.resolveCharacterWallStep(519.0, 500.0, 520.2, 500.0, 0.42, 0);
+    expect(lowWall.hitWall).toBe(true);
+    expect(lowWall.x).toBeLessThanOrEqual(520.0 - 0.42 + 1e-3);
+
+    // Sequential 0.32m stair treads (0.44m run) promote smoothly tread-by-tread!
+    for (let s = 0; s < 3; s++) {
+      world.registerCollider({
+        minX: 538.0,
+        maxX: 542.0,
+        minZ: 500.0 + s * 0.44,
+        maxZ: 500.0 + (s + 1) * 0.44 + 0.08,
+        minY: 0,
+        roofY: (s + 1) * 0.32,
+      });
+    }
+    const stairStep = world.resolveCharacterWallStep(540.0, 499.7, 540.0, 501.1, 0.42, 0);
+    expect(stairStep.hitWall).toBe(false);
+    expect(stairStep.roofSupportY).toBeGreaterThanOrEqual(0.95);
   });
 });

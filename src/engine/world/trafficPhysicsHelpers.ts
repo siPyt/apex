@@ -470,3 +470,171 @@ export function computeVehicleKnockbackImpulse(
     z: vz * 1.1 + rz * sidePush,
   };
 }
+
+export interface VehicleOBBContact {
+  vehicle: WorldVehicle;
+  penetration: number;
+  /** Outward unit normal in XZ pointing FROM vehicle hull TOWARD character. */
+  nx: number;
+  nz: number;
+  /** World XZ point on the vehicle hull where contact occurred. */
+  contactX: number;
+  contactZ: number;
+  /** Vehicle-local coordinates of character (+fwd = front bumper, +side = right side). */
+  localFwd: number;
+  localSide: number;
+  /** Smooth unit tangent direction around the nearer bumper end of the vehicle. */
+  tangentX: number;
+  tangentZ: number;
+}
+
+export interface CharacterVehicleStepResult {
+  x: number;
+  z: number;
+  roofSupportY: number | null;
+  hit: VehicleOBBContact | null;
+}
+
+/**
+ * Resolves a character cylinder `(px, footY, pz, charRadius)` against all active `WorldVehicle`
+ * oriented bounding boxes (with rounded bumper corners so characters smoothly glide around fenders
+ * and bumpers without snagging or ever walking through a car, SWAT truck, SUV, or bus).
+ */
+export function resolveCharacterVsVehicles(
+  px: number,
+  footY: number,
+  pz: number,
+  charRadius: number,
+  vehicles: ReadonlyArray<WorldVehicle>,
+  goalDirX = 0,
+  goalDirZ = 0,
+): CharacterVehicleStepResult {
+  let curX = px;
+  let curZ = pz;
+  let roofSupportY: number | null = null;
+  let primaryHit: VehicleOBBContact | null = null;
+
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < vehicles.length; i++) {
+      const v = vehicles[i];
+      if (v.exploded || v.isHeld || v.playerDriven) continue;
+
+      const cx = v.body.position.x;
+      const cy = v.body.position.y;
+      const cz = v.body.position.z;
+
+      // Fast XZ broadphase (handles up to 12.5m buses with margin)
+      const bdx = curX - cx;
+      const bdz = curZ - cz;
+      if (Math.abs(bdx) > 8.5 || Math.abs(bdz) > 8.5) continue;
+
+      const { halfW, halfH, halfL } = getVehicleHalfExtents(v);
+      const carTopY = cy + halfH;
+      const carBottomY = cy - halfH;
+
+      // Vertical separation (overpasses, bridges, flying overhead, or standing on roof)
+      if (footY >= carTopY + 0.14 || footY + 1.72 <= carBottomY + 0.10) continue;
+
+      const { fx, fz } = getVehicleForwardXZ(v);
+      // Vehicle right axis (+X local)
+      const rx = fz;
+      const rz = -fx;
+
+      const localFwd = bdx * fx + bdz * fz;
+      const localSide = bdx * rx + bdz * rz;
+
+      // Walkable vehicle roof when character is above roof height (e.g. jumped/landed on bus or car)
+      if (footY >= carTopY - 0.38) {
+        if (Math.abs(localSide) <= halfW + charRadius * 0.65 && Math.abs(localFwd) <= halfL + charRadius * 0.65) {
+          roofSupportY = roofSupportY === null ? carTopY : Math.max(roofSupportY, carTopY);
+        }
+        continue;
+      }
+
+      // Rounded-rectangle OBB so bumper corners smoothly guide characters around cars
+      const cornerR = Math.min(0.36, halfW * 0.36);
+      const coreW = Math.max(0.12, halfW - cornerR);
+      const coreL = Math.max(0.25, halfL - cornerR);
+      const minDist = cornerR + charRadius;
+
+      const clampedSide = Math.max(-coreW, Math.min(coreW, localSide));
+      const clampedFwd = Math.max(-coreL, Math.min(coreL, localFwd));
+      const ox = localSide - clampedSide;
+      const oz = localFwd - clampedFwd;
+      const distSq = ox * ox + oz * oz;
+
+      if (distSq >= minDist * minDist) continue;
+
+      let penetration: number;
+      let lnx: number;
+      let lnz: number;
+      let hullSide: number;
+      let hullFwd: number;
+
+      if (distSq > 1e-8) {
+        const dist = Math.sqrt(distSq);
+        penetration = minDist - dist + 1e-4;
+        lnx = ox / dist;
+        lnz = oz / dist;
+        hullSide = clampedSide + lnx * cornerR;
+        hullFwd = clampedFwd + lnz * cornerR;
+      } else {
+        const penSide = coreW + minDist - Math.abs(localSide);
+        const penFwd = coreL + minDist - Math.abs(localFwd);
+        if (penSide <= penFwd) {
+          penetration = penSide + 1e-4;
+          lnx = localSide >= 0 ? 1 : -1;
+          lnz = 0;
+          hullSide = lnx * halfW;
+          hullFwd = localFwd;
+        } else {
+          penetration = penFwd + 1e-4;
+          lnx = 0;
+          lnz = localFwd >= 0 ? 1 : -1;
+          hullSide = localSide;
+          hullFwd = lnz * halfL;
+        }
+      }
+
+      const nx = rx * lnx + fx * lnz;
+      const nz = rz * lnx + fz * lnz;
+      curX += nx * penetration;
+      curZ += nz * penetration;
+
+      // Choose smart go-around tangent toward the nearer bumper (biased by goal direction when tangential)
+      const t1x = -nz;
+      const t1z = nx;
+      const t2x = nz;
+      const t2z = -nx;
+      const endSign = localFwd >= 0 ? 1 : -1;
+      const nearBumperX = fx * endSign;
+      const nearBumperZ = fz * endSign;
+      const score1 = t1x * nearBumperX + t1z * nearBumperZ + (t1x * goalDirX + t1z * goalDirZ) * 0.85;
+      const score2 = t2x * nearBumperX + t2z * nearBumperZ + (t2x * goalDirX + t2z * goalDirZ) * 0.85;
+      const tangentX = score1 >= score2 ? t1x : t2x;
+      const tangentZ = score1 >= score2 ? t1z : t2z;
+
+      if (!primaryHit || penetration > primaryHit.penetration) {
+        primaryHit = {
+          vehicle: v,
+          penetration,
+          nx,
+          nz,
+          contactX: cx + rx * hullSide + fx * hullFwd,
+          contactZ: cz + rz * hullSide + fz * hullFwd,
+          localFwd,
+          localSide,
+          tangentX,
+          tangentZ,
+        };
+      }
+    }
+  }
+
+  return {
+    x: curX,
+    z: curZ,
+    roofSupportY,
+    hit: primaryHit,
+  };
+}

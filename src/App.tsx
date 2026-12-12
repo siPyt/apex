@@ -12,18 +12,31 @@ import '@ionic/react/css/structure.css';
 import '@ionic/react/css/typography.css';
 import './theme/game.css';
 
-import { ApexOpenWorldEngine } from './engine/openWorldEngine';
+import { ApexOpenWorldEngine, type EngineLoadProgress } from './engine/openWorldEngine';
 import { createInitialTelemetry, TelemetrySnapshot } from './engine/gameState';
 import type { GameControls } from './engine/gameControls';
 import type { QualityMode } from './engine/qualityGovernor';
 import { MobileTouchDeck } from './components/MobileTouchDeck';
 import { LeonidaMinimap } from './components/LeonidaMinimap';
+import { GameLoadingScreen } from './components/GameLoadingScreen';
+import {
+  clearWebAuthSession,
+  hasAuthenticatedWebSession,
+  VercelLoginGate,
+} from './components/VercelLoginGate';
 
 setupIonicReact({ mode: 'md' });
 
 export const App: React.FC = () => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const [isAuthorized, setIsAuthorized] = useState<boolean>(() => hasAuthenticatedWebSession());
   const [controls, setControls] = useState<GameControls | null>(null);
+  const [loadState, setLoadState] = useState<EngineLoadProgress>({
+    progress: 0.05,
+    stage: 'PREPARING LEONIDA ENGINE...',
+    ready: false,
+  });
+  const [showLoadingOverlay, setShowLoadingOverlay] = useState<boolean>(true);
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(createInitialTelemetry);
   const [pauseMenuOpen, setPauseMenuOpen] = useState(false);
   const telemetryRef = useRef(telemetry);
@@ -93,22 +106,70 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (!isAuthorized) return;
     const viewport = viewportRef.current;
     if (!viewport) return;
 
-    const instance = new ApexOpenWorldEngine(viewport, {
-      onTelemetry: (snap) => setTelemetry(snap),
-      onAnnouncement: () => {
-        // Keep viewport 100% unobstructed: no center/corner banner popups
-      },
+    setShowLoadingOverlay(true);
+    setLoadState({
+      progress: 0.05,
+      stage: 'PREPARING LEONIDA ENGINE...',
+      ready: false,
     });
-    setControls(instance);
+
+    let cancelled = false;
+    let instance: ApexOpenWorldEngine | null = null;
+    let fadeTimer: ReturnType<typeof setTimeout> | null = null;
+    let raf2 = 0;
+
+    // Yield two animation frames so the browser paints the loading screen at t=0ms before heavy world gen begins
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        if (cancelled) return;
+        instance = new ApexOpenWorldEngine(viewport, {
+          onTelemetry: (snap) => setTelemetry(snap),
+          onAnnouncement: () => {
+            // Keep viewport 100% unobstructed: no center/corner banner popups
+          },
+          onLoadProgress: (info) => {
+            if (cancelled) return;
+            setLoadState((prev) => ({
+              progress: Math.max(prev.progress, info.progress),
+              stage: info.stage,
+              ready: info.ready,
+            }));
+            if (info.ready && !fadeTimer) {
+              fadeTimer = setTimeout(() => {
+                if (!cancelled) setShowLoadingOverlay(false);
+              }, 420);
+            }
+          },
+        });
+        setControls(instance);
+      });
+    });
 
     return () => {
-      instance.dispose();
+      cancelled = true;
+      window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
+      if (fadeTimer) clearTimeout(fadeTimer);
+      instance?.dispose();
       setControls(null);
     };
-  }, []);
+  }, [isAuthorized]);
+
+  if (!isAuthorized) {
+    return (
+      <IonApp>
+        <IonPage>
+          <IonContent fullscreen scrollY={false}>
+            <VercelLoginGate onAuthenticated={() => setIsAuthorized(true)} />
+          </IonContent>
+        </IonPage>
+      </IonApp>
+    );
+  }
 
   const damageRatio = Math.max(
     0,
@@ -123,11 +184,21 @@ export const App: React.FC = () => {
           {/* Unified 64-bit HDR & Real-Time Shadow Pipeline across Desktop & Mobile */}
           <div ref={viewportRef} className="world-viewport" />
 
+          {showLoadingOverlay && (
+            <GameLoadingScreen
+              progress={loadState.progress}
+              stage={loadState.stage}
+              ready={loadState.ready}
+              isTouchUi={isTouchUi}
+            />
+          )}
+
           {/* Damage Feedback Vignette + Crisp Aim Crosshair + Compact Corner Telemetry */}
-          {dmgOpacity > 0 && (
+          {loadState.ready && dmgOpacity > 0 && (
             <div className="damage-vignette" style={{ opacity: dmgOpacity }} />
           )}
-          <div className="aim-reticle" aria-hidden="true" />
+          {loadState.ready && <div className="aim-reticle" aria-hidden="true" />}
+          {loadState.ready && (
           <div className="hud-corner-strip">
             <div className="hud-top-row">
               <span className="hud-district">
@@ -172,23 +243,28 @@ export const App: React.FC = () => {
                       : '[LMB] Bolt · [RMB] Punch · [E] Lift · [F] Fly · [V] Cars · [T] Time · [R] Rain'}
             </span>
           </div>
+          )}
 
-          <LeonidaMinimap
-            playerX={telemetry.playerX}
-            playerZ={telemetry.playerZ}
-            playerHeading={telemetry.playerHeading}
-            wantedLevel={telemetry.wantedLevel ?? 0}
-            wantedEvading={telemetry.wantedEvading ?? false}
-            blips={telemetry.minimapBlips ?? []}
-            streetName={telemetry.streetName ?? 'Biscayne Blvd'}
-          />
+          {loadState.ready && (
+            <LeonidaMinimap
+              playerX={telemetry.playerX}
+              playerZ={telemetry.playerZ}
+              playerHeading={telemetry.playerHeading}
+              wantedLevel={telemetry.wantedLevel ?? 0}
+              wantedEvading={telemetry.wantedEvading ?? false}
+              blips={telemetry.minimapBlips ?? []}
+              streetName={telemetry.streetName ?? 'Biscayne Blvd'}
+            />
+          )}
 
           {/* Streamlined Touch & Action Controls */}
-          <MobileTouchDeck
-            engine={controls}
-            telemetry={telemetry}
-            onPause={() => setPauseMenuOpen(true)}
-          />
+          {loadState.ready && (
+            <MobileTouchDeck
+              engine={controls}
+              telemetry={telemetry}
+              onPause={() => setPauseMenuOpen(true)}
+            />
+          )}
 
           {pauseMenuOpen && (
             <div className="pause-overlay" role="dialog" aria-modal="true" aria-label="Game Paused">
@@ -241,13 +317,26 @@ export const App: React.FC = () => {
                   >
                     TOGGLE AUDIO
                   </button>
-                  {Capacitor.isNativePlatform() && (
+                  {Capacitor.isNativePlatform() ? (
                     <button
                       type="button"
                       className="pause-secondary-btn"
                       onClick={() => CapacitorApp.exitApp().catch(() => {})}
                     >
                       EXIT APP
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="pause-secondary-btn"
+                      onClick={() => {
+                        setPauseMenuOpen(false);
+                        void clearWebAuthSession().finally(() => {
+                          setIsAuthorized(false);
+                        });
+                      }}
+                    >
+                      LOG OUT
                     </button>
                   )}
                 </div>
