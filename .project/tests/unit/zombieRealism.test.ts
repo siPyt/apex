@@ -171,4 +171,94 @@ describe('Realistic articulated zombies', () => {
     expect(rig.bones.leftFoot!.bone.quaternion.angleTo(steadyLeftFootQ)).toBeLessThan(0.001);
     expect(rig.jawMeshes?.[0].morphTargetInfluences?.[0] ?? 0).toBeGreaterThan(0.8);
   });
+
+  it('eliminates the spd=0.08 pose snap, grounds stance feet (no positive hover), and supports prey gaze, hunger reach & get-up recovery', () => {
+    const gltf = makeMockReadyPlayerZombieGLTF();
+    const rig = buildRealZombie(gltf, 'sprinter', null, 8);
+
+    const sampleHandAndHip = (speedRatio: number) => {
+      animateZombieBiomechanics(rig, {
+        phase: 0.75,
+        speedRatio,
+        seedId: 8,
+        time: 1.0,
+        clawProgress: 0,
+        clawVariant: 0,
+        isLeaping: false,
+        isRagdolling: false,
+      });
+      rig.root.updateMatrixWorld(true);
+      const rHand = new THREE.Vector3();
+      const lFoot = new THREE.Vector3();
+      rig.bones.rightHand!.bone.getWorldPosition(rHand);
+      rig.bones.leftFoot!.bone.getWorldPosition(lFoot);
+      return {
+        rHand,
+        lFoot,
+        pivotY: rig.bodyPivot.position.y,
+        thighQ: rig.bones.leftUpLeg!.bone.quaternion.clone(),
+      };
+    };
+
+    // Seamless C1 continuity across the former 0.08 speed threshold (zero limb pop!)
+    const below = sampleHandAndHip(0.078);
+    const above = sampleHandAndHip(0.082);
+    expect(below.rHand.distanceTo(above.rHand)).toBeLessThan(0.015);
+    expect(below.lFoot.distanceTo(above.lFoot)).toBeLessThan(0.01);
+    expect(below.thighQ.angleTo(above.thighQ)).toBeLessThan(0.025);
+
+    // Grounded crouch kinematics: shambling stance never lifts bodyPivot upward off the asphalt
+    const shamble = sampleHandAndHip(0.35);
+    expect(shamble.pivotY).toBeLessThanOrEqual(0);
+
+    // Head-first prey tracking & proximity hunger reach extend hands forward toward victim
+    animateZombieBiomechanics(rig, {
+      phase: 0.4,
+      speedRatio: 0.65,
+      seedId: 8,
+      time: 1.4,
+      clawProgress: 0,
+      clawVariant: 0,
+      isLeaping: false,
+      isRagdolling: false,
+      headTrackYaw: 0,
+      hungerReach: 0,
+    });
+    rig.root.updateMatrixWorld(true);
+    const baseHeadQ = rig.bones.head!.bone.quaternion.clone();
+    const baseHandPos = new THREE.Vector3();
+    rig.bones.rightHand!.bone.getWorldPosition(baseHandPos);
+
+    animateZombieBiomechanics(rig, {
+      phase: 0.4,
+      speedRatio: 0.65,
+      seedId: 8,
+      time: 1.4,
+      clawProgress: 0,
+      clawVariant: 0,
+      isLeaping: false,
+      isRagdolling: false,
+      headTrackYaw: 0.65,
+      hungerReach: 0.95,
+    });
+    rig.root.updateMatrixWorld(true);
+    const reachHandPos = new THREE.Vector3();
+    rig.bones.rightHand!.bone.getWorldPosition(reachHandPos);
+    expect(rig.bones.head!.bone.quaternion.angleTo(baseHeadQ)).toBeGreaterThan(0.2);
+    expect(reachHandPos.z).toBeGreaterThan(baseHandPos.z + 0.08);
+
+    // Hands-on-pavement scramble push-up recovery drops center of mass low after knockdown
+    animateZombieBiomechanics(rig, {
+      phase: 0.4,
+      speedRatio: 0.15,
+      seedId: 8,
+      time: 1.6,
+      clawProgress: 0,
+      clawVariant: 0,
+      isLeaping: false,
+      isRagdolling: false,
+      getUpBlend: 0.95,
+    });
+    expect(rig.bodyPivot.position.y).toBeLessThan(-0.25);
+  });
 });

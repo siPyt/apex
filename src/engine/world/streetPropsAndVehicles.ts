@@ -14,6 +14,7 @@ import {
   createLightPoolDecalMaterial,
   createNeonSignMaterial,
   createPalmBarkMaterial,
+  createVolumetricLampConeMaterial,
   sharedWindStrengthUniform,
   sharedWorldTimeUniform,
 } from './worldMaterials';
@@ -1688,6 +1689,16 @@ export function buildStreetPropsAndAtmosphere(
     lamps.length,
   );
 
+  // Open-ended volumetric atmospheric light cones beneath every avenue luminaire (1 single draw call!)
+  const coneGeo = new THREE.ConeGeometry(2.85, 6.9, 14, 1, true);
+  coneGeo.translate(0, -3.45, 0);
+  const lampConeInst = new THREE.InstancedMesh(
+    coneGeo,
+    createVolumetricLampConeMaterial(),
+    lamps.length,
+  );
+  lampConeInst.renderOrder = 2;
+
   let bulbIdx = 0;
   let signalHousingIdx = 0;
   let bladeIdx = 0;
@@ -1834,6 +1845,13 @@ export function buildStreetPropsAndAtmosphere(
       }
     }
 
+    dummy.position.set(lp.x + dirX * lampDist, lp.y + 7.30, lp.z + dirZ * lampDist);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    lampConeInst.setMatrixAt(i, dummy.matrix);
+    lampConeInst.setColorAt(i, lp.poolColor);
+
     dummy.position.set(lp.x + dirX * 3.2, lp.y + 0.082, lp.z + dirZ * 3.2);
     dummy.rotation.set(0, 0, 0);
     dummy.scale.set(1, 1, 1);
@@ -1843,7 +1861,17 @@ export function buildStreetPropsAndAtmosphere(
   });
   if (emissiveBulbInst.instanceColor) emissiveBulbInst.instanceColor.needsUpdate = true;
   if (lightPoolInst.instanceColor) lightPoolInst.instanceColor.needsUpdate = true;
-  scene.add(poleInst, poleBaseInst, armInst, luminaireHoodInst, signalHousingInst, emissiveBulbInst, lightPoolInst);
+  if (lampConeInst.instanceColor) lampConeInst.instanceColor.needsUpdate = true;
+  scene.add(
+    poleInst,
+    poleBaseInst,
+    armInst,
+    luminaireHoodInst,
+    signalHousingInst,
+    emissiveBulbInst,
+    lightPoolInst,
+    lampConeInst,
+  );
   if (sigCount > 0) scene.add(streetBladeInst, signalBackplateInst);
 
   let signalElapsed = 16.5;

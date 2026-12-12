@@ -1169,21 +1169,33 @@ export function ensureSharedDrivingMaterials(): void {
       color: 0xffffff,
       map: glassTex,
       vertexColors: true,
-      metalness: 0.16,
-      roughness: 0.04,
+      metalness: 0.14,
+      roughness: 0.03,
+      ior: 1.52,
+      reflectivity: 0.95,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.02,
-      envMapIntensity: 1.42,
+      clearcoatRoughness: 0.015,
+      envMapIntensity: 1.62,
     });
   }
-  if (!cachedTrimMat) cachedTrimMat = new THREE.MeshStandardMaterial({ color: 0x0e1014, roughness: 0.56, metalness: 0.28 });
-  if (!cachedChromeMat) cachedChromeMat = new THREE.MeshStandardMaterial({ color: 0xd6dce4, roughness: 0.16, metalness: 0.92 });
+  if (!cachedTrimMat) cachedTrimMat = new THREE.MeshStandardMaterial({ color: 0x0e1014, roughness: 0.52, metalness: 0.32 });
+  if (!cachedChromeMat) {
+    cachedChromeMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.08,
+      metalness: 0.96,
+      envMapIntensity: 1.68,
+    });
+  }
   if (!cachedPoliceWhiteMat) {
-    cachedPoliceWhiteMat = new THREE.MeshStandardMaterial({
+    cachedPoliceWhiteMat = new THREE.MeshPhysicalMaterial({
       color: 0xf4f6f9,
       map: getPoliceLiveryTexture(),
-      roughness: 0.30,
-      metalness: 0.24,
+      roughness: 0.22,
+      metalness: 0.22,
+      clearcoat: 0.92,
+      clearcoatRoughness: 0.04,
+      envMapIntensity: 1.42,
     });
   }
   if (!cachedCargoBoxMat) {
@@ -1219,14 +1231,55 @@ export function ensureSharedDrivingMaterials(): void {
       color: 0xffffff,
       vertexColors: true,
       normalMap: bodyMaps.normalMap,
-      normalScale: new THREE.Vector2(1.15, 1.15),
+      normalScale: new THREE.Vector2(1.18, 1.18),
       roughnessMap: bodyMaps.roughnessMap,
-      metalness: 0.34,
-      roughness: 0.22,
+      metalness: 0.42,
+      roughness: 0.18,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.035,
-      envMapIntensity: 1.25,
+      clearcoatRoughness: 0.025,
+      iridescence: 0.14,
+      iridescenceIOR: 1.34,
+      sheen: 0.20,
+      sheenRoughness: 0.34,
+      envMapIntensity: 1.52,
     });
+    cachedSharedFleetPaintMat.customProgramCacheKey = () => 'apex-fleet-metallic-clearcoat-v2';
+    cachedSharedFleetPaintMat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vCarPaintPos;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCarPaintPos = position;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           varying vec3 vCarPaintPos;
+           float flakeHash(vec3 p) {
+             p = fract(p * vec3(443.897, 441.423, 437.195));
+             p += dot(p, p.yzx + 19.19);
+             return fract((p.x + p.y) * p.z);
+           }`,
+        )
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+           // Lower rocker-panel & wheel-arch road-bounce grounding + anti-aliased micro metallic flake
+           float rockerAO = mix(0.76, 1.0, smoothstep(0.08, 0.46, vCarPaintPos.y));
+           float flakeScale = length(fwidth(vCarPaintPos));
+           float flakeFade = 1.0 - smoothstep(0.002, 0.010, flakeScale);
+           float flake = (flakeHash(floor(vCarPaintPos * 520.0)) - 0.5) * 0.14 * flakeFade;
+           diffuseColor.rgb *= rockerAO * (1.0 + flake);
+          `,
+        )
+        .replace(
+          '#include <lights_fragment_end>',
+          `#include <lights_fragment_end>
+           // Grazing pearlescent two-tone clearcoat sheen (polynomial multiply avoids mobile pow(0,y) NaNs)
+           float carFresF = 1.0 - saturate(dot(geometryNormal, geometryViewDir));
+           float carFres3 = carFresF * carFresF * carFresF;
+           reflectedLight.indirectSpecular += (diffuseColor.rgb * 0.16 + vec3(0.04, 0.055, 0.075)) * carFres3;
+          `,
+        );
+    };
   }
   if (!cachedHeadlightBeamGeo) {
     cachedHeadlightBeamGeo = new THREE.PlaneGeometry(3.2, 8.8);

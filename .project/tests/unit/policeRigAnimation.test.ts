@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import * as THREE from 'three';
+import * as CANNON from 'cannon-es';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { describe, expect, it } from 'vitest';
 import {
@@ -14,6 +15,7 @@ import {
   humanCadenceStep,
   stepPoliceTacticalState,
 } from '../../../src/engine/locomotionMath';
+import { spawnSwatBearcatVehicle } from '../../../src/engine/viceCityWorld';
 
 /**
  * Builds an exact ReadyPlayerMe A-pose SkinnedMesh + 20-bone hierarchy matching
@@ -516,5 +518,97 @@ describe('Police officer rigging, left-hand gun raise, and natural walk/run', ()
     // Seated car driver includes torso, neck, head, hair, eyewear, and 4 upper/forearm segments on steering wheel
     const driver = buildSeatedCarDriver(rpmReal, 2);
     expect(driver.children.length).toBeGreaterThanOrEqual(8);
+  });
+
+  it('auto-rigs real swat_agent_tripo.glb and scifi_soldier_tripo.glb and spawns oriented driveable/liftable SWAT BearCat APC', () => {
+    const loadFloat32GlbMesh = (relFile: string): GLTF => {
+      const buf = fs.readFileSync(path.resolve(process.cwd(), relFile));
+      const jl = buf.readUInt32LE(12);
+      const gltf = JSON.parse(buf.subarray(20, 20 + jl).toString('utf8'));
+      const binOff = 20 + jl + 8;
+      const prim = gltf.meshes[0].primitives[0];
+      const posAcc = gltf.accessors[prim.attributes.POSITION];
+      const posBv = gltf.bufferViews[posAcc.bufferView];
+      const posBase = binOff + (posBv.byteOffset || 0) + (posAcc.byteOffset || 0);
+      const posStride = posBv.byteStride || 12;
+      const positions = new Float32Array(posAcc.count * 3);
+      for (let i = 0; i < posAcc.count; i++) {
+        const off = posBase + i * posStride;
+        positions[i * 3] = buf.readFloatLE(off);
+        positions[i * 3 + 1] = buf.readFloatLE(off + 4);
+        positions[i * 3 + 2] = buf.readFloatLE(off + 8);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.computeVertexNormals();
+      const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial());
+      const scene = new THREE.Group();
+      scene.add(mesh);
+      return { scene } as unknown as GLTF;
+    };
+
+    const rpm = makeReadyPlayerAPoseGLTF();
+    const swatAgentGltf = loadFloat32GlbMesh('public/assets/models/swat_agent_tripo.glb');
+    const scifiSoldierGltf = loadFloat32GlbMesh('public/assets/models/scifi_soldier_tripo.glb');
+    const swatVehicleGltf = loadFloat32GlbMesh('public/assets/models/swat_vehicle_tripo.glb');
+
+    // 1. Wide-stance SWAT Agent (`agente swat 3d modelo.glb`) skins cleanly & aims left hand forward (+Z)
+    const swatAgent = buildRealisticCivilian(rpm, 3, swatAgentGltf, undefined, true);
+    let swatSkinnedVerts = 0;
+    swatAgent.root.traverse((o) => {
+      if (o instanceof THREE.SkinnedMesh && o.userData.tripoHuman) {
+        swatSkinnedVerts = o.geometry.attributes.position.count;
+      }
+    });
+    expect(swatSkinnedVerts).toBeGreaterThan(15000);
+    animateHumanLocomotion(swatAgent.bones, 0, 0, false, 0.5, 0, 0, { leftArmAim: 1 });
+    swatAgent.root.updateMatrixWorld(true);
+    const agentAimHand = swatAgent.bones.leftHand!.bone.getWorldPosition(new THREE.Vector3());
+    const agentLFoot = swatAgent.bones.leftFoot!.bone.getWorldPosition(new THREE.Vector3());
+    const agentRFoot = swatAgent.bones.rightFoot!.bone.getWorldPosition(new THREE.Vector3());
+    expect(agentAimHand.z).toBeGreaterThan(0.32);
+    expect(agentAimHand.y).toBeGreaterThan(1.25);
+    expect(Math.abs(agentLFoot.x + agentRFoot.x)).toBeLessThan(0.06);
+
+    // 2. 45-deg A-pose Sci-Fi Tactical Soldier (`sci-fi soldier 3d model.glb`) skins cleanly, mounts 3D pistol & aims forward
+    const scifiSwat = buildRealisticCivilian(rpm, 4, scifiSoldierGltf, undefined, true);
+    expect(scifiSwat.bones.leftHand!.bone.children.length).toBeGreaterThan(0);
+    animateHumanLocomotion(scifiSwat.bones, 0, 0, false, 0.5, 0, 0, { leftArmAim: 1 });
+    scifiSwat.root.updateMatrixWorld(true);
+    const scifiAimHand = scifiSwat.bones.leftHand!.bone.getWorldPosition(new THREE.Vector3());
+    expect(scifiAimHand.z).toBeGreaterThan(0.32);
+    expect(scifiAimHand.y).toBeGreaterThan(1.25);
+
+    // 3. SWAT BearCat APC (`swat vehicle 3d model.glb`) aligns 5.80m length along +Z, grounds tires at Y=0, and mounts flashing strobes
+    const scene = new THREE.Scene();
+    const physicsWorld = new CANNON.World();
+    const apc = spawnSwatBearcatVehicle(
+      99,
+      swatVehicleGltf,
+      rpm,
+      24,
+      40,
+      'z',
+      24,
+      1,
+      scene,
+      physicsWorld,
+      true,
+    );
+    expect(apc.name).toBe('VCPD SWAT BearCat APC');
+    expect(apc.vehicleKind).toBe('swat_apc');
+    expect(apc.body.mass).toBe(3400);
+    expect(apc.policeStrobe?.left).toBeDefined();
+    expect(apc.policeStrobe?.right).toBeDefined();
+
+    apc.mesh.updateMatrixWorld(true);
+    const apcBox = new THREE.Box3().setFromObject(apc.mesh);
+    const lenZ = apcBox.max.z - apcBox.min.z;
+    const widthX = apcBox.max.x - apcBox.min.x;
+    const heightY = apcBox.max.y - apcBox.min.y;
+    expect(lenZ).toBeGreaterThan(5.6);
+    expect(lenZ).toBeGreaterThan(widthX * 1.8);
+    expect(heightY).toBeGreaterThan(2.35);
+    expect(apcBox.min.y).toBeGreaterThanOrEqual(-0.02);
   });
 });

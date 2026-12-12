@@ -63,6 +63,22 @@ export function humanCadenceStep(currentSpeed: number, dt: number): number {
   return dt * (Math.min(1, currentSpeed / 0.85) * 2.2 + currentSpeed * 1.85);
 }
 
+/**
+ * Advances zombie gait phase strictly from actual ground travel (zero stationary foot-sliding),
+ * scaled by archetype leg length & stride mechanics (heavy Brute stomp vs frantic Leaper/Sprinter).
+ */
+export function zombieCadenceStep(
+  actualSpeed: number,
+  archetype: 'sprinter' | 'leaper' | 'brute',
+  dt: number,
+): number {
+  if (dt <= 0 || actualSpeed <= 0.035) return 0;
+  const strideRate =
+    archetype === 'brute' ? 1.58 : archetype === 'leaper' ? 2.42 : 2.12;
+  const onsetRamp = Math.min(1, actualSpeed / 0.55) * (archetype === 'brute' ? 1.15 : 1.55);
+  return dt * (onsetRamp + actualSpeed * strideRate);
+}
+
 export function approachAngle(
   current: number,
   target: number,

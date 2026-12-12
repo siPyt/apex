@@ -14,6 +14,9 @@ export interface LoadedGameGLBs {
   zombieLeaperTripo: GLTF | null;
   zombieBruteTripo: GLTF | null;
   policeOfficerTripo: GLTF | null;
+  swatAgentTripo: GLTF | null;
+  scifiSoldierTripo: GLTF | null;
+  swatVehicleTripo: GLTF | null;
   npcLineupTripo: GLTF | null;
   michelleGltf: GLTF | null;
   soldierGltf: GLTF | null;
@@ -63,6 +66,9 @@ export function loadCoreGLBAssets(): Promise<LoadedGameGLBs> {
     loadOptionalTripoGlb('/assets/models/zombie_leaper_tripo.glb'),
     loadOptionalTripoGlb('/assets/models/zombie_brute_tripo.glb'),
     loadOptionalTripoGlb('/assets/models/police_officer_tripo.glb'),
+    loadOptionalTripoGlb('/assets/models/swat_agent_tripo.glb'),
+    loadOptionalTripoGlb('/assets/models/scifi_soldier_tripo.glb'),
+    loadOptionalTripoGlb('/assets/models/swat_vehicle_tripo.glb'),
     loadOptionalTripoGlb('/assets/models/npc_lineup_tripo.glb'),
     loadOptionalTripoGlb('/assets/models/Michelle.glb'),
     loadOptionalTripoGlb('/assets/models/Soldier.glb'),
@@ -82,6 +88,9 @@ export function loadCoreGLBAssets(): Promise<LoadedGameGLBs> {
     zombieLeaperTripo,
     zombieBruteTripo,
     policeOfficerTripo,
+    swatAgentTripo,
+    scifiSoldierTripo,
+    swatVehicleTripo,
     npcLineupTripo,
     michelleGltf,
     soldierGltf,
@@ -101,6 +110,9 @@ export function loadCoreGLBAssets(): Promise<LoadedGameGLBs> {
     zombieLeaperTripo,
     zombieBruteTripo,
     policeOfficerTripo,
+    swatAgentTripo,
+    scifiSoldierTripo,
+    swatVehicleTripo,
     npcLineupTripo,
     michelleGltf,
     soldierGltf,

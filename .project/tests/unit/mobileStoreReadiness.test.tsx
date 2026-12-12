@@ -246,10 +246,12 @@ describe('Vercel-safe Android & Apple store config checks', () => {
     const shaderFiles = [
       'src/engine/imageCharacterForge.ts',
       'src/engine/zombieForge.ts',
+      'src/engine/leonidaColorGradePass.ts',
       'src/engine/world/ambientCrowds.ts',
       'src/engine/world/worldMaterials.ts',
       'src/engine/world/facadeMaterials.ts',
       'src/engine/world/neighborhoodsAndGates.ts',
+      'src/engine/world/vehicleModels.ts',
       'src/engine/viceCityWorld.ts',
     ];
     for (const rel of shaderFiles) {

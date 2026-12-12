@@ -1,7 +1,11 @@
 import * as THREE from 'three';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import { setWorldRoadWetness } from './world/worldMaterials';
+import {
+  setWorldCityNightGlow,
+  setWorldRoadWetness,
+  setWorldSunDirection,
+} from './world/worldMaterials';
 
 export const LEONIDA_SUN_ELEVATION_DEG = 29.0;
 export const LEONIDA_SUN_AZIMUTH_DEG = 136;
@@ -55,25 +59,55 @@ function buildSkyProbeTexture(
   groundHex: number,
   sunDirection: THREE.Vector3,
   sunScale: number,
-): THREE.Texture {
+  nightGlow: number,
+): THREE.Texture | null {
+  if (typeof renderer?.getContext !== 'function') {
+    return null;
+  }
   const pmrem = new THREE.PMREMGenerator(renderer);
   pmrem.compileEquirectangularShader();
 
   const envProbeScene = new THREE.Scene();
-  const skyDomeGeo = new THREE.SphereGeometry(480, 24, 16);
+  const skyDomeGeo = new THREE.SphereGeometry(480, 56, 28);
   const pos = skyDomeGeo.attributes.position;
   const cols = new Float32Array(pos.count * 3);
   const zenithCol = new THREE.Color(zenithHex);
   const horizonCol = new THREE.Color(horizonHex);
   const groundCol = new THREE.Color(groundHex);
+  const sunHaloCol = new THREE.Color(0xffe2ba).multiplyScalar(0.55 + 0.75 * sunScale);
+  const cloudLitCol = new THREE.Color(0xfff1dc).lerp(horizonCol, 0.35);
   const tmp = new THREE.Color();
+  const dir = new THREE.Vector3();
 
   for (let i = 0; i < pos.count; i++) {
-    const ny = pos.getY(i) / 480;
+    dir.set(pos.getX(i), pos.getY(i), pos.getZ(i)).normalize();
+    const ny = dir.y;
+    const sunDot = Math.max(0, dir.dot(sunDirection));
     if (ny >= 0) {
-      tmp.copy(horizonCol).lerp(zenithCol, Math.pow(ny, 0.62));
+      tmp.copy(horizonCol).lerp(zenithCol, Math.pow(ny, 0.58));
+      // Atmospheric Mie solar aureole + golden horizon scatter
+      const mie = sunDot * sunDot * sunDot;
+      const wideGlow = sunDot * sunDot * (1 - Math.min(1, ny * 1.35));
+      const haloGain = (mie * 0.65 + wideGlow * 0.38) * sunScale;
+      tmp.r += sunHaloCol.r * haloGain;
+      tmp.g += sunHaloCol.g * haloGain;
+      tmp.b += sunHaloCol.b * haloGain;
+      // Soft backlit coastal cumulus cloud deck reflected in car hoods, glass & water
+      const cloudWave =
+        Math.sin(dir.x * 7.0 + dir.z * 5.0) * Math.cos(dir.z * 9.0 - dir.x * 4.0);
+      const cloudBand =
+        Math.max(0, cloudWave) *
+        Math.exp(-Math.pow((ny - 0.19) / 0.11, 2)) *
+        (0.32 + 0.48 * sunScale);
+      tmp.lerp(cloudLitCol, Math.min(0.65, cloudBand));
     } else {
-      tmp.copy(horizonCol).lerp(groundCol, Math.min(1, -ny * 3.0));
+      tmp.copy(horizonCol).lerp(groundCol, Math.min(1, -ny * 2.6));
+      // Sun-glint & dusk streetlight sheen across reflected roadplane
+      const roadGlint = sunDot * sunDot * Math.exp(-Math.pow((ny + 0.12) / 0.16, 2));
+      const glintGain = roadGlint * 0.26 * sunScale;
+      tmp.r += sunHaloCol.r * glintGain;
+      tmp.g += sunHaloCol.g * glintGain;
+      tmp.b += sunHaloCol.b * glintGain;
     }
     cols[i * 3] = tmp.r;
     cols[i * 3 + 1] = tmp.g;
@@ -87,16 +121,61 @@ function buildSkyProbeTexture(
     ),
   );
 
+  // 360° Architectural Vice City Skyline Ring + Lit Window Emissives so glass, chrome, clearcoat & puddles
+  // reflect realistic tower silhouettes and warm/neon city lights at zero runtime frame cost!
+  const towerCount = 20;
+  const radius = 385;
+  const towerSunCol = new THREE.Color(0xd8c6b8).lerp(horizonCol, 0.35);
+  const towerShadeCol = new THREE.Color(0x2a364a).lerp(zenithCol, 0.25);
+  const warmWinCol = new THREE.Color(1.45, 1.05, 0.62);
+  const cyanWinCol = new THREE.Color(0.28, 1.18, 1.38);
+
+  for (let t = 0; t < towerCount; t++) {
+    const ang = (t / towerCount) * Math.PI * 2 + 0.19;
+    const nx = Math.cos(ang);
+    const nz = Math.sin(ang);
+    const hFrac = 0.28 + ((t * 7 + 3) % 11) / 14;
+    const towerH = 52 + hFrac * 155;
+    const towerW = 36 + ((t * 5) % 4) * 14;
+    const facingSun = Math.max(0, -(nx * sunDirection.x + nz * sunDirection.z));
+    const bodyCol = new THREE.Color()
+      .copy(towerShadeCol)
+      .lerp(towerSunCol, facingSun * (0.25 + 0.75 * sunScale));
+
+    const tMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(towerW, towerH, 24),
+      new THREE.MeshBasicMaterial({ color: bodyCol }),
+    );
+    tMesh.position.set(nx * radius, towerH * 0.42 - 18, nz * radius);
+    tMesh.lookAt(0, tMesh.position.y, 0);
+    envProbeScene.add(tMesh);
+
+    if (nightGlow > 0.14) {
+      const winCol = new THREE.Color()
+        .copy(t % 4 === 0 ? cyanWinCol : warmWinCol)
+        .multiplyScalar(0.32 + 0.85 * nightGlow);
+      const winStrip = new THREE.Mesh(
+        new THREE.PlaneGeometry(towerW * 0.74, towerH * 0.72),
+        new THREE.MeshBasicMaterial({ color: winCol, side: THREE.DoubleSide }),
+      );
+      winStrip.position.set(nx * (radius - 13), towerH * 0.44 - 14, nz * (radius - 13));
+      winStrip.lookAt(0, winStrip.position.y, 0);
+      envProbeScene.add(winStrip);
+    }
+  }
+
   if (sunScale > 0.05) {
     const sunDisc = new THREE.Mesh(
-      new THREE.SphereGeometry(28, 12, 10),
-      new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6 * sunScale, 2.35 * sunScale, 2.0 * sunScale) }),
+      new THREE.SphereGeometry(26, 14, 12),
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(3.1 * sunScale, 2.75 * sunScale, 2.25 * sunScale),
+      }),
     );
     sunDisc.position.copy(sunDirection).multiplyScalar(440);
     envProbeScene.add(sunDisc);
   }
 
-  const tex = pmrem.fromScene(envProbeScene, 0.02).texture;
+  const tex = pmrem.fromScene(envProbeScene, 0.015).texture;
   envProbeScene.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
       obj.geometry.dispose();
@@ -129,6 +208,8 @@ export function createLeonidaAtmosphereController(
   let curExposure = 1.08;
   let targetWetness = 0.28;
   let curWetness = 0.28;
+  let targetNightGlow = 0.48;
+  let curNightGlow = 0.48;
   let targetSunIntensity = 2.04;
   let targetHemiIntensity = 1.68;
   let targetAmbientIntensity = 0.82;
@@ -154,6 +235,7 @@ export function createLeonidaAtmosphereController(
     const elev = mode === 'noon' ? 48.0 : mode === 'night' ? 18.0 : LEONIDA_SUN_ELEVATION_DEG;
     const azim = mode === 'night' ? 155 : LEONIDA_SUN_AZIMUTH_DEG;
     getLeonidaSunDirection(sunDirection, elev, azim);
+    setWorldSunDirection(sunDirection);
     bounceDirection.set(-sunDirection.x, 0.62, -sunDirection.z).normalize();
 
     const skyUniforms = sky.material.uniforms;
@@ -219,6 +301,7 @@ export function createLeonidaAtmosphereController(
     }
 
     targetWetness = raining ? 0.96 : mode === 'night' ? 0.42 : mode === 'sunset' ? 0.24 : 0.12;
+    targetNightGlow = mode === 'night' ? 1.0 : raining ? 0.68 : mode === 'sunset' ? 0.48 : 0.03;
 
     if (firstApply) {
       sunLight.color.copy(targetSunColor);
@@ -237,6 +320,8 @@ export function createLeonidaAtmosphereController(
       targetRenderer.toneMappingExposure = baseExposure;
       curWetness = targetWetness;
       setWorldRoadWetness(curWetness);
+      curNightGlow = targetNightGlow;
+      setWorldCityNightGlow(curNightGlow);
       if (targetScene.fog instanceof THREE.FogExp2) {
         targetScene.fog.color.copy(targetFogColor);
         targetScene.fog.density = targetFogDensity;
@@ -250,16 +335,20 @@ export function createLeonidaAtmosphereController(
       const zenith = mode === 'night' ? 0x2c487c : raining ? 0x667c96 : mode === 'sunset' ? 0x5c86bd : 0x6898ce;
       const horizon = mode === 'night' ? 0x4c6896 : raining ? 0x8b9cae : mode === 'sunset' ? 0xdca88c : 0xb8cce0;
       const ground = mode === 'night' ? 0x424e64 : 0x7a808a;
-      envTexCache = buildSkyProbeTexture(
+      const nextProbe = buildSkyProbeTexture(
         targetRenderer,
         zenith,
         horizon,
         ground,
         sunDirection,
         mode === 'night' || raining ? 0.28 : 1.0,
+        targetNightGlow,
       );
-      targetScene.environment = envTexCache;
-      old?.dispose();
+      if (nextProbe) {
+        envTexCache = nextProbe;
+        targetScene.environment = envTexCache;
+        old?.dispose();
+      }
     }
 
     controller.mode = mode;
@@ -299,6 +388,8 @@ export function createLeonidaAtmosphereController(
     }
     curWetness = THREE.MathUtils.lerp(curWetness, targetWetness, Math.min(1, dt * 0.85));
     setWorldRoadWetness(curWetness);
+    curNightGlow = THREE.MathUtils.lerp(curNightGlow, targetNightGlow, Math.min(1, dt * 1.4));
+    setWorldCityNightGlow(curNightGlow);
 
     // Smooth camera eye adaptation when stepping from bright daylight into a dimmer lobby/club
     const goalExp = isIndoors ? Math.min(1.32, baseExposure + 0.18) : baseExposure;
@@ -388,9 +479,22 @@ export function createUltraHDSharpenPass(
         vec3 e = texture2D(tDiffuse, vUv + vec2(uTexel.x, 0.0)).rgb;
         vec3 w = texture2D(tDiffuse, vUv - vec2(uTexel.x, 0.0)).rgb;
 
+        // True AMD FidelityFX Contrast-Adaptive Sharpening (CAS) luma headroom weighting:
+        // strongly sharpens midtone pores, aggregate, brick & weave while suppressing sky-edge halo ringing.
+        vec3 lumaW = vec3(0.2126, 0.7152, 0.0722);
+        float lC = dot(center.rgb, lumaW);
+        float lN = dot(n, lumaW);
+        float lS = dot(s, lumaW);
+        float lE = dot(e, lumaW);
+        float lW = dot(w, lumaW);
+        float minL = min(lC, min(min(lN, lS), min(lE, lW)));
+        float maxL = max(lC, max(max(lN, lS), max(lE, lW)));
+        float casHeadroom = sqrt(clamp(min(minL, 1.0 - maxL) / max(maxL, 1e-4), 0.0, 1.0));
+        float adaptiveGain = uSharpness * (0.32 + 0.85 * casHeadroom);
+
         vec3 avg = (n + s + e + w) * 0.25;
         vec3 diff = center.rgb - avg;
-        vec3 sharpened = clamp(center.rgb + diff * uSharpness + ditherNoise(gl_FragCoord.xy), 0.0, 1.0);
+        vec3 sharpened = clamp(center.rgb + diff * adaptiveGain + ditherNoise(gl_FragCoord.xy), 0.0, 1.0);
 
         gl_FragColor = vec4(sharpened, center.a);
       }

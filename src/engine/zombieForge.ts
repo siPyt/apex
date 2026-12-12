@@ -474,9 +474,16 @@ export function animateTripoZombie(rig: TripoZombieRig, p: ZombieAnimParams): vo
   pivot.rotation.set(0, 0, 0);
 
   const seed = p.seedId;
-  const twitch = Math.sin(p.time * 4.2 + seed * 3.7) > 0.94 ? Math.sin(p.time * 24 + seed) * 0.05 : 0;
-  b.head.rotation.z = ((seed % 5) - 2) * 0.035 + twitch;
-  b.head.rotation.y = twitch * 0.35;
+  const trackYaw = THREE.MathUtils.clamp(p.headTrackYaw ?? 0, -0.85, 0.85);
+  const trackPitch = THREE.MathUtils.clamp(p.headTrackPitch ?? 0, -0.40, 0.50);
+  const turnBank = THREE.MathUtils.clamp(p.turnBank ?? 0, -1, 1);
+  const hunger = THREE.MathUtils.clamp(p.hungerReach ?? 0, 0, 1);
+  const getUp = THREE.MathUtils.clamp(p.getUpBlend ?? 0, 0, 1);
+  const lurk = THREE.MathUtils.clamp(p.lurkLookBlend ?? 0, 0, 1);
+  const twitch = Math.sin(p.time * 4.2 + seed * 3.7) > 0.90 ? Math.sin(p.time * 26 + seed) * 0.075 : 0;
+  b.head.rotation.z = ((seed % 5) - 2) * 0.04 + twitch;
+  b.head.rotation.y = twitch * 0.35 + trackYaw * 0.62;
+  b.head.rotation.x = -trackPitch * 0.55;
 
   if (rig.tripo.isLeaperSculpt) {
     if (p.isLeaping) {
@@ -509,19 +516,24 @@ export function animateTripoZombie(rig: TripoZombieRig, p: ZombieAnimParams): vo
     const phi = p.phase;
     const s = Math.sin(phi);
     const c = Math.cos(phi);
-    const stride = smooth(spd, 0.01, 0.25);
+    const stride = smooth(spd, 0.012, 0.22);
+    const calm = 1 - stride;
     const breath = Math.sin(p.time * 3.1 + seed);
-    pivot.position.y = Math.max(0, Math.abs(s) * 0.045 * stride);
-    b.spine.rotation.x = 0.04 * breath + 0.09 * Math.sin(phi * 2) * stride;
-    b.hips.rotation.y = s * 0.12 * stride;
-    b.chest.rotation.y = -s * 0.16 * stride;
-    b.lThigh.rotation.x = -s * 0.52 * stride;
-    b.lShin.rotation.x = Math.max(0, c) * 0.36 * stride;
-    b.rThigh.rotation.x = s * 0.52 * stride;
-    b.rShin.rotation.x = Math.max(0, -c) * 0.36 * stride;
-    b.lUpperArm.rotation.x = -0.35 * c * stride + breath * 0.05;
-    b.rUpperArm.rotation.x = 0.35 * c * stride - breath * 0.05;
-    b.head.rotation.x = -0.06 * breath - 0.08 * stride;
+    const sway = Math.sin(p.time * 1.45 + seed * 2.1);
+    pivot.position.y = Math.max(0, Math.abs(s) * 0.042 * stride) - 0.025 * lurk * calm - 0.28 * getUp;
+    pivot.position.x = sway * 0.018 * calm + s * 0.018 * stride;
+    pivot.rotation.z = -turnBank * 0.14 * stride;
+    b.spine.rotation.x = 0.04 * breath + 0.09 * Math.sin(phi * 2) * stride + hunger * 0.12 + lurk * 0.10 * calm + 0.38 * getUp;
+    b.hips.rotation.y = s * 0.12 * stride + sway * 0.04 * calm;
+    b.chest.rotation.y = -s * 0.16 * stride + trackYaw * 0.22;
+    b.lThigh.rotation.x = -s * 0.52 * stride + 0.45 * getUp;
+    b.lShin.rotation.x = Math.max(0, c) * 0.36 * stride + 0.55 * getUp;
+    b.rThigh.rotation.x = s * 0.52 * stride + 0.32 * getUp;
+    b.rShin.rotation.x = Math.max(0, -c) * 0.36 * stride + 0.48 * getUp;
+    b.lUpperArm.rotation.x = -0.35 * c * stride + breath * 0.05 - hunger * 0.48;
+    b.rUpperArm.rotation.x = 0.35 * c * stride - breath * 0.05 - hunger * 0.48;
+    b.head.rotation.x += -0.06 * breath - 0.08 * stride + lurk * 0.12 * calm - 0.28 * getUp;
+    b.head.rotation.y += Math.sin(p.time * 1.1 + seed * 3.1) * 0.16 * (calm + lurk * 0.6);
     if (p.clawProgress > 0.001) {
       const t = p.clawProgress;
       const slash = smooth(t, 0.2, 0.45) * (1 - smooth(t, 0.65, 1));
@@ -587,41 +599,55 @@ export function animateTripoZombie(rig: TripoZombieRig, p: ZombieAnimParams): vo
   // sculpted phase (phi = pi/2 -> s = 1, mirror = 0, cos(phi) = 0) and peak half a cycle later
   const mirror = ((1 - s) / 2) * stride;
   const cPhi = Math.cos(phi) * stride;
+  pivot.rotation.z = -turnBank * 0.13 * move;
+  pivot.position.z = hunger * 0.05 * move;
   b.hips.rotation.y = 0.24 * mirror;
-  b.chest.rotation.y = -0.34 * mirror;
-  b.chest.rotation.z = 0.06 * cPhi;
-  b.spine.rotation.x = 0.06 * stride * Math.sin(2 * phi);
-  b.neck.rotation.x = -0.07 * mirror;
-  b.neck.rotation.y = 0.10 * mirror;
-  const back = mirror * (0.88 + ((seed * 37) % 10) / 33);
-  const flail = Math.sin(phi * 2 + seed) * 0.06 * stride;
-  b.rUpperArm.rotation.x = back + flail;
-  b.rForeArm.rotation.x = -back * 0.36 - 0.14 * Math.max(0, cPhi);
-  b.rHand.rotation.x = -0.28 * mirror + 0.12 * cPhi;
-  b.lUpperArm.rotation.x = -back * 0.38 - flail;
-  b.lUpperArm.rotation.y = -back * 0.92;
-  b.lForeArm.rotation.x = -0.26 * mirror + 0.14 * Math.max(0, -cPhi);
-  b.lHand.rotation.x = -0.24 * mirror - 0.12 * cPhi;
-  b.head.rotation.x = -0.05 * stride * Math.sin(2 * phi);
-  b.head.rotation.y -= (b.hips.rotation.y + b.chest.rotation.y) * 0.7;
+  b.chest.rotation.y = -0.34 * mirror + trackYaw * 0.18;
+  b.chest.rotation.z = 0.06 * cPhi + turnBank * 0.06;
+  b.spine.rotation.x = 0.06 * stride * Math.sin(2 * phi) + hunger * 0.12;
+  b.neck.rotation.x = -0.07 * mirror - trackPitch * 0.30;
+  b.neck.rotation.y = 0.10 * mirror + trackYaw * 0.34;
+  const back = mirror * (0.82 + ((seed * 37) % 10) / 36);
+  const flail = Math.sin(phi * 2 + seed) * 0.055 * stride;
+  b.rUpperArm.rotation.x = back + flail - hunger * 0.52;
+  b.rForeArm.rotation.x = -back * 0.36 - 0.14 * Math.max(0, cPhi) - hunger * 0.22;
+  b.rHand.rotation.x = -0.28 * mirror + 0.12 * cPhi - hunger * 0.20;
+  b.lUpperArm.rotation.x = -back * 0.46 - flail - hunger * 0.48;
+  b.lUpperArm.rotation.y = -back * 0.68 * (1 - hunger * 0.55);
+  b.lForeArm.rotation.x = -0.26 * mirror + 0.14 * Math.max(0, -cPhi) - hunger * 0.22;
+  b.lHand.rotation.x = -0.24 * mirror - 0.12 * cPhi - hunger * 0.20;
+  b.head.rotation.x += -0.05 * stride * Math.sin(2 * phi) - hunger * 0.08;
+  b.head.rotation.y -= (0.24 * mirror - 0.34 * mirror) * 0.7;
 
-  // Menacing stalker breath, weight sway, and spasmodic claw flex when standing (zero change when move == 1!)
+  // Menacing stalker breath, weight sway, sniffing lurk, and spasmodic claw flex when standing (zero change when move == 1!)
   const calm = 1 - move;
   const heave = Math.sin(p.time * 3.1 + seed);
   const sway = Math.sin(p.time * 1.4 + seed * 2.1);
   const clawTwitch = Math.sin(p.time * 6.3 + seed * 1.7);
+  pivot.position.x += sway * 0.016 * calm;
+  pivot.position.y -= 0.022 * lurk * calm;
   b.hips.rotation.y += sway * 0.055 * calm;
   b.hips.rotation.z += sway * 0.026 * calm;
+  b.spine.rotation.x += lurk * 0.11 * calm;
   b.chest.rotation.x += heave * 0.05 * calm;
   b.chest.rotation.y -= sway * 0.048 * calm;
   b.neck.rotation.z += sway * 0.03 * calm;
-  b.rUpperArm.rotation.x += heave * 0.08 * calm;
+  b.rUpperArm.rotation.x += (heave * 0.08 - lurk * 0.12) * calm;
   b.rForeArm.rotation.x -= heave * 0.07 * calm;
   b.rHand.rotation.x += clawTwitch * 0.12 * calm;
   b.lUpperArm.rotation.y += heave * 0.07 * calm;
   b.lHand.rotation.x -= clawTwitch * 0.12 * calm;
-  b.head.rotation.x -= heave * 0.05 * calm;
-  b.head.rotation.y += Math.sin(p.time * 1.1 + seed * 3.1) * 0.12 * calm;
+  b.head.rotation.x += (-heave * 0.05 + lurk * 0.14) * calm;
+  b.head.rotation.y += Math.sin(p.time * (1.1 + lurk * 0.7) + seed * 3.1) * (0.14 + lurk * 0.20) * calm;
+
+  if (getUp > 0.01) {
+    pivot.position.y -= 0.30 * getUp;
+    b.spine.rotation.x += 0.42 * getUp;
+    b.chest.rotation.x += 0.18 * getUp;
+    b.head.rotation.x -= 0.34 * getUp;
+    b.rUpperArm.rotation.x += 0.45 * getUp;
+    b.lUpperArm.rotation.x -= 0.35 * getUp;
+  }
 
   if (p.clawProgress > 0.001) {
     // Windup -> slash -> recovery, lunging chest, neck & hooked hands into the strike

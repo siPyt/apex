@@ -354,6 +354,10 @@ export function createUltraHDCityGridPBR(): {
 const sharedRoadWetnessUniform = { value: 0.28 };
 export const sharedWorldTimeUniform = { value: 0.0 };
 export const sharedWindStrengthUniform = { value: 0.72 };
+export const sharedCityNightGlowUniform = { value: 0.48 };
+export const sharedSunDirectionUniform = {
+  value: new THREE.Vector3(0.58, 0.48, -0.65).normalize(),
+};
 
 /** Adjusts global street wetness (0 = dry afternoon, 0.28 = coastal dusk, 0.96 = rain-slick storm mirror). */
 export function setWorldRoadWetness(wetness: number): void {
@@ -368,6 +372,18 @@ export function setWorldShaderTime(seconds: number): void {
 /** Scales coastal breeze & storm wind amplitude across palm fronds and park canopies. */
 export function setWorldWindStrength(strength: number): void {
   sharedWindStrengthUniform.value = THREE.MathUtils.clamp(strength, 0.2, 2.5);
+}
+
+/** Adjusts dusk/rain/night city streetlamp, volumetric cone, and wet-asphalt light-pool glow (0..1). */
+export function setWorldCityNightGlow(glow: number): void {
+  sharedCityNightGlowUniform.value = THREE.MathUtils.clamp(glow, 0, 1);
+}
+
+/** Updates normalized world-space sun direction for ocean subsurface scatter, cloud silver-linings & speculars. */
+export function setWorldSunDirection(dir: THREE.Vector3): void {
+  if (dir.lengthSq() > 1e-6) {
+    sharedSunDirectionUniform.value.copy(dir).normalize();
+  }
 }
 
 /**
@@ -396,6 +412,7 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
     shader.uniforms.uPuddleRoughness = { value: puddleRoughness };
     shader.uniforms.uRoadWetness = sharedRoadWetnessUniform;
     shader.uniforms.uWorldTime = sharedWorldTimeUniform;
+    shader.uniforms.uCityNightGlow = sharedCityNightGlowUniform;
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vWorldRoadXZ;')
@@ -419,7 +436,10 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
          uniform sampler2D uPuddleRoughness;
          uniform float uRoadWetness;
          uniform float uWorldTime;
+         uniform float uCityNightGlow;
          varying vec2 vWorldRoadXZ;
+         float gRoadPoolMask = 0.0;
+         float gRoadTireWear = 0.0;
          float roadHash21(vec2 p) {
            p = fract(p * vec2(127.1, 311.7));
            p += dot(p, p + 34.23);
@@ -633,7 +653,9 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
            float gutterAO = mix(0.76, 1.0, smoothstep(0.0, 1.05, dGutter));
            float wetAmt = clamp(uRoadWetness, 0.0, 1.0);
            float puddlePool = computeRainPoolMask(vWorldRoadXZ, gutterProx) * wetAmt;
-           float wetDarken = (1.0 - 0.18 * wetAmt) * mix(1.0, 0.78, puddlePool);
+           gRoadPoolMask = puddlePool;
+           gRoadTireWear = tireWear;
+           float wetDarken = (1.0 - 0.18 * wetAmt) * mix(1.0, 0.76, puddlePool);
 
            vec3 baseSurf = asphaltCol * gutterAO * wetDarken;
            baseSurf = mix(baseSurf, yellowPaint * (1.0 - puddlePool * 0.25), marks.y * paintWear);
@@ -743,6 +765,22 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
 
          vec3 worldRoadNormal = normalize(vec3(bumpXZ.x, 1.0, bumpXZ.y));
          normal = normalize(mat3(viewMatrix) * worldRoadNormal);
+        `,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+         // Grazing-angle wet-asphalt & standing-puddle Fresnel sky/streetlight mirror sheen
+         float rdFresF = 1.0 - saturate(dot(geometryNormal, geometryViewDir));
+         float rdFres3 = rdFresF * rdFresF * rdFresF;
+         float rdWet = clamp(uRoadWetness, 0.0, 1.0);
+         vec3 citySheenCol = mix(
+           vec3(0.11, 0.15, 0.21),
+           mix(vec3(0.32, 0.22, 0.12), vec3(0.08, 0.26, 0.34), fract(sin(dot(floor(vWorldRoadXZ / 80.0), vec2(12.9, 78.2))) * 437.5)),
+           uCityNightGlow * 0.72
+         );
+         float wetGlaze = (rdWet * (0.22 + 0.35 * gRoadTireWear) + gRoadPoolMask * 0.95) * rdFres3;
+         reflectedLight.indirectSpecular += citySheenCol * wetGlaze;
         `,
       );
   };
@@ -2129,21 +2167,87 @@ export function createBillboardCloudMaterial(): THREE.MeshBasicMaterial {
   });
 
   mat.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader.replace(
-      '#include <project_vertex>',
-      `vec4 mvPosition = vec4(transformed, 1.0);
-       #ifdef USE_INSTANCING
-         vec3 cloudWorldCenter = (modelMatrix * vec4(instanceMatrix[3].xyz, 1.0)).xyz;
-         float cloudSX = length(instanceMatrix[0].xyz);
-         float cloudSY = length(instanceMatrix[1].xyz);
-         mvPosition = viewMatrix * vec4(cloudWorldCenter, 1.0);
-         mvPosition.xy += transformed.xy * vec2(cloudSX, cloudSY);
-       #else
-         mvPosition = modelViewMatrix * mvPosition;
-       #endif
-       gl_Position = projectionMatrix * mvPosition;
-      `,
-    );
+    shader.uniforms.uCloudSunDir = sharedSunDirectionUniform;
+    shader.uniforms.uCloudWetness = sharedRoadWetnessUniform;
+    shader.uniforms.uCloudNight = sharedCityNightGlowUniform;
+    shader.uniforms.uCloudTime = sharedWorldTimeUniform;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         varying vec2 vCloudLocalUv;
+         varying vec3 vCloudWorldDir;
+         varying float vCloudSeed;`,
+      )
+      .replace(
+        '#include <project_vertex>',
+        `vec4 mvPosition = vec4(transformed, 1.0);
+         vCloudLocalUv = uv;
+         #ifdef USE_INSTANCING
+           vec3 cloudWorldCenter = (modelMatrix * vec4(instanceMatrix[3].xyz, 1.0)).xyz;
+           float cloudSX = length(instanceMatrix[0].xyz);
+           float cloudSY = length(instanceMatrix[1].xyz);
+           mvPosition = viewMatrix * vec4(cloudWorldCenter, 1.0);
+           mvPosition.xy += transformed.xy * vec2(cloudSX, cloudSY);
+           vCloudWorldDir = normalize(cloudWorldCenter - cameraPosition);
+           vCloudSeed = fract(sin(dot(cloudWorldCenter.xz, vec2(0.0129, 0.0371))) * 4375.85);
+         #else
+           mvPosition = modelViewMatrix * mvPosition;
+           vCloudWorldDir = vec3(0.0, 0.4, -0.9);
+           vCloudSeed = 0.5;
+         #endif
+         gl_Position = projectionMatrix * mvPosition;
+        `,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         uniform vec3 uCloudSunDir;
+         uniform float uCloudWetness;
+         uniform float uCloudNight;
+         uniform float uCloudTime;
+         varying vec2 vCloudLocalUv;
+         varying vec3 vCloudWorldDir;
+         varying float vCloudSeed;
+         float cloudHash(vec2 p) {
+           p = fract(p * vec2(127.1, 311.7));
+           p += dot(p, p + 34.23);
+           return fract(p.x * p.y);
+         }
+         float cloudNoise(vec2 p) {
+           vec2 i = floor(p);
+           vec2 f = fract(p);
+           f = f * f * (3.0 - 2.0 * f);
+           return mix(
+             mix(cloudHash(i), cloudHash(i + vec2(1.0, 0.0)), f.x),
+             mix(cloudHash(i + vec2(0.0, 1.0)), cloudHash(i + vec2(1.0, 1.0)), f.x),
+             f.y
+           );
+         }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         // Multi-octave FBM cauliflower billow detail + forward-scattered golden silver-lining rim
+         vec2 cUv = vCloudLocalUv * 3.8 + vec2(vCloudSeed * 11.3 + uCloudTime * 0.008, vCloudSeed * 7.1);
+         float fbm = cloudNoise(cUv) * 0.58 + cloudNoise(cUv * 2.15 + 3.7) * 0.28 + cloudNoise(cUv * 4.4 - 1.9) * 0.14;
+         diffuseColor.a *= smoothstep(0.16, 0.62, fbm + diffuseColor.a * 0.42);
+
+         float topGrad = smoothstep(0.18, 0.86, vCloudLocalUv.y);
+         vec3 stormBelly = mix(vec3(0.62, 0.58, 0.58), vec3(0.32, 0.36, 0.44), clamp(uCloudWetness, 0.0, 1.0));
+         diffuseColor.rgb *= mix(stormBelly, vec3(1.06, 1.03, 0.99), topGrad);
+         diffuseColor.rgb *= mix(1.0, 0.34, clamp(uCloudNight, 0.0, 1.0));
+
+         float sunAlign = max(0.0, dot(normalize(vCloudWorldDir), normalize(uCloudSunDir)));
+         float s2 = sunAlign * sunAlign;
+         float silverEdge = (1.0 - clamp(diffuseColor.a, 0.0, 1.0)) * (0.35 + 0.65 * topGrad);
+         vec3 rimCol = mix(vec3(1.0, 0.80, 0.54), vec3(0.45, 0.62, 0.88), clamp(uCloudNight, 0.0, 1.0));
+         diffuseColor.rgb += rimCol * (s2 * s2 * 0.72 + s2 * 0.22) * silverEdge;
+        `,
+      );
   };
 
   return mat;
@@ -2172,7 +2276,7 @@ export function createLightPoolDecalMaterial(): THREE.MeshBasicMaterial {
     }
   }
 
-  return new THREE.MeshBasicMaterial({
+  const mat = new THREE.MeshBasicMaterial({
     map: tex,
     color: 0xffffff,
     transparent: true,
@@ -2183,6 +2287,86 @@ export function createLightPoolDecalMaterial(): THREE.MeshBasicMaterial {
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uLampNightGlow = sharedCityNightGlowUniform;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uLampNightGlow;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         diffuseColor.a *= clamp(uLampNightGlow * 1.45, 0.02, 1.0);
+        `,
+      );
+  };
+
+  return mat;
+}
+
+/**
+ * Single-draw-call Volumetric Streetlamp Atmospheric Light-Cone Material.
+ * Renders soft Tyndall/humidity light beams beneath avenue streetlamps at dusk, rain, and night,
+ * fading cleanly away at high noon and dissolving at grazing cone edges with zero hard geometry seams.
+ */
+export function createVolumetricLampConeMaterial(): THREE.MeshBasicMaterial {
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0xffe4b8,
+    transparent: true,
+    opacity: 1.0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uLampNightGlow = sharedCityNightGlowUniform;
+    shader.uniforms.uRoadWetness = sharedRoadWetnessUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         varying float vConeV;
+         varying vec3 vConeViewN;
+         varying vec3 vConeViewPos;`,
+      )
+      .replace(
+        '#include <project_vertex>',
+        `#include <project_vertex>
+         vConeV = uv.y;
+         vec3 cNorm = normal;
+         #ifdef USE_INSTANCING
+           cNorm = mat3(instanceMatrix) * cNorm;
+         #endif
+         vConeViewN = normalize(mat3(modelViewMatrix) * cNorm);
+         vConeViewPos = -mvPosition.xyz;
+        `,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         uniform float uLampNightGlow;
+         uniform float uRoadWetness;
+         varying float vConeV;
+         varying vec3 vConeViewN;
+         varying vec3 vConeViewPos;`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         float edgeSoft = abs(dot(normalize(vConeViewN), normalize(vConeViewPos)));
+         float edgeFade = edgeSoft * edgeSoft;
+         float vertFade = smoothstep(0.0, 0.88, vConeV) * (1.0 - smoothstep(0.90, 1.0, vConeV));
+         float distFade = 1.0 - smoothstep(42.0, 145.0, length(vConeViewPos));
+         float humidityBoost = 1.0 + clamp(uRoadWetness, 0.0, 1.0) * 0.65;
+         float glowWeight = clamp((uLampNightGlow - 0.08) * 1.15, 0.0, 1.0);
+         diffuseColor.a = edgeFade * vertFade * distFade * glowWeight * humidityBoost * 0.095;
+        `,
+      );
+  };
+
+  return mat;
 }
 
 /**

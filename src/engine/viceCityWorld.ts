@@ -2,7 +2,10 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { buildSeatedCarDriver } from './imageCharacterForge';
-import { sharedWorldTimeUniform } from './world/worldMaterials';
+import {
+  sharedSunDirectionUniform,
+  sharedWorldTimeUniform,
+} from './world/worldMaterials';
 import { getLeonidaSunDirection } from './hdriEnvironment';
 import {
   HORDE_SPAWN_CONFIGS,
@@ -418,19 +421,20 @@ export function buildViceCityWorld(
   const oceanMat = new THREE.MeshPhysicalMaterial({
     color: 0x0a5d6e,
     normalMap: waterNormals,
-    normalScale: new THREE.Vector2(0.68, 0.68),
-    roughness: 0.11,
+    normalScale: new THREE.Vector2(0.78, 0.78),
+    roughness: 0.08,
     metalness: 0.04,
     ior: 1.333,
-    reflectivity: 0.88,
-    clearcoat: 0.82,
-    clearcoatRoughness: 0.10,
-    envMapIntensity: 0.92,
+    reflectivity: 0.92,
+    clearcoat: 0.92,
+    clearcoatRoughness: 0.07,
+    envMapIntensity: 1.18,
   });
 
-  // World-space coastal bathymetry tint + animated shoreline surf foam & shimmering wave crests
+  // World-space coastal bathymetry + dual counter-scrolling wave normals + turquoise subsurface scatter & sun glitter
   oceanMat.onBeforeCompile = (shader) => {
     shader.uniforms.uOceanTime = sharedWorldTimeUniform;
+    shader.uniforms.uOceanSunDir = sharedSunDirectionUniform;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vOceanXZ;')
       .replace(
@@ -440,24 +444,69 @@ export function buildViceCityWorld(
         `,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nuniform float uOceanTime;\nvarying vec2 vOceanXZ;')
+      .replace(
+        '#include <common>',
+        `#include <common>
+         uniform float uOceanTime;
+         uniform vec3 uOceanSunDir;
+         varying vec2 vOceanXZ;
+         varying float gOceanShoal;`,
+      )
+      .replace(
+        '#include <common>',
+        '#include <common>',
+      )
+      .replace('varying float gOceanShoal;', 'float gOceanShoal = 0.0;')
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
          float bayMask = 1.0 - smoothstep(420.0, 2850.0, length(vOceanXZ - vec2(750.0, 200.0)));
          float keysMask = 1.0 - smoothstep(220.0, 1250.0, length(vOceanXZ - vec2(80.0, 2650.0)));
          float shoal = clamp(max(bayMask, keysMask), 0.0, 1.0);
-         vec3 deepGulf = vec3(0.016, 0.17, 0.27);
-         vec3 turquoiseLagoon = vec3(0.042, 0.41, 0.46);
+         gOceanShoal = shoal;
+         vec3 deepGulf = vec3(0.014, 0.16, 0.27);
+         vec3 turquoiseLagoon = vec3(0.038, 0.44, 0.48);
          vec3 baseWater = mix(deepGulf, turquoiseLagoon, shoal);
          float waveCrest = sin(vOceanXZ.x * 0.22 + uOceanTime * 1.85 + cos(vOceanXZ.y * 0.14) * 1.5);
-         float surfRibbon = smoothstep(0.68, 0.96, waveCrest) * shoal;
+         float crossChop = cos(vOceanXZ.y * 0.31 - uOceanTime * 1.42 + sin(vOceanXZ.x * 0.19) * 1.2);
+         float surfRibbon = smoothstep(0.64, 0.96, waveCrest * 0.7 + crossChop * 0.3) * shoal;
          // Breaking shoreline whitewater surge along South Beach (x ~ 470..520) & East Island beaches
          float eastShoreD = (vOceanXZ.x - (492.0 + sin(vOceanXZ.y * 0.012) * 10.0 + sin(uOceanTime * 1.15) * 4.5)) * 0.095;
          float eastShore = exp(-eastShoreD * eastShoreD);
          float foamLace = smoothstep(0.2, 0.85, sin(vOceanXZ.x * 0.7 - uOceanTime * 2.2) * cos(vOceanXZ.y * 0.5 + uOceanTime * 1.4) * 0.5 + 0.5);
-         float foam = clamp(eastShore * (0.35 + 0.65 * foamLace) + surfRibbon * 0.16, 0.0, 0.88);
-         diffuseColor.rgb = mix(baseWater, vec3(0.84, 0.94, 0.96), foam);
+         float foam = clamp(eastShore * (0.35 + 0.65 * foamLace) + surfRibbon * 0.18, 0.0, 0.88);
+         diffuseColor.rgb = mix(baseWater, vec3(0.86, 0.95, 0.97), foam);
+        `,
+      )
+      .replace(
+        '#include <normal_fragment_maps>',
+        `vec3 nSwell = texture2D(normalMap, vOceanXZ / 72.0 + vec2(uOceanTime * 0.020, uOceanTime * 0.013)).xyz * 2.0 - 1.0;
+         vec3 nChop = texture2D(normalMap, vOceanXZ / 17.5 - vec2(uOceanTime * 0.032, -uOceanTime * 0.021)).xyz * 2.0 - 1.0;
+         vec2 oceanBump = (nSwell.xy * 0.68 + nChop.xy * 0.52) * normalScale;
+         vec3 worldWaterN = normalize(vec3(oceanBump.x, 1.0, oceanBump.y));
+         normal = normalize(mat3(viewMatrix) * worldWaterN);
+        `,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+         // Grazing Fresnel sky reflection + turquoise subsurface wave-crest translucency & sun-path glitter
+         float oFresBase = 1.0 - saturate(dot(geometryNormal, geometryViewDir));
+         float oFres3 = oFresBase * oFresBase * oFresBase;
+         vec3 viewSunDir = normalize((viewMatrix * vec4(uOceanSunDir, 0.0)).xyz);
+         float sssAlign = max(0.0, dot(-geometryViewDir, viewSunDir));
+         float sss3 = sssAlign * sssAlign * sssAlign;
+         vec3 crestSss = mix(vec3(0.02, 0.24, 0.30), vec3(0.06, 0.54, 0.52), gOceanShoal);
+         reflectedLight.indirectDiffuse += crestSss * (0.20 + 0.55 * sss3) * oFresBase;
+         reflectedLight.indirectSpecular += vec3(0.05, 0.08, 0.11) * oFres3;
+
+         vec3 reflDir = reflect(-geometryViewDir, geometryNormal);
+         float glit = max(0.0, dot(reflDir, viewSunDir));
+         float g2 = glit * glit;
+         float g4 = g2 * g2;
+         float g8 = g4 * g4;
+         float g16 = g8 * g8;
+         reflectedLight.directSpecular += vec3(1.15, 0.98, 0.76) * (g16 * g16) * max(0.0, uOceanSunDir.y * 1.4);
         `,
       );
   };
@@ -736,6 +785,316 @@ export function spawnFerrariVehicle(
     turnGraceTimer: 0,
     policeStrobe,
     taillightMat: taillightGlow,
+  };
+}
+
+let sharedSwatAOGeo: THREE.PlaneGeometry | null = null;
+let sharedSwatStrobeBracketGeo: THREE.BoxGeometry | null = null;
+let sharedSwatStrobeLampGeo: THREE.BoxGeometry | null = null;
+let sharedSwatStrobeBracketMat: THREE.MeshStandardMaterial | null = null;
+let sharedSwatRedStrobeMat: THREE.MeshBasicMaterial | null = null;
+let sharedSwatBlueStrobeMat: THREE.MeshBasicMaterial | null = null;
+
+/**
+ * Procedural Tactical Ballistic-Steel PBR Material for `swat_vehicle_tripo.glb`
+ * (authored with front bull-bar at `-X`, rear troop double-doors at `+X`, height `+Y` `0..0.459`, width `±Z`).
+ * Separates matte charcoal ballistic armor, reflective solar-tinted armored windshields & gun-ports,
+ * vulcanized off-road tires + gunmetal beadlock hubs, crisp white VCPD // S.W.A.T. flank striping,
+ * and blazing xenon bull-bar LED headlights & crimson LED brake lamps (100% GLSL ES 3.00 NaN-safe).
+ */
+export function createSwatBearcatArmorMaterial(): THREE.MeshPhysicalMaterial {
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: 0xffffff,
+    roughness: 0.44,
+    metalness: 0.42,
+    clearcoat: 0.36,
+    clearcoatRoughness: 0.24,
+    envMapIntensity: 1.38,
+  });
+  mat.customProgramCacheKey = () => 'apex-swat-bearcat-armor-v1';
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         varying vec3 vSwatPos;
+         varying vec3 vSwatObjN;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+         vSwatPos = position;
+         vSwatObjN = normalize(normal);`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         varying vec3 vSwatPos;
+         varying vec3 vSwatObjN;
+         float gSwatGlass = 0.0;
+         float gSwatRubber = 0.0;
+         float gSwatRim = 0.0;
+         float swatHash(vec3 p) {
+           p = fract(p * vec3(443.897, 441.423, 437.195));
+           p += dot(p, p.yzx + 19.19);
+           return fract((p.x + p.y) * p.z);
+         }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         vec3 sp = vSwatPos;
+         vec3 sn = normalize(vSwatObjN);
+         float az = abs(sp.z);
+
+         // 1. Front (x ~ -0.295) & Rear (x ~ +0.245) off-road tactical tires & gunmetal beadlock rims
+         float dFrontW = length(vec2(sp.x + 0.295, sp.y - 0.105));
+         float dRearW = length(vec2(sp.x - 0.245, sp.y - 0.105));
+         float dWheel = min(dFrontW, dRearW);
+         float onOuterSide = step(0.165, az);
+         float inTire = (1.0 - smoothstep(0.110, 0.122, dWheel)) * smoothstep(0.052, 0.060, dWheel) * onOuterSide;
+         float inRim = (1.0 - smoothstep(0.050, 0.058, dWheel)) * onOuterSide;
+         gSwatRubber = inTire;
+         gSwatRim = inRim;
+
+         // 2. Armored ballistic front windshield, cab side windows & rear troop gun-port slits
+         float frontGlass = smoothstep(-0.27, -0.24, sp.x) * (1.0 - smoothstep(-0.135, -0.11, sp.x))
+           * smoothstep(0.285, 0.305, sp.y) * (1.0 - smoothstep(0.415, 0.435, sp.y))
+           * (1.0 - smoothstep(0.18, 0.21, az)) * step(sn.x, -0.18);
+         float cabSideGlass = smoothstep(-0.18, -0.15, sp.x) * (1.0 - smoothstep(-0.02, 0.01, sp.x))
+           * smoothstep(0.29, 0.31, sp.y) * (1.0 - smoothstep(0.40, 0.42, sp.y))
+           * step(0.215, az) * step(0.58, abs(sn.z));
+         float troopPorts = smoothstep(0.03, 0.05, sp.x) * (1.0 - smoothstep(0.36, 0.38, sp.x))
+           * smoothstep(0.325, 0.34, sp.y) * (1.0 - smoothstep(0.385, 0.40, sp.y))
+           * step(0.215, az) * step(0.62, abs(sn.z)) * step(0.34, fract(sp.x * 9.5));
+         gSwatGlass = clamp(frontGlass + cabSideGlass + troopPorts, 0.0, 1.0) * (1.0 - max(inTire, inRim));
+
+         // 3. Matte tactical charcoal-obsidian ballistic steel armor + plate weld seams + road dust
+         float grain = swatHash(floor(sp * 380.0));
+         vec3 armorCol = vec3(0.072, 0.080, 0.098) * (0.94 + 0.12 * grain);
+         float seamH = 1.0 - smoothstep(0.002, 0.006, abs(sp.y - 0.235));
+         float seamDoor = (1.0 - smoothstep(0.002, 0.006, abs(sp.x + 0.02))) + (1.0 - smoothstep(0.002, 0.006, abs(sp.x - 0.39)));
+         armorCol *= 1.0 - clamp(seamH + seamDoor, 0.0, 1.0) * 0.38;
+         float lowerDust = 1.0 - smoothstep(0.02, 0.13, sp.y);
+         armorCol = mix(armorCol, vec3(0.11, 0.108, 0.102), lowerDust * 0.28);
+
+         // Crisp white VCPD // S.W.A.T. tactical flank stripe & stenciled block bars
+         float flankBand = smoothstep(-0.04, -0.02, sp.x) * (1.0 - smoothstep(0.36, 0.38, sp.x))
+           * smoothstep(0.246, 0.251, sp.y) * (1.0 - smoothstep(0.274, 0.279, sp.y))
+           * step(0.22, az) * step(0.62, abs(sn.z));
+         float stencilBreak = step(0.16, fract(sp.x * 16.0));
+         armorCol = mix(armorCol, vec3(0.84, 0.88, 0.92), flankBand * stencilBreak * 0.92);
+
+         vec2 wheelVec = dFrontW < dRearW ? vec2(sp.x + 0.295, sp.y - 0.105) : vec2(sp.x - 0.245, sp.y - 0.105);
+         float lugAng = atan(wheelVec.y, wheelVec.x);
+         float tread = 0.82 + 0.18 * sin(lugAng * 22.0);
+         vec3 rubberCol = vec3(0.036, 0.038, 0.042) * tread;
+         vec3 rimCol = vec3(0.18, 0.20, 0.23) * (0.85 + 0.15 * sin(lugAng * 8.0));
+         vec3 glassCol = vec3(0.032, 0.058, 0.086);
+
+         vec3 finalSurf = mix(armorCol, rubberCol, gSwatRubber);
+         finalSurf = mix(finalSurf, rimCol, gSwatRim);
+         finalSurf = mix(finalSurf, glassCol, gSwatGlass);
+         diffuseColor.rgb *= finalSurf;
+        `,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+         roughnessFactor = mix(0.46, 0.88, gSwatRubber);
+         roughnessFactor = mix(roughnessFactor, 0.24, gSwatRim);
+         roughnessFactor = mix(roughnessFactor, 0.035, gSwatGlass);
+        `,
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        `#include <metalnessmap_fragment>
+         metalnessFactor = mix(0.44, 0.04, gSwatRubber);
+         metalnessFactor = mix(metalnessFactor, 0.86, gSwatRim);
+         metalnessFactor = mix(metalnessFactor, 0.18, gSwatGlass);
+        `,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+         // Blazing xenon-white bull-bar LED headlights (front -X) & crimson LED brake bars (rear +X)
+         float headLamp = step(vSwatPos.x, -0.462) * smoothstep(0.135, 0.15, vSwatPos.y) * (1.0 - smoothstep(0.21, 0.225, vSwatPos.y))
+           * smoothstep(0.115, 0.13, abs(vSwatPos.z)) * (1.0 - smoothstep(0.205, 0.22, abs(vSwatPos.z))) * step(vSwatObjN.x, -0.35);
+         float tailLamp = step(0.462, vSwatPos.x) * smoothstep(0.15, 0.165, vSwatPos.y) * (1.0 - smoothstep(0.245, 0.26, vSwatPos.y))
+           * smoothstep(0.125, 0.14, abs(vSwatPos.z)) * (1.0 - smoothstep(0.215, 0.23, abs(vSwatPos.z))) * step(0.35, vSwatObjN.x);
+         totalEmissiveRadiance += vec3(1.85, 1.95, 2.15) * headLamp + vec3(1.65, 0.08, 0.12) * tailLamp;
+        `,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+         float swFresF = 1.0 - saturate(dot(geometryNormal, geometryViewDir));
+         float swFres3 = swFresF * swFresF * swFresF;
+         reflectedLight.indirectSpecular += vec3(0.045, 0.060, 0.082) * swFres3 * (1.0 - gSwatRubber);
+        `,
+      );
+  };
+  return mat;
+}
+
+/**
+ * Spawns a heavy armored `VCPD SWAT BearCat APC` (`swat_vehicle_tripo.glb`),
+ * 100% driveable (`[V]` / Touch `DRIVE`), liftable & hurlable by APEX (`[E]` / Touch `LIFT CAR`),
+ * equipped with flashing red/blue roof tactical strobes and armored physics mass!
+ */
+export function spawnSwatBearcatVehicle(
+  id: number,
+  swatVehicleGltf: GLTF,
+  readyPlayerGltf: GLTF,
+  x: number,
+  z: number,
+  driveAxis: 'x' | 'z',
+  laneCoord: number,
+  driveDir: number,
+  scene: THREE.Scene,
+  physicsWorld: CANNON.World,
+  skipDriver = false,
+  roadCoord?: number,
+  laneIndex: 0 | 1 = 0,
+): WorldVehicle {
+  if (!sharedFerrariAOMat) {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, 128, 256);
+      const g = ctx.createRadialGradient(64, 128, 12, 64, 128, 64);
+      g.addColorStop(0, 'rgba(0,0,0,0.62)');
+      g.addColorStop(0.7, 'rgba(0,0,0,0.28)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 2, 0, -128);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 64, 128, 128);
+      ctx.restore();
+    }
+    const aoTex = new THREE.CanvasTexture(c);
+    sharedFerrariAOMat = new THREE.MeshBasicMaterial({
+      map: aoTex,
+      blending: THREE.MultiplyBlending,
+      premultipliedAlpha: true,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+  }
+  if (!sharedSwatAOGeo) {
+    sharedSwatAOGeo = new THREE.PlaneGeometry(2.65, 6.15);
+    sharedSwatAOGeo.rotateX(-Math.PI / 2);
+  }
+  if (!sharedSwatStrobeBracketGeo) {
+    sharedSwatStrobeBracketGeo = new THREE.BoxGeometry(1.36, 0.06, 0.28);
+    sharedSwatStrobeLampGeo = new THREE.BoxGeometry(0.58, 0.11, 0.22);
+    sharedSwatStrobeBracketMat = new THREE.MeshStandardMaterial({
+      color: 0x0e1116,
+      roughness: 0.42,
+      metalness: 0.62,
+    });
+    sharedSwatRedStrobeMat = new THREE.MeshBasicMaterial({ color: 0xff1744 });
+    sharedSwatBlueStrobeMat = new THREE.MeshBasicMaterial({ color: 0x00b0ff });
+  }
+
+  const mesh = new THREE.Group();
+  const aoMesh = new THREE.Mesh(sharedSwatAOGeo, sharedFerrariAOMat);
+  aoMesh.position.y = 0.032;
+  mesh.add(aoMesh);
+
+  const paintMat = createSwatBearcatArmorMaterial();
+  const apcClone = swatVehicleGltf.scene.clone(true);
+  // Raw model has front bull-bar at -X (len 1.0), roof at +Y (0.459), hull width ±Z (0.492):
+  // Rotate +PI/2 around Y so front bull-bar points to +Z forward (5.80m long x 2.50m tall x 2.18m hull wide)!
+  apcClone.scale.set(5.80, 5.45, 4.42);
+  apcClone.rotation.y = Math.PI / 2;
+  apcClone.updateMatrixWorld(true);
+  const postBox = new THREE.Box3().setFromObject(apcClone);
+  if (Number.isFinite(postBox.min.y)) {
+    apcClone.position.y -= postBox.min.y;
+  }
+  apcClone.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+      obj.material = paintMat;
+    }
+  });
+  mesh.add(apcClone);
+
+  const roofY = Number.isFinite(postBox.max.y) ? postBox.max.y - postBox.min.y : 2.50;
+  const bracket = new THREE.Mesh(sharedSwatStrobeBracketGeo, sharedSwatStrobeBracketMat!);
+  bracket.position.set(0, roofY + 0.02, 0.58);
+  const leftStrobe = new THREE.Mesh(sharedSwatStrobeLampGeo!, sharedSwatRedStrobeMat!);
+  leftStrobe.position.set(-0.36, roofY + 0.08, 0.58);
+  const rightStrobe = new THREE.Mesh(sharedSwatStrobeLampGeo!, sharedSwatBlueStrobeMat!);
+  rightStrobe.position.set(0.36, roofY + 0.08, 0.58);
+  mesh.add(bracket, leftStrobe, rightStrobe);
+
+  const driverMesh = skipDriver ? new THREE.Group() : buildSeatedCarDriver(readyPlayerGltf, id);
+  driverMesh.position.set(0.46, 0.62, 0.52);
+  if (!skipDriver) {
+    mesh.add(driverMesh);
+  }
+
+  scene.add(mesh);
+
+  const groundY = Math.max(0, getGroundHeightAt(x, z, 20));
+  const baseSpeed = 19.5 + (id % 4) * 1.8;
+  const halfHeight = 1.18;
+  const body = new CANNON.Body({
+    mass: 3400,
+    shape: new CANNON.Box(new CANNON.Vec3(1.14, halfHeight, 2.86)),
+    position: new CANNON.Vec3(x, groundY + halfHeight + 0.06, z),
+    linearDamping: 0.14,
+    angularDamping: 0.38,
+    collisionFilterGroup: 2,
+    collisionFilterMask: 1,
+  });
+  const initYaw =
+    driveAxis === 'z' ? (driveDir > 0 ? 0 : Math.PI) : driveDir > 0 ? Math.PI / 2 : -Math.PI / 2;
+  body.quaternion.setFromEuler(0, initYaw, 0);
+  if (driveAxis === 'z') body.velocity.set(0, 0, driveDir * baseSpeed);
+  else body.velocity.set(driveDir * baseSpeed, 0, 0);
+  physicsWorld.addBody(body);
+
+  mesh.position.set(x, groundY, z);
+  mesh.rotation.y = initYaw;
+
+  return {
+    id,
+    name: 'VCPD SWAT BearCat APC',
+    mesh,
+    driverMesh,
+    hasDriver: true,
+    wheels: [],
+    body,
+    paintMat,
+    originalColor: 0xffffff,
+    isHeld: false,
+    isThrown: false,
+    exploded: false,
+    respawnTimer: 0,
+    driveAxis,
+    roadCoord:
+      roadCoord ??
+      (driveAxis === 'z' ? Math.round(laneCoord / 80) * 80 : Math.round(laneCoord / 80) * 80),
+    laneCoord,
+    laneIndex,
+    driveDir,
+    baseSpeed,
+    halfHeight,
+    vehicleKind: 'swat_apc',
+    turnGraceTimer: 0,
+    policeStrobe: { left: leftStrobe, right: rightStrobe },
   };
 }
 

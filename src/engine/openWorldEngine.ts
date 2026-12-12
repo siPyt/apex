@@ -72,6 +72,7 @@ import {
   RECOMMENDED_FOG_DENSITY,
   buildViceCityWorld,
   spawnFerrariVehicle,
+  spawnSwatBearcatVehicle,
   spawnSouthBeachFlamingos,
 } from './viceCityWorld';
 import {
@@ -95,6 +96,7 @@ import {
   humanCadenceStep,
   shortestAngleDelta,
   stepPoliceTacticalState,
+  zombieCadenceStep,
 } from './locomotionMath';
 import { getCityDensityBudget } from './cityDensity';
 import {
@@ -192,6 +194,13 @@ interface ActiveZombie {
   grappleTimer?: number;
   hitFlinchTimer?: number;
   hitFlinchSide?: number;
+  lurkPauseTimer?: number;
+  getUpTimer?: number;
+  wasAggro?: boolean;
+  turnBank?: number;
+  headTrackYaw?: number;
+  headTrackPitch?: number;
+  hungerReach?: number;
 }
 
 interface ActiveCivilian {
@@ -323,6 +332,7 @@ export class ApexOpenWorldEngine {
   private wantedEvading = false;
   private vaultTimer = 0;
   private sirenCooldown = 14;
+  private swatDeployCooldown = 5.5;
   private seagullScatterTimer = 0;
   private skidInst: THREE.InstancedMesh | null = null;
   private skidHead = 0;
@@ -340,6 +350,8 @@ export class ApexOpenWorldEngine {
   private readonly tmpRagdollEuler = new THREE.Euler();
   private readonly tmpRagdollQuat = new THREE.Quaternion();
   private readonly tmpRagdollVec = new THREE.Vector3();
+  private readonly tmpSunProjVec = new THREE.Vector3();
+  private readonly tmpCamFwdVec = new THREE.Vector3();
   private machPoseBlend = 0;
   private prevPlayerYaw = Math.PI;
   private bankRoll = 0;
@@ -831,8 +843,25 @@ export class ApexOpenWorldEngine {
                 else spawnX += dir * 9.5;
               }
             }
-            const car =
-              vehicleIndex % 7 === 0
+            const spawnAsSwatApc =
+              Boolean(glbs.swatVehicleTripo) && (vehicleIndex === 2 || vehicleIndex % 11 === 0);
+            const car = spawnAsSwatApc
+              ? spawnSwatBearcatVehicle(
+                  vehicleIndex,
+                  glbs.swatVehicleTripo!,
+                  glbs.readyPlayer,
+                  spawnX,
+                  spawnZ,
+                  axis,
+                  laneCoord,
+                  dir,
+                  this.scene,
+                  this.physicsWorld,
+                  false,
+                  roadCoord,
+                  laneIndex,
+                )
+              : vehicleIndex % 7 === 0
                 ? spawnFerrariVehicle(
                     vehicleIndex,
                     glbs.ferrari,
@@ -1342,6 +1371,10 @@ export class ApexOpenWorldEngine {
     if (this.bloomPass) this.bloomPass.enabled = prof.bloomEnabled;
     if (this.sharpenPass) this.sharpenPass.enabled = prof.sharpenEnabled;
     if (this.fxaaPass) this.fxaaPass.enabled = prof.fxaaEnabled;
+    if (this.colorGradePass?.uniforms?.['uQualityLevel']) {
+      this.colorGradePass.uniforms['uQualityLevel'].value =
+        prof.tier === 'low' ? 0.0 : prof.tier === 'medium' || this.isPhoneDevice ? 1.0 : 2.0;
+    }
 
     if (this.sunLight) {
       const d = prof.shadowFrustumRadius;
@@ -2573,12 +2606,69 @@ export class ApexOpenWorldEngine {
     }
 
     if (isPolice) {
-      const useSwat =
-        Boolean(this.glbs!.soldierGltf) &&
-        (this.vitals.threatLevel >= 2 || this.wantedLevel >= 2 || seed % 3 === 0);
-      const basePoliceGltf = useSwat ? this.glbs!.soldierGltf! : this.glbs!.readyPlayer;
-      const tripoOverlay = useSwat ? null : (this.glbs!.policeOfficerTripo ?? null);
-      const created = buildRealisticCivilian(basePoliceGltf, seed, tripoOverlay, undefined, true);
+      const highAlert = this.vitals.threatLevel >= 2 || this.wantedLevel >= 2;
+      const hasNewSwat = Boolean(
+        this.glbs!.swatAgentTripo || this.glbs!.scifiSoldierTripo || this.glbs!.soldierGltf,
+      );
+      // Deploy the new SWAT Agent & Sci-Fi Tactical SWAT units right onto outbreak avenues (and 80%+ under Wanted/high threat!)
+      const deploySwat =
+        hasNewSwat && (highAlert ? seed % 5 !== 0 : seed % 3 !== 2);
+
+      if (deploySwat) {
+        const swatSlot = Math.abs(seed) % 3;
+        if (swatSlot === 0 && this.glbs!.swatAgentTripo) {
+          const created = buildRealisticCivilian(
+            this.glbs!.readyPlayer,
+            seed,
+            this.glbs!.swatAgentTripo,
+            undefined,
+            true,
+          );
+          this.scene.add(created.root);
+          return created;
+        }
+        if (swatSlot === 1 && this.glbs!.scifiSoldierTripo) {
+          const created = buildRealisticCivilian(
+            this.glbs!.readyPlayer,
+            seed,
+            this.glbs!.scifiSoldierTripo,
+            undefined,
+            true,
+          );
+          this.scene.add(created.root);
+          return created;
+        }
+        if (this.glbs!.swatAgentTripo && !this.glbs!.soldierGltf) {
+          const created = buildRealisticCivilian(
+            this.glbs!.readyPlayer,
+            seed,
+            this.glbs!.swatAgentTripo,
+            undefined,
+            true,
+          );
+          this.scene.add(created.root);
+          return created;
+        }
+        if (this.glbs!.soldierGltf) {
+          const created = buildRealisticCivilian(
+            this.glbs!.soldierGltf,
+            seed,
+            null,
+            undefined,
+            true,
+          );
+          this.scene.add(created.root);
+          return created;
+        }
+      }
+
+      const created = buildRealisticCivilian(
+        this.glbs!.readyPlayer,
+        seed,
+        this.glbs!.policeOfficerTripo ?? null,
+        undefined,
+        true,
+      );
       this.scene.add(created.root);
       return created;
     }
@@ -2826,7 +2916,7 @@ export class ApexOpenWorldEngine {
       heading: Math.atan2(initDirX, initDirZ),
       wanderTimer: 3 + Math.random() * 5,
       pauseTimer: panicked ? 0 : Math.random() < 0.16 ? Math.random() * 0.7 : 0,
-      hp: isPolice ? 5 : 3,
+      hp: isPolice ? 8 : 3,
       panicTimer: panicked ? 6.0 : 0,
       deadTimer: 0,
       deadY: 0,
@@ -2966,12 +3056,19 @@ export class ApexOpenWorldEngine {
       clawVariant: id % 3,
       clawStrikePending: false,
       isLeapingAirborne: false,
-      currentMoveRatio: 0.5,
+      currentMoveRatio: 0,
       facingYaw: exactPos?.yaw ?? Math.random() * Math.PI * 2,
       leapCooldown: 2 + Math.random() * 2.5,
       ragdollTimer: 0,
       burnTimer: 0,
       animPhase: Math.random() * Math.PI * 2,
+      lurkPauseTimer: role === 'lone_prowler' && Math.random() < 0.35 ? 0.8 + Math.random() * 1.4 : 0,
+      getUpTimer: 0,
+      wasAggro: false,
+      turnBank: 0,
+      headTrackYaw: 0,
+      headTrackPitch: 0,
+      hungerReach: 0,
     });
   }
 
@@ -3788,6 +3885,34 @@ export class ApexOpenWorldEngine {
     }
 
     if (this.composer) {
+      if (this.colorGradePass?.uniforms?.['uSunScreen']) {
+        const sunDir = this.atmoController.sunDirection;
+        this.camera.getWorldDirection(this.tmpCamFwdVec);
+        const facingSun = this.tmpCamFwdVec.dot(sunDir);
+        const indoorDamp = this.currentInterior ? 0.0 : 1.0;
+        const weatherScale = this.isRaining ? 0.22 : this.atmoMode === 'night' ? 0.34 : 1.0;
+        const visWeight =
+          THREE.MathUtils.smoothstep(facingSun, 0.06, 0.78) * indoorDamp * weatherScale;
+        if (visWeight > 0.002) {
+          this.tmpSunProjVec
+            .copy(this.camera.position)
+            .addScaledVector(sunDir, 2000)
+            .project(this.camera);
+          this.colorGradePass.uniforms['uSunScreen'].value.set(
+            this.tmpSunProjVec.x * 0.5 + 0.5,
+            this.tmpSunProjVec.y * 0.5 + 0.5,
+            visWeight,
+          );
+          const glowCol = this.colorGradePass.uniforms['uSunGlowColor']?.value as THREE.Color | undefined;
+          if (glowCol) {
+            if (this.atmoMode === 'night') glowCol.setRGB(0.62, 0.78, 1.0);
+            else if (this.atmoMode === 'noon') glowCol.setRGB(1.0, 0.95, 0.84);
+            else glowCol.setRGB(1.0, 0.78, 0.52);
+          }
+        } else {
+          this.colorGradePass.uniforms['uSunScreen'].value.z = 0.0;
+        }
+      }
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);
@@ -5526,6 +5651,8 @@ export class ApexOpenWorldEngine {
       }
     }
 
+    this.maybeDeploySwatSquadFromBearcat(rawStepDt);
+
     for (let i = this.civilians.length - 1; i >= 0; i--) {
       const civ = this.civilians[i];
 
@@ -6098,6 +6225,119 @@ export class ApexOpenWorldEngine {
     }
   }
 
+  private maybeDeploySwatSquadFromBearcat(dt: number): void {
+    if (!this.glbs || this.pendingSpawnQueue.length > 0) return;
+    this.swatDeployCooldown -= dt;
+    if (this.swatDeployCooldown > 0) return;
+    this.swatDeployCooldown = this.wantedLevel >= 2 ? 7.5 : 11.5;
+
+    const budget = getCityDensityBudget('desktop');
+    const activePolice = this.civilians.filter((c) => c.isPolice && c.deadTimer <= 0).length;
+    if (activePolice >= budget.policeOfficers + 6 || this.civilians.length >= budget.pedestrians + 6) {
+      return;
+    }
+
+    // Find a nearby patrolling SWAT BearCat APC close to active zombies or Wanted player
+    for (const v of this.vehicles) {
+      if (
+        v.vehicleKind !== 'swat_apc' ||
+        v.exploded ||
+        v.isHeld ||
+        v.isThrown ||
+        v.playerDriven
+      ) {
+        continue;
+      }
+      const vx = v.body.position.x;
+      const vz = v.body.position.z;
+      const distHero = Math.hypot(vx - this.playerPos.x, vz - this.playerPos.z);
+      if (distHero < 14 || distHero > 68) continue;
+
+      let threatX = this.playerPos.x;
+      let threatZ = this.playerPos.z;
+      let hasThreat = this.wantedLevel >= 2;
+      if (!hasThreat) {
+        for (const z of this.zombies) {
+          if (z.hp <= 0) continue;
+          if (Math.hypot(z.x - vx, z.z - vz) < 34) {
+            threatX = z.x;
+            threatZ = z.z;
+            hasThreat = true;
+            break;
+          }
+        }
+      }
+      if (!hasThreat) continue;
+
+      // Brake the SWAT BearCat APC to a tactical stop while 2 SWAT operators disembark out the rear doors!
+      v.brakeHoldTimer = Math.max(v.brakeHoldTimer ?? 0, 3.2);
+      v.body.velocity.x *= 0.15;
+      v.body.velocity.z *= 0.15;
+
+      const yaw = v.mesh.rotation.y;
+      const fwdX = Math.sin(yaw);
+      const fwdZ = Math.cos(yaw);
+      const rightX = Math.cos(yaw);
+      const rightZ = -Math.sin(yaw);
+
+      for (let slot = 0; slot < 2; slot++) {
+        const lat = slot === 0 ? -1.05 : 1.05;
+        const sx = vx - fwdX * 4.25 + rightX * lat;
+        const sz = vz - fwdZ * 4.25 + rightZ * lat;
+        const gh = this.worldEnv.getGroundHeightAt(sx, sz, 0);
+        if (gh < -0.05 || this.worldEnv.queryBuildingAt(sx, sz, 0.85, gh)) continue;
+
+        // Alternate seed parity so slot 0 spawns `swat_agent_tripo` and slot 1 spawns `scifi_soldier_tripo`
+        const rawId = this.nextEntityId++;
+        const swatSeed = rawId - (rawId % 3) + (slot % 2);
+        const rig = this.acquireCivilianRig(swatSeed, true);
+        const groundY = Math.max(0, gh);
+        rig.root.position.set(sx, groundY, sz);
+
+        const toThreatX = threatX - sx;
+        const toThreatZ = threatZ - sz;
+        const tLen = Math.hypot(toThreatX, toThreatZ) || 1;
+        const dx = toThreatX / tLen;
+        const dz = toThreatZ / tLen;
+        const heading = Math.atan2(dx, dz);
+        rig.root.rotation.y = heading;
+
+        this.civilians.push({
+          id: rawId,
+          rig,
+          x: sx,
+          z: sz,
+          dirX: dx,
+          dirZ: dz,
+          targetDirX: dx,
+          targetDirZ: dz,
+          speed: 2.1,
+          currentSpeed: 1.6,
+          heading,
+          wanderTimer: 5,
+          pauseTimer: 0,
+          hp: 9,
+          panicTimer: 0,
+          deadTimer: 0,
+          deadY: groundY,
+          deadVx: 0,
+          deadVy: 0,
+          deadVz: 0,
+          isPolice: true,
+          shootCooldown: 0.25 + slot * 0.2,
+          shotTargetId: null,
+          aimBlend: 0.65,
+          aimHoldTimer: 1.2,
+          recoilTimer: 0,
+          aimPitch: 0,
+          endangered: false,
+          rescuedTimer: 0,
+        });
+      }
+      break;
+    }
+  }
+
   private findPoliceShotWallHit(
     sx: number,
     sy: number,
@@ -6344,12 +6584,17 @@ export class ApexOpenWorldEngine {
       const groundFloor = Math.max(0, this.worldEnv.getGroundHeightAt(z.x, z.z, 0));
 
       let liveCollapse = 0;
+      const hadRagdoll = z.ragdollTimer > 0;
       if (z.ragdollTimer > 0 || z.y > groundFloor + 0.06) {
         const stepped = this.stepZombieRagdollMotion(z, dt);
         liveCollapse = stepped.collapse;
+        if (hadRagdoll && z.ragdollTimer <= 0 && z.hp > 0 && !z.isLeapingAirborne) {
+          z.getUpTimer = 0.44;
+        }
       } else {
         z.y = groundFloor;
         z.isLeapingAirborne = false;
+        z.getUpTimer = Math.max(0, (z.getUpTimer ?? 0) - dt);
         let goalX = z.x;
         let goalZ = z.z;
         let desiredSpeed = z.speed;
@@ -6389,6 +6634,15 @@ export class ApexOpenWorldEngine {
             chasedCiv = civ;
           }
         }
+        const isAggroNow = Boolean(heroClose || chasedCiv);
+        if (isAggroNow && !z.wasAggro) {
+          z.lurkPauseTimer = 0;
+          if (distToHero2D < 26 && Math.random() < 0.28) {
+            soundFX.playZombieAggroSnarl(distToHero2D);
+          }
+        }
+        z.wasAggro = isAggroNow;
+
         if (heroClose) {
           z.grappledTargetId = null;
           z.grappleTimer = 0;
@@ -6404,18 +6658,31 @@ export class ApexOpenWorldEngine {
         } else if (z.role === 'roving_horde') {
           const horde =
             this.rovingHordes.find((h) => h.id === z.hordeId) || this.rovingHordes[0];
-          goalX = horde.x + z.hordeOffsetX;
-          goalZ = horde.z + z.hordeOffsetZ;
-          desiredSpeed = z.speed * 0.72;
+          // Organic pack drift & individual surge rhythm so hordes move like a living crowd, not a marching grid
+          const driftX = Math.sin(this.elapsedTotal * 0.65 + z.id * 2.1) * 1.85;
+          const driftZ = Math.cos(this.elapsedTotal * 0.58 + z.id * 1.7) * 1.85;
+          goalX = horde.x + z.hordeOffsetX + driftX;
+          goalZ = horde.z + z.hordeOffsetZ + driftZ;
+          const packPulse = 0.64 + 0.16 * Math.sin(this.elapsedTotal * 0.92 + z.id * 1.3);
+          desiredSpeed = z.speed * packPulse;
         } else {
-          z.wanderTimer -= dt;
-          if (z.wanderTimer <= 0) {
-            z.wanderTimer = 3 + Math.random() * 4;
-            z.wanderAngle += (Math.random() - 0.5) * 1.8;
+          if ((z.lurkPauseTimer ?? 0) > 0) {
+            z.lurkPauseTimer = Math.max(0, (z.lurkPauseTimer ?? 0) - dt);
+            desiredSpeed = 0;
+          } else {
+            z.wanderTimer -= dt;
+            if (z.wanderTimer <= 0) {
+              z.wanderTimer = 2.6 + Math.random() * 4.2;
+              z.wanderAngle += (Math.random() - 0.5) * 1.55;
+              if (Math.random() < 0.42) {
+                z.lurkPauseTimer = 1.1 + Math.random() * 1.7;
+              }
+            }
+            const meander = Math.sin(this.elapsedTotal * 0.8 + z.id * 2.7) * 0.25;
+            goalX = z.x + Math.cos(z.wanderAngle + meander) * 14;
+            goalZ = z.z + Math.sin(z.wanderAngle + meander) * 14;
+            desiredSpeed = z.speed * (0.36 + ((z.id * 17) % 10) * 0.014);
           }
-          goalX = z.x + Math.cos(z.wanderAngle) * 15;
-          goalZ = z.z + Math.sin(z.wanderAngle) * 15;
-          desiredSpeed = z.speed * 0.42;
         }
 
         let dirX = goalX - z.x;
@@ -6427,14 +6694,15 @@ export class ApexOpenWorldEngine {
         }
 
         // Slow down naturally as the zombie reaches its melee clawing slot instead of marching in place
-        const arrivalScale = heroClose ? THREE.MathUtils.clamp(gLen / 1.1, 0, 1) : 1;
-        const clawSlowdown = z.clawTimer > 0 ? 0.28 : 1;
+        const arrivalScale = heroClose ? THREE.MathUtils.clamp(gLen / 1.15, 0, 1) : 1;
+        const clawSlowdown = z.clawTimer > 0 ? 0.26 : 1;
+        const getUpSlowdown = (z.getUpTimer ?? 0) > 0 ? 1 - ((z.getUpTimer ?? 0) / 0.44) * 0.72 : 1;
         z.hitFlinchTimer = Math.max(0, (z.hitFlinchTimer ?? 0) - dt);
         const isShamble = z.currentMoveRatio < 0.62;
         const limpSurge = isShamble
-          ? 1 + 0.22 * Math.sin(z.animPhase) * (z.id % 2 === 0 ? 1 : -1)
+          ? 1 + 0.24 * Math.sin(z.animPhase) * (z.id % 2 === 0 ? 1 : -1)
           : 1;
-        const moveSpeed = desiredSpeed * arrivalScale * clawSlowdown * limpSurge;
+        const moveSpeed = desiredSpeed * arrivalScale * clawSlowdown * getUpSlowdown * limpSurge;
 
         let sepX = 0;
         let sepZ = 0;
@@ -6464,15 +6732,42 @@ export class ApexOpenWorldEngine {
         const finalX = dirX * arrivalScale - dirZ * weaveAmt + sepX * 0.65;
         const finalZ = dirZ * arrivalScale + dirX * weaveAmt + sepZ * 0.65;
         const fLen = Math.hypot(finalX, finalZ);
+        // Look-ahead corner feelers (2.1m ahead) so zombies curve smoothly around buildings instead of nose-bouncing
+        let steerX = finalX;
+        let steerZ = finalZ;
+        if (fLen > 0.04 && moveSpeed > 0.2) {
+          const nxDir = finalX / fLen;
+          const nzDir = finalZ / fLen;
+          if (this.worldEnv.queryBuildingAt(z.x + nxDir * 2.1, z.z + nzDir * 2.1, 0.6, z.y)) {
+            const cosF = 0.743; // ~42 deg feeler fan
+            const sinF = 0.669;
+            const lx = nxDir * cosF - nzDir * sinF;
+            const lz = nxDir * sinF + nzDir * cosF;
+            const rx = nxDir * cosF + nzDir * sinF;
+            const rz = -nxDir * sinF + nzDir * cosF;
+            const leftOpen = !this.worldEnv.queryBuildingAt(z.x + lx * 2.2, z.z + lz * 2.2, 0.6, z.y);
+            const rightOpen = !this.worldEnv.queryBuildingAt(z.x + rx * 2.2, z.z + rz * 2.2, 0.6, z.y);
+            if (leftOpen && (!rightOpen || z.id % 2 === 0)) {
+              steerX = lx * fLen;
+              steerZ = lz * fLen;
+              if (!isAggroNow) z.wanderAngle = Math.atan2(lz, lx);
+            } else if (rightOpen) {
+              steerX = rx * fLen;
+              steerZ = rz * fLen;
+              if (!isAggroNow) z.wanderAngle = Math.atan2(rz, rx);
+            }
+          }
+        }
+        const sLen = Math.hypot(steerX, steerZ);
         const targetVelocity = {
-          x: fLen > 0.04 && moveSpeed > 0.15 ? (finalX / fLen) * moveSpeed : 0,
-          z: fLen > 0.04 && moveSpeed > 0.15 ? (finalZ / fLen) * moveSpeed : 0,
+          x: sLen > 0.04 && moveSpeed > 0.12 ? (steerX / sLen) * moveSpeed : 0,
+          z: sLen > 0.04 && moveSpeed > 0.12 ? (steerZ / sLen) * moveSpeed : 0,
         };
         const movementVelocity = approachPlanarVelocity(
           { x: z.moveVx, z: z.moveVz },
           targetVelocity,
-          z.role === 'roving_horde' && heroClose ? 5.2 : 3.3,
-          8,
+          z.role === 'roving_horde' && heroClose ? 5.2 : 3.5,
+          6.8,
           dt,
         );
         z.moveVx = movementVelocity.x;
@@ -6520,20 +6815,52 @@ export class ApexOpenWorldEngine {
           soundFX.playZombieAggroSnarl(distToHero2D);
         }
 
-        // Smooth weighty body yaw: lock eyes & claws onto APEX when in melee range!
+        // Archetype-weighted turning, centripetal turn lean, and head-first prey tracking!
+        const prevYaw = z.facingYaw;
         let desiredYaw = z.facingYaw;
         if (heroClose && distToHero2D < 4.8) {
           desiredYaw = Math.atan2(this.playerPos.x - z.x, this.playerPos.z - z.z);
-        } else if (gLen > 0.18 && actualSpeed > 0.4) {
-          desiredYaw = Math.atan2(finalX, finalZ);
+        } else if (sLen > 0.12 && actualSpeed > 0.22) {
+          desiredYaw = Math.atan2(z.moveVx, z.moveVz);
         }
-        let yawDiff = desiredYaw - z.facingYaw;
-        while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
-        while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
-        z.facingYaw += yawDiff * Math.min(1, dt * 6.2);
+        const maxTurnRate =
+          z.archetype === 'leaper' ? 7.6 : z.archetype === 'brute' ? 3.5 : 5.4;
+        z.facingYaw = approachAngle(z.facingYaw, desiredYaw, maxTurnRate, dt);
         z.rig.root.rotation.y = z.facingYaw;
 
-        z.animPhase += dt * (actualSpeed > 0.14 ? actualSpeed * 2.15 : 0.72);
+        const yawRate = shortestAngleDelta(prevYaw, z.facingYaw) / Math.max(0.001, dt);
+        const targetBank = THREE.MathUtils.clamp(
+          yawRate * 0.18 * THREE.MathUtils.clamp(actualSpeed / 3.5, 0, 1),
+          -1,
+          1,
+        );
+        z.turnBank = THREE.MathUtils.lerp(z.turnBank ?? 0, targetBank, Math.min(1, dt * 8));
+
+        // Eyes & head snap onto prey ahead of turning shoulders; reach claws hungrily when closing within ~9m!
+        let targetHeadYaw = 0;
+        let targetHeadPitch = 0;
+        let targetHunger = 0;
+        if (chasedCiv && !heroClose) {
+          const yawToCiv = Math.atan2(chasedCiv.x - z.x, chasedCiv.z - z.z);
+          targetHeadYaw = THREE.MathUtils.clamp(shortestAngleDelta(z.facingYaw, yawToCiv), -0.82, 0.82);
+          targetHunger = THREE.MathUtils.clamp(1 - (closestCivDist - 1.6) / 6.4, 0, 1);
+        } else if (distToHero2D < 28 && this.playerPos.y < groundFloor + 18) {
+          const yawToHero = Math.atan2(this.playerPos.x - z.x, this.playerPos.z - z.z);
+          targetHeadYaw = THREE.MathUtils.clamp(shortestAngleDelta(z.facingYaw, yawToHero), -0.82, 0.82);
+          targetHeadPitch = THREE.MathUtils.clamp(
+            Math.atan2(this.playerPos.y - z.y, Math.max(0.8, distToHero2D)) * 0.72,
+            -0.35,
+            0.48,
+          );
+          if (heroClose) {
+            targetHunger = THREE.MathUtils.clamp(1 - (distToHero2D - 1.9) / 7.2, 0, 1);
+          }
+        }
+        z.headTrackYaw = THREE.MathUtils.lerp(z.headTrackYaw ?? 0, targetHeadYaw, Math.min(1, dt * 11));
+        z.headTrackPitch = THREE.MathUtils.lerp(z.headTrackPitch ?? 0, targetHeadPitch, Math.min(1, dt * 9));
+        z.hungerReach = THREE.MathUtils.lerp(z.hungerReach ?? 0, targetHunger, Math.min(1, dt * 7));
+
+        z.animPhase += zombieCadenceStep(actualSpeed, z.archetype, dt);
 
         // Attach / grapple onto victims on contact with spread offsets & collision checks (zero teleport stacking!)
         if (chasedCiv && z.clawTimer <= 0 && Math.hypot(chasedCiv.x - z.x, chasedCiv.z - z.z) < 2.25) {
@@ -6674,6 +7001,18 @@ export class ApexOpenWorldEngine {
               : 0,
           hitSide: z.hitFlinchSide ?? 1,
           skipFineDetail: zLod.skipFineDetail && z.clawTimer <= 0,
+          headTrackYaw: z.headTrackYaw ?? 0,
+          headTrackPitch: z.headTrackPitch ?? 0,
+          turnBank: z.turnBank ?? 0,
+          hungerReach: z.clawTimer > 0 ? 0 : (z.hungerReach ?? 0),
+          getUpBlend:
+            (z.getUpTimer ?? 0) > 0
+              ? THREE.MathUtils.smoothstep((z.getUpTimer ?? 0) / 0.44, 0, 1)
+              : 0,
+          lurkLookBlend:
+            (z.lurkPauseTimer ?? 0) > 0
+              ? THREE.MathUtils.clamp((z.lurkPauseTimer ?? 0) / 0.35, 0, 1)
+              : 0,
         };
         if (isTripoZombieRig(z.rig)) animateTripoZombie(z.rig, animParams);
         else animateZombieBiomechanics(z.rig, animParams);

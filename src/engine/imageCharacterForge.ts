@@ -1108,6 +1108,18 @@ export interface ZombieAnimParams {
   hitSide?: number;
   /** Skips jaw morph-target updates at medium/far distance. */
   skipFineDetail?: boolean;
+  /** Signed yaw (-0.85..+0.85 rad) from body heading toward prey so head & eyes lock on first. */
+  headTrackYaw?: number;
+  /** Signed pitch (-0.4..+0.5 rad) looking up/down toward prey. */
+  headTrackPitch?: number;
+  /** -1..+1 centripetal turn bank into corners (+ = banking left, - = banking right). */
+  turnBank?: number;
+  /** 0..1 proximity hunger reach when closing within ~9m -> 2m of prey. */
+  hungerReach?: number;
+  /** 0..1 hands-to-knees scramble push-up recovery at the end of a non-lethal knockdown. */
+  getUpBlend?: number;
+  /** 0..1 unaggroed lurking/sniffing/looking-around pause blend. */
+  lurkLookBlend?: number;
 }
 
 /**
@@ -1125,17 +1137,28 @@ export function animateZombieBiomechanics(
   const seed = p.seedId;
   const arch = rig.archetype ?? 'sprinter';
   const limpSide = seed % 2 === 0 ? 1 : -1;
-  const variant = Math.abs(seed) % 3;
-  const neckCant = ((seed % 5) - 2) * 0.12 + limpSide * 0.16;
+  const personality = Math.abs(seed) % 4; // 0 = ankle-limper, 1 = feral sprinter, 2 = neck-twitcher, 3 = heavy lurcher
+  const neckCant =
+    (((seed % 5) - 2) * 0.11 + limpSide * 0.14) * (personality === 2 ? 1.32 : 1.0);
 
   // Multi-frequency organic nervous tremors + sudden jerky head ticks (zero robotic symmetry)
-  const twitchGate = Math.sin(p.time * 5.7 + seed * 3.7) * Math.cos(p.time * 2.3 - seed);
-  const twitch = twitchGate > 0.72 ? Math.sin(p.time * 42.0 + seed) * 0.16 : Math.sin(p.time * 13.0 + seed) * 0.025;
-  const breath = Math.sin(p.time * 3.8 + seed * 1.9);
-  const weightSway = Math.sin(p.time * 1.65 + seed * 2.3);
+  const twitchFreq = personality === 2 ? 7.1 : 5.5;
+  const twitchGate = Math.sin(p.time * twitchFreq + seed * 3.7) * Math.cos(p.time * 2.3 - seed);
+  const twitch =
+    twitchGate > 0.70
+      ? Math.sin(p.time * 40.0 + seed) * (personality === 2 ? 0.21 : 0.14)
+      : Math.sin(p.time * 12.5 + seed) * 0.022;
+  const breath = Math.sin(p.time * 3.6 + seed * 1.9);
+  const weightSway = Math.sin(p.time * 1.55 + seed * 2.3);
   const s = Math.sin(p.phase);
   const c = Math.cos(p.phase);
   const spd = THREE.MathUtils.clamp(p.speedRatio, 0, 1);
+  const trackYaw = THREE.MathUtils.clamp(p.headTrackYaw ?? 0, -0.85, 0.85);
+  const trackPitch = THREE.MathUtils.clamp(p.headTrackPitch ?? 0, -0.40, 0.50);
+  const turnBank = THREE.MathUtils.clamp(p.turnBank ?? 0, -1, 1);
+  const hunger = THREE.MathUtils.clamp(p.hungerReach ?? 0, 0, 1);
+  const getUp = THREE.MathUtils.clamp(p.getUpBlend ?? 0, 0, 1);
+  const lurk = THREE.MathUtils.clamp(p.lurkLookBlend ?? 0, 0, 1);
 
   const setJawOpen = (amount: number): void => {
     if (p.skipFineDetail || !rig.jawMeshes) return;
@@ -1205,205 +1228,276 @@ export function animateZombieBiomechanics(
     return;
   }
 
-  const crouchBase = arch === 'leaper' ? 0.08 : arch === 'brute' ? 0.03 : 0.05;
-  const sprintBlend = THREE.MathUtils.smoothstep(spd, 0.36, 0.78);
+  // Unified C1-continuous zero-snap zombie biomechanics (moveBlend === 0 below 0.012 -> seamless shamble -> feral sprint)
+  const isLeaper = arch === 'leaper';
+  const isBrute = arch === 'brute';
+  const isDragLimper = personality === 0 && !isBrute;
+  const isFeralStalker = personality === 1 || isLeaper;
+  const isHeavyLurcher = personality === 3 || isBrute;
+
+  const moveBlend = THREE.MathUtils.smoothstep(spd, 0.012, 0.22);
+  const idleWeight = 1 - moveBlend;
+  const sprintBlend = THREE.MathUtils.smoothstep(spd, 0.38, 0.80) * moveBlend;
+  const stride = THREE.MathUtils.lerp(0.46, 1.0, THREE.MathUtils.smoothstep(spd, 0.14, 0.62)) * moveBlend;
   const wristTremor = Math.sin(p.time * 4.5 + seed) * 0.06;
 
-  if (spd < 0.08) {
-    // Grounded, menacing infected stalker stance (calm weight shift & breathing, arms relaxed cleanly outside ribs)
-    const crouchDrop = 0.012 - Math.abs(weightSway) * 0.006;
-    rig.bodyPivot.position.set(weightSway * 0.018, crouchDrop, 0);
-    rig.bodyPivot.rotation.set(crouchBase + breath * 0.012, weightSway * 0.03, 0);
+  const limpAmt = isBrute ? 0.07 : isDragLimper ? 0.30 : 0.16;
+  const leftLimbScale = limpSide < 0 ? 1 - limpAmt * (1 - sprintBlend * 0.75) : 1.0;
+  const rightLimbScale = limpSide > 0 ? 1 - limpAmt * (1 - sprintBlend * 0.75) : 1.0;
 
-    poseCalibratedBone(b.hips, 0.02, weightSway * 0.035, -weightSway * 0.055);
-    poseCalibratedBone(b.spineLower, 0.08 + breath * 0.03, limpSide * 0.03, weightSway * 0.04);
-    poseCalibratedBone(b.spine, 0.14 + breath * 0.04, limpSide * 0.04, breath * 0.03);
-    poseCalibratedBone(b.chest, 0.08 + breath * 0.03, -weightSway * 0.03, 0);
-    poseCalibratedBone(b.neck, -0.06 + breath * 0.02, neckCant * 0.3, weightSway * 0.08);
-    poseCalibratedBone(
-      b.head,
-      -0.12 + twitch * 0.45 - breath * 0.03,
-      neckCant * 0.8 + twitch * 0.35,
-      Math.sin(p.time * 0.95 + seed * 4.1) * 0.16 + twitch * 0.25,
-    );
+  // 1. Grounded Kinematic Pelvis & Body Pivot (negative crouch sink keeps bent-knee stance feet planted on asphalt!)
+  const idleSink = -0.014 - Math.abs(weightSway) * 0.005 - lurk * 0.026;
+  const crouchBaseSink = -(isLeaper ? 0.044 : isBrute ? 0.018 : isFeralStalker ? 0.034 : 0.024) - 0.016 * sprintBlend;
+  const footStrikeDip = -Math.abs(c) * (isBrute ? 0.028 : 0.016);
+  const limpSink = -Math.max(0, s * limpSide) * (isDragLimper ? 0.026 : 0.014) * (1 - sprintBlend);
+  const sprintAirBounce = Math.max(0, Math.abs(s) - 0.56) * 0.046 * sprintBlend;
+  const gaitY = crouchBaseSink + footStrikeDip + limpSink + sprintAirBounce;
 
-    const idleSwL = weightSway * 0.08;
-    const idleSwR = breath * 0.09;
-    aimCalibratedLimb(b.leftArm, b.modelRoot, 0.18, -0.92 + idleSwL * 0.25, 0.28 + idleSwL, 0, 0.3, 1, 0, 0, 1);
-    aimCalibratedLimb(b.leftForeArm, b.modelRoot, 0.04, -0.78 + idleSwL * 0.2, 0.58 + idleSwL, 0, 0.35, 1, 0, 0, 1);
-    aimCalibratedLimb(
-      b.rightArm,
-      b.modelRoot,
-      -0.18,
-      variant === 0 ? -0.72 + idleSwR * 0.35 : -0.84 + idleSwR * 0.3,
-      variant === 0 ? 0.62 + idleSwR : 0.48 + idleSwR,
-      0,
-      0.3,
-      1,
-      0,
-      0,
-      1,
-    );
-    aimCalibratedLimb(
-      b.rightForeArm,
-      b.modelRoot,
-      -0.04,
-      variant === 0 ? -0.35 + idleSwR * 0.25 : -0.58 + idleSwR * 0.25,
-      variant === 0 ? 0.88 + idleSwR * 0.2 : 0.76 + idleSwR * 0.2,
-      0,
-      0.35,
-      1,
-      0,
-      0,
-      1,
-    );
-    poseCalibratedBone(b.leftHand, -0.14 + wristTremor, 0, 0.08);
-    poseCalibratedBone(b.rightHand, -0.14 - wristTremor, 0, -0.08);
+  const lateralSwayIdle = weightSway * 0.018;
+  const lateralSwayGait = s * (isHeavyLurcher ? 0.034 : 0.016) * stride;
+  rig.bodyPivot.position.set(
+    THREE.MathUtils.lerp(lateralSwayIdle, lateralSwayGait, moveBlend),
+    THREE.MathUtils.lerp(idleSink, gaitY, moveBlend),
+    hunger * 0.05 * moveBlend,
+  );
 
-    const legShift = weightSway * 0.03;
-    poseCalibratedBone(b.leftUpLeg, -0.12 + legShift, 0.04, 0.03);
-    poseCalibratedBone(b.leftLeg, 0.20 - legShift * 0.5);
-    poseCalibratedBone(b.leftFoot, -0.06 + legShift * 0.3);
-    poseCalibratedBone(b.rightUpLeg, -0.06 - legShift, -0.04, -0.03);
-    poseCalibratedBone(b.rightLeg, 0.14 + legShift * 0.5);
-    poseCalibratedBone(b.rightFoot, -0.04 - legShift * 0.3);
-    setJawOpen(0.22 + 0.12 * Math.max(0, breath) + (twitchGate > 0.72 ? 0.28 : 0));
-  } else {
-    // True grounded biomechanical predator gait (archetype-distinct posture, dragging limp, reaching clavicles & raking claws)
-    const isLeaper = arch === 'leaper';
-    const isBrute = arch === 'brute';
-    const stride = THREE.MathUtils.clamp(spd / 0.45, 0.48, 1);
-    const limpAmt = isBrute ? 0.08 : 0.22;
-    const leftLimbScale = limpSide < 0 ? 1 - limpAmt * (1 - sprintBlend) : 1.0;
-    const rightLimbScale = limpSide > 0 ? 1 - limpAmt * (1 - sprintBlend) : 1.0;
+  const idlePivotPitch = (isLeaper ? 0.08 : isBrute ? 0.03 : 0.05) + breath * 0.012 + lurk * 0.08;
+  const gaitPivotPitch =
+    THREE.MathUtils.lerp(
+      isLeaper ? 0.07 : 0.035,
+      isLeaper ? 0.14 : isBrute ? 0.06 : 0.095,
+      sprintBlend,
+    ) + hunger * 0.06;
+  rig.bodyPivot.rotation.set(
+    THREE.MathUtils.lerp(idlePivotPitch, gaitPivotPitch, moveBlend),
+    THREE.MathUtils.lerp(weightSway * 0.028, 0, moveBlend),
+    THREE.MathUtils.lerp(0, limpSide * 0.024 * (1 - sprintBlend), moveBlend) - turnBank * 0.13 * moveBlend,
+  );
 
-    // Asymmetric limping lurch when shambling -> heavy stomp (brute) or low feral coil (leaper) when sprinting
-    const limpLurch = Math.max(0, s * limpSide) * 0.022 * (1 - sprintBlend);
-    const bruteStomp = isBrute ? Math.pow(Math.abs(c), 3) * 0.032 : 0;
-    const pelvisDrop =
-      (isLeaper ? 0.055 : isBrute ? 0.026 : 0.034) +
-      0.024 * sprintBlend +
-      Math.abs(s) * 0.016 +
-      limpLurch -
-      bruteStomp;
-    rig.bodyPivot.position.set(s * (isBrute ? 0.028 : 0.014) * stride, pelvisDrop, 0);
-    rig.bodyPivot.rotation.set(
-      THREE.MathUtils.lerp(isLeaper ? 0.06 : 0.028, isLeaper ? 0.14 : isBrute ? 0.055 : 0.085, sprintBlend),
-      0,
-      limpSide * 0.025 * (1 - sprintBlend),
-    );
+  // 2. Pelvis & 3-Segment Spine Chain (asymmetric hip hike, counter-twist, turn bank & sniffing lurk)
+  const hipListGait = s * (isHeavyLurcher ? 0.056 : 0.036) + limpSide * (isDragLimper ? 0.042 : 0.024) * (1 - sprintBlend);
+  poseCalibratedBone(
+    b.hips,
+    THREE.MathUtils.lerp(0.02, (isLeaper ? 0.05 : 0.025) * sprintBlend, moveBlend),
+    THREE.MathUtils.lerp(weightSway * 0.035, hipListGait, moveBlend),
+    THREE.MathUtils.lerp(-weightSway * 0.055, s * THREE.MathUtils.lerp(0.08, isLeaper ? 0.16 : 0.13, sprintBlend), moveBlend),
+  );
 
-    // Pelvic list hikes hip over the good stance leg and drops on the injured dragging side
-    const hipList = s * (isBrute ? 0.055 : 0.036) + limpSide * 0.03 * (1 - sprintBlend);
-    poseCalibratedBone(
-      b.hips,
-      (isLeaper ? 0.05 : 0.025) * sprintBlend,
-      hipList,
-      s * THREE.MathUtils.lerp(0.08, isLeaper ? 0.16 : 0.13, sprintBlend),
-    );
+  const gaitSpinePitch =
+    THREE.MathUtils.lerp(
+      isFeralStalker ? 0.20 : 0.14,
+      isLeaper ? 0.30 : isBrute ? 0.18 : 0.24,
+      sprintBlend,
+    ) +
+    Math.abs(s) * 0.026 +
+    hunger * 0.10;
+  const gaitSpineTwist = -s * THREE.MathUtils.lerp(0.12, isLeaper ? 0.24 : 0.20, sprintBlend);
+  const shoulderRoll = s * (isHeavyLurcher ? 0.072 : 0.036) + turnBank * 0.07;
 
-    const spinePitch =
-      THREE.MathUtils.lerp(isLeaper ? 0.18 : 0.13, isLeaper ? 0.30 : isBrute ? 0.18 : 0.24, sprintBlend) +
-      Math.abs(s) * 0.028;
-    const spineTwist = -s * THREE.MathUtils.lerp(0.13, isLeaper ? 0.24 : 0.20, sprintBlend);
-    const shoulderRoll = s * (isBrute ? 0.075 : 0.035);
-    poseCalibratedBone(b.spineLower, spinePitch * 0.45, limpSide * 0.03, spineTwist * 0.42);
-    poseCalibratedBone(b.spine, spinePitch * 0.72, shoulderRoll, spineTwist * 0.78);
-    poseCalibratedBone(b.chest, (isLeaper ? 0.10 : 0.07) + breath * 0.025, -shoulderRoll * 0.7, spineTwist * 0.35);
+  poseCalibratedBone(
+    b.spineLower,
+    THREE.MathUtils.lerp(0.08 + breath * 0.028 + lurk * 0.07, gaitSpinePitch * 0.45, moveBlend),
+    THREE.MathUtils.lerp(limpSide * 0.03, limpSide * 0.03 + turnBank * 0.04, moveBlend),
+    THREE.MathUtils.lerp(weightSway * 0.04, gaitSpineTwist * 0.42 + trackYaw * 0.10, moveBlend),
+  );
+  poseCalibratedBone(
+    b.spine,
+    THREE.MathUtils.lerp(0.14 + breath * 0.036 + lurk * 0.10, gaitSpinePitch * 0.72, moveBlend),
+    THREE.MathUtils.lerp(limpSide * 0.04, shoulderRoll, moveBlend),
+    THREE.MathUtils.lerp(breath * 0.03 + trackYaw * 0.12, gaitSpineTwist * 0.76 + trackYaw * 0.16, moveBlend),
+  );
+  poseCalibratedBone(
+    b.chest,
+    THREE.MathUtils.lerp(0.08 + breath * 0.028 + lurk * 0.05, (isLeaper ? 0.10 : 0.07) + breath * 0.024 + hunger * 0.07, moveBlend),
+    THREE.MathUtils.lerp(-weightSway * 0.03, -shoulderRoll * 0.65 + turnBank * 0.05, moveBlend),
+    THREE.MathUtils.lerp(trackYaw * 0.14, gaitSpineTwist * 0.35 + trackYaw * 0.18, moveBlend),
+  );
 
-    // Clavicles lunge forward alternately as infected reach & claw through the air
-    const clavReach = s * THREE.MathUtils.lerp(0.07, 0.16, sprintBlend);
-    poseCalibratedBone(b.leftShoulder, -0.06 * sprintBlend, -0.04 * sprintBlend, -clavReach);
-    poseCalibratedBone(b.rightShoulder, -0.06 * sprintBlend, 0.04 * sprintBlend, -clavReach);
+  // Clavicles lunge forward alternately as infected reach & claw, hunching uneven on twitchers
+  const clavReach = s * THREE.MathUtils.lerp(0.06, 0.16, sprintBlend) * moveBlend;
+  const twitchShrug = personality === 2 ? Math.max(0, twitch) * 0.25 : 0;
+  poseCalibratedBone(
+    b.leftShoulder,
+    -0.06 * (sprintBlend + hunger * 0.6),
+    -0.04 * sprintBlend - twitchShrug,
+    -clavReach - hunger * 0.10,
+  );
+  poseCalibratedBone(
+    b.rightShoulder,
+    -0.06 * (sprintBlend + hunger * 0.6),
+    0.04 * sprintBlend + twitchShrug * 0.5,
+    -clavReach - hunger * 0.10,
+  );
 
-    // Craned predator neck & spasmodic target-locked head ticks
-    poseCalibratedBone(b.neck, -spinePitch * 0.55, neckCant * 0.25, -spineTwist * 0.35);
-    poseCalibratedBone(
-      b.head,
-      THREE.MathUtils.lerp(-0.12, isLeaper ? -0.26 : -0.20, sprintBlend) + twitch * 0.42,
-      neckCant * 0.68 + c * 0.05 + twitch * 0.22,
-      -spineTwist * 0.45 + twitch * 0.28,
-    );
-
-    // Character-space ravenous arms: reaching high/forward on fwdDrive and raking backward on backDrive
-    const elbowSpread = isLeaper ? 0.22 : isBrute ? 0.20 : 0.14;
-    for (let armIdx = 0; armIdx < 2; armIdx++) {
-      const isLeft = armIdx === 0;
-      const sgn = isLeft ? 1 : -1;
-      // Variant 0 drags one crippled arm lower during shamble while reaching asymmetrically with the other
-      const asymReach = variant === 0 && !isLeft ? 0.16 * (1 - sprintBlend) : 0;
-      const armSwing = isLeft ? -s : s;
-      const fwdDrive = Math.max(0, armSwing);
-      const backDrive = Math.max(0, -armSwing);
-
-      const uX = sgn * THREE.MathUtils.lerp(0.17, elbowSpread, sprintBlend);
-      const uY = -THREE.MathUtils.lerp(0.82 - asymReach, isLeaper ? 0.42 : 0.50, sprintBlend) + fwdDrive * 0.24 * sprintBlend;
-      const uZ =
-        THREE.MathUtils.lerp(0.32 + asymReach, 0.56, sprintBlend) +
-        armSwing * THREE.MathUtils.lerp(0.34 * stride, 0.52, sprintBlend);
-
-      const fX = sgn * THREE.MathUtils.lerp(0.04, -0.08 * fwdDrive, sprintBlend);
-      const fY = THREE.MathUtils.lerp(-0.42 + asymReach, 0.18 + 0.34 * fwdDrive - 0.38 * backDrive, sprintBlend);
-      const fZ = THREE.MathUtils.lerp(0.72, 0.94 - 0.18 * backDrive, sprintBlend);
-
-      aimCalibratedLimb(isLeft ? b.leftArm : b.rightArm, b.modelRoot, uX, uY, uZ, 0, 0.38, 1, 0, 0, 1);
-      aimCalibratedLimb(isLeft ? b.leftForeArm : b.rightForeArm, b.modelRoot, fX, fY, fZ, 0, 0.38, 1, 0, 0, 1);
-    }
-    // Hands open/extend greedily as each claw reaches forward and curl inward as it pulls back
-    const lRake = Math.max(0, -s) * 0.24 * sprintBlend;
-    const rRake = Math.max(0, s) * 0.24 * sprintBlend;
-    poseCalibratedBone(b.leftHand, -0.14 - lRake + wristTremor * 0.55, 0, 0.10);
-    poseCalibratedBone(b.rightHand, -0.14 - rRake - wristTremor * 0.55, 0, -0.10);
-
-    const thighCenter = THREE.MathUtils.lerp(0.04, isLeaper ? 0.20 : 0.15, sprintBlend);
-    const thighAmp = THREE.MathUtils.lerp(0.35 * stride, isLeaper ? 0.60 : 0.54, sprintBlend);
-    const kneeSwing = THREE.MathUtils.lerp(0.84 * stride, isLeaper ? 1.52 : 1.42, sprintBlend);
-    const kneeStance = THREE.MathUtils.lerp(0.11, isLeaper ? 0.28 : 0.23, sprintBlend);
-    const toeOff = -Math.PI / 2;
-    const strike = THREE.MathUtils.lerp(Math.PI / 2 + 0.1, 2.25, sprintBlend);
-    const swingLen = strike - toeOff;
-    const stanceLen = Math.PI * 2 - swingLen;
-
-    for (let side = 0; side < 2; side++) {
-      const left = side === 0;
-      const isLimpingLeg = (left && limpSide < 0) || (!left && limpSide > 0);
-      const limbScale = left ? leftLimbScale : rightLimbScale;
-      const legPhase = left ? p.phase : p.phase + Math.PI;
-      const u = Math.atan2(Math.sin(legPhase), Math.cos(legPhase));
-      const thigh = (thighCenter + thighAmp * Math.sin(legPhase)) * limbScale;
-      let knee = (0.05 + 0.05 * sprintBlend) + (isLimpingLeg ? 0.08 * (1 - sprintBlend) : 0);
-      let ankle = 0;
-      const t = (u - toeOff) / swingLen;
-      if (t >= 0 && t <= 1) {
-        knee += kneeSwing * Math.pow(Math.sin(Math.PI * t), 1.2) * limbScale;
-        ankle =
-          t < 0.4
-            ? (1 - t / 0.4) * 0.24 * spd
-            : -Math.sin(((t - 0.4) / 0.6) * Math.PI) * 0.18 * spd;
-        // Injured leg drags toe lazily during low-speed shamble
-        if (isLimpingLeg) ankle += 0.22 * (1 - sprintBlend);
-      } else {
-        const sinceStrike = u > strike ? u - strike : u - strike + Math.PI * 2;
-        const stNorm = Math.min(1, sinceStrike / stanceLen);
-        knee += kneeStance * Math.sin(Math.PI * stNorm);
-        ankle = stNorm > 0.6 ? ((stNorm - 0.6) / 0.4) * 0.26 * spd : 0;
-      }
-      poseCalibratedBone(
-        left ? b.leftUpLeg : b.rightUpLeg,
-        -thigh,
-        (left ? 0.035 : -0.035) + (isLeaper ? (left ? 0.04 : -0.04) : 0),
-      );
-      poseCalibratedBone(left ? b.leftLeg : b.rightLeg, knee);
-      poseCalibratedBone(left ? b.leftFoot : b.rightFoot, ankle);
-      poseCalibratedBone(left ? b.leftToe : b.rightToe, -Math.max(0, ankle) * 0.8);
-    }
-
-    setJawOpen(
-      THREE.MathUtils.lerp(0.24, 0.68, sprintBlend) +
-        Math.max(0, s) * 0.14 +
-        (twitchGate > 0.72 ? 0.22 : 0),
-    );
+  // 3. Prey-Locked Neck, Head & Eyes (head snaps onto target ahead of turning torso + sniffing scan when lurking)
+  const lurkScanYaw = Math.sin(p.time * (0.95 + lurk * 0.85) + seed * 4.1) * (0.16 + lurk * 0.26);
+  const lurkSniffPitch = lurk * (0.14 + Math.sin(p.time * 4.2 + seed) * 0.06);
+  poseCalibratedBone(
+    b.neck,
+    THREE.MathUtils.lerp(-0.06 + breath * 0.02 + lurkSniffPitch * 0.5, -gaitSpinePitch * 0.52, moveBlend) - trackPitch * 0.32,
+    neckCant * 0.28 + turnBank * 0.04,
+    THREE.MathUtils.lerp(weightSway * 0.07 + lurkScanYaw * 0.35, -gaitSpineTwist * 0.35, moveBlend) + trackYaw * 0.36,
+  );
+  poseCalibratedBone(
+    b.head,
+    THREE.MathUtils.lerp(
+      -0.12 - breath * 0.028 + lurkSniffPitch,
+      THREE.MathUtils.lerp(-0.12, isLeaper ? -0.26 : -0.20, sprintBlend) - hunger * 0.08,
+      moveBlend,
+    ) -
+      trackPitch * 0.62 +
+      twitch * 0.44,
+    neckCant * 0.74 + c * 0.045 * moveBlend + twitch * 0.28,
+    THREE.MathUtils.lerp(lurkScanYaw, -gaitSpineTwist * 0.45, moveBlend) + trackYaw * 0.58 + twitch * 0.26,
+  );
+  if (!p.skipFineDetail && (b.leftEye || b.rightEye)) {
+    const eyeYaw = THREE.MathUtils.clamp(trackYaw * 0.36 + twitch * 0.2, -0.34, 0.34);
+    const eyePitch = THREE.MathUtils.clamp(-trackPitch * 0.28, -0.24, 0.24);
+    poseCalibratedBone(b.leftEye, eyePitch, 0, eyeYaw);
+    poseCalibratedBone(b.rightEye, eyePitch, 0, eyeYaw);
   }
+
+  // 4. Unified Arms & Hands: relaxed lurking dangle -> asymmetric shamble -> feral sprinting/hunger throat-reach!
+  const elbowSpread = isFeralStalker ? 0.23 : isHeavyLurcher ? 0.20 : 0.15;
+  for (let armIdx = 0; armIdx < 2; armIdx++) {
+    const isLeft = armIdx === 0;
+    const sgn = isLeft ? 1 : -1;
+    const idleSw = (isLeft ? weightSway : breath) * 0.085;
+    // Drag-limpers dangle one crippled arm lower while reaching asymmetrically with the opposite claw
+    const crippledArm = isDragLimper && ((isLeft && limpSide < 0) || (!isLeft && limpSide > 0));
+    const asymDrop = crippledArm ? 0.18 * (1 - sprintBlend) : 0;
+
+    const idleUx = sgn * 0.18;
+    const idleUy = (isFeralStalker && !isLeft ? -0.74 : -0.90) + idleSw * 0.28 - lurk * 0.05;
+    const idleUz = (isFeralStalker && !isLeft ? 0.56 : 0.30) + idleSw + lurk * 0.14;
+    const idleFx = sgn * 0.04;
+    const idleFy = (isFeralStalker && !isLeft ? -0.40 : -0.74) + idleSw * 0.22 + lurk * 0.18;
+    const idleFz = (isFeralStalker && !isLeft ? 0.86 : 0.60) + idleSw * 0.2;
+
+    const armSwing = isLeft ? -s : s;
+    const fwdDrive = Math.max(0, armSwing);
+    const backDrive = Math.max(0, -armSwing);
+    // Counter-flare outside arm when banking hard into a corner
+    const bankFlare = Math.max(0, sgn * turnBank) * 0.14 * moveBlend;
+
+    const gaitUx = sgn * (THREE.MathUtils.lerp(0.17, elbowSpread, sprintBlend) + bankFlare);
+    const gaitUy =
+      -THREE.MathUtils.lerp(0.84 + asymDrop, isFeralStalker ? 0.40 : 0.50, sprintBlend) +
+      fwdDrive * 0.24 * sprintBlend;
+    const gaitUz =
+      THREE.MathUtils.lerp(0.30 - asymDrop * 0.6, 0.58, sprintBlend) +
+      armSwing * THREE.MathUtils.lerp(0.32 * stride, 0.50, sprintBlend);
+
+    const gaitFx = sgn * THREE.MathUtils.lerp(0.04, -0.09 * fwdDrive, sprintBlend);
+    const gaitFy = THREE.MathUtils.lerp(
+      -0.48 - asymDrop,
+      0.16 + 0.34 * fwdDrive - 0.36 * backDrive,
+      sprintBlend,
+    );
+    const gaitFz = THREE.MathUtils.lerp(0.70, 0.94 - 0.16 * backDrive, sprintBlend);
+
+    // Proximity hunger reach: stretch both clawed hands forward toward prey as zombie closes within ~9m!
+    const reachWeight = hunger * (crippledArm ? 0.55 : 0.88);
+    const reachWave = Math.sin(p.phase + (isLeft ? 0 : 2.2)) * 0.10 * hunger;
+    const uX = THREE.MathUtils.lerp(THREE.MathUtils.lerp(idleUx, gaitUx, moveBlend), sgn * 0.17, reachWeight * 0.6);
+    const uY = THREE.MathUtils.lerp(THREE.MathUtils.lerp(idleUy, gaitUy, moveBlend), -0.18 + reachWave, reachWeight);
+    const uZ = THREE.MathUtils.lerp(THREE.MathUtils.lerp(idleUz, gaitUz, moveBlend), 0.92, reachWeight);
+    const fX = THREE.MathUtils.lerp(THREE.MathUtils.lerp(idleFx, gaitFx, moveBlend), sgn * -0.05, reachWeight * 0.7);
+    const fY = THREE.MathUtils.lerp(THREE.MathUtils.lerp(idleFy, gaitFy, moveBlend), 0.14 + reachWave, reachWeight);
+    const fZ = THREE.MathUtils.lerp(THREE.MathUtils.lerp(idleFz, gaitFz, moveBlend), 0.96, reachWeight);
+
+    aimCalibratedLimb(isLeft ? b.leftArm : b.rightArm, b.modelRoot, uX, uY, uZ, 0, 0.38, 1, 0, 0, 1);
+    aimCalibratedLimb(isLeft ? b.leftForeArm : b.rightForeArm, b.modelRoot, fX, fY, fZ, 0, 0.38, 1, 0, 0, 1);
+  }
+
+  const lRake = (Math.max(0, -s) * 0.24 * sprintBlend + hunger * 0.22) * moveBlend;
+  const rRake = (Math.max(0, s) * 0.24 * sprintBlend + hunger * 0.22) * moveBlend;
+  poseCalibratedBone(b.leftHand, -0.14 - lRake + wristTremor * 0.65, 0, 0.09);
+  poseCalibratedBone(b.rightHand, -0.14 - rRake - wristTremor * 0.65, 0, -0.09);
+
+  // 5. Unified Legs, Ankles & Metatarsal Toe Push-Off (zero snap from standing weight-shift -> dragging shamble -> sprint)
+  const legShift = weightSway * 0.03;
+  const thighCenter = THREE.MathUtils.lerp(0.04, isLeaper ? 0.20 : 0.15, sprintBlend);
+  const thighAmp = THREE.MathUtils.lerp(0.34 * stride, isLeaper ? 0.60 : isBrute ? 0.50 : 0.55, sprintBlend);
+  const kneeSwing = THREE.MathUtils.lerp(0.80 * stride, isLeaper ? 1.50 : 1.40, sprintBlend);
+  const kneeStance = THREE.MathUtils.lerp(0.10, isLeaper ? 0.26 : 0.22, sprintBlend);
+  const toeOff = -Math.PI / 2;
+  const strike = THREE.MathUtils.lerp(Math.PI / 2 + 0.1, 2.25, sprintBlend);
+  const swingLen = strike - toeOff;
+  const stanceLen = Math.PI * 2 - swingLen;
+
+  for (let side = 0; side < 2; side++) {
+    const left = side === 0;
+    const isLimpingLeg = (left && limpSide < 0) || (!left && limpSide > 0);
+    const limbScale = left ? leftLimbScale : rightLimbScale;
+    const legPhase = left ? p.phase : p.phase + Math.PI;
+    const u = Math.atan2(Math.sin(legPhase), Math.cos(legPhase));
+    const gaitThigh = -(thighCenter + thighAmp * Math.sin(legPhase)) * limbScale;
+    let gaitKnee = (0.06 + 0.05 * sprintBlend) + (isLimpingLeg ? 0.10 * (1 - sprintBlend) : 0);
+    let gaitAnkle = 0;
+    const t = (u - toeOff) / swingLen;
+    if (t >= 0 && t <= 1) {
+      gaitKnee += kneeSwing * Math.pow(Math.sin(Math.PI * t), 1.2) * limbScale;
+      gaitAnkle =
+        t < 0.4
+          ? (1 - t / 0.4) * 0.24 * spd
+          : -Math.sin(((t - 0.4) / 0.6) * Math.PI) * 0.18 * spd;
+      if (isLimpingLeg) gaitAnkle += (isDragLimper ? 0.28 : 0.18) * (1 - sprintBlend);
+    } else {
+      const sinceStrike = u > strike ? u - strike : u - strike + Math.PI * 2;
+      const stNorm = Math.min(1, sinceStrike / stanceLen);
+      gaitKnee += kneeStance * Math.sin(Math.PI * stNorm);
+      gaitAnkle = stNorm > 0.6 ? ((stNorm - 0.6) / 0.4) * 0.26 * spd : 0;
+    }
+
+    const idleThigh = (left ? -0.11 + legShift : -0.06 - legShift) - lurk * 0.08;
+    const idleKnee = (left ? 0.19 - legShift * 0.5 : 0.14 + legShift * 0.5) + lurk * 0.16;
+    const idleAnkle = left ? -0.05 + legShift * 0.3 : -0.04 - legShift * 0.3;
+    const stanceSpread = (left ? 1 : -1) * (isHeavyLurcher ? 0.055 : isLeaper ? 0.065 : 0.036);
+
+    const finalAnkle = THREE.MathUtils.lerp(idleAnkle, gaitAnkle, moveBlend);
+    poseCalibratedBone(
+      left ? b.leftUpLeg : b.rightUpLeg,
+      THREE.MathUtils.lerp(idleThigh, gaitThigh, moveBlend),
+      stanceSpread,
+      (left ? 0.03 : -0.03) * idleWeight,
+    );
+    poseCalibratedBone(
+      left ? b.leftLeg : b.rightLeg,
+      THREE.MathUtils.lerp(idleKnee, gaitKnee, moveBlend),
+    );
+    poseCalibratedBone(left ? b.leftFoot : b.rightFoot, finalAnkle);
+    poseCalibratedBone(left ? b.leftToe : b.rightToe, -Math.max(0, finalAnkle) * 0.82 * moveBlend);
+  }
+
+  // 5b. Visceral Hands-on-Pavement Scramble Get-Up Recovery after surviving a knockdown
+  if (getUp > 0.01) {
+    rig.bodyPivot.position.y = THREE.MathUtils.lerp(rig.bodyPivot.position.y, -0.32, getUp);
+    rig.bodyPivot.rotation.x = THREE.MathUtils.lerp(rig.bodyPivot.rotation.x, 0.26, getUp);
+    blendPoseCalibratedBone(b.spineLower, 0.24, 0, limpSide * 0.12, getUp * 0.9);
+    blendPoseCalibratedBone(b.spine, 0.38, limpSide * 0.08, -limpSide * 0.16, getUp * 0.92);
+    blendPoseCalibratedBone(b.chest, 0.22, 0, 0, getUp * 0.9);
+    blendPoseCalibratedBone(b.head, -0.44, neckCant * 0.5, trackYaw * 0.5, getUp * 0.92);
+    blendPoseCalibratedBone(b.leftUpLeg, -1.05, 0.08, 0, getUp * 0.92);
+    blendPoseCalibratedBone(b.leftLeg, 1.38, 0, 0, getUp * 0.92);
+    blendPoseCalibratedBone(b.rightUpLeg, -0.68, -0.08, 0, getUp * 0.92);
+    blendPoseCalibratedBone(b.rightLeg, 1.12, 0, 0, getUp * 0.92);
+    // Push off the asphalt with one arm while reaching forward with the other
+    slerpCalibratedLimb(b.rightArm, b.modelRoot, -0.22, -0.88, 0.34, 0, 0.35, 1, 0, 0, 1, getUp * 0.9);
+    slerpCalibratedLimb(b.rightForeArm, b.modelRoot, -0.10, -0.92, 0.26, 0, 0.35, 1, 0, 0, 1, getUp * 0.9);
+    slerpCalibratedLimb(b.leftArm, b.modelRoot, 0.24, -0.45, 0.72, 0, 0.35, 1, 0, 0, 1, getUp * 0.85);
+    slerpCalibratedLimb(b.leftForeArm, b.modelRoot, 0.08, -0.18, 0.90, 0, 0.35, 1, 0, 0, 1, getUp * 0.85);
+  }
+
+  setJawOpen(
+    THREE.MathUtils.lerp(
+      0.20 + 0.12 * Math.max(0, breath) + lurk * 0.14,
+      THREE.MathUtils.lerp(0.24, 0.68, sprintBlend) + Math.max(0, s) * 0.14,
+      moveBlend,
+    ) +
+      hunger * 0.24 +
+      (twitchGate > 0.70 ? 0.24 : 0),
+  );
 
   // Upper-Body Visceral Clawing & Biting Lunge Overlay
   if (p.clawProgress > 0.001) {
@@ -3344,6 +3438,16 @@ function attachMuscleDefinitionShader(mat: THREE.MeshPhysicalMaterial): void {
          vec2 dM = vec2(dFdx(mH), dFdy(mH)) * (1.0 - smoothstep(0.004, 0.012, suitTexel));
          normal = normalize(normal + vec3(-dM.x * 1.65, -dM.y * 1.65, 0.0));
         `,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+         // Subtle satin skylight contour rim on sculpted musculature (zero mobile pow(0,y) NaNs)
+         float suitRimF = 1.0 - saturate(dot(geometryNormal, geometryViewDir));
+         float suitRim3 = suitRimF * suitRimF * suitRimF;
+         float crestBoost = 0.42 + 0.58 * clamp(evalMuscleRelief(vSuitBindPos) + 0.45, 0.0, 1.0);
+         reflectedLight.indirectSpecular += vec3(0.052, 0.068, 0.090) * suitRim3 * crestBoost;
+        `,
       );
   };
 }
@@ -3512,6 +3616,8 @@ function mountTripoGlbOnApexSkeleton(
 
   const isPolice = Boolean(options.policeRig);
   const normWidth = (rawBox.max.x - rawBox.min.x) * normScale;
+  const isWideAPosePolice = isPolice && normWidth >= 0.95; // e.g. sci-fi soldier 45-deg A-pose (1.10m span)
+  const isWideStanceSwat = isPolice && !isWideAPosePolice && normWidth >= 0.74; // e.g. agente swat wide tactical stance (0.785m span)
   const isArmsDown = !options.apexCleanup && (isPolice || normWidth < 0.78);
 
   // Align central spine X/Z to torso/head centroid when asymmetric feet skew the raw AABB
@@ -3548,26 +3654,60 @@ function mountTripoGlbOnApexSkeleton(
 
   let activeSkeleton = skeleton;
   if (isArmsDown) {
-    // Conform RPM A-pose arms straight down beside the ribs so shoulders/elbows/wrists/gun bind accurately
-    aimBoneSegmentInCloned(cloned, boneMap.get('LeftShoulder'), boneMap.get('LeftArm'), new THREE.Vector3(0.185, 1.44, -0.04), fwdZ);
-    aimBoneSegmentInCloned(cloned, boneMap.get('LeftArm'), boneMap.get('LeftForeArm'), new THREE.Vector3(0.24, 1.115, -0.04), fwdZ);
-    aimBoneSegmentInCloned(cloned, boneMap.get('LeftForeArm'), boneMap.get('LeftHand'), new THREE.Vector3(0.245, 0.74, 0.02), fwdZ);
-    aimLeafBoneInCloned(cloned, boneMap.get('LeftHand'), new THREE.Vector3(0, -1, 0.04), fwdZ);
+    if (isWideAPosePolice) {
+      // Conform skeleton to 45-deg A-pose tactical exo-soldier (`scifi_soldier_tripo.glb`)
+      aimBoneSegmentInCloned(cloned, boneMap.get('LeftShoulder'), boneMap.get('LeftArm'), new THREE.Vector3(0.185, 1.44, -0.05), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('LeftArm'), boneMap.get('LeftForeArm'), new THREE.Vector3(0.30, 1.13, 0.04), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('LeftForeArm'), boneMap.get('LeftHand'), new THREE.Vector3(0.42, 0.94, 0.13), fwdZ);
+      aimLeafBoneInCloned(cloned, boneMap.get('LeftHand'), new THREE.Vector3(0.55, -0.72, 0.22), fwdZ);
 
-    aimBoneSegmentInCloned(cloned, boneMap.get('RightShoulder'), boneMap.get('RightArm'), new THREE.Vector3(-0.185, 1.44, -0.04), fwdZ);
-    aimBoneSegmentInCloned(cloned, boneMap.get('RightArm'), boneMap.get('RightForeArm'), new THREE.Vector3(-0.24, 1.115, -0.04), fwdZ);
-    aimBoneSegmentInCloned(cloned, boneMap.get('RightForeArm'), boneMap.get('RightHand'), new THREE.Vector3(-0.235, 0.74, 0.02), fwdZ);
-    aimLeafBoneInCloned(cloned, boneMap.get('RightHand'), new THREE.Vector3(0, -1, 0.04), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('RightShoulder'), boneMap.get('RightArm'), new THREE.Vector3(-0.185, 1.44, -0.04), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('RightArm'), boneMap.get('RightForeArm'), new THREE.Vector3(-0.30, 1.13, 0.04), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('RightForeArm'), boneMap.get('RightHand'), new THREE.Vector3(-0.43, 0.94, 0.14), fwdZ);
+      aimLeafBoneInCloned(cloned, boneMap.get('RightHand'), new THREE.Vector3(-0.55, -0.72, 0.22), fwdZ);
 
-    aimBoneSegmentInCloned(cloned, boneMap.get('LeftUpLeg'), boneMap.get('LeftLeg'), new THREE.Vector3(0.106, 0.55, -0.01), fwdZ);
-    aimBoneSegmentInCloned(cloned, boneMap.get('LeftLeg'), boneMap.get('LeftFoot'), new THREE.Vector3(0.122, 0.10, 0.005), fwdZ);
-    if (isPolice) {
-      // Match the officer's sculpted wide-stance right leg at bind time so weights cover 100% of his boot & calf
-      aimBoneSegmentInCloned(cloned, boneMap.get('RightUpLeg'), boneMap.get('RightLeg'), new THREE.Vector3(-0.155, 0.55, -0.01), fwdZ);
-      aimBoneSegmentInCloned(cloned, boneMap.get('RightLeg'), boneMap.get('RightFoot'), new THREE.Vector3(-0.213, 0.10, 0.005), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('LeftUpLeg'), boneMap.get('LeftLeg'), new THREE.Vector3(0.185, 0.54, 0.01), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('LeftLeg'), boneMap.get('LeftFoot'), new THREE.Vector3(0.195, 0.10, 0.03), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('RightUpLeg'), boneMap.get('RightLeg'), new THREE.Vector3(-0.185, 0.54, 0.01), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('RightLeg'), boneMap.get('RightFoot'), new THREE.Vector3(-0.195, 0.10, 0.03), fwdZ);
+    } else if (isWideStanceSwat) {
+      // Conform skeleton to wide-stance SWAT tactical breacher (`swat_agent_tripo.glb`) with left-hand ready weapon
+      aimBoneSegmentInCloned(cloned, boneMap.get('LeftShoulder'), boneMap.get('LeftArm'), new THREE.Vector3(0.20, 1.44, -0.08), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('LeftArm'), boneMap.get('LeftForeArm'), new THREE.Vector3(0.225, 1.12, -0.03), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('LeftForeArm'), boneMap.get('LeftHand'), new THREE.Vector3(0.245, 0.92, 0.12), fwdZ);
+      aimLeafBoneInCloned(cloned, boneMap.get('LeftHand'), new THREE.Vector3(0.04, -0.55, 0.82), fwdZ);
+
+      aimBoneSegmentInCloned(cloned, boneMap.get('RightShoulder'), boneMap.get('RightArm'), new THREE.Vector3(-0.195, 1.44, -0.07), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('RightArm'), boneMap.get('RightForeArm'), new THREE.Vector3(-0.22, 1.12, -0.06), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('RightForeArm'), boneMap.get('RightHand'), new THREE.Vector3(-0.215, 0.75, -0.07), fwdZ);
+      aimLeafBoneInCloned(cloned, boneMap.get('RightHand'), new THREE.Vector3(0, -1, 0.02), fwdZ);
+
+      aimBoneSegmentInCloned(cloned, boneMap.get('LeftUpLeg'), boneMap.get('LeftLeg'), new THREE.Vector3(0.21, 0.54, -0.08), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('LeftLeg'), boneMap.get('LeftFoot'), new THREE.Vector3(0.28, 0.10, -0.09), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('RightUpLeg'), boneMap.get('RightLeg'), new THREE.Vector3(-0.20, 0.54, -0.06), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('RightLeg'), boneMap.get('RightFoot'), new THREE.Vector3(-0.25, 0.10, -0.08), fwdZ);
     } else {
-      aimBoneSegmentInCloned(cloned, boneMap.get('RightUpLeg'), boneMap.get('RightLeg'), new THREE.Vector3(-0.106, 0.55, -0.01), fwdZ);
-      aimBoneSegmentInCloned(cloned, boneMap.get('RightLeg'), boneMap.get('RightFoot'), new THREE.Vector3(-0.122, 0.10, 0.005), fwdZ);
+      // Conform RPM A-pose arms straight down beside the ribs so shoulders/elbows/wrists/gun bind accurately
+      aimBoneSegmentInCloned(cloned, boneMap.get('LeftShoulder'), boneMap.get('LeftArm'), new THREE.Vector3(0.185, 1.44, -0.04), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('LeftArm'), boneMap.get('LeftForeArm'), new THREE.Vector3(0.24, 1.115, -0.04), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('LeftForeArm'), boneMap.get('LeftHand'), new THREE.Vector3(0.245, 0.74, 0.02), fwdZ);
+      aimLeafBoneInCloned(cloned, boneMap.get('LeftHand'), new THREE.Vector3(0, -1, 0.04), fwdZ);
+
+      aimBoneSegmentInCloned(cloned, boneMap.get('RightShoulder'), boneMap.get('RightArm'), new THREE.Vector3(-0.185, 1.44, -0.04), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('RightArm'), boneMap.get('RightForeArm'), new THREE.Vector3(-0.24, 1.115, -0.04), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('RightForeArm'), boneMap.get('RightHand'), new THREE.Vector3(-0.235, 0.74, 0.02), fwdZ);
+      aimLeafBoneInCloned(cloned, boneMap.get('RightHand'), new THREE.Vector3(0, -1, 0.04), fwdZ);
+
+      aimBoneSegmentInCloned(cloned, boneMap.get('LeftUpLeg'), boneMap.get('LeftLeg'), new THREE.Vector3(0.106, 0.55, -0.01), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('LeftLeg'), boneMap.get('LeftFoot'), new THREE.Vector3(0.122, 0.10, 0.005), fwdZ);
+      if (isPolice) {
+        // Match the officer's sculpted wide-stance right leg at bind time so weights cover 100% of his boot & calf
+        aimBoneSegmentInCloned(cloned, boneMap.get('RightUpLeg'), boneMap.get('RightLeg'), new THREE.Vector3(-0.155, 0.55, -0.01), fwdZ);
+        aimBoneSegmentInCloned(cloned, boneMap.get('RightLeg'), boneMap.get('RightFoot'), new THREE.Vector3(-0.213, 0.10, 0.005), fwdZ);
+      } else {
+        aimBoneSegmentInCloned(cloned, boneMap.get('RightUpLeg'), boneMap.get('RightLeg'), new THREE.Vector3(-0.106, 0.55, -0.01), fwdZ);
+        aimBoneSegmentInCloned(cloned, boneMap.get('RightLeg'), boneMap.get('RightFoot'), new THREE.Vector3(-0.122, 0.10, 0.005), fwdZ);
+      }
     }
 
     cloned.updateMatrixWorld(true);
@@ -3619,9 +3759,19 @@ function mountTripoGlbOnApexSkeleton(
     } else if (b.name === 'Head') {
       bEnd = a.clone().add(new THREE.Vector3(0, 0.16 * sy, 0));
     } else if (b.name === 'LeftHand') {
-      bEnd = a.clone().add(new THREE.Vector3(0, (isPolice ? -0.185 : -0.10) * sy, (isPolice ? 0.02 : 0) * sz));
+      bEnd = a.clone().add(
+        isWideAPosePolice
+          ? new THREE.Vector3(0.13 * sy, -0.10 * sy, 0.05 * sz)
+          : isWideStanceSwat
+            ? new THREE.Vector3(0.01 * sy, -0.08 * sy, 0.16 * sz)
+            : new THREE.Vector3(0, (isPolice ? -0.185 : -0.10) * sy, (isPolice ? 0.02 : 0) * sz),
+      );
     } else if (b.name === 'RightHand') {
-      bEnd = a.clone().add(new THREE.Vector3(0, -0.10 * sy, 0));
+      bEnd = a.clone().add(
+        isWideAPosePolice
+          ? new THREE.Vector3(-0.13 * sy, -0.10 * sy, 0.05 * sz)
+          : new THREE.Vector3(0, -0.10 * sy, 0),
+      );
     } else if (b.name === 'LeftFoot' || b.name === 'RightFoot') {
       bEnd = a.clone().add(new THREE.Vector3(0, -0.09 * sy, 0.13 * sz));
     }
@@ -3712,24 +3862,31 @@ function mountTripoGlbOnApexSkeleton(
         (uz < -0.068 || (uy < 0.45 && Math.abs(ux) > 0.20 && uz < -0.03)) &&
         !(uy < 0.22 && Math.abs(ux) < 0.17 && uz > -0.082);
 
-      // Partition outer arms/hands cleanly from torso/hips/thighs on arms-down & broad Tripo sculpts
+      // Partition outer arms/hands cleanly from torso/hips/thighs on arms-down, wide-SWAT & A-pose Tripo sculpts
+      const isBackpackAntenna = isWideAPosePolice && uy > 1.48 && uz < -0.10;
       const inLeftArm =
-        (isArmsDown &&
-          uy <= 1.46 &&
-          uy >= (isPolice ? 0.54 : 0.64) &&
-          ((uy >= 1.24 && ux >= (isPolice ? 0.162 : 0.18)) ||
-            (uy >= 0.86 && uy < 1.24 && ux >= (isPolice ? 0.172 : 0.198)) ||
-            (uy >= 0.56 && uy < 0.86 && ux >= (isPolice ? 0.178 : 0.184)) ||
-            (isPolice && uy < 0.56 && ux >= 0.196))) ||
-        (isBroadBrute && uy >= 0.63 && uy <= 1.42 && ux >= 0.27);
+        !isBackpackAntenna &&
+        ((isWideAPosePolice && uy >= 0.78 && uy <= 1.48 && ux >= 0.19) ||
+          (!isWideAPosePolice &&
+            isArmsDown &&
+            uy <= 1.46 &&
+            uy >= (isPolice ? 0.54 : 0.64) &&
+            ((uy >= 1.24 && ux >= (isPolice ? 0.162 : 0.18)) ||
+              (uy >= 0.86 && uy < 1.24 && ux >= (isPolice ? 0.172 : 0.198)) ||
+              (uy >= 0.56 && uy < 0.86 && ux >= (isPolice ? 0.178 : 0.184)) ||
+              (isPolice && uy < 0.56 && ux >= 0.196))) ||
+          (isBroadBrute && uy >= 0.63 && uy <= 1.42 && ux >= 0.27));
       const inRightArm =
-        (isArmsDown &&
-          uy <= 1.46 &&
-          uy >= (isPolice ? 0.675 : 0.64) &&
-          ((uy >= 1.24 && ux <= (isPolice ? -0.162 : -0.18)) ||
-            (uy >= 0.86 && uy < 1.24 && ux <= (isPolice ? -0.172 : -0.198)) ||
-            (uy < 0.86 && ux <= -0.184))) ||
-        (isBroadBrute && uy >= 0.63 && uy <= 1.42 && ux <= -0.27);
+        !isBackpackAntenna &&
+        ((isWideAPosePolice && uy >= 0.78 && uy <= 1.48 && ux <= -0.19) ||
+          (!isWideAPosePolice &&
+            isArmsDown &&
+            uy <= 1.46 &&
+            uy >= (isPolice ? 0.675 : 0.64) &&
+            ((uy >= 1.24 && ux <= (isPolice ? -0.162 : -0.18)) ||
+              (uy >= 0.86 && uy < 1.24 && ux <= (isPolice ? -0.172 : -0.198)) ||
+              (uy < 0.86 && ux <= -0.184))) ||
+          (isBroadBrute && uy >= 0.63 && uy <= 1.42 && ux <= -0.27));
 
       let best1 = segs[0].boneIdx;
       let best2 = segs[0].boneIdx;
@@ -3742,6 +3899,9 @@ function mountTripoGlbOnApexSkeleton(
         }
         // Upper torso/arms above hip joint never pull on leg/foot bones
         if (uy > 1.01 && (s.name.includes('Leg') || s.name.includes('Foot'))) {
+          continue;
+        }
+        if (isBackpackAntenna && (s.name.includes('Shoulder') || s.name.includes('Arm') || s.name.includes('Hand'))) {
           continue;
         }
         // Keep central broad neck/traps & head purely on Head/Neck/Spine2 so brute shoulder swings don't shear the neck
@@ -3994,6 +4154,7 @@ function mountTripoGlbOnApexSkeleton(
 
     const skinned = new THREE.SkinnedMesh(g, mat);
     skinned.userData.tripoHuman = true;
+    skinned.userData.tripoWideAPose = isWideAPosePolice;
     skinned.castShadow = true;
     skinned.receiveShadow = true;
     skinned.frustumCulled = false;
@@ -4003,6 +4164,12 @@ function mountTripoGlbOnApexSkeleton(
   });
 
   if (mountedCount > 0 && isPolice) {
+    if (isWideStanceSwat || isWideAPosePolice) {
+      // Straighten wide-stance SWAT boots symmetrically under hips so gait tracks straight
+      aimBoneSegmentInCloned(cloned, boneMap.get('LeftUpLeg'), boneMap.get('LeftLeg'), new THREE.Vector3(0.118, 0.55, -0.01), fwdZ);
+      aimBoneSegmentInCloned(cloned, boneMap.get('LeftLeg'), boneMap.get('LeftFoot'), new THREE.Vector3(0.128, 0.10, 0.005), fwdZ);
+      aimLeafBoneInCloned(cloned, boneMap.get('LeftFoot'), new THREE.Vector3(0, -1, 0), fwdZ);
+    }
     // Straighten the sculpted contrapposto right leg symmetrically under the hip after binding so stride tracks straight
     aimBoneSegmentInCloned(cloned, boneMap.get('RightUpLeg'), boneMap.get('RightLeg'), new THREE.Vector3(-0.108, 0.55, -0.01), fwdZ);
     aimBoneSegmentInCloned(cloned, boneMap.get('RightLeg'), boneMap.get('RightFoot'), new THREE.Vector3(-0.122, 0.10, 0.005), fwdZ);
@@ -5359,6 +5526,7 @@ export function buildRealisticCivilian(
     }
   });
 
+  let needsHandgunProp = isSoldierBase;
   const mountedHead = cloned.getObjectByName('Wolf3D_Head') as THREE.SkinnedMesh | null;
   if (tripoGltf && mountedHead?.skeleton) {
     const mounted = mountTripoGlbOnApexSkeleton(tripoGltf, cloned, mountedHead.skeleton, {
@@ -5372,6 +5540,7 @@ export function buildRealisticCivilian(
           if (obj.userData.tripoHuman) {
             obj.castShadow = true;
             shadowMeshes.push(obj);
+            if (obj.userData.tripoWideAPose) needsHandgunProp = true;
           } else if (obj.name.startsWith('Wolf3D_') || obj.name === 'EyeLeft' || obj.name === 'EyeRight') {
             obj.visible = false;
           }
@@ -5393,8 +5562,8 @@ export function buildRealisticCivilian(
     cb.bone.add(acc);
   };
 
-  // Mount shared-VRAM 3D tactical service pistol in LeftHand for SWAT Soldier police rigs
-  if (isPolice && isSoldierBase && bones.leftHand) {
+  // Mount shared-VRAM 3D tactical service weapon in LeftHand for SWAT Soldier & Sci-Fi Tactical police rigs
+  if (isPolice && needsHandgunProp && bones.leftHand) {
     const gunGroup = new THREE.Group();
     const slide = new THREE.Mesh(sharedAccGeos.gunSlide, sharedAccMats.gunMetal);
     slide.position.set(0, 0.11, 0.015);

@@ -3,9 +3,18 @@ import * as CANNON from 'cannon-es';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   createLeonidaAtmosphereController,
+  createUltraHDSharpenPass,
   getLeonidaSunDirection,
 } from '../../../src/engine/hdriEnvironment';
-import { setWorldRoadWetness } from '../../../src/engine/world/worldMaterials';
+import { createLeonidaColorGradePass } from '../../../src/engine/leonidaColorGradePass';
+import {
+  createVolumetricLampConeMaterial,
+  setWorldCityNightGlow,
+  setWorldRoadWetness,
+  setWorldSunDirection,
+  sharedCityNightGlowUniform,
+  sharedSunDirectionUniform,
+} from '../../../src/engine/world/worldMaterials';
 import { buildDiverseBuildingsAndNeighborhoods } from '../../../src/engine/world/neighborhoodsAndGates';
 import { buildParksHillsAndMountains } from '../../../src/engine/world/parksHillsAndMountains';
 import { buildHillsideSuburbs, LEONIDA_SIGN } from '../../../src/engine/world/hillsideSuburbs';
@@ -262,6 +271,46 @@ describe('GTA 6 walk-in interiors, doors, and Leonida atmosphere', () => {
     ctrl.stepAdaptation?.(10, true, sun, hemi, scene, mockRenderer, ambient, bounce);
     expect(mockRenderer.toneMappingExposure).toBeGreaterThan(outdoorExp);
     expect(ambient.intensity).toBeGreaterThan(outdoorAmb);
+
+    ctrl.dispose?.();
+  });
+
+  it('wires crepuscular sun-shaft uniforms, CAS sharpening, volumetric lamp cones, and time-of-day night glow cleanly', () => {
+    const gradeHigh = createLeonidaColorGradePass(1920, 1080, 1.5, false);
+    const gradePhone = createLeonidaColorGradePass(844, 390, 1.25, true);
+    expect(gradeHigh.uniforms.uQualityLevel.value).toBe(2.0);
+    expect(gradePhone.uniforms.uQualityLevel.value).toBe(1.0);
+    expect(gradeHigh.uniforms.uSunScreen.value).toBeInstanceOf(THREE.Vector3);
+    expect(gradeHigh.uniforms.uSunGlowColor.value).toBeInstanceOf(THREE.Color);
+
+    const casPass = createUltraHDSharpenPass(1920, 1080, 1.5);
+    expect(casPass.material.fragmentShader).toContain('casHeadroom');
+
+    const coneMat = createVolumetricLampConeMaterial();
+    expect(coneMat.blending).toBe(THREE.AdditiveBlending);
+    expect(coneMat.depthWrite).toBe(false);
+
+    setWorldCityNightGlow(1.4);
+    expect(sharedCityNightGlowUniform.value).toBe(1);
+    setWorldCityNightGlow(-0.2);
+    expect(sharedCityNightGlowUniform.value).toBe(0);
+
+    setWorldSunDirection(new THREE.Vector3(2, 3, -4));
+    expect(sharedSunDirectionUniform.value.length()).toBeCloseTo(1, 5);
+
+    const scene = new THREE.Scene();
+    const ctrl = createLeonidaAtmosphereController({} as THREE.WebGLRenderer, scene);
+    const sun = new THREE.DirectionalLight();
+    const hemi = new THREE.HemisphereLight();
+    const mockRenderer = { toneMappingExposure: 1.0 } as unknown as THREE.WebGLRenderer;
+
+    ctrl.apply('noon', false, sun, hemi, scene, mockRenderer);
+    ctrl.stepAdaptation?.(10, false, sun, hemi, scene, mockRenderer);
+    expect(sharedCityNightGlowUniform.value).toBeLessThan(0.08);
+
+    ctrl.apply('night', false, sun, hemi, scene, mockRenderer);
+    ctrl.stepAdaptation?.(10, false, sun, hemi, scene, mockRenderer);
+    expect(sharedCityNightGlowUniform.value).toBeGreaterThan(0.95);
 
     ctrl.dispose?.();
   });
