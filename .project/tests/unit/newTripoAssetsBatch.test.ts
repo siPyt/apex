@@ -9,6 +9,7 @@ import {
   animateHumanLocomotion,
   buildApexHero,
   buildRealisticCivilian,
+  poseCalibratedBone,
 } from '../../../src/engine/imageCharacterForge';
 import {
   animateTripoZombie,
@@ -449,5 +450,85 @@ describe('Batch 2 & 3 Tripo3D SWAT officers, zombies, vehicles, glass skyscraper
     const elbowPos = hero.bones.rightForeArm!.bone.position;
     expect(Number.isFinite(elbowPos.y)).toBe(true);
     expect(uZ).toBeGreaterThan(0.5);
+
+    // Verify cape collar reaches all the way up APEX's back to his neck (>1.61m) and sweeps cleanly behind his upper traps/shoulder blades
+    expect(hero.capeMesh.position.y).toBeGreaterThan(1.61);
+    expect(hero.capeMesh.position.y).toBeLessThan(1.69);
+    const cPos = hero.capeMesh.geometry.attributes.position;
+    let shoulderBladeWorldZ = 0;
+    for (let i = 0; i < cPos.count; i++) {
+      const wy = hero.capeMesh.position.y + cPos.getY(i);
+      if (Math.abs(wy - 1.46) < 0.035 && Math.abs(cPos.getX(i)) < 0.05) {
+        shoulderBladeWorldZ = hero.capeMesh.position.z + cPos.getZ(i);
+        break;
+      }
+    }
+    expect(shoulderBladeWorldZ).toBeLessThan(hero.capeMesh.position.z - 0.05);
+
+    // Also verify against the uncompressed source sculpt (when present locally) and Mach flight head-tilt pose!
+    const rawApexPath = path.resolve(process.cwd(), 'assets/superman 3d model_Clone1.glb');
+    if (fs.existsSync(rawApexPath)) {
+      const realApex = loadFloat32GlbMesh('assets/superman 3d model_Clone1.glb');
+      const realHero = buildApexHero(makeReadyPlayerMock(), realApex);
+      let realSkinned: THREE.SkinnedMesh | null = null;
+      realHero.root.traverse((o) => {
+        if (o instanceof THREE.SkinnedMesh && o.userData.tripoHuman) realSkinned = o;
+      });
+      expect(realSkinned).not.toBeNull();
+      realHero.root.updateMatrixWorld(true);
+      const vTmp = new THREE.Vector3();
+      const sPos = realSkinned!.geometry.attributes.position;
+      let neckBackMinZ = Infinity;
+      let trapBackMinZ = Infinity;
+      for (let i = 0; i < sPos.count; i++) {
+        realSkinned!.getVertexPosition(i, vTmp);
+        vTmp.applyMatrix4(realSkinned!.matrixWorld);
+        if (Math.abs(vTmp.x) < 0.095 && vTmp.y >= 1.615 && vTmp.y <= 1.662) {
+          neckBackMinZ = Math.min(neckBackMinZ, vTmp.z);
+        }
+        if (Math.abs(vTmp.x) < 0.20 && vTmp.y >= 1.44 && vTmp.y <= 1.54) {
+          trapBackMinZ = Math.min(trapBackMinZ, vTmp.z);
+        }
+      }
+      const rcPos = realHero.capeMesh.geometry.attributes.position;
+      let realShoulderBladeCapeZ = 0;
+      for (let i = 0; i < rcPos.count; i++) {
+        const wy = realHero.capeMesh.position.y + rcPos.getY(i);
+        if (Math.abs(wy - 1.46) < 0.035 && Math.abs(rcPos.getX(i)) < 0.05) {
+          realShoulderBladeCapeZ = realHero.capeMesh.position.z + rcPos.getZ(i);
+          break;
+        }
+      }
+      // Standing collar hugs flush (~6mm) right against the neck nape (~1.642m) — zero floating 6cm gap and zero clip!
+      expect(realHero.capeMesh.position.z).toBeLessThan(neckBackMinZ - 0.002);
+      expect(realHero.capeMesh.position.z).toBeGreaterThan(neckBackMinZ - 0.015);
+      // Shoulder-blade drape clears the thickest upper back/traps cleanly without floating!
+      expect(realShoulderBladeCapeZ).toBeLessThan(trapBackMinZ - 0.010);
+      expect(realShoulderBladeCapeZ).toBeGreaterThan(trapBackMinZ - 0.035);
+
+      // Mach flight pose (m = 1): tilting neck (-0.34) & head (-1.08) backward tucks collar cleanly behind arched upper traps!
+      poseCalibratedBone(realHero.bones.spineLower, -0.04);
+      poseCalibratedBone(realHero.bones.spine, -0.06);
+      poseCalibratedBone(realHero.bones.chest, -0.04);
+      poseCalibratedBone(realHero.bones.neck, -0.34);
+      poseCalibratedBone(realHero.bones.head, -1.08);
+      realHero.modelPivot.updateMatrixWorld(true);
+      const neckInPivot = realHero.modelPivot.worldToLocal(
+        realHero.bones.neck!.bone.getWorldPosition(new THREE.Vector3()),
+      );
+      const baseOffZ = realHero.capeMesh.userData.neckOffsetZ as number;
+      const flightCollarY = neckInPivot.y + 0.004;
+      const flightCollarZ = neckInPivot.z + baseOffZ - 0.052;
+      let flightUpperBackMinZ = Infinity;
+      for (let i = 0; i < sPos.count; i++) {
+        realSkinned!.getVertexPosition(i, vTmp);
+        vTmp.applyMatrix4(realSkinned!.matrixWorld);
+        if (Math.abs(vTmp.x) < 0.12 && Math.abs(vTmp.y - flightCollarY) < 0.025) {
+          flightUpperBackMinZ = Math.min(flightUpperBackMinZ, vTmp.z);
+        }
+      }
+      expect(flightCollarY).toBeGreaterThan(1.52);
+      expect(flightCollarZ).toBeLessThan(flightUpperBackMinZ - 0.004);
+    }
   });
 });

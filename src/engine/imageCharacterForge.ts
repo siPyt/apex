@@ -4751,26 +4751,71 @@ export function buildApexHero(
     fistArcs.push(arc);
   }
 
-  // Heavy Battle-Frayed Matte-Charcoal Cloak — top collar anchored at shoulder height (NEVER above head!)
-  const shoulderY = RPM_UNSCALED_SHOULDER_Y * cloned.scale.y; // ≈ 1.47 m on a 1.88 m frame
-  const capeLen = shoulderY * 0.9; // Collar -> just above boot heel
-  const capeGeo = new THREE.PlaneGeometry(0.86, capeLen, 16, 22);
-  capeGeo.translate(0, -capeLen * 0.5, 0); // Now y runs from 0.0 (shoulder collar) down to -capeLen (hem)!
+  // Heavy Battle-Frayed Matte-Charcoal Cloak — tailored collar anchored flush at the base of APEX's neck
+  // (`Y ≈ 1.642m` on a 1.88m frame), following his trapezius slope and draping cleanly over his shoulder blades!
+  const shoulderY = RPM_UNSCALED_SHOULDER_Y * cloned.scale.y; // ≈ 1.474 m on a 1.88 m frame
+  const collarY = shoulderY + 0.166 * (cloned.scale.y || 1); // ≈ 1.642 m right at the nape of APEX's neck!
+  const capeLen = collarY - 0.16; // Neck collar -> just above boot heel (~1.48 m)
+
+  // Measure exact mounted neck-nape & shoulder-blade back Z directly in modelPivot space so there is zero gap or clip
+  modelPivot.updateMatrixWorld(true);
+  const invPivotForCape = new THREE.Matrix4().copy(modelPivot.matrixWorld).invert();
+  const meshToPivot = new THREE.Matrix4();
+  const vProbe = new THREE.Vector3();
+  let measuredNeckZ = Infinity;
+  let measuredTrapZ = Infinity;
+  cloned.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || !obj.visible || !obj.geometry) return;
+    if (usingCustomTripoMesh && !obj.userData.tripoHuman) return;
+    const p = obj.geometry.attributes.position;
+    if (!p) return;
+    meshToPivot.multiplyMatrices(invPivotForCape, obj.matrixWorld);
+    for (let i = 0; i < p.count; i++) {
+      vProbe.fromBufferAttribute(p, i).applyMatrix4(meshToPivot);
+      if (Math.abs(vProbe.x) < 0.095 && vProbe.y >= collarY - 0.026 && vProbe.y <= collarY + 0.020) {
+        if (vProbe.z < measuredNeckZ) measuredNeckZ = vProbe.z;
+      }
+      if (Math.abs(vProbe.x) < 0.21 && vProbe.y >= collarY - 0.24 && vProbe.y <= collarY - 0.05) {
+        if (vProbe.z < measuredTrapZ) measuredTrapZ = vProbe.z;
+      }
+    }
+  });
+
+  const collarBaseZ =
+    measuredNeckZ < Infinity ? measuredNeckZ - 0.006 : usingCustomTripoMesh ? -0.096 : -0.126;
+  const trapDepth =
+    measuredTrapZ < Infinity
+      ? Math.max(0.026, collarBaseZ - (measuredTrapZ - 0.016))
+      : usingCustomTripoMesh
+        ? 0.068
+        : 0.038;
+
+  const capeGeo = new THREE.PlaneGeometry(0.86, capeLen, 16, 26);
+  capeGeo.translate(0, -capeLen * 0.5, 0); // y runs from 0.0 (neck collar) down to -capeLen (hem)!
   const posAttr = capeGeo.attributes.position;
   for (let i = 0; i < posAttr.count; i++) {
-    const y = posAttr.getY(i); // 0.0 at collar -> -capeLen at bottom hem
+    const y = posAttr.getY(i); // 0.0 at neck collar -> -capeLen at bottom hem
     const x = posAttr.getX(i);
+    const nx = x / 0.43; // -1 .. +1 across width
     const t = Math.max(0, -y / capeLen);
-    // Narrow shoulder yoke (~0.42m wide) flaring naturally down to battle-tattered hem
-    posAttr.setX(i, x * (0.46 + t * 0.66));
-    // Curve collar slightly over shoulder blades and fray bottom combat hem
-    posAttr.setZ(i, -Math.sin(t * Math.PI) * 0.035);
+    // Narrow anatomical neck collar (~0.21m) flaring smoothly across the traps (~0.48m) down to frayed hem (~0.96m)
+    const trapFlare = THREE.MathUtils.smoothstep(t, 0.0, 0.12);
+    const widthScale = THREE.MathUtils.lerp(0.245, 0.56, trapFlare) + Math.max(0, t - 0.12) * 0.63;
+    posAttr.setX(i, x * widthScale);
+
+    // Slope outer collar tabs downward along APEX's trapezius ridge while wrapping gently into the neck/clavicle seam
+    const collarSlopeY = -0.038 * (nx * nx) * (1 - THREE.MathUtils.smoothstep(t, 0.0, 0.13));
+    const collarWrap = (1 - THREE.MathUtils.smoothstep(t, 0.0, 0.09)) * (nx * nx) * 0.024;
+    const trapSweep = THREE.MathUtils.smoothstep(t, 0.0, 0.09);
+    posAttr.setZ(i, collarWrap - trapSweep * trapDepth - Math.sin(t * Math.PI) * 0.022);
     if (t > 0.85) {
       const fray =
         Math.sin(x * 29) * 0.065 +
         Math.cos(x * 53) * 0.045 +
         Math.sin(x * 89) * 0.025;
-      posAttr.setY(i, y + fray * ((t - 0.85) / 0.15));
+      posAttr.setY(i, y + collarSlopeY + fray * ((t - 0.85) / 0.15));
+    } else if (collarSlopeY !== 0) {
+      posAttr.setY(i, y + collarSlopeY);
     }
   }
   capeGeo.computeVertexNormals();
@@ -4789,8 +4834,20 @@ export function buildApexHero(
       side: THREE.DoubleSide,
     }),
   );
-  // Collar sits cleanly behind the thicker muscular upper back / traps (zero back-clipping!)
-  capeMesh.position.set(0, shoulderY + 0.024, -0.132);
+  // Anchor collar right at the base of APEX's neck and store exact rest Neck-to-collar offsets for live animation
+  capeMesh.position.set(0, collarY, collarBaseZ);
+  if (bones.neck) {
+    const neckRestInPivot = modelPivot.worldToLocal(
+      bones.neck.bone.getWorldPosition(new THREE.Vector3()),
+    );
+    capeMesh.userData.neckOffsetY = collarY - neckRestInPivot.y;
+    capeMesh.userData.neckOffsetZ = collarBaseZ - neckRestInPivot.z;
+    capeMesh.userData.neckRestZ = neckRestInPivot.z;
+  } else {
+    capeMesh.userData.neckOffsetY = 0.092 * (cloned.scale.y || 1);
+    capeMesh.userData.neckOffsetZ = usingCustomTripoMesh ? -0.061 : -0.092;
+    capeMesh.userData.neckRestZ = -0.035;
+  }
   capeMesh.castShadow = true;
   modelPivot.add(capeMesh);
 

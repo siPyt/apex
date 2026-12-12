@@ -5100,7 +5100,24 @@ export class ApexOpenWorldEngine {
       this.hero.setHandOpen('right', this.heroHandOpenR);
     }
 
-    // Shoulder-Anchored Aerodynamic Cloth Simulation: angular turn whip + vertical drop billow + live fold normals!
+    // Neck-Anchored Aerodynamic Cloth Simulation: tracks live Neck bone so the collar stays flush at APEX's neck
+    // during idle, sprinting, crouching, punching & flying while draping cleanly over his traps & shoulder blades!
+    let crouchForwardShift = 0;
+    const lookUpTilt = (1 - m) * Math.max(0, -relHeadPitch - 0.12);
+    if (b.neck) {
+      this.hero.modelPivot.updateMatrixWorld(true);
+      const neckWorld = b.neck.bone.getWorldPosition(new THREE.Vector3());
+      const neckInPivot = this.hero.modelPivot.worldToLocal(neckWorld);
+      const baseOffY = (this.hero.capeMesh.userData.neckOffsetY as number | undefined) ?? 0.092;
+      const baseOffZ = (this.hero.capeMesh.userData.neckOffsetZ as number | undefined) ?? -0.061;
+      const neckRestZ = (this.hero.capeMesh.userData.neckRestZ as number | undefined) ?? -0.035;
+      // In horizontal Superman flight (m -> 1), APEX lifts his chin ~80° to look downrange, folding his occiput over his neck;
+      // smoothly tuck the collar right to the base of his tilted head so there is zero gap AND zero head-through-cape clipping!
+      const offY = THREE.MathUtils.lerp(baseOffY, 0.004, m) - lookUpTilt * 0.032;
+      this.hero.capeMesh.position.set(neckInPivot.x, neckInPivot.y + offY, neckInPivot.z + baseOffZ);
+      crouchForwardShift = Math.max(0, neckInPivot.z - neckRestZ);
+    }
+
     const punchWhip =
       this.punchAnimTimer > 0 ? Math.sin((1 - this.punchAnimTimer / 0.24) * Math.PI) * 0.28 : 0;
     this.capeTurnLag = THREE.MathUtils.lerp(
@@ -5111,14 +5128,17 @@ export class ApexOpenWorldEngine {
     const fallBillow = THREE.MathUtils.clamp(-this.playerVel.y * 0.022, -0.04, 0.38) * (1 - m * 0.8);
     const capeAttr = this.hero.capeMesh.geometry.attributes.position as THREE.BufferAttribute;
     const base = this.hero.capeBasePositions;
-    const capeLen = this.hero.capeLength || 1.32;
+    const capeLen = this.hero.capeLength || 1.48;
     // Tighten flutter amplitude into a sleek laminar slipstream during fast horizontal flight so the cape NEVER clips through APEX's back/legs!
     const windAmp = (0.04 + Math.min(0.22, totalSpeed * 0.0032)) * (1 - m * 0.58);
+    const collarTuckDepth = m * 0.052 + lookUpTilt * 0.036;
     for (let i = 0; i < capeAttr.count; i++) {
       const bx = base[i * 3];
-      const by = base[i * 3 + 1]; // 0.0 at collar -> -capeLen at frayed hem
-      const bz = base[i * 3 + 2];
+      const by = base[i * 3 + 1]; // 0.0 at neck collar -> -capeLen at frayed hem
       const dCollar = Math.max(0, -by / capeLen);
+      const bz =
+        base[i * 3 + 2] -
+        collarTuckDepth * (1 - THREE.MathUtils.smoothstep(dCollar, 0.0, 0.085));
       const dQuad = dCollar * dCollar;
       const waveZ =
         Math.sin(this.elapsedTotal * (6.5 + totalSpeed * 0.13) - dCollar * 4.8 + bx * 3.2) *
@@ -5130,11 +5150,11 @@ export class ApexOpenWorldEngine {
           dCollar +
         this.capeTurnLag * dQuad;
       const trail =
-        -dCollar * (Math.min(0.58, totalSpeed * 0.01) * (1 - m * 0.72) + m * 0.14) -
+        -dCollar * (Math.min(0.58, totalSpeed * 0.01) * (1 - m * 0.72) + m * 0.14 + crouchForwardShift * 1.15) -
         fallBillow * dQuad * 0.6;
       const billowY = by + fallBillow * dQuad * 0.36;
-      // Hard back-clearance floor: cape local Z stays strictly behind back/calves (-0.015 - dCollar * 0.085) at all speeds & pitches!
-      const safeZ = Math.min(-0.015 * dCollar - dQuad * 0.075, bz + waveZ + trail);
+      // Preserve tailored neck-to-trap drape contour `bz` as the forward ceiling so collar hugs neck while lower cloth never pokes through back/traps!
+      const safeZ = Math.min(bz - 0.004 * dCollar, bz + waveZ + trail);
       capeAttr.setXYZ(i, bx + waveX, Math.min(0, billowY), safeZ);
     }
     capeAttr.needsUpdate = true;
