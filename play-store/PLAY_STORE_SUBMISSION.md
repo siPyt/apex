@@ -8,8 +8,8 @@ Everything required to upload and publish **Apex Sovereign** (`com.graven.apexso
 
 | Play Console Upload Slot | Exact Local File Path | Verified Status |
 | :--- | :--- | :--- |
-| **App Bundle (`.aab`)** | `android/app/build/outputs/bundle/release/app-release.aab` | Signed (`jarsigner` verified), R8 minified & resource-shrunk, `targetSdk = 36` (Android 16), 64-bit (`arm64-v8a`, `x86_64`), 16 KB page-size compliant (`0` unaligned native `.so` binaries) |
-| **R8 Deobfuscation File** | `android/app/build/outputs/mapping/release/mapping.txt` | Upload alongside `app-release.aab` under **App bundle explorer → Downloads / ReTrace mapping file** for readable stack traces |
+| **App Bundle (`.aab`)** | `android/app/build/outputs/bundle/release/app-release.aab` | Signed (`jarsigner` verified), R8 minified & resource-shrunk, `targetSdk = 36` (Android 16), 64-bit (`arm64-v8a`, `x86_64`), 16 KB page-size compliant (`0` unaligned native `.so` binaries), `66dp/108dp` adaptive icon safe zone verified, **R8 `proguard.map` auto-embedded inside `BUNDLE-METADATA/com.android.tools.build.obfuscation/proguard.map`** |
+| **R8 Deobfuscation File (Auto-Embedded + Standalone Copy)** | Auto-embedded in `.aab` (`BUNDLE-METADATA/.../proguard.map`) + standalone copy at `play-store/mapping.txt` (`android/app/build/outputs/mapping/release/mapping.txt`) | Automatically uploaded with `.aab`; `play-store/mapping.txt` kept for manual ReTrace backup |
 | **Upload Keystore (Keep Backed Up!)** | Configured in `android/keystore.properties` (gitignored — never commit) | Enroll in **Play App Signing** (default in Play Console) |
 
 To rebuild the signed Play Store `.aab` after any future game changes:
@@ -21,12 +21,13 @@ npm run android:bundle
 
 ## 2. Ready-to-Upload Store Graphics (`play-store/`)
 
-| Play Console Graphic Slot | File in `play-store/` | Specs |
+| Play Console Graphic Slot | Files in `play-store/` | Specs |
 | :--- | :--- | :--- |
 | **App Icon** | `play-store/icon-512x512.png` | `512 × 512 px`, 32-bit PNG (< 1 MB) |
 | **Feature Graphic** | `play-store/feature-graphic-1024x500.png` | `1024 × 500 px`, 24-bit RGB PNG (no alpha transparency) |
-| **Phone Screenshots (16:9 / 20:9 Landscape)** | `play-store/screenshots/phone-landscape-1.png`, `phone-landscape-2.png` | `2400 × 1080 px` full-bleed horizontal 3D gameplay |
-| **7-inch & 10-inch Tablet Screenshots** | `play-store/screenshots/tablet-10inch-landscape-1.png` | `1920 × 1080 px` (16:9 horizontal widescreen) |
+| **Phone Screenshots (2+ Required)** | `play-store/screenshots/phone-landscape-1.png`, `phone-landscape-2.png` | `1920 × 1080 px` (`16:9` <= `2:1`), 24-bit RGB PNG |
+| **7-inch Tablet Screenshots (2+ Required)** | `play-store/screenshots/tablet-7inch-landscape-1.png`, `tablet-7inch-landscape-2.png` | `1920 × 1080 px` (`16:9` <= `2:1`), 24-bit RGB PNG |
+| **10-inch Tablet Screenshots (2+ Required)** | `play-store/screenshots/tablet-10inch-landscape-1.png`, `tablet-10inch-landscape-2.png` | `2560 × 1440 px` (`16:9` QHD, both sides >= `1080 px`), 24-bit RGB PNG |
 
 ---
 
