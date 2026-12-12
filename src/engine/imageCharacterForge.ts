@@ -363,6 +363,8 @@ export interface HumanLocomotionOptions {
   isGrappled?: boolean;
   /** 0..1 proximity awe/smile when calm civilian watches APEX up close. */
   heroProximity?: number;
+  /** Skips micro eye saccades, sidewalk habit gestures & facial morph updates at medium/far distance. */
+  skipFineDetail?: boolean;
 }
 
 const _aimBlendTmp = new THREE.Quaternion();
@@ -420,6 +422,7 @@ export function animateHumanLocomotion(
   const inRain = !feralZombie && Boolean(options?.inRain);
   const isGrappled = !feralZombie && Boolean(options?.isGrappled);
   const heroProx = feralZombie ? 0 : THREE.MathUtils.clamp(options?.heroProximity ?? 0, 0, 1);
+  const skipFine = Boolean(options?.skipFineDetail);
 
   if (feralZombie) {
     const s = Math.sin(phase);
@@ -681,7 +684,7 @@ export function animateHumanLocomotion(
   }
 
   // 5b. Step-Smoothed Human Eye Saccades & Gaze Lead (eliminates thousand-yard mannequin stare)
-  if (bones.leftEye || bones.rightEye) {
+  if (!skipFine && (bones.leftEye || bones.rightEye)) {
     const saccadeX = Math.tanh(Math.sin(idleTime * 1.45 + 0.6) * 4.5) * 0.055 * (1 - aim);
     const saccadeY = Math.tanh(Math.cos(idleTime * 1.05 + 1.9) * 4.2) * 0.032 * (1 - aim);
     const eyeYaw = THREE.MathUtils.clamp(headYaw * 0.34 + saccadeX + turnBank * 0.06, -0.34, 0.34);
@@ -691,7 +694,9 @@ export function animateHumanLocomotion(
   }
 
   // 5c. Everyday Sidewalk Micro-Habits (reading/scrolling smartphone, sipping iced coffee, checking wristwatch, rain brow-shield & grapple struggle)
-  const actW = actRaw * (1 - run * 0.85) * (1 - panic) * (1 - distress) * (1 - aim) * (isGrappled ? 0 : 1);
+  const actW = skipFine
+    ? 0
+    : actRaw * (1 - run * 0.85) * (1 - panic) * (1 - distress) * (1 - aim) * (isGrappled ? 0 : 1);
   if (actW > 0.01 && actKind !== 'none') {
     if (actKind === 'phone') {
       const scroll = Math.sin(idleTime * 3.8) * 0.03;
@@ -712,7 +717,7 @@ export function animateHumanLocomotion(
     }
   }
 
-  if (inRain && aim < 0.05 && panic < 0.25 && distress < 0.1 && !isGrappled) {
+  if (!skipFine && inRain && aim < 0.05 && panic < 0.25 && distress < 0.1 && !isGrappled) {
     const rainShieldW = 0.72 * (0.4 + 0.6 * walkBlend);
     blendPoseCalibratedBone(bones.leftShoulder, 0, -0.08, 0.08, rainShieldW);
     blendPoseCalibratedBone(bones.rightShoulder, 0, 0.08, 0.06, rainShieldW);
@@ -732,7 +737,7 @@ export function animateHumanLocomotion(
   }
 
   // 5d. Live Facial Expression Morphs (`mouthOpen` [0], `mouthSmile` [1])
-  if (options?.faceMeshes && options.faceMeshes.length > 0) {
+  if (!skipFine && options?.faceMeshes && options.faceMeshes.length > 0) {
     let mouthOpen = 0;
     let mouthSmile = 0;
     if (isGrappled || panic > 0.25 || distress > 0.2) {
@@ -1101,6 +1106,8 @@ export interface ZombieAnimParams {
   hitFlinch?: number;
   /** Lateral direction (-1 or 1) of upper-body hit-stagger whip. */
   hitSide?: number;
+  /** Skips jaw morph-target updates at medium/far distance. */
+  skipFineDetail?: boolean;
 }
 
 /**
@@ -1131,7 +1138,7 @@ export function animateZombieBiomechanics(
   const spd = THREE.MathUtils.clamp(p.speedRatio, 0, 1);
 
   const setJawOpen = (amount: number): void => {
-    if (!rig.jawMeshes) return;
+    if (p.skipFineDetail || !rig.jawMeshes) return;
     const clamped = THREE.MathUtils.clamp(amount, 0, 1);
     for (const jm of rig.jawMeshes) {
       if (jm.morphTargetInfluences && jm.morphTargetInfluences.length > 0) {

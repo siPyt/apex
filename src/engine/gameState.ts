@@ -1,4 +1,5 @@
 import { PlayerVitalState, createInitialPlayerState } from './combatMath';
+import type { QualityMode, QualityTier } from './qualityGovernor';
 import { CITY_PARK_ZONES } from './world/worldLayout';
 import { resolveImportedDistrictName } from './world/importedDistricts';
 import { resolveHillsideDistrictName } from './world/hillsideSuburbs';
@@ -46,6 +47,9 @@ export interface TelemetrySnapshot {
   playerHeading: number;
   atmosphereMode?: 'sunset' | 'night' | 'noon';
   isRaining?: boolean;
+  qualityMode?: QualityMode;
+  effectiveQualityTier?: QualityTier;
+  gpuLabel?: string;
 }
 
 export const DEFAULT_CHARACTER_SKINS: CharacterCustomSkin[] = [
@@ -206,5 +210,8 @@ export function createInitialTelemetry(): TelemetrySnapshot {
     playerHeading: 0,
     atmosphereMode: 'sunset',
     isRaining: false,
+    qualityMode: 'auto',
+    effectiveQualityTier: 'high',
+    gpuLabel: '',
   };
 }

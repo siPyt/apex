@@ -47,6 +47,16 @@ import {
 } from './imageCharacterForge';
 import { animateTripoZombie, buildTripoZombie, isTripoZombieRig } from './zombieForge';
 import {
+  computeAnimationLod,
+  detectHardwareQualityTier,
+  nextQualityMode,
+  QualityGovernor,
+  syncCharacterShadowLod,
+  type DeviceFormFactor,
+  type QualityMode,
+  type QualityProfile,
+} from './qualityGovernor';
+import {
   BuildingCollider,
   DestructibleProp,
   LiftableWorldAsset,
@@ -249,9 +259,13 @@ export class ApexOpenWorldEngine {
   private camera!: THREE.PerspectiveCamera;
   private renderer!: THREE.WebGLRenderer;
   private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
   private colorGradePass: ShaderPass | null = null;
   private sharpenPass: ShaderPass | null = null;
   private fxaaPass: ShaderPass | null = null;
+  private qualityGovernor!: QualityGovernor;
+  private qualityProfile!: QualityProfile;
+  private ambientCrowdDtAccum = 0;
   private isMobileDevice = false;
   private isPhoneDevice = false;
   private frameCapMs = 0;
@@ -341,9 +355,6 @@ export class ApexOpenWorldEngine {
   private punchHandSide = -1;
   private punchFovKick = 0;
   private adaptiveDprScale = 1.0;
-  private lowFpsStreak = 0;
-  private highFpsStreak = 0;
-  private telemetryWarmupTicks = 0;
   private camOcclusionFrac = 1.0;
   // Start grounded right on Downtown Leonida / Neon Palm Boulevard surrounded by bustling city life.
   private playerPos = new THREE.Vector3(DOWNTOWN_LEONIDA_SPAWN.x, 0, DOWNTOWN_LEONIDA_SPAWN.z);
@@ -441,8 +452,15 @@ export class ApexOpenWorldEngine {
     const minViewportDim = Math.min(width, height);
     const isPhone = isTouchDevice && minViewportDim < 700;
     this.isPhoneDevice = isPhone;
+    const formFactor: DeviceFormFactor = isPhone ? 'phone' : isTouchDevice ? 'tablet' : 'desktop';
+    this.qualityGovernor = new QualityGovernor({ formFactor });
+    this.qualityProfile = this.qualityGovernor.getProfile();
+    this.adaptiveDprScale = this.qualityGovernor.getEffectiveDprScale();
     this.maxDeviceDpr = isPhone ? 1.3 : isTouchDevice ? 1.55 : 1.85;
-    const dpr = Math.min(window.devicePixelRatio || 1, this.maxDeviceDpr);
+    const dpr = Math.max(
+      0.65,
+      Math.min(window.devicePixelRatio || 1, this.maxDeviceDpr) * this.adaptiveDprScale,
+    );
     // Same frame pacing as desktop: render at the display's native refresh rate (adaptive DPR guards FPS).
     this.frameCapMs = 0;
 
@@ -487,13 +505,13 @@ export class ApexOpenWorldEngine {
     this.composer.addPass(new RenderPass(this.scene, this.camera));
 
     if (!isPhone) {
-      const bloomPass = new UnrealBloomPass(
+      this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(Math.floor(width * dpr), Math.floor(height * dpr)),
         0.26,
         0.24,
         1.18,
       );
-      this.composer.addPass(bloomPass);
+      this.composer.addPass(this.bloomPass);
     }
     this.composer.addPass(new OutputPass());
     this.colorGradePass = createLeonidaColorGradePass(width, height, dpr, isPhone);
@@ -552,6 +570,17 @@ export class ApexOpenWorldEngine {
     this.sunLight.shadow.normalBias = ((2 * d) / shadowRes) * 0.52;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
+    this.applyQualityProfile();
+
+    void detectHardwareQualityTier({
+      glContext: this.renderer.getContext(),
+      formFactor,
+    }).then((detected) => {
+      if (this.disposed) return;
+      if (this.qualityGovernor.applyHardwareDetection(detected)) {
+        this.applyQualityProfile();
+      }
+    });
 
     // Lightweight GPU rain streaks centered around the camera when Rain [R] is active.
     const dropCount = 680;
@@ -1009,7 +1038,7 @@ export class ApexOpenWorldEngine {
     const w = Math.max(320, this.container.clientWidth || window.innerWidth);
     const h = Math.max(240, this.container.clientHeight || window.innerHeight);
     const baseDpr = Math.min(window.devicePixelRatio || 1, this.maxDeviceDpr);
-    const dpr = Math.max(0.75, baseDpr * this.adaptiveDprScale);
+    const dpr = Math.max(0.65, baseDpr * this.adaptiveDprScale);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(dpr);
@@ -1303,6 +1332,49 @@ export class ApexOpenWorldEngine {
       this.skyBounceLight,
     );
     if (this.rainLines) this.rainLines.visible = this.isRaining;
+  }
+
+  private applyQualityProfile(): void {
+    this.qualityProfile = this.qualityGovernor.getProfile();
+    this.adaptiveDprScale = this.qualityGovernor.getEffectiveDprScale();
+    const prof = this.qualityProfile;
+
+    if (this.bloomPass) this.bloomPass.enabled = prof.bloomEnabled;
+    if (this.sharpenPass) this.sharpenPass.enabled = prof.sharpenEnabled;
+    if (this.fxaaPass) this.fxaaPass.enabled = prof.fxaaEnabled;
+
+    if (this.sunLight) {
+      const d = prof.shadowFrustumRadius;
+      const shadowRes = Math.max(512, this.sunLight.shadow.mapSize.width);
+      this.sunLight.shadow.camera.left = -d;
+      this.sunLight.shadow.camera.right = d;
+      this.sunLight.shadow.camera.top = d;
+      this.sunLight.shadow.camera.bottom = -d;
+      this.sunLight.shadow.camera.updateProjectionMatrix();
+      this.sunLight.shadow.normalBias = ((2 * d) / shadowRes) * 0.52;
+    }
+
+    if (prof.shadowUpdateStride <= 1) {
+      this.renderer.shadowMap.autoUpdate = true;
+    } else {
+      this.renderer.shadowMap.autoUpdate = false;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+
+    this.handleResize();
+  }
+
+  public setQualityMode(mode: QualityMode): void {
+    this.qualityGovernor.setMode(mode);
+    this.applyQualityProfile();
+    this.telemetryTimer = 0.1;
+    this.emitTelemetryIfDue(0);
+  }
+
+  public cycleQualityMode(): QualityMode {
+    const next = nextQualityMode(this.qualityGovernor.getMode());
+    this.setQualityMode(next);
+    return next;
   }
 
   public toggleAudioMute(): boolean {
@@ -3597,7 +3669,21 @@ export class ApexOpenWorldEngine {
     this.worldEnv.trafficSignals.update(dt);
     this.worldEnv.transitNetwork.update(dt, this.playerPos.x, this.playerPos.z);
     this.worldEnv.ambientTraffic.update(dt, this.playerPos.x, this.playerPos.y, this.playerPos.z);
-    this.worldEnv.ambientCrowds.update(dt, this.playerPos.x, this.playerPos.y, this.playerPos.z);
+    this.ambientCrowdDtAccum += dt;
+    if (this.animTick % this.qualityProfile.ambientStepStride === 0) {
+      this.worldEnv.ambientCrowds.update(
+        this.ambientCrowdDtAccum,
+        this.playerPos.x,
+        this.playerPos.y,
+        this.playerPos.z,
+      );
+      this.ambientCrowdDtAccum = 0;
+    }
+    if (this.qualityProfile.shadowUpdateStride > 1) {
+      if (this.animTick % this.qualityProfile.shadowUpdateStride === 0) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
+    }
     this.updateCivilians(dt);
     this.updateRovingHordesAndZombies(dt);
     this.updateFlamingos(dt);
@@ -4624,7 +4710,9 @@ export class ApexOpenWorldEngine {
     }
     capeAttr.needsUpdate = true;
     if (!this.isPhoneDevice || (this.animTick & 1) === 0) {
-      this.hero.capeMesh.geometry.computeVertexNormals();
+      if (this.animTick % this.qualityProfile.capeNormalStride === 0) {
+        this.hero.capeMesh.geometry.computeVertexNormals();
+      }
     }
 
     // Menacing stuttering high-voltage gauntlet arcs + flickering cobalt aura
@@ -5901,10 +5989,18 @@ export class ApexOpenWorldEngine {
         );
         civ.rig.root.rotation.y = civ.heading;
 
-        if (distPlayer < 72 || civ.endangered || civ.isPolice || (this.animTick + civ.id) % 2 === 0) {
+        const civLod = computeAnimationLod(distPlayer, this.animTick, civ.id, this.qualityProfile);
+        syncCharacterShadowLod(civ.rig.root, civLod.castShadow);
+        const activeGrapple = (civ.grappleSlowTimer ?? 0) > 0;
+        if (
+          civLod.shouldAnimate ||
+          civ.endangered ||
+          activeGrapple ||
+          (civ.isPolice && civ.aimBlend > 0.04)
+        ) {
           let civHeadYaw = 0;
           let civHeadPitch = 0;
-          if (!civ.isPolice && distPlayer < 16 && distPlayer > 0.8) {
+          if (!civLod.skipFineDetail && !civ.isPolice && distPlayer < 16 && distPlayer > 0.8) {
             const yawToHero = Math.atan2(this.playerPos.x - civ.x, this.playerPos.z - civ.z);
             const relGaze = shortestAngleDelta(civ.heading, yawToHero);
             if (Math.abs(relGaze) < 1.35) {
@@ -5945,6 +6041,7 @@ export class ApexOpenWorldEngine {
                   leftArmPitch: civ.aimPitch,
                   leftArmRecoil: THREE.MathUtils.clamp(civ.recoilTimer / 0.22, 0, 1),
                   faceMeshes: civ.rig.faceMeshes,
+                  skipFineDetail: civLod.skipFineDetail,
                 }
               : {
                   panicLevel: civPanic,
@@ -5953,8 +6050,9 @@ export class ApexOpenWorldEngine {
                   idleActivity: actKind,
                   activityBlend: actBlend,
                   inRain: this.isRaining,
-                  isGrappled: (civ.grappleSlowTimer ?? 0) > 0,
+                  isGrappled: activeGrapple,
                   heroProximity: heroProx,
+                  skipFineDetail: civLod.skipFineDetail && !civ.endangered && !activeGrapple,
                 },
           );
         }
@@ -5978,13 +6076,18 @@ export class ApexOpenWorldEngine {
       civ.x += velocity.x * dt;
       civ.z += velocity.z * dt;
       civ.rig.animPhase += humanCadenceStep(civ.currentSpeed, dt);
-      if (distPlayer < 72 || (this.animTick + civ.id) % 2 === 0) {
+      const rescuedLod = computeAnimationLod(distPlayer, this.animTick, civ.id, this.qualityProfile);
+      syncCharacterShadowLod(civ.rig.root, rescuedLod.castShadow);
+      if (rescuedLod.shouldAnimate) {
         animateHumanLocomotion(
           civ.rig.bones,
           civ.rig.animPhase,
           THREE.MathUtils.clamp(civ.currentSpeed / 4.8, 0, 1),
           false,
           this.elapsedTotal + civ.id,
+          0,
+          0,
+          { skipFineDetail: rescuedLod.skipFineDetail },
         );
       }
       const standY = Math.max(0, this.worldEnv.getGroundHeightAt(civ.x, civ.z, 0));
@@ -6545,12 +6648,14 @@ export class ApexOpenWorldEngine {
 
       const isKnockbackPose = z.ragdollTimer > 0 && !z.isLeapingAirborne;
       const wasTilted = Math.abs(z.ragdollPitch ?? 0) > 0.001 || Math.abs(z.ragdollRoll ?? 0) > 0.001;
+      const zLod = computeAnimationLod(distToHero2D, this.animTick, z.id, this.qualityProfile);
+      syncCharacterShadowLod(z.rig.root, zLod.castShadow);
       if (
-        distToHero2D < 86 ||
+        zLod.shouldAnimate ||
         z.clawTimer > 0 ||
         isKnockbackPose ||
         wasTilted ||
-        (this.animTick + z.id) % 2 === 0
+        (z.hitFlinchTimer ?? 0) > 0
       ) {
         const animParams = {
           phase: z.animPhase,
@@ -6568,6 +6673,7 @@ export class ApexOpenWorldEngine {
               ? Math.sin(((z.hitFlinchTimer ?? 0) / 0.26) * Math.PI)
               : 0,
           hitSide: z.hitFlinchSide ?? 1,
+          skipFineDetail: zLod.skipFineDetail && z.clawTimer <= 0,
         };
         if (isTripoZombieRig(z.rig)) animateTripoZombie(z.rig, animParams);
         else animateZombieBiomechanics(z.rig, animParams);
@@ -6911,35 +7017,10 @@ export class ApexOpenWorldEngine {
       this.frameCounter = 0;
       this.fpsAccum = 0;
 
-      // Non-oscillating resolution safeguard with wide hysteresis: ignore initial shader-compile ticks,
-      // step down if sustained <36 FPS, and smoothly recover to 1.0x crisp DPR once >=54 FPS holds.
+      // Stepped waterfall quality governor (DPR -> Bloom/Sharpen/FXAA -> Shadow Stride -> Animation LOD)
       if (this.glbs && this.pendingSpawnQueue.length === 0) {
-        const warmupTicks = this.isMobileDevice ? 10 : 6;
-        const lowFpsThresh = this.isMobileDevice ? 30 : 36;
-        const lowStreakReq = this.isMobileDevice ? 8 : 5;
-        const highFpsThresh = this.isMobileDevice ? 58 : 54;
-        const highStreakReq = this.isMobileDevice ? 18 : 10;
-        if (this.telemetryWarmupTicks < warmupTicks) {
-          this.telemetryWarmupTicks++;
-        } else if (this.currentFps < lowFpsThresh && this.adaptiveDprScale > 0.72) {
-          this.lowFpsStreak++;
-          this.highFpsStreak = 0;
-          if (this.lowFpsStreak >= lowStreakReq) {
-            this.lowFpsStreak = 0;
-            this.adaptiveDprScale = Math.max(0.72, this.adaptiveDprScale - 0.14);
-            this.handleResize();
-          }
-        } else if (this.currentFps >= highFpsThresh && this.adaptiveDprScale < 1.0) {
-          this.lowFpsStreak = 0;
-          this.highFpsStreak++;
-          if (this.highFpsStreak >= highStreakReq) {
-            this.highFpsStreak = 0;
-            this.adaptiveDprScale = Math.min(1.0, this.adaptiveDprScale + 0.14);
-            this.handleResize();
-          }
-        } else {
-          this.lowFpsStreak = 0;
-          this.highFpsStreak = 0;
+        if (this.qualityGovernor.ingestFpsSample(this.currentFps)) {
+          this.applyQualityProfile();
         }
       }
     }
@@ -7050,6 +7131,9 @@ export class ApexOpenWorldEngine {
       playerHeading: this.camYaw,
       atmosphereMode: this.atmoMode,
       isRaining: this.isRaining,
+      qualityMode: this.qualityGovernor.getMode(),
+      effectiveQualityTier: this.qualityGovernor.getEffectiveTier(),
+      gpuLabel: this.qualityGovernor.getGpuLabel(),
     });
   }
 

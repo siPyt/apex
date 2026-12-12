@@ -15,6 +15,7 @@ import './theme/game.css';
 import { ApexOpenWorldEngine } from './engine/openWorldEngine';
 import { createInitialTelemetry, TelemetrySnapshot } from './engine/gameState';
 import type { GameControls } from './engine/gameControls';
+import type { QualityMode } from './engine/qualityGovernor';
 import { MobileTouchDeck } from './components/MobileTouchDeck';
 import { LeonidaMinimap } from './components/LeonidaMinimap';
 
@@ -148,7 +149,10 @@ export const App: React.FC = () => {
                 : `${Math.round(telemetry.vitals.hp)} HP · ${Math.round(telemetry.vitals.energy)}⚡ · ${telemetry.speedKmh} km/h`}
               {' · '}
               {(telemetry.atmosphereMode ?? 'sunset').toUpperCase()}
-              {telemetry.isRaining ? ' · RAIN' : ''} · {telemetry.fps} FPS
+              {telemetry.isRaining ? ' · RAIN' : ''} · {telemetry.fps} FPS ·{' '}
+              {(telemetry.qualityMode ?? 'auto') === 'auto'
+                ? `AUTO·${(telemetry.effectiveQualityTier ?? 'high').toUpperCase()}`
+                : (telemetry.qualityMode ?? 'high').toUpperCase()}
             </span>
             <span className="hud-hints">
               {isTouchUi
@@ -191,6 +195,37 @@ export const App: React.FC = () => {
               <div className="pause-card">
                 <h2>APEX SOVEREIGN</h2>
                 <p>{telemetry.districtName}</p>
+                <div className="pause-quality-block" role="group" aria-label="Graphics Quality">
+                  <div className="pause-quality-label">
+                    GRAPHICS:{' '}
+                    {(telemetry.qualityMode ?? 'auto') === 'auto'
+                      ? `AUTO (${(telemetry.effectiveQualityTier ?? 'high').toUpperCase()})`
+                      : (telemetry.qualityMode ?? 'high').toUpperCase()}
+                  </div>
+                  <div className="pause-quality-pills">
+                    {(
+                      [
+                        ['auto', 'AUTO'],
+                        ['low', 'LOW'],
+                        ['medium', 'MED'],
+                        ['high', 'HIGH'],
+                      ] as ReadonlyArray<readonly [QualityMode, string]>
+                    ).map(([mode, label]) => {
+                      const active = (telemetry.qualityMode ?? 'auto') === mode;
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          className={`pause-quality-pill ${active ? 'active' : ''}`}
+                          aria-pressed={active}
+                          onClick={() => controls?.setQualityMode?.(mode)}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
                 <div className="pause-actions">
                   <button
                     type="button"

@@ -1,3 +1,5 @@
+import type { QualityMode } from './qualityGovernor';
+
 /**
  * Control surface shared by the Three.js engine and the Unity WebGL host.
  * The touch deck (MobileTouchDeck) only talks to this interface, so it drives either renderer.
@@ -25,6 +27,8 @@ export interface GameControls {
   cycleAtmosphereMode?(): void;
   toggleRain?(): void;
   toggleAudioMute?(): boolean;
+  setQualityMode?(mode: QualityMode): void;
+  cycleQualityMode?(): QualityMode;
   setPaused?(paused: boolean): void;
   dispose(): void;
 }
