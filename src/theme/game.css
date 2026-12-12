@@ -1046,3 +1046,93 @@ ion-content {
     font-size: 10px;
   }
 }
+
+/* ============================================================================
+ * HORIZONTAL LANDSCAPE ORIENTATION GUARD (Mobile & Tablet Web Browsers)
+ * ============================================================================ */
+
+.landscape-guard-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 50% 38%, rgba(0, 229, 255, 0.14) 0%, transparent 62%),
+    rgba(6, 8, 16, 0.96);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  text-align: center;
+}
+
+.landscape-guard-card {
+  max-width: 340px;
+  padding: 28px 24px;
+  border-radius: 18px;
+  background: rgba(13, 18, 32, 0.9);
+  border: 1px solid rgba(0, 229, 255, 0.32);
+  box-shadow: 0 20px 52px rgba(0, 0, 0, 0.65);
+}
+
+.landscape-guard-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 18px;
+}
+
+.landscape-phone-frame {
+  display: inline-block;
+  width: 34px;
+  height: 60px;
+  border-radius: 8px;
+  border: 2.5px solid #00e5ff;
+  box-shadow: 0 0 18px rgba(0, 229, 255, 0.45);
+  position: relative;
+  animation: rotatePhoneToLandscape 2.1s ease-in-out infinite;
+}
+
+.landscape-phone-frame::after {
+  content: '';
+  position: absolute;
+  bottom: 5px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 10px;
+  height: 2px;
+  border-radius: 99px;
+  background: #00e5ff;
+}
+
+@keyframes rotatePhoneToLandscape {
+  0%, 18% {
+    transform: rotate(0deg);
+  }
+  58%, 85% {
+    transform: rotate(-90deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+.landscape-guard-card h2 {
+  margin: 0 0 10px;
+  font-family: var(--font-display, var(--font-hud));
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: #00e5ff;
+}
+
+.landscape-guard-card p {
+  margin: 0;
+  font-family: var(--font-hud);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  line-height: 1.55;
+  color: #cbd5e1;
+}

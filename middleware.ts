@@ -15,7 +15,7 @@ export const LOGOUT_PATH = '/__apex_logout';
 const SESSION_MAX_AGE_SEC = 60 * 60 * 24 * 7; // 7 days
 
 export const config = {
-  matcher: ['/((?!assets/privacy\\.html|favicon\\.ico).*)'],
+  matcher: ['/((?!assets/privacy\\.html|favicon\\.ico|manifest\\.webmanifest).*)'],
 };
 
 function readEnv(key: string): string | undefined {
@@ -241,8 +241,12 @@ export default async function middleware(request: Request): Promise<Response> {
   const url = new URL(request.url);
   const { pathname } = url;
 
-  // Keep privacy policy and favicon publicly accessible for store compliance crawlers
-  if (pathname === '/assets/privacy.html' || pathname === '/favicon.ico') {
+  // Keep privacy policy, favicon, and landscape PWA manifest publicly accessible
+  if (
+    pathname === '/assets/privacy.html' ||
+    pathname === '/favicon.ico' ||
+    pathname === '/manifest.webmanifest'
+  ) {
     return new Response(null, { headers: { 'x-middleware-next': '1' } });
   }
 

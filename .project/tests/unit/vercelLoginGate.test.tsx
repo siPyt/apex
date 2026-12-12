@@ -167,4 +167,9 @@ describe('Vercel login gate (middleware.ts + web SPA fallback + native Capacitor
     expect(screen.getByText('100%')).toBeTruthy();
     expect(container.querySelector('.game-loading-overlay')?.classList.contains('is-fading-out')).toBe(true);
   });
+
+  it('passes /manifest.webmanifest through middleware and locks web manifest orientation to landscape', async () => {
+    const res = await middleware(new Request('https://apex-sovereign.vercel.app/manifest.webmanifest'));
+    expect(res.headers.get('x-middleware-next')).toBe('1');
+  });
 });

@@ -1,0 +1,9 @@
+{
+  "name": "APEX Sovereign — Leonida Outbreak",
+  "short_name": "APEX Sovereign",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#090812",
+  "theme_color": "#0a0814"
+}

@@ -42,17 +42,24 @@ export const App: React.FC = () => {
   const telemetryRef = useRef(telemetry);
   const controlsRef = useRef<GameControls | null>(controls);
   const pauseMenuOpenRef = useRef(pauseMenuOpen);
+  const loadReadyRef = useRef(loadState.ready);
   telemetryRef.current = telemetry;
   controlsRef.current = controls;
   pauseMenuOpenRef.current = pauseMenuOpen;
+  loadReadyRef.current = loadState.ready;
   const [isTouchUi, setIsTouchUi] = useState(() =>
     Capacitor.isNativePlatform() ||
     (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)')?.matches),
   );
+  const [isPortraitTouch, setIsPortraitTouch] = useState(() => {
+    if (typeof window === 'undefined' || Capacitor.isNativePlatform()) return false;
+    const coarse = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+    return coarse && window.innerWidth > 0 && window.innerHeight > window.innerWidth;
+  });
 
   useEffect(() => {
-    controls?.setPaused?.(pauseMenuOpen);
-  }, [controls, pauseMenuOpen]);
+    controls?.setPaused?.(pauseMenuOpen || isPortraitTouch);
+  }, [controls, pauseMenuOpen, isPortraitTouch]);
 
   useEffect(() => {
     const cleanups: Array<() => void> = [];
@@ -76,7 +83,9 @@ export const App: React.FC = () => {
       const stateSub = CapacitorApp.addListener('appStateChange', ({ isActive }) => {
         if (!isActive) {
           soundFX.suspend();
-          setPauseMenuOpen(true);
+          if (loadReadyRef.current) {
+            setPauseMenuOpen(true);
+          }
         } else if (!pauseMenuOpenRef.current) {
           soundFX.resumeIfUnmuted();
         }
@@ -94,12 +103,38 @@ export const App: React.FC = () => {
       });
     }
     const mq = typeof window !== 'undefined' ? window.matchMedia?.('(pointer: coarse)') : null;
+    const syncOrientation = () => {
+      if (typeof window === 'undefined') return;
+      const coarse = Boolean(mq?.matches);
+      setIsTouchUi(Capacitor.isNativePlatform() || coarse);
+      if (Capacitor.isNativePlatform()) {
+        setIsPortraitTouch(false);
+      } else {
+        setIsPortraitTouch(coarse && window.innerWidth > 0 && window.innerHeight > window.innerWidth);
+      }
+    };
+    const tryLockLandscape = () => {
+      const orientationApi = (
+        window.screen as Screen & {
+          orientation?: { lock?: (mode: string) => Promise<void> };
+        }
+      )?.orientation;
+      orientationApi?.lock?.('landscape')?.catch(() => {});
+    };
+    syncOrientation();
+    tryLockLandscape();
     if (mq) {
-      const syncTouch = () => setIsTouchUi(Capacitor.isNativePlatform() || mq.matches);
-      syncTouch();
-      mq.addEventListener?.('change', syncTouch);
-      cleanups.push(() => mq.removeEventListener?.('change', syncTouch));
+      mq.addEventListener?.('change', syncOrientation);
+      cleanups.push(() => mq.removeEventListener?.('change', syncOrientation));
     }
+    window.addEventListener('resize', syncOrientation);
+    window.addEventListener('orientationchange', syncOrientation);
+    window.addEventListener('pointerdown', tryLockLandscape, { passive: true });
+    cleanups.push(() => {
+      window.removeEventListener('resize', syncOrientation);
+      window.removeEventListener('orientationchange', syncOrientation);
+      window.removeEventListener('pointerdown', tryLockLandscape);
+    });
     return () => {
       for (const cleanup of cleanups) cleanup();
     };
@@ -264,6 +299,24 @@ export const App: React.FC = () => {
               telemetry={telemetry}
               onPause={() => setPauseMenuOpen(true)}
             />
+          )}
+
+          {isPortraitTouch && (
+            <div
+              className="landscape-guard-overlay"
+              role="alertdialog"
+              aria-modal="true"
+              aria-label="Rotate device to landscape"
+              data-testid="landscape-orientation-guard"
+            >
+              <div className="landscape-guard-card">
+                <div className="landscape-guard-icon" aria-hidden="true">
+                  <span className="landscape-phone-frame" />
+                </div>
+                <h2>ROTATE TO LANDSCAPE</h2>
+                <p>APEX SOVEREIGN ALWAYS PLAYS HORIZONTALLY FOR FULL WIDESCREEN CONTROLS</p>
+              </div>
+            </div>
           )}
 
           {pauseMenuOpen && (
