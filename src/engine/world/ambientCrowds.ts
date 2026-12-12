@@ -19,6 +19,7 @@ interface CrowdWalker {
   panicTimer: number;
   scaleY: number;
   yaw: number;
+  targetYaw: number;
 }
 
 export interface AmbientCrowdSystem {
@@ -35,24 +36,28 @@ interface CrowdSegment {
   isBeach?: boolean;
 }
 
-function appendBoxPart(
+/**
+ * Mask channels encoded in `aRoleMask`:
+ *   0.0 = vertex color as-is (shoes, hair crown, watch/strap accents)
+ *   1.0 = shirt/jacket tint (`aShirtTint`)
+ *   2.0 = skin tone (`aSkinTint`)
+ *   3.0 = pants/shorts tint (`aPantsTint`)
+ */
+function appendPartGeo(
+  g: THREE.BufferGeometry,
   pos: number[],
   norm: number[],
   col: number[],
   limb: number[],
-  shirtMask: number[],
+  roleMask: number[],
   cx: number,
   cy: number,
   cz: number,
-  w: number,
-  h: number,
-  d: number,
   limbId: number,
   colorHex: number,
-  mask: number,
+  role: number,
   idxOut: number[],
 ): void {
-  const g = new THREE.BoxGeometry(w, h, d);
   g.translate(cx, cy, cz);
   const p = g.getAttribute('position');
   const n = g.getAttribute('normal');
@@ -65,7 +70,7 @@ function appendBoxPart(
     norm.push(n.getX(i), n.getY(i), n.getZ(i));
     col.push(c.r, c.g, c.b);
     limb.push(limbId);
-    shirtMask.push(mask);
+    roleMask.push(role);
   }
   if (idx) {
     for (let i = 0; i < idx.count; i++) {
@@ -80,39 +85,55 @@ function buildArticulatedCrowdGeometry(): THREE.BufferGeometry {
   const norm: number[] = [];
   const col: number[] = [];
   const limb: number[] = [];
-  const shirtMask: number[] = [];
+  const roleMask: number[] = [];
   const idx: number[] = [];
 
-  // Limb IDs: 0 = torso/head, 1 = leftArm, 2 = rightArm, 3 = leftLeg, 4 = rightLeg
-  // Head + Hair + Neck
-  appendBoxPart(pos, norm, col, limb, shirtMask, 0, 1.62, 0, 0.19, 0.21, 0.20, 0, 0xd4a485, 0.0, idx);
-  appendBoxPart(pos, norm, col, limb, shirtMask, 0, 1.71, -0.01, 0.20, 0.07, 0.21, 0, 0x1e1b18, 0.0, idx);
-  appendBoxPart(pos, norm, col, limb, shirtMask, 0, 1.49, 0, 0.10, 0.08, 0.10, 0, 0xd4a485, 0.0, idx);
+  // Limb IDs:
+  //   0 = lower pelvis/waist
+  //   7 = upper chest/head/collar (counter-twists opposite pelvis!)
+  //   1 = leftUpperArm, 5 = leftForeArm (hinges at elbow y = 1.18)
+  //   2 = rightUpperArm, 6 = rightForeArm (hinges at elbow y = 1.18)
+  //   3 = leftThigh (pivots at hip y = 0.90), 8 = leftShin+Shoe (hinges at knee y = 0.49!)
+  //   4 = rightThigh (pivots at hip y = 0.90), 9 = rightShin+Shoe (hinges at knee y = 0.49!)
 
-  // Torso (shirtColor tinted!)
-  appendBoxPart(pos, norm, col, limb, shirtMask, 0, 1.21, 0, 0.36, 0.48, 0.21, 0, 0xffffff, 1.0, idx);
+  // Rounded Cranium, Jaw, Hair Crown, Ears & Neck
+  appendPartGeo(new THREE.SphereGeometry(0.105, 10, 8), pos, norm, col, limb, roleMask, 0, 1.63, 0.005, 7, 0xffffff, 2.0, idx);
+  appendPartGeo(new THREE.SphereGeometry(0.11, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.58), pos, norm, col, limb, roleMask, 0, 1.655, -0.01, 7, 0x201a16, 0.0, idx);
+  appendPartGeo(new THREE.BoxGeometry(0.13, 0.032, 0.03), pos, norm, col, limb, roleMask, 0, 1.635, 0.098, 7, 0x16181d, 0.0, idx); // Sunglasses / brow shadow detail
+  appendPartGeo(new THREE.CylinderGeometry(0.052, 0.06, 0.09, 8), pos, norm, col, limb, roleMask, 0, 1.50, 0, 7, 0xffffff, 2.0, idx);
 
-  // Left & Right Arms (upper sleeve uses shirt tint, forearm uses skin tone; swing around y = 1.40)
-  appendBoxPart(pos, norm, col, limb, shirtMask, -0.23, 1.32, 0, 0.10, 0.20, 0.11, 1, 0xffffff, 1.0, idx);
-  appendBoxPart(pos, norm, col, limb, shirtMask, -0.23, 1.07, 0, 0.085, 0.30, 0.09, 1, 0xd4a485, 0.0, idx);
-  appendBoxPart(pos, norm, col, limb, shirtMask, 0.23, 1.32, 0, 0.10, 0.20, 0.11, 2, 0xffffff, 1.0, idx);
-  appendBoxPart(pos, norm, col, limb, shirtMask, 0.23, 1.07, 0, 0.085, 0.30, 0.09, 2, 0xd4a485, 0.0, idx);
+  // Tapered Upper Torso + Collar + Lower Waist + Belt
+  appendPartGeo(new THREE.CylinderGeometry(0.195, 0.165, 0.32, 10), pos, norm, col, limb, roleMask, 0, 1.31, 0, 7, 0xffffff, 1.0, idx);
+  appendPartGeo(new THREE.CylinderGeometry(0.165, 0.16, 0.18, 10), pos, norm, col, limb, roleMask, 0, 1.07, 0, 0, 0xffffff, 1.0, idx);
+  appendPartGeo(new THREE.CylinderGeometry(0.164, 0.164, 0.045, 10), pos, norm, col, limb, roleMask, 0, 0.97, 0, 0, 0x1f232a, 0.0, idx);
 
-  // Pelvis / Shorts / Pants (swing around hip y = 0.88)
-  appendBoxPart(pos, norm, col, limb, shirtMask, 0, 0.92, 0, 0.33, 0.14, 0.20, 0, 0x2c3645, 0.0, idx);
-  appendBoxPart(pos, norm, col, limb, shirtMask, -0.095, 0.49, 0, 0.14, 0.78, 0.15, 3, 0x2e3847, 0.0, idx);
-  appendBoxPart(pos, norm, col, limb, shirtMask, 0.095, 0.49, 0, 0.14, 0.78, 0.15, 4, 0x2e3847, 0.0, idx);
+  // Left & Right Two-Segment Arms (Upper Sleeve + Hinged Forearm & Hand)
+  appendPartGeo(new THREE.CylinderGeometry(0.056, 0.048, 0.24, 8), pos, norm, col, limb, roleMask, -0.225, 1.31, 0, 1, 0xffffff, 1.0, idx);
+  appendPartGeo(new THREE.CylinderGeometry(0.044, 0.036, 0.25, 8), pos, norm, col, limb, roleMask, -0.225, 1.06, 0.02, 5, 0xffffff, 2.0, idx);
+  appendPartGeo(new THREE.SphereGeometry(0.04, 7, 6), pos, norm, col, limb, roleMask, -0.225, 0.92, 0.03, 5, 0xffffff, 2.0, idx);
 
-  // Sneakers
-  appendBoxPart(pos, norm, col, limb, shirtMask, -0.095, 0.055, 0.03, 0.14, 0.11, 0.23, 3, 0xf1f5f9, 0.0, idx);
-  appendBoxPart(pos, norm, col, limb, shirtMask, 0.095, 0.055, 0.03, 0.14, 0.11, 0.23, 4, 0xf1f5f9, 0.0, idx);
+  appendPartGeo(new THREE.CylinderGeometry(0.056, 0.048, 0.24, 8), pos, norm, col, limb, roleMask, 0.225, 1.31, 0, 2, 0xffffff, 1.0, idx);
+  appendPartGeo(new THREE.CylinderGeometry(0.044, 0.036, 0.25, 8), pos, norm, col, limb, roleMask, 0.225, 1.06, 0.02, 6, 0xffffff, 2.0, idx);
+  appendPartGeo(new THREE.SphereGeometry(0.04, 7, 6), pos, norm, col, limb, roleMask, 0.225, 0.92, 0.03, 6, 0xffffff, 2.0, idx);
+
+  // Pelvis + Two-Segment Hinged Thighs, Calves & Sculpted Sneakers!
+  appendPartGeo(new THREE.CylinderGeometry(0.162, 0.155, 0.13, 10), pos, norm, col, limb, roleMask, 0, 0.90, 0, 0, 0xffffff, 3.0, idx);
+  // Left Thigh (3) + Left Calf & Sneaker (8)
+  appendPartGeo(new THREE.CylinderGeometry(0.076, 0.062, 0.41, 8), pos, norm, col, limb, roleMask, -0.092, 0.69, 0, 3, 0xffffff, 3.0, idx);
+  appendPartGeo(new THREE.CylinderGeometry(0.060, 0.046, 0.40, 8), pos, norm, col, limb, roleMask, -0.092, 0.29, 0, 8, 0xffffff, 3.0, idx);
+  appendPartGeo(new THREE.BoxGeometry(0.115, 0.085, 0.23), pos, norm, col, limb, roleMask, -0.092, 0.045, 0.038, 8, 0xf1f5f9, 0.0, idx);
+
+  // Right Thigh (4) + Right Calf & Sneaker (9)
+  appendPartGeo(new THREE.CylinderGeometry(0.076, 0.062, 0.41, 8), pos, norm, col, limb, roleMask, 0.092, 0.69, 0, 4, 0xffffff, 3.0, idx);
+  appendPartGeo(new THREE.CylinderGeometry(0.060, 0.046, 0.40, 8), pos, norm, col, limb, roleMask, 0.092, 0.29, 0, 9, 0xffffff, 3.0, idx);
+  appendPartGeo(new THREE.BoxGeometry(0.115, 0.085, 0.23), pos, norm, col, limb, roleMask, 0.092, 0.045, 0.038, 9, 0xf1f5f9, 0.0, idx);
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.setAttribute('aLimbId', new THREE.Float32BufferAttribute(limb, 1));
-  geo.setAttribute('aShirtMask', new THREE.Float32BufferAttribute(shirtMask, 1));
+  geo.setAttribute('aShirtMask', new THREE.Float32BufferAttribute(roleMask, 1));
   geo.setIndex(idx);
   return geo;
 }
@@ -226,11 +247,16 @@ export function buildAmbientCityCrowds(
     return segments[0];
   };
 
+  const SKIN_PALETTE = [0xf0d2be, 0xdcad90, 0xc28f70, 0x946244, 0x68422c, 0xe8c2aa];
+  const PANTS_PALETTE = [0x2c3645, 0x475569, 0x6b5e4c, 0x1e293b, 0x8b7e6a, 0x374151, 0xd6cfc2];
+
   const walkers: CrowdWalker[] = [];
   const geo = buildArticulatedCrowdGeometry();
 
   const animData = new Float32Array(count * 2); // (phaseOffset, animFreq)
   const shirtColors = new Float32Array(count * 3);
+  const skinColors = new Float32Array(count * 3);
+  const pantsColors = new Float32Array(count * 3);
   const tmpCol = new THREE.Color();
 
   for (let i = 0; i < count; i++) {
@@ -250,6 +276,7 @@ export function buildAmbientCityCrowds(
     const isJogger = seg.isBeach && rand() < 0.25;
     const speed = isJogger ? 3.2 + rand() * 1.1 : 1.15 + rand() * 0.65;
     const y = Math.max(0, getGroundElevationForSurfacePoint(x, z));
+    const initYaw = Math.atan2(dirX, dirZ);
 
     walkers.push({
       minX: Math.min(seg.x0, seg.x1) - Math.abs(nx * 14),
@@ -265,7 +292,8 @@ export function buildAmbientCityCrowds(
       baseSpeed: speed,
       panicTimer: 0,
       scaleY: 0.94 + rand() * 0.13,
-      yaw: Math.atan2(dirX, dirZ),
+      yaw: initYaw,
+      targetYaw: initYaw,
     });
 
     animData[i * 2] = rand() * Math.PI * 2;
@@ -274,17 +302,32 @@ export function buildAmbientCityCrowds(
     shirtColors[i * 3] = tmpCol.r;
     shirtColors[i * 3 + 1] = tmpCol.g;
     shirtColors[i * 3 + 2] = tmpCol.b;
+
+    tmpCol.setHex(SKIN_PALETTE[Math.floor(rand() * SKIN_PALETTE.length)]);
+    skinColors[i * 3] = tmpCol.r;
+    skinColors[i * 3 + 1] = tmpCol.g;
+    skinColors[i * 3 + 2] = tmpCol.b;
+
+    tmpCol.setHex(PANTS_PALETTE[Math.floor(rand() * PANTS_PALETTE.length)]);
+    pantsColors[i * 3] = tmpCol.r;
+    pantsColors[i * 3 + 1] = tmpCol.g;
+    pantsColors[i * 3 + 2] = tmpCol.b;
   }
 
-  geo.setAttribute('aWalkAnim', new THREE.InstancedBufferAttribute(animData, 2));
+  const walkAnimAttr = new THREE.InstancedBufferAttribute(animData, 2);
+  walkAnimAttr.setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('aWalkAnim', walkAnimAttr);
   geo.setAttribute('aShirtTint', new THREE.InstancedBufferAttribute(shirtColors, 3));
+  geo.setAttribute('aSkinTint', new THREE.InstancedBufferAttribute(skinColors, 3));
+  geo.setAttribute('aPantsTint', new THREE.InstancedBufferAttribute(pantsColors, 3));
 
   const timeUniform = { value: 0 };
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
-    roughness: 0.76,
+    roughness: 0.72,
     metalness: 0.04,
+    envMapIntensity: 1.2,
   });
 
   mat.onBeforeCompile = (shader) => {
@@ -297,8 +340,12 @@ export function buildAmbientCityCrowds(
          attribute float aShirtMask;
          attribute vec2 aWalkAnim;
          attribute vec3 aShirtTint;
+         attribute vec3 aSkinTint;
+         attribute vec3 aPantsTint;
          uniform float uCrowdTime;
          varying vec3 vShirtTint;
+         varying vec3 vSkinTint;
+         varying vec3 vPantsTint;
          varying float vShirtMask;
         `,
       )
@@ -306,32 +353,80 @@ export function buildAmbientCityCrowds(
         '#include <begin_vertex>',
         `#include <begin_vertex>
          vShirtTint = aShirtTint;
+         vSkinTint = aSkinTint;
+         vPantsTint = aPantsTint;
          vShirtMask = aShirtMask;
-         float swing = sin(uCrowdTime * aWalkAnim.y + aWalkAnim.x) * 0.56;
-         float limbAngle = 0.0;
-         float pivotY = 0.0;
-         if (aLimbId > 0.5 && aLimbId < 1.5) {
-           limbAngle = swing;
-           pivotY = 1.40;
-         } else if (aLimbId > 1.5 && aLimbId < 2.5) {
-           limbAngle = -swing;
-           pivotY = 1.40;
-         } else if (aLimbId > 2.5 && aLimbId < 3.5) {
-           limbAngle = -swing * 0.92;
-           pivotY = 0.88;
-         } else if (aLimbId > 3.5) {
-           limbAngle = swing * 0.92;
-           pivotY = 0.88;
+
+         float ph = uCrowdTime * aWalkAnim.y + aWalkAnim.x;
+         float runAmt = clamp((aWalkAnim.y - 6.8) / 8.5, 0.0, 1.0);
+         float amp = mix(0.46, 0.82, runAmt);
+         float sPh = sin(ph);
+         float cPh = cos(ph);
+
+         // Upper chest & head counter-rotation opposite advancing hip + sprint forward lean
+         if (aLimbId > 6.5 && aLimbId < 7.5) {
+           float twist = -sPh * mix(0.11, 0.22, runAmt);
+           float ct = cos(twist);
+           float st = sin(twist);
+           float rx = transformed.x * ct + transformed.z * st;
+           float rz = -transformed.x * st + transformed.z * ct;
+           transformed.x = rx;
+           transformed.z = rz + (transformed.y - 1.05) * runAmt * 0.16;
          }
-         if (aLimbId > 0.5) {
-           float relY = transformed.y - pivotY;
-           float c = cos(limbAngle);
-           float s = sin(limbAngle);
-           float rotY = relY * c - transformed.z * s;
-           float rotZ = relY * s + transformed.z * c;
-           transformed.y = pivotY + rotY;
-           transformed.z = rotZ;
+
+         // Two-segment arms (shoulder pivot y=1.41, hinged elbow flex y=1.18)
+         bool isLeftArm = (aLimbId > 0.5 && aLimbId < 1.5) || (aLimbId > 4.5 && aLimbId < 5.5);
+         bool isRightArm = (aLimbId > 1.5 && aLimbId < 2.5) || (aLimbId > 5.5 && aLimbId < 6.5);
+         if (isLeftArm || isRightArm) {
+           float armDir = isLeftArm ? 1.0 : -1.0;
+           float shAng = sPh * amp * 0.88 * armDir;
+           bool isFore = aLimbId > 4.5;
+           if (isFore) {
+             // Bend forearm forward around elbow (y=1.18) before rotating whole arm around shoulder
+             float elbBend = mix(0.24, 0.95, runAmt) + max(0.0, shAng) * 0.45;
+             float ey = transformed.y - 1.18;
+             float ez = transformed.z;
+             float ce = cos(elbBend);
+             float se = sin(elbBend);
+             transformed.y = 1.18 + ey * ce - ez * se;
+             transformed.z = ey * se + ez * ce;
+           }
+           float ay = transformed.y - 1.41;
+           float az = transformed.z;
+           float ca = cos(shAng);
+           float sa = sin(shAng);
+           transformed.y = 1.41 + ay * ca - az * sa;
+           transformed.z = ay * sa + az * ca + runAmt * 0.06;
          }
+
+         // Two-segment legs (hip pivot y=0.90, hinged knee flexion y=0.49 during swing phase!)
+         bool isLeftLeg = (aLimbId > 2.5 && aLimbId < 3.5) || (aLimbId > 7.5 && aLimbId < 8.5);
+         bool isRightLeg = (aLimbId > 3.5 && aLimbId < 4.5) || (aLimbId > 8.5);
+         if (isLeftLeg || isRightLeg) {
+           float legPh = isLeftLeg ? ph + 3.14159265 : ph;
+           float thAng = sin(legPh) * amp * 0.92;
+           bool isShin = aLimbId > 7.5;
+           if (isShin) {
+             // Knee bends backward (-angle) cleanly during forward swing phase (cos(legPh) > 0)
+             float swingLift = max(0.0, cos(legPh));
+             float kneeBend = -(mix(0.52, 1.28, runAmt) * swingLift + 0.08);
+             float ky = transformed.y - 0.49;
+             float kz = transformed.z;
+             float ck = cos(kneeBend);
+             float sk = sin(kneeBend);
+             transformed.y = 0.49 + ky * ck - kz * sk;
+             transformed.z = ky * sk + kz * ck;
+           }
+           float hy = transformed.y - 0.90;
+           float hz = transformed.z;
+           float ch = cos(thAng);
+           float sh = sin(thAng);
+           transformed.y = 0.90 + hy * ch - hz * sh;
+           transformed.z = hy * sh + hz * ch;
+         }
+
+         // Natural double-frequency vertical gait bob
+         transformed.y += abs(sPh) * mix(0.022, 0.052, runAmt);
         `,
       );
 
@@ -340,13 +435,28 @@ export function buildAmbientCityCrowds(
         '#include <common>',
         `#include <common>
          varying vec3 vShirtTint;
+         varying vec3 vSkinTint;
+         varying vec3 vPantsTint;
          varying float vShirtMask;
         `,
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-         diffuseColor.rgb = mix(diffuseColor.rgb, vShirtTint, vShirtMask);
+         if (vShirtMask > 0.5 && vShirtMask < 1.5) {
+           diffuseColor.rgb = vShirtTint;
+         } else if (vShirtMask > 1.5 && vShirtMask < 2.5) {
+           diffuseColor.rgb = vSkinTint;
+         } else if (vShirtMask > 2.5) {
+           diffuseColor.rgb = vPantsTint;
+         }
+        `,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+         float pedRim = pow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 3.0);
+         reflectedLight.indirectDiffuse += diffuseColor.rgb * pedRim * 0.22;
         `,
       );
   };
@@ -370,6 +480,7 @@ export function buildAmbientCityCrowds(
     // Within 34m, foreground skinned Tripo/ReadyPlayerMe NPCs & police own the street view
     const hideRadiusSq = py < 95 ? 34 * 34 : 0;
     const nearUpdateRadiusSq = 420 * 420;
+    let animDirty = false;
 
     for (let i = 0; i < walkers.length; i++) {
       const w = walkers[i];
@@ -383,6 +494,8 @@ export function buildAmbientCityCrowds(
         w.panicTimer = Math.max(0, w.panicTimer - stepDt);
         if (w.panicTimer <= 0) {
           w.speed = w.baseSpeed;
+          animData[i * 2 + 1] = w.speed * 3.6;
+          animDirty = true;
         }
       }
       w.x += w.dirX * w.speed * stepDt;
@@ -408,8 +521,14 @@ export function buildAmbientCityCrowds(
         bounced = true;
       }
       if (bounced) {
-        w.yaw = Math.atan2(w.dirX, w.dirZ);
+        w.targetYaw = Math.atan2(w.dirX, w.dirZ);
       }
+      // Smooth human turn rotation instead of instant 180-degree snapping
+      let yawDelta = w.targetYaw - w.yaw;
+      while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+      while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+      w.yaw += yawDelta * Math.min(1, stepDt * (w.panicTimer > 0 ? 11 : 6.5));
+
       if (w.y > 0.15) {
         w.y = getGroundElevationForSurfacePoint(w.x, w.z);
       }
@@ -428,6 +547,9 @@ export function buildAmbientCityCrowds(
       mesh.setMatrixAt(i, dummy.matrix);
     }
 
+    if (animDirty) {
+      walkAnimAttr.needsUpdate = true;
+    }
     mesh.instanceMatrix.needsUpdate = true;
   };
 
@@ -435,6 +557,7 @@ export function buildAmbientCityCrowds(
 
   const triggerPanicPulse = (cx: number, cz: number, radius = 42) => {
     const rSq = radius * radius;
+    let changed = false;
     for (let i = 0; i < walkers.length; i++) {
       const w = walkers[i];
       const dx = w.x - cx;
@@ -444,10 +567,15 @@ export function buildAmbientCityCrowds(
         const len = Math.sqrt(dSq);
         w.dirX = dx / len;
         w.dirZ = dz / len;
-        w.yaw = Math.atan2(w.dirX, w.dirZ);
+        w.targetYaw = Math.atan2(w.dirX, w.dirZ);
         w.speed = Math.max(w.baseSpeed * 2.4, 5.2);
         w.panicTimer = 4.2 + (i % 4) * 0.5;
+        animData[i * 2 + 1] = w.speed * 3.1;
+        changed = true;
       }
+    }
+    if (changed) {
+      walkAnimAttr.needsUpdate = true;
     }
   };
 

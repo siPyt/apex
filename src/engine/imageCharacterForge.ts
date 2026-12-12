@@ -325,6 +325,18 @@ export interface HumanLocomotionOptions {
   leftArmPitch?: number;
   /** 0..1 recoil kick immediately after firing (muzzle flip upward). */
   leftArmRecoil?: number;
+  /** -1..1 centripetal turn bank into corners (+ = banking left, - = banking right). */
+  turnBank?: number;
+  /** -1..1 planar acceleration lean (+ = explosive burst forward, - = heel-braking stop). */
+  accelPitch?: number;
+  /** 0..1 airborne jump pose blend (athletic knee drive on ascent -> landing extension on descent). */
+  airborne?: number;
+  /** Vertical velocity (m/s) used when `airborne > 0` to transition ascent -> apex -> descent. */
+  verticalVel?: number;
+  /** 0..1 terrified civilian survival sprint (high defensive forearms & frantic shoulder glances). */
+  panicLevel?: number;
+  /** 0..1 cornered civilian waving/shielding urgently for rescue when stationary. */
+  distressWave?: number;
 }
 
 const _aimBlendTmp = new THREE.Quaternion();
@@ -371,61 +383,30 @@ export function animateHumanLocomotion(
   const aim = feralZombie ? 0 : THREE.MathUtils.clamp(options?.leftArmAim ?? 0, 0, 1);
   const aimPitch = THREE.MathUtils.clamp(options?.leftArmPitch ?? 0, -0.55, 0.55);
   const recoil = THREE.MathUtils.clamp(options?.leftArmRecoil ?? 0, 0, 1);
+  const turnBank = THREE.MathUtils.clamp(options?.turnBank ?? 0, -1, 1);
+  const accelPitch = THREE.MathUtils.clamp(options?.accelPitch ?? 0, -1, 1);
+  const airborne = feralZombie ? 0 : THREE.MathUtils.clamp(options?.airborne ?? 0, 0, 1);
+  const vertVel = options?.verticalVel ?? 0;
+  const panic = feralZombie ? 0 : THREE.MathUtils.clamp(options?.panicLevel ?? 0, 0, 1);
+  const distress = feralZombie ? 0 : THREE.MathUtils.clamp(options?.distressWave ?? 0, 0, 1);
 
-  if (!feralZombie) {
-    if (bones.spineLower) bones.spineLower.bone.quaternion.copy(bones.spineLower.restQuat);
-    if (bones.chest) bones.chest.bone.quaternion.copy(bones.chest.restQuat);
-    if (bones.leftShoulder) bones.leftShoulder.bone.quaternion.copy(bones.leftShoulder.restQuat);
-    if (bones.rightShoulder) bones.rightShoulder.bone.quaternion.copy(bones.rightShoulder.restQuat);
-  }
-
-  if (intensity < 0.015 && !feralZombie) {
-    // Natural grounded athletic idle: subtle chest breathing, relaxed elbows clear of belt/holster
-    const breath = Math.sin(idleTime * 2.2);
-    const sway = Math.sin(idleTime * 1.1);
-    poseCalibratedBone(
-      bones.hips,
-      0.01 * aim,
-      sway * 0.008 * (1 - aim * 0.6),
-      -0.14 * aim,
-    );
-    poseCalibratedBone(
-      bones.spine,
-      0.03 + breath * 0.018 + 0.04 * aim,
-      sway * 0.012 * (1 - aim * 0.5),
-      sway * 0.025 * (1 - aim) - 0.14 * aim,
-    );
-    poseCalibratedBone(
-      bones.head,
-      headPitch - breath * 0.016 - aimPitch * 0.55 * aim - 0.04 * aim,
-      -sway * 0.01 * (1 - aim),
-      headYaw - sway * 0.02 * (1 - aim) + 0.24 * aim,
-    );
-    // Left & right arms hang naturally outside ribs/thighs with slight athletic elbow bend
-    aimCalibratedLimb(bones.leftArm, bones.modelRoot, 0.14, -0.98, 0.01 + breath * 0.015, 0, 0.3, 1, 0, 0, 1);
-    aimCalibratedLimb(bones.leftForeArm, bones.modelRoot, 0.03, -0.96, 0.24 + breath * 0.015, 0, 0.3, 1, 0, 0, 1);
-    if (bones.leftHand) bones.leftHand.bone.quaternion.copy(bones.leftHand.restQuat);
-    aimCalibratedLimb(bones.rightArm, bones.modelRoot, -0.14, -0.98, 0.02 - breath * 0.015, 0, 0.3, 1, 0, 0, 1);
-    aimCalibratedLimb(bones.rightForeArm, bones.modelRoot, -0.03, -0.96, 0.22 + breath * 0.015, 0, 0.3, 1, 0, 0, 1);
-    if (bones.rightHand) bones.rightHand.bone.quaternion.copy(bones.rightHand.restQuat);
-
-    poseCalibratedBone(bones.leftUpLeg, -0.05, 0.02);
-    poseCalibratedBone(bones.leftLeg, 0.09);
-    poseCalibratedBone(bones.leftFoot, -0.03);
-    poseCalibratedBone(bones.rightUpLeg, 0.04, -0.02);
-    poseCalibratedBone(bones.rightLeg, 0.07);
-    poseCalibratedBone(bones.rightFoot, -0.02);
-  } else if (feralZombie) {
+  if (feralZombie) {
     const s = Math.sin(phase);
     const c = Math.cos(phase);
-    // Hunched ravenous zombie sprint: spine pitched & twisting, reaching claws, aggressive leg drive!
+    // Hunched ravenous zombie sprint: full spine chain pitched & twisting, reaching claws, aggressive leg drive!
+    poseCalibratedBone(bones.hips, 0.06, s * 0.05, s * 0.14);
+    poseCalibratedBone(bones.spineLower, 0.16, s * 0.04, -s * 0.08);
     poseCalibratedBone(
       bones.spine,
-      0.38 + Math.sin(phase * 2) * 0.06,
-      s * 0.06,
-      -s * 0.16,
+      0.24 + Math.sin(phase * 2) * 0.06,
+      s * 0.05,
+      -s * 0.14,
     );
-    poseCalibratedBone(bones.head, -0.26, Math.sin(phase * 0.7) * 0.18, s * 0.12);
+    poseCalibratedBone(bones.chest, 0.14, -s * 0.03, -s * 0.10);
+    poseCalibratedBone(bones.neck, -0.14, 0, s * 0.08);
+    poseCalibratedBone(bones.head, -0.22, Math.sin(phase * 0.7) * 0.18, s * 0.12);
+    poseCalibratedBone(bones.leftShoulder, -0.12, 0, c * 0.14);
+    poseCalibratedBone(bones.rightShoulder, -0.12, 0, c * 0.14);
     poseCalibratedBone(bones.leftArm, -1.15 + c * 0.45, -0.22);
     poseCalibratedBone(bones.rightArm, -1.15 - c * 0.45, 0.22);
     poseCalibratedBone(bones.leftForeArm, -0.45);
@@ -436,156 +417,259 @@ export function animateHumanLocomotion(
     poseCalibratedBone(bones.leftLeg, Math.max(0, c) * 0.95 * intensity);
     poseCalibratedBone(bones.rightUpLeg, legSwing);
     poseCalibratedBone(bones.rightLeg, Math.max(0, -c) * 0.95 * intensity);
-  } else {
-    const s = Math.sin(phase);
-    // Natural human gait that blends smoothly from idle -> walk -> run so stopping or stepping never snaps
-    const walkBlend = THREE.MathUtils.smoothstep(intensity, 0.015, 0.16);
-    const breath = Math.sin(idleTime * 2.2) * (1 - walkBlend);
-    const sway = Math.sin(idleTime * 1.1) * (1 - walkBlend);
-    const run = THREE.MathUtils.smoothstep(intensity, 0.36, 0.70);
-    const sprint = THREE.MathUtils.clamp((intensity - 0.72) / 0.28, 0, 1);
-    const stride = Math.min(1, intensity / 0.45) * walkBlend;
+    return;
+  }
 
-    poseCalibratedBone(
-      bones.hips,
-      THREE.MathUtils.lerp(0.01 * aim, 0.02 * run, walkBlend),
-      THREE.MathUtils.lerp(sway * 0.008 * (1 - aim * 0.6), s * 0.024 * intensity, walkBlend),
-      THREE.MathUtils.lerp(-0.14 * aim, s * 0.065 * intensity - 0.10 * aim, walkBlend),
+  // Unified zero-snap 20-bone human biomechanics: walkBlend === 0 below 0.015 guarantees exact C1 continuity!
+  const s = Math.sin(phase);
+  const c = Math.cos(phase);
+  const walkBlend = THREE.MathUtils.smoothstep(intensity, 0.015, 0.16);
+  const idleWeight = 1 - walkBlend;
+  const breath = Math.sin(idleTime * 2.2) * idleWeight;
+  const sway = Math.sin(idleTime * 1.1) * idleWeight;
+  const microScan = Math.sin(idleTime * 0.65 + 0.8) * Math.cos(idleTime * 0.42) * idleWeight;
+  const run = THREE.MathUtils.smoothstep(intensity, 0.36, 0.70);
+  const sprint = THREE.MathUtils.clamp((intensity - 0.72) / 0.28, 0, 1);
+  const stride = Math.min(1, intensity / 0.45) * walkBlend;
+
+  // 1. Pelvis: subtle contrapposto weight shift at idle -> natural pelvic list (roll) & forward hip yaw in gait
+  const hipPitch =
+    THREE.MathUtils.lerp(0.01 * aim, 0.03 * run + accelPitch * 0.06, walkBlend) +
+    panic * 0.04 * walkBlend;
+  const hipRoll =
+    THREE.MathUtils.lerp(sway * 0.014 * (1 - aim * 0.6), s * (0.034 + 0.018 * run) * intensity, walkBlend) +
+    turnBank * 0.04;
+  const hipYaw = THREE.MathUtils.lerp(
+    sway * 0.018 * (1 - aim) - 0.14 * aim,
+    s * (0.085 + 0.045 * run) * intensity * (1 - aim * 0.35) - 0.10 * aim,
+    walkBlend,
+  );
+  poseCalibratedBone(bones.hips, hipPitch, hipRoll, hipYaw);
+
+  // 2. Distributed 3-segment Spine (spineLower -> spine -> chest) + Clavicle Breathing & X-Factor Dissociation
+  const doubleBeat = Math.abs(s);
+  const spineBounce = doubleBeat * 0.038 * intensity;
+  const dynPitch = accelPitch * 0.11 * walkBlend + panic * 0.10 * walkBlend - recoil * 0.05 * aim;
+  const torsoCounterYaw = -s * (0.19 + 0.09 * run) * intensity * (1 - aim * 0.48);
+
+  poseCalibratedBone(
+    bones.spineLower,
+    THREE.MathUtils.lerp(breath * 0.008, (0.035 * intensity + 0.025 * run) + dynPitch * 0.35, walkBlend),
+    THREE.MathUtils.lerp(-sway * 0.008 * (1 - aim * 0.5), -s * 0.016 * intensity + turnBank * 0.045, walkBlend),
+    THREE.MathUtils.lerp(sway * 0.01 * (1 - aim), torsoCounterYaw * 0.28, walkBlend),
+  );
+  poseCalibratedBone(
+    bones.spine,
+    THREE.MathUtils.lerp(
+      0.024 + breath * 0.016 + 0.04 * aim,
+      0.065 * intensity + spineBounce + 0.045 * run + dynPitch * 0.45,
+      walkBlend,
+    ),
+    THREE.MathUtils.lerp(sway * 0.010 * (1 - aim * 0.5), s * 0.022 * intensity + turnBank * 0.065, walkBlend),
+    THREE.MathUtils.lerp(
+      sway * 0.022 * (1 - aim) - 0.12 * aim,
+      torsoCounterYaw * 0.45 - 0.10 * aim,
+      walkBlend,
+    ),
+  );
+  poseCalibratedBone(
+    bones.chest,
+    THREE.MathUtils.lerp(
+      0.008 + breath * 0.014,
+      0.035 * intensity + c * c * 0.018 * run + dynPitch * 0.35,
+      walkBlend,
+    ),
+    THREE.MathUtils.lerp(sway * 0.006 * (1 - aim * 0.5), -s * 0.014 * intensity + turnBank * 0.055, walkBlend),
+    THREE.MathUtils.lerp(
+      sway * 0.012 * (1 - aim) - 0.04 * aim + recoil * 0.06 * aim,
+      torsoCounterYaw * 0.42 - 0.04 * aim + recoil * 0.06 * aim,
+      walkBlend,
+    ),
+  );
+
+  // Clavicles rise gently on inhale and protract/retract organically with each arm pump
+  const clavInhale = Math.max(0, breath) * 0.022;
+  const clavPump = s * (0.06 + 0.06 * run) * walkBlend * (1 - aim * 0.6);
+  poseCalibratedBone(bones.leftShoulder, 0, -clavInhale, -clavPump + aim * 0.06);
+  poseCalibratedBone(bones.rightShoulder, 0, clavInhale, -clavPump);
+
+  // 3. Neck & Head Vestibulo-Ocular Stabilization (absorbs torso twist so gaze stays locked & natural)
+  const panicGlance = panic > 0.1 ? Math.sin(idleTime * 5.4) * 0.32 * panic : 0;
+  const stabilizedYaw = -torsoCounterYaw * 0.52 * walkBlend;
+  poseCalibratedBone(
+    bones.neck,
+    THREE.MathUtils.lerp(-breath * 0.008, -0.035 * intensity - 0.025 * run - dynPitch * 0.35, walkBlend),
+    turnBank * 0.05,
+    stabilizedYaw * 0.45 + turnBank * 0.06 + panicGlance * 0.35,
+  );
+  poseCalibratedBone(
+    bones.head,
+    THREE.MathUtils.lerp(
+      headPitch - breath * 0.014 - aimPitch * 0.55 * aim - 0.04 * aim,
+      headPitch - 0.045 * intensity - 0.035 * run - aimPitch * 0.5 * aim - dynPitch * 0.4,
+      walkBlend,
+    ),
+    THREE.MathUtils.lerp(-sway * 0.01 * (1 - aim), -s * 0.016 * intensity + turnBank * 0.05, walkBlend),
+    THREE.MathUtils.lerp(
+      headYaw - sway * 0.02 * (1 - aim) + microScan * 0.035 * (1 - aim) + 0.24 * aim + panicGlance * 0.65,
+      headYaw + stabilizedYaw * 0.65 + 0.18 * aim + turnBank * 0.10 + panicGlance * 0.65,
+      walkBlend,
+    ),
+  );
+
+  // 4. Character-Space Arm & Forearm Mechanics (athletic pump, panic survival guard, or distress wave)
+  for (let armIdx = 0; armIdx < 2; armIdx++) {
+    const isLeft = armIdx === 0;
+    const sgn = isLeft ? 1 : -1;
+    const armSwing = isLeft ? -s : s; // Opposite the ipsilateral leg
+    const fwdDrive = Math.max(0, armSwing);
+    const backDrive = Math.max(0, -armSwing);
+
+    const walkUx = sgn * THREE.MathUtils.lerp(0.16, 0.125, run);
+    const walkUy = -THREE.MathUtils.lerp(0.95, 0.82 - 0.06 * sprint, run);
+    const walkUz =
+      armSwing * THREE.MathUtils.lerp(0.34 * stride, 0.62 + 0.12 * sprint, run) -
+      0.05 * run;
+
+    const walkFx = sgn * THREE.MathUtils.lerp(0.02, -0.12 * fwdDrive, run);
+    const walkFy = THREE.MathUtils.lerp(
+      -0.86 + 0.26 * fwdDrive - 0.10 * backDrive,
+      0.12 + (0.46 + 0.10 * sprint) * fwdDrive - 0.44 * backDrive,
+      run,
     );
+    const walkFz = THREE.MathUtils.lerp(0.44, 0.88 - 0.20 * backDrive, run);
 
-    const spineBounce = Math.abs(s) * 0.035 * intensity;
-    poseCalibratedBone(
-      bones.spine,
-      THREE.MathUtils.lerp(
-        0.03 + breath * 0.018 + 0.04 * aim,
-        0.09 * intensity + spineBounce + 0.06 * run,
-        walkBlend,
-      ),
-      THREE.MathUtils.lerp(sway * 0.012 * (1 - aim * 0.5), s * 0.026 * intensity, walkBlend),
-      THREE.MathUtils.lerp(
-        sway * 0.025 * (1 - aim) - 0.14 * aim,
-        -s * 0.15 * intensity * (1 - aim * 0.45) - 0.12 * aim,
-        walkBlend,
-      ),
-    );
-    poseCalibratedBone(
-      bones.head,
-      THREE.MathUtils.lerp(
-        headPitch - breath * 0.016 - aimPitch * 0.55 * aim - 0.04 * aim,
-        headPitch - 0.06 * intensity - 0.04 * run - aimPitch * 0.5 * aim,
-        walkBlend,
-      ),
-      THREE.MathUtils.lerp(-sway * 0.01 * (1 - aim), -s * 0.018 * intensity, walkBlend),
-      THREE.MathUtils.lerp(
-        headYaw - sway * 0.02 * (1 - aim) + 0.24 * aim,
-        headYaw + s * 0.10 * intensity * (1 - aim * 0.7) + 0.18 * aim,
-        walkBlend,
-      ),
-    );
+    let uX = THREE.MathUtils.lerp(sgn * 0.14, walkUx, walkBlend);
+    let uY = THREE.MathUtils.lerp(-0.98, walkUy, walkBlend);
+    let uZ = THREE.MathUtils.lerp((isLeft ? 0.01 : 0.02) + sgn * breath * 0.015, walkUz, walkBlend);
+    let fX = THREE.MathUtils.lerp(sgn * 0.03, walkFx, walkBlend);
+    let fY = THREE.MathUtils.lerp(-0.96, walkFy, walkBlend);
+    let fZ = THREE.MathUtils.lerp((isLeft ? 0.24 : 0.22) + breath * 0.015, walkFz, walkBlend);
 
-    // Exact Character-Space Runner Arm Mechanics keeping elbows/pistol clear of belt & hips
-    for (let armIdx = 0; armIdx < 2; armIdx++) {
-      const isLeft = armIdx === 0;
-      const sgn = isLeft ? 1 : -1;
-      const armSwing = isLeft ? -s : s; // Opposite the ipsilateral leg!
-      const fwdDrive = Math.max(0, armSwing);
-      const backDrive = Math.max(0, -armSwing);
-
-      const walkUx = sgn * THREE.MathUtils.lerp(0.16, 0.13, run);
-      const walkUy = -THREE.MathUtils.lerp(0.95, 0.85, run);
-      const walkUz =
-        armSwing * THREE.MathUtils.lerp(0.32 * stride, 0.58 + 0.10 * sprint, run) -
-        0.05 * run;
-
-      const walkFx = sgn * THREE.MathUtils.lerp(0.02, -0.09 * fwdDrive, run);
-      const walkFy = THREE.MathUtils.lerp(
-        -0.88 + 0.22 * fwdDrive - 0.10 * backDrive,
-        0.08 + (0.42 + 0.08 * sprint) * fwdDrive - 0.45 * backDrive,
-        run,
-      );
-      const walkFz = THREE.MathUtils.lerp(0.42, 0.86 - 0.20 * backDrive, run);
-
-      const uX = THREE.MathUtils.lerp(sgn * 0.14, walkUx, walkBlend);
-      const uY = THREE.MathUtils.lerp(-0.98, walkUy, walkBlend);
-      const uZ = THREE.MathUtils.lerp((isLeft ? 0.01 : 0.02) + sgn * breath * 0.015, walkUz, walkBlend);
-      const fX = THREE.MathUtils.lerp(sgn * 0.03, walkFx, walkBlend);
-      const fY = THREE.MathUtils.lerp(-0.96, walkFy, walkBlend);
-      const fZ = THREE.MathUtils.lerp((isLeft ? 0.24 : 0.22) + breath * 0.015, walkFz, walkBlend);
-
-      const upperBone = isLeft ? bones.leftArm : bones.rightArm;
-      const foreBone = isLeft ? bones.leftForeArm : bones.rightForeArm;
-      const handBone = isLeft ? bones.leftHand : bones.rightHand;
-      aimCalibratedLimb(
-        upperBone,
-        bones.modelRoot,
-        uX,
-        uY,
-        uZ,
-        0,
-        THREE.MathUtils.lerp(0.3, 0.4, walkBlend),
-        1,
-        0,
-        0,
-        1,
-      );
-      aimCalibratedLimb(
-        foreBone,
-        bones.modelRoot,
-        fX,
-        fY,
-        fZ,
-        0,
-        THREE.MathUtils.lerp(0.3, 0.35, walkBlend),
-        1,
-        0,
-        0,
-        1,
-      );
-      if (handBone) handBone.bone.quaternion.copy(handBone.restQuat);
+    // Panicking civilians pull elbows & hands up protectively near chest/neck while sprinting
+    if (panic > 0.02) {
+      const pPump = Math.sin(phase * 1.15 + (isLeft ? 0 : Math.PI)) * 0.18;
+      uX = THREE.MathUtils.lerp(uX, sgn * 0.20, panic * 0.75);
+      uY = THREE.MathUtils.lerp(uY, -0.58 + pPump * 0.35, panic * 0.75);
+      uZ = THREE.MathUtils.lerp(uZ, 0.48 + pPump, panic * 0.75);
+      fX = THREE.MathUtils.lerp(fX, -sgn * 0.12, panic * 0.8);
+      fY = THREE.MathUtils.lerp(fY, 0.66 + pPump * 0.4, panic * 0.8);
+      fZ = THREE.MathUtils.lerp(fZ, 0.62, panic * 0.8);
     }
 
-    const thighCenter = THREE.MathUtils.lerp(0.04, 0.20 + 0.06 * sprint, run) * walkBlend;
-    const thighAmp = THREE.MathUtils.lerp(0.35 * stride, 0.56 + 0.08 * sprint, run) * walkBlend;
-    const kneeSwing = THREE.MathUtils.lerp(0.92 * stride, 1.75 + 0.2 * sprint, run) * walkBlend;
-    const kneeStance = THREE.MathUtils.lerp(0.14, 0.38, run) * walkBlend;
-    const toeOff = -Math.PI / 2;
-    const strike = THREE.MathUtils.lerp(Math.PI / 2 + 0.1, 2.35, run);
-    const swingLen = strike - toeOff;
-    const stanceLen = Math.PI * 2 - swingLen;
-    for (let side = 0; side < 2; side++) {
-      const left = side === 0;
-      const legPhase = left ? phase : phase + Math.PI;
-      const u = Math.atan2(Math.sin(legPhase), Math.cos(legPhase));
-      const thigh = thighCenter + thighAmp * Math.sin(legPhase);
-      let knee = 0.07 + 0.06 * run;
-      let ankle = 0;
-      const t = (u - toeOff) / swingLen;
-      if (t >= 0 && t <= 1) {
-        knee += kneeSwing * Math.pow(Math.sin(Math.PI * t), 1.2);
-        ankle = t < 0.4 ? (1 - t / 0.4) * 0.26 * intensity : -Math.sin(((t - 0.4) / 0.6) * Math.PI) * 0.22 * intensity;
-      } else {
-        const sinceStrike = u > strike ? u - strike : u - strike + Math.PI * 2;
-        const stNorm = Math.min(1, sinceStrike / stanceLen);
-        knee += kneeStance * Math.sin(Math.PI * stNorm);
-        ankle = stNorm > 0.6 ? ((stNorm - 0.6) / 0.4) * 0.32 * intensity : 0;
-      }
-      poseCalibratedBone(
-        left ? bones.leftUpLeg : bones.rightUpLeg,
-        THREE.MathUtils.lerp(left ? -0.05 : 0.04, -thigh, walkBlend),
-        (left ? 0.02 : -0.02) * (1 - walkBlend),
-      );
-      poseCalibratedBone(
-        left ? bones.leftLeg : bones.rightLeg,
-        THREE.MathUtils.lerp(left ? 0.09 : 0.07, knee, walkBlend),
-      );
-      poseCalibratedBone(
-        left ? bones.leftFoot : bones.rightFoot,
-        THREE.MathUtils.lerp(left ? -0.03 : -0.02, ankle, walkBlend),
-      );
+    // Cornered endangered civilians wave/shield urgently for APEX rescue
+    if (distress > 0.02) {
+      const wave = Math.sin(idleTime * 7.5 + (isLeft ? 0 : 1.4));
+      uX = THREE.MathUtils.lerp(uX, sgn * (0.26 + wave * 0.08), distress);
+      uY = THREE.MathUtils.lerp(uY, isLeft ? 0.42 + wave * 0.18 : 0.18, distress);
+      uZ = THREE.MathUtils.lerp(uZ, 0.62, distress);
+      fX = THREE.MathUtils.lerp(fX, sgn * (0.14 + wave * 0.22), distress);
+      fY = THREE.MathUtils.lerp(fY, 0.86, distress);
+      fZ = THREE.MathUtils.lerp(fZ, 0.38, distress);
+    }
+
+    const upperBone = isLeft ? bones.leftArm : bones.rightArm;
+    const foreBone = isLeft ? bones.leftForeArm : bones.rightForeArm;
+    const handBone = isLeft ? bones.leftHand : bones.rightHand;
+    aimCalibratedLimb(
+      upperBone,
+      bones.modelRoot,
+      uX,
+      uY,
+      uZ,
+      0,
+      THREE.MathUtils.lerp(0.3, 0.42, walkBlend),
+      1,
+      0,
+      0,
+      1,
+    );
+    aimCalibratedLimb(
+      foreBone,
+      bones.modelRoot,
+      fX,
+      fY,
+      fZ,
+      0,
+      THREE.MathUtils.lerp(0.3, 0.38, walkBlend),
+      1,
+      0,
+      0,
+      1,
+    );
+    if (handBone) {
+      handBone.bone.quaternion.copy(handBone.restQuat);
     }
   }
 
-  // Simple natural left-hand raise when shooting (no forced wrist twist or extra arm graphics)
+  // 5. Biomechanical Leg Cycle (toe-off push, high sprint heel-fold, cushioned stance knee absorption)
+  const thighCenter = THREE.MathUtils.lerp(0.04, 0.22 + 0.07 * sprint, run) * walkBlend;
+  const thighAmp = THREE.MathUtils.lerp(0.36 * stride, 0.58 + 0.10 * sprint, run) * walkBlend;
+  const kneeSwing = THREE.MathUtils.lerp(0.94 * stride, 1.78 + 0.22 * sprint, run) * walkBlend;
+  const kneeStance = THREE.MathUtils.lerp(0.15, 0.38, run) * walkBlend;
+  const toeOff = -Math.PI / 2;
+  const strike = THREE.MathUtils.lerp(Math.PI / 2 + 0.1, 2.35, run);
+  const swingLen = strike - toeOff;
+  const stanceLen = Math.PI * 2 - swingLen;
+  for (let side = 0; side < 2; side++) {
+    const left = side === 0;
+    const legPhase = left ? phase : phase + Math.PI;
+    const u = Math.atan2(Math.sin(legPhase), Math.cos(legPhase));
+    const thigh = thighCenter + thighAmp * Math.sin(legPhase);
+    let knee = 0.07 + 0.06 * run;
+    let ankle = 0;
+    const t = (u - toeOff) / swingLen;
+    if (t >= 0 && t <= 1) {
+      knee += kneeSwing * Math.pow(Math.sin(Math.PI * t), 1.2);
+      ankle =
+        t < 0.4
+          ? (1 - t / 0.4) * 0.28 * intensity
+          : -Math.sin(((t - 0.4) / 0.6) * Math.PI) * 0.24 * intensity;
+    } else {
+      const sinceStrike = u > strike ? u - strike : u - strike + Math.PI * 2;
+      const stNorm = Math.min(1, sinceStrike / stanceLen);
+      knee += kneeStance * Math.sin(Math.PI * stNorm);
+      ankle = stNorm > 0.6 ? ((stNorm - 0.6) / 0.4) * 0.34 * intensity : 0;
+    }
+    poseCalibratedBone(
+      left ? bones.leftUpLeg : bones.rightUpLeg,
+      THREE.MathUtils.lerp(left ? -0.05 : 0.04, -thigh, walkBlend),
+      (left ? 0.02 : -0.02) * idleWeight,
+    );
+    poseCalibratedBone(
+      left ? bones.leftLeg : bones.rightLeg,
+      THREE.MathUtils.lerp(left ? 0.09 : 0.07, knee, walkBlend),
+    );
+    poseCalibratedBone(
+      left ? bones.leftFoot : bones.rightFoot,
+      THREE.MathUtils.lerp(left ? -0.03 : -0.02, ankle, walkBlend),
+    );
+  }
+
+  // 6. Dedicated Airborne Jump Suspension (ascent knee drive -> apex float -> descent touchdown reach)
+  if (airborne > 0.01) {
+    const riseBlend = THREE.MathUtils.clamp(vertVel / 9.5, -1, 1);
+    const leadHip = THREE.MathUtils.lerp(-0.34, -0.78, (riseBlend + 1) * 0.5);
+    const leadKnee = THREE.MathUtils.lerp(0.45, 1.22, (riseBlend + 1) * 0.5);
+    const trailHip = THREE.MathUtils.lerp(-0.14, 0.24, (riseBlend + 1) * 0.5);
+    const trailKnee = THREE.MathUtils.lerp(0.22, 0.68, (riseBlend + 1) * 0.5);
+
+    blendPoseCalibratedBone(bones.spine, 0.12 - riseBlend * 0.08, turnBank * 0.08, 0, airborne * 0.85);
+    blendPoseCalibratedBone(bones.chest, 0.06 - riseBlend * 0.06, 0, 0, airborne * 0.85);
+    blendPoseCalibratedBone(bones.leftUpLeg, leadHip, 0.04, 0, airborne);
+    blendPoseCalibratedBone(bones.leftLeg, leadKnee, 0, 0, airborne);
+    blendPoseCalibratedBone(bones.leftFoot, 0.18 * riseBlend, 0, 0, airborne);
+    blendPoseCalibratedBone(bones.rightUpLeg, trailHip, -0.04, 0, airborne);
+    blendPoseCalibratedBone(bones.rightLeg, trailKnee, 0, 0, airborne);
+    blendPoseCalibratedBone(bones.rightFoot, 0.24, 0, 0, airborne);
+
+    slerpCalibratedLimb(bones.leftArm, bones.modelRoot, 0.24, -0.62 + riseBlend * 0.18, 0.34, 0, 0.4, 1, 0, 0, 1, airborne * 0.82);
+    slerpCalibratedLimb(bones.leftForeArm, bones.modelRoot, 0.10, -0.15 + riseBlend * 0.25, 0.86, 0, 0.4, 1, 0, 0, 1, airborne * 0.82);
+    slerpCalibratedLimb(bones.rightArm, bones.modelRoot, -0.24, -0.68 + riseBlend * 0.14, -0.18, 0, 0.4, 1, 0, 0, 1, airborne * 0.82);
+    slerpCalibratedLimb(bones.rightForeArm, bones.modelRoot, -0.10, -0.22 + riseBlend * 0.22, 0.72, 0, 0.4, 1, 0, 0, 1, airborne * 0.82);
+  }
+
+  // 7. Tactical Police Left-Hand Pistol Aim, Recoil Kick & Right-Hand Weaver Chest Check
   if (aim > 0.01) {
     const recoilPitch = recoil * 0.28;
     const armY = Math.sin(aimPitch * 0.72 + recoilPitch * 0.55) + 0.03;
@@ -618,6 +702,36 @@ export function animateHumanLocomotion(
       0,
       1,
       aim,
+    );
+    // Support right hand rises into a poised tactical chest/belt guard when aiming while stationary or walking
+    const weaverW = aim * (1 - run * 0.55) * 0.78;
+    slerpCalibratedLimb(
+      bones.rightArm,
+      bones.modelRoot,
+      -0.15,
+      -0.74,
+      0.46,
+      0,
+      0.45,
+      0.89,
+      0,
+      0,
+      1,
+      weaverW,
+    );
+    slerpCalibratedLimb(
+      bones.rightForeArm,
+      bones.modelRoot,
+      0.16,
+      0.26,
+      0.86,
+      0,
+      0.5,
+      0.86,
+      0,
+      0,
+      1,
+      weaverW,
     );
   }
 }
@@ -874,6 +988,10 @@ export interface ZombieAnimParams {
   ragdollElapsed?: number;
   /** 0 = airborne limb flail, 1 = settled limp collapse on asphalt. */
   ragdollCollapse?: number;
+  /** 0..1 non-lethal bullet/shock upper-body hit-stagger impulse. */
+  hitFlinch?: number;
+  /** Lateral direction (-1 or 1) of upper-body hit-stagger whip. */
+  hitSide?: number;
 }
 
 /**
@@ -1035,57 +1153,96 @@ export function animateZombieBiomechanics(
     poseCalibratedBone(b.rightFoot, -0.04 - legShift * 0.3);
     setJawOpen(0.22 + 0.12 * Math.max(0, breath) + (twitchGate > 0.72 ? 0.28 : 0));
   } else {
-    // True grounded biomechanical predator gait (toe-off, high heel fold, cushioned heel strike + tucked arms)
+    // True grounded biomechanical predator gait (archetype-distinct posture, dragging limp, reaching clavicles & raking claws)
+    const isLeaper = arch === 'leaper';
+    const isBrute = arch === 'brute';
     const stride = THREE.MathUtils.clamp(spd / 0.45, 0.48, 1);
-    const leftLimbScale = limpSide < 0 ? 1 - 0.14 * (1 - sprintBlend) : 1.0;
-    const rightLimbScale = limpSide > 0 ? 1 - 0.14 * (1 - sprintBlend) : 1.0;
+    const limpAmt = isBrute ? 0.08 : 0.22;
+    const leftLimbScale = limpSide < 0 ? 1 - limpAmt * (1 - sprintBlend) : 1.0;
+    const rightLimbScale = limpSide > 0 ? 1 - limpAmt * (1 - sprintBlend) : 1.0;
 
-    // Anchor pelvis slightly lifted during knee flexion so feet & boots stay cleanly above pavement (zero sink!)
-    const pelvisDrop = 0.032 + 0.022 * sprintBlend + Math.abs(s) * 0.014;
-    rig.bodyPivot.position.set(0, pelvisDrop, 0);
-    rig.bodyPivot.rotation.set(THREE.MathUtils.lerp(0.025, 0.065, sprintBlend), 0, 0);
-
-    poseCalibratedBone(b.hips, 0.02 * sprintBlend, s * 0.028, s * THREE.MathUtils.lerp(0.06, 0.11, sprintBlend));
-
-    const spinePitch = THREE.MathUtils.lerp(0.11, 0.20, sprintBlend) + Math.abs(s) * 0.02;
-    const spineTwist = -s * THREE.MathUtils.lerp(0.11, 0.18, sprintBlend);
-    poseCalibratedBone(b.spineLower, spinePitch * 0.45, limpSide * 0.025, spineTwist * 0.4);
-    poseCalibratedBone(b.spine, spinePitch * 0.70, s * 0.025, spineTwist * 0.75);
-    poseCalibratedBone(b.chest, 0.06 + breath * 0.02, -s * 0.02, -spineTwist * 0.3);
-    poseCalibratedBone(b.neck, -0.10 * sprintBlend, neckCant * 0.2, s * 0.05);
-    poseCalibratedBone(
-      b.head,
-      THREE.MathUtils.lerp(-0.10, -0.18, sprintBlend) + twitch * 0.35,
-      neckCant * 0.6 + c * 0.04,
-      s * 0.07 + twitch * 0.2,
+    // Asymmetric limping lurch when shambling -> heavy stomp (brute) or low feral coil (leaper) when sprinting
+    const limpLurch = Math.max(0, s * limpSide) * 0.022 * (1 - sprintBlend);
+    const bruteStomp = isBrute ? Math.pow(Math.abs(c), 3) * 0.032 : 0;
+    const pelvisDrop =
+      (isLeaper ? 0.055 : isBrute ? 0.026 : 0.034) +
+      0.024 * sprintBlend +
+      Math.abs(s) * 0.016 +
+      limpLurch -
+      bruteStomp;
+    rig.bodyPivot.position.set(s * (isBrute ? 0.028 : 0.014) * stride, pelvisDrop, 0);
+    rig.bodyPivot.rotation.set(
+      THREE.MathUtils.lerp(isLeaper ? 0.06 : 0.028, isLeaper ? 0.14 : isBrute ? 0.055 : 0.085, sprintBlend),
+      0,
+      limpSide * 0.025 * (1 - sprintBlend),
     );
 
-    // Character-space tucked predator arms swinging cleanly opposite the legs (fixes A-pose airplane wings on all rigs!)
+    // Pelvic list hikes hip over the good stance leg and drops on the injured dragging side
+    const hipList = s * (isBrute ? 0.055 : 0.036) + limpSide * 0.03 * (1 - sprintBlend);
+    poseCalibratedBone(
+      b.hips,
+      (isLeaper ? 0.05 : 0.025) * sprintBlend,
+      hipList,
+      s * THREE.MathUtils.lerp(0.08, isLeaper ? 0.16 : 0.13, sprintBlend),
+    );
+
+    const spinePitch =
+      THREE.MathUtils.lerp(isLeaper ? 0.18 : 0.13, isLeaper ? 0.30 : isBrute ? 0.18 : 0.24, sprintBlend) +
+      Math.abs(s) * 0.028;
+    const spineTwist = -s * THREE.MathUtils.lerp(0.13, isLeaper ? 0.24 : 0.20, sprintBlend);
+    const shoulderRoll = s * (isBrute ? 0.075 : 0.035);
+    poseCalibratedBone(b.spineLower, spinePitch * 0.45, limpSide * 0.03, spineTwist * 0.42);
+    poseCalibratedBone(b.spine, spinePitch * 0.72, shoulderRoll, spineTwist * 0.78);
+    poseCalibratedBone(b.chest, (isLeaper ? 0.10 : 0.07) + breath * 0.025, -shoulderRoll * 0.7, spineTwist * 0.35);
+
+    // Clavicles lunge forward alternately as infected reach & claw through the air
+    const clavReach = s * THREE.MathUtils.lerp(0.07, 0.16, sprintBlend);
+    poseCalibratedBone(b.leftShoulder, -0.06 * sprintBlend, -0.04 * sprintBlend, -clavReach);
+    poseCalibratedBone(b.rightShoulder, -0.06 * sprintBlend, 0.04 * sprintBlend, -clavReach);
+
+    // Craned predator neck & spasmodic target-locked head ticks
+    poseCalibratedBone(b.neck, -spinePitch * 0.55, neckCant * 0.25, -spineTwist * 0.35);
+    poseCalibratedBone(
+      b.head,
+      THREE.MathUtils.lerp(-0.12, isLeaper ? -0.26 : -0.20, sprintBlend) + twitch * 0.42,
+      neckCant * 0.68 + c * 0.05 + twitch * 0.22,
+      -spineTwist * 0.45 + twitch * 0.28,
+    );
+
+    // Character-space ravenous arms: reaching high/forward on fwdDrive and raking backward on backDrive
+    const elbowSpread = isLeaper ? 0.22 : isBrute ? 0.20 : 0.14;
     for (let armIdx = 0; armIdx < 2; armIdx++) {
       const isLeft = armIdx === 0;
       const sgn = isLeft ? 1 : -1;
+      // Variant 0 drags one crippled arm lower during shamble while reaching asymmetrically with the other
+      const asymReach = variant === 0 && !isLeft ? 0.16 * (1 - sprintBlend) : 0;
       const armSwing = isLeft ? -s : s;
       const fwdDrive = Math.max(0, armSwing);
       const backDrive = Math.max(0, -armSwing);
 
-      const uX = sgn * THREE.MathUtils.lerp(0.16, 0.13, sprintBlend);
-      const uY = -THREE.MathUtils.lerp(0.84, 0.56, sprintBlend) + fwdDrive * 0.18 * sprintBlend;
-      const uZ = THREE.MathUtils.lerp(0.28, 0.48, sprintBlend) + armSwing * THREE.MathUtils.lerp(0.32 * stride, 0.46, sprintBlend);
+      const uX = sgn * THREE.MathUtils.lerp(0.17, elbowSpread, sprintBlend);
+      const uY = -THREE.MathUtils.lerp(0.82 - asymReach, isLeaper ? 0.42 : 0.50, sprintBlend) + fwdDrive * 0.24 * sprintBlend;
+      const uZ =
+        THREE.MathUtils.lerp(0.32 + asymReach, 0.56, sprintBlend) +
+        armSwing * THREE.MathUtils.lerp(0.34 * stride, 0.52, sprintBlend);
 
-      const fX = sgn * THREE.MathUtils.lerp(0.04, -0.05 * fwdDrive, sprintBlend);
-      const fY = THREE.MathUtils.lerp(-0.46, 0.12 + 0.28 * fwdDrive - 0.36 * backDrive, sprintBlend);
-      const fZ = THREE.MathUtils.lerp(0.68, 0.92 - 0.18 * backDrive, sprintBlend);
+      const fX = sgn * THREE.MathUtils.lerp(0.04, -0.08 * fwdDrive, sprintBlend);
+      const fY = THREE.MathUtils.lerp(-0.42 + asymReach, 0.18 + 0.34 * fwdDrive - 0.38 * backDrive, sprintBlend);
+      const fZ = THREE.MathUtils.lerp(0.72, 0.94 - 0.18 * backDrive, sprintBlend);
 
-      aimCalibratedLimb(isLeft ? b.leftArm : b.rightArm, b.modelRoot, uX, uY, uZ, 0, 0.35, 1, 0, 0, 1);
-      aimCalibratedLimb(isLeft ? b.leftForeArm : b.rightForeArm, b.modelRoot, fX, fY, fZ, 0, 0.35, 1, 0, 0, 1);
+      aimCalibratedLimb(isLeft ? b.leftArm : b.rightArm, b.modelRoot, uX, uY, uZ, 0, 0.38, 1, 0, 0, 1);
+      aimCalibratedLimb(isLeft ? b.leftForeArm : b.rightForeArm, b.modelRoot, fX, fY, fZ, 0, 0.38, 1, 0, 0, 1);
     }
-    poseCalibratedBone(b.leftHand, -0.16 + wristTremor * 0.4, 0, 0.08);
-    poseCalibratedBone(b.rightHand, -0.16 - wristTremor * 0.4, 0, -0.08);
+    // Hands open/extend greedily as each claw reaches forward and curl inward as it pulls back
+    const lRake = Math.max(0, -s) * 0.24 * sprintBlend;
+    const rRake = Math.max(0, s) * 0.24 * sprintBlend;
+    poseCalibratedBone(b.leftHand, -0.14 - lRake + wristTremor * 0.55, 0, 0.10);
+    poseCalibratedBone(b.rightHand, -0.14 - rRake - wristTremor * 0.55, 0, -0.10);
 
-    const thighCenter = THREE.MathUtils.lerp(0.04, 0.14, sprintBlend);
-    const thighAmp = THREE.MathUtils.lerp(0.34 * stride, 0.52, sprintBlend);
-    const kneeSwing = THREE.MathUtils.lerp(0.82 * stride, 1.38, sprintBlend);
-    const kneeStance = THREE.MathUtils.lerp(0.10, 0.22, sprintBlend);
+    const thighCenter = THREE.MathUtils.lerp(0.04, isLeaper ? 0.20 : 0.15, sprintBlend);
+    const thighAmp = THREE.MathUtils.lerp(0.35 * stride, isLeaper ? 0.60 : 0.54, sprintBlend);
+    const kneeSwing = THREE.MathUtils.lerp(0.84 * stride, isLeaper ? 1.52 : 1.42, sprintBlend);
+    const kneeStance = THREE.MathUtils.lerp(0.11, isLeaper ? 0.28 : 0.23, sprintBlend);
     const toeOff = -Math.PI / 2;
     const strike = THREE.MathUtils.lerp(Math.PI / 2 + 0.1, 2.25, sprintBlend);
     const swingLen = strike - toeOff;
@@ -1093,28 +1250,42 @@ export function animateZombieBiomechanics(
 
     for (let side = 0; side < 2; side++) {
       const left = side === 0;
+      const isLimpingLeg = (left && limpSide < 0) || (!left && limpSide > 0);
       const limbScale = left ? leftLimbScale : rightLimbScale;
       const legPhase = left ? p.phase : p.phase + Math.PI;
       const u = Math.atan2(Math.sin(legPhase), Math.cos(legPhase));
       const thigh = (thighCenter + thighAmp * Math.sin(legPhase)) * limbScale;
-      let knee = 0.05 + 0.04 * sprintBlend;
+      let knee = (0.05 + 0.05 * sprintBlend) + (isLimpingLeg ? 0.08 * (1 - sprintBlend) : 0);
       let ankle = 0;
       const t = (u - toeOff) / swingLen;
       if (t >= 0 && t <= 1) {
         knee += kneeSwing * Math.pow(Math.sin(Math.PI * t), 1.2) * limbScale;
-        ankle = t < 0.4 ? (1 - t / 0.4) * 0.22 * spd : -Math.sin(((t - 0.4) / 0.6) * Math.PI) * 0.18 * spd;
+        ankle =
+          t < 0.4
+            ? (1 - t / 0.4) * 0.24 * spd
+            : -Math.sin(((t - 0.4) / 0.6) * Math.PI) * 0.18 * spd;
+        // Injured leg drags toe lazily during low-speed shamble
+        if (isLimpingLeg) ankle += 0.22 * (1 - sprintBlend);
       } else {
         const sinceStrike = u > strike ? u - strike : u - strike + Math.PI * 2;
         const stNorm = Math.min(1, sinceStrike / stanceLen);
         knee += kneeStance * Math.sin(Math.PI * stNorm);
-        ankle = stNorm > 0.6 ? ((stNorm - 0.6) / 0.4) * 0.24 * spd : 0;
+        ankle = stNorm > 0.6 ? ((stNorm - 0.6) / 0.4) * 0.26 * spd : 0;
       }
-      poseCalibratedBone(left ? b.leftUpLeg : b.rightUpLeg, -thigh, left ? 0.03 : -0.03);
+      poseCalibratedBone(
+        left ? b.leftUpLeg : b.rightUpLeg,
+        -thigh,
+        (left ? 0.035 : -0.035) + (isLeaper ? (left ? 0.04 : -0.04) : 0),
+      );
       poseCalibratedBone(left ? b.leftLeg : b.rightLeg, knee);
       poseCalibratedBone(left ? b.leftFoot : b.rightFoot, ankle);
     }
 
-    setJawOpen(THREE.MathUtils.lerp(0.24, 0.62, sprintBlend) + Math.max(0, s) * 0.12);
+    setJawOpen(
+      THREE.MathUtils.lerp(0.24, 0.68, sprintBlend) +
+        Math.max(0, s) * 0.14 +
+        (twitchGate > 0.72 ? 0.22 : 0),
+    );
   }
 
   // Upper-Body Visceral Clawing & Biting Lunge Overlay
@@ -1170,6 +1341,16 @@ export function animateZombieBiomechanics(
       poseCalibratedBone(b.leftHand, -0.26 * slash * fade);
       poseCalibratedBone(b.rightHand, -0.26 * slash * fade);
     }
+  }
+
+  // Non-lethal bullet / shock upper-body hit-flinch recoil while legs keep churning forward
+  const flinch = THREE.MathUtils.clamp(p.hitFlinch ?? 0, 0, 1);
+  if (flinch > 0.01) {
+    const fSide = p.hitSide ?? limpSide;
+    blendPoseCalibratedBone(b.spine, -0.18 * flinch, fSide * 0.14 * flinch, fSide * 0.28 * flinch, flinch * 0.85);
+    blendPoseCalibratedBone(b.chest, -0.22 * flinch, fSide * 0.12 * flinch, fSide * 0.34 * flinch, flinch * 0.9);
+    blendPoseCalibratedBone(b.head, -0.36 * flinch, neckCant + fSide * 0.22 * flinch, fSide * 0.32 * flinch, flinch * 0.92);
+    setJawOpen(Math.max(0.88 * flinch, 0.3));
   }
 }
 
@@ -3642,34 +3823,54 @@ function mountTripoGlbOnApexSkeleton(
     g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
     g.computeVertexNormals();
 
-    // Clone material & scrub any red Batman chest insignia (`|x| < 0.15, y ∈ [1.18, 1.46], z > 0.03`) into dark gunmetal!
+    // Clone material, boost PBR grazing rim/micro-relief so dark armor & uniforms show crisp muscle/fold detail in shade,
+    // and scrub any red Batman chest insignia (`|x| < 0.15, y ∈ [1.18, 1.46], z > 0.03`) into dark gunmetal!
     const baseMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
     const mat =
       baseMat instanceof THREE.MeshStandardMaterial
         ? baseMat.clone()
         : new THREE.MeshStandardMaterial({ color: 0x262930, roughness: 0.48, metalness: 0.55 });
+    mat.envMapIntensity = options.apexCleanup ? 1.38 : 1.26;
+    if (mat.normalMap) {
+      mat.normalScale = new THREE.Vector2(1.42, 1.42);
+    }
 
-    if (options.apexCleanup) {
-      mat.onBeforeCompile = (shader) => {
-        shader.vertexShader = shader.vertexShader
-          .replace('#include <common>', '#include <common>\nvarying vec3 vTripoPos;')
-          .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTripoPos = position;');
-        shader.fragmentShader = shader.fragmentShader
-          .replace('#include <common>', '#include <common>\nvarying vec3 vTripoPos;')
-          .replace(
-            '#include <color_fragment>',
-            `#include <color_fragment>
-           // Scrub red Bat-emblem on chest into weathered dark gunmetal while preserving red ocular eyes (y > 1.58)!
+    const scrubApexLogo = Boolean(options.apexCleanup);
+    mat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vTripoPos;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTripoPos = position;');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vTripoPos;')
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+           ${
+             scrubApexLogo
+               ? `// Scrub red Bat-emblem on chest into weathered dark gunmetal while preserving red ocular eyes (y > 1.58)!
            float inChestLogo = step(abs(vTripoPos.x), 0.155) * step(1.16, vTripoPos.y) * step(vTripoPos.y, 1.47) * step(0.025, vTripoPos.z);
            float redExcess = diffuseColor.r - max(diffuseColor.g, diffuseColor.b) * 1.25;
            if (inChestLogo > 0.5 && redExcess > 0.04) {
              float lum = dot(diffuseColor.rgb, vec3(0.3, 0.5, 0.2));
              diffuseColor.rgb = vec3(lum * 0.42, lum * 0.44, lum * 0.48);
+           }`
+               : ''
            }
+           // Lift crushed dark cloth/armor folds slightly so muscular & tactical seam details read clearly in shadow
+           float charLuma = max(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+           diffuseColor.rgb *= mix(1.24, 1.0, smoothstep(0.04, 0.34, charLuma));
           `,
-          );
-      };
-    }
+        )
+        .replace(
+          '#include <lights_fragment_end>',
+          `#include <lights_fragment_end>
+           // Subtle grazing Fresnel skylight rim-sheen separating shoulders, jawline, muscles & uniform folds in 3D
+           float rimNdotV = saturate(dot(geometryNormal, geometryViewDir));
+           float rimFresnel = pow(1.0 - rimNdotV, 3.2);
+           reflectedLight.indirectDiffuse += diffuseColor.rgb * rimFresnel * 0.26 + vec3(0.030, 0.038, 0.050) * rimFresnel;
+          `,
+        );
+    };
 
     const skinned = new THREE.SkinnedMesh(g, mat);
     skinned.userData.tripoHuman = true;
@@ -4379,16 +4580,20 @@ function getZombieSkinMaterial(
   const mat = new THREE.MeshPhysicalMaterial({
     map: orig?.map ?? null,
     normalMap: orig?.normalMap ?? zombieSkinDetailMaps.normalMap ?? null,
-    normalScale: new THREE.Vector2(1.35, 1.35),
+    normalScale: new THREE.Vector2(1.55, 1.55),
     color: tintHex,
-    roughness: 0.56,
+    roughness: 0.52,
     metalness: 0.03,
-    clearcoat: 0.38,
-    clearcoatRoughness: 0.34,
+    clearcoat: 0.42,
+    clearcoatRoughness: 0.30,
+    sheen: 0.28,
+    sheenRoughness: 0.48,
+    sheenColor: new THREE.Color(0x9ab0b8),
+    envMapIntensity: 1.26,
     emissive: new THREE.Color(isBrute ? 0x5c1106 : 0x090404),
     emissiveIntensity: isBrute ? 0.28 : 0.06,
   });
-  mat.customProgramCacheKey = () => `apex-zombie-flesh-${archetype}`;
+  mat.customProgramCacheKey = () => `apex-zombie-flesh-${archetype}-v2`;
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vZombieLocalPos;')
@@ -4402,21 +4607,24 @@ function getZombieSkinMaterial(
         '#include <color_fragment>',
         `#include <color_fragment>
         float fleshLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-        // Cadaverous pale/cyanotic pallor preserving pore detail & shading
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(fleshLuma * 0.88, fleshLuma * 0.94, fleshLuma * 0.86), 0.58);
+        // Cadaverous pale/cyanotic pallor preserving pore detail, tendon ridges & sub-dermal vein networks
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(fleshLuma * 0.90, fleshLuma * 0.96, fleshLuma * 0.88), 0.54);
         float mottle = sin(vZombieLocalPos.x * 38.0 + vZombieLocalPos.z * 29.0) * cos(vZombieLocalPos.y * 34.0);
-        diffuseColor.rgb *= 0.92 + mottle * 0.08;
+        float veinWave = abs(sin(vZombieLocalPos.x * 82.0 + sin(vZombieLocalPos.y * 28.0) * 2.4) + cos(vZombieLocalPos.y * 64.0 - vZombieLocalPos.z * 52.0) * 0.55);
+        float veinMask = (1.0 - smoothstep(0.0, 0.085, veinWave)) * 0.42;
+        diffuseColor.rgb *= 0.93 + mottle * 0.08;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.14, 0.19, 0.26), veinMask);
 
         // Sunken dark bruised sockets around eye region
         float eyeBand = exp(-pow((vZombieLocalPos.y - 1.71) / 0.038, 2.0)) * step(0.03, vZombieLocalPos.z);
         float eyePair = exp(-pow((abs(vZombieLocalPos.x) - 0.032) / 0.022, 2.0));
-        diffuseColor.rgb *= mix(1.0, 0.34, clamp(eyeBand * eyePair * 1.15, 0.0, 0.88));
+        diffuseColor.rgb *= mix(1.0, 0.36, clamp(eyeBand * eyePair * 1.15, 0.0, 0.86));
 
         // Wet coagulated crimson blood streaking mouth/chin/neck & clawed hands/forearms
         float mouthBleed = exp(-pow((vZombieLocalPos.y - 1.60) / 0.068, 2.0)) * exp(-pow(vZombieLocalPos.x / 0.048, 2.0)) * step(0.035, vZombieLocalPos.z);
         float handBleed = smoothstep(0.26, 0.44, abs(vZombieLocalPos.x)) * (0.55 + 0.45 * sin(vZombieLocalPos.x * 24.0 + vZombieLocalPos.y * 19.0));
         float splatter = clamp(mouthBleed * 1.15 + handBleed * 0.65, 0.0, 1.0);
-        vec3 clottedBlood = vec3(0.26, 0.022, 0.024);
+        vec3 clottedBlood = vec3(0.28, 0.024, 0.026);
         diffuseColor.rgb = mix(diffuseColor.rgb, clottedBlood, splatter * 0.86);
         `,
       )
@@ -4426,7 +4634,14 @@ function getZombieSkinMaterial(
         float mouthWet = exp(-pow((vZombieLocalPos.y - 1.60) / 0.068, 2.0)) * exp(-pow(vZombieLocalPos.x / 0.048, 2.0)) * step(0.035, vZombieLocalPos.z);
         float handWet = smoothstep(0.26, 0.44, abs(vZombieLocalPos.x));
         float wetBlood = clamp(mouthWet + handWet * 0.55, 0.0, 1.0);
-        roughnessFactor = mix(roughnessFactor, 0.14, wetBlood * 0.85);
+        roughnessFactor = mix(roughnessFactor, 0.12, wetBlood * 0.88);
+        `,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        float zRim = pow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 3.0);
+        reflectedLight.indirectDiffuse += vec3(0.036, 0.044, 0.052) * zRim;
         `,
       );
   };
@@ -4504,6 +4719,18 @@ export function buildRealZombie(
 
   const cloned = SkeletonUtils.clone(readyPlayerGltf.scene);
   const isRPMBase = cloned.getObjectByName('Wolf3D_Head') !== undefined;
+  const isSoldierBase = cloned.getObjectByName('vanguard_Mesh') !== undefined;
+  const isMixamoHumanBase = !isRPMBase && cloned.getObjectByName('mixamorig:Hips') !== undefined;
+  if (isSoldierBase) {
+    // Soldier.glb's inner Character root faces -Z in bind pose; pre-rotate by +PI around Y inside cloned
+    // BEFORE calibrateHumanSkeleton so +Z is forward and +X is left across all 20 bones!
+    const charNode = cloned.getObjectByName('Character') ?? cloned.children[0];
+    if (charNode) {
+      charNode.quaternion.premultiply(
+        new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI),
+      );
+    }
+  }
   let baseUnitNormalize = 1;
   if (!isRPMBase) {
     cloned.updateMatrixWorld(true);
@@ -4512,6 +4739,8 @@ export function buildRealZombie(
     if (rawH > 0.1 && rawH < 1.35) {
       baseUnitNormalize = 1.82 / rawH;
       cloned.position.y = -box.min.y * baseUnitNormalize;
+    } else if (isMixamoHumanBase && !isSoldierBase && rawH > 1.35 && rawH < 1.68) {
+      baseUnitNormalize = 1.72 / rawH;
     }
   }
   if (isBrute) {
@@ -4533,14 +4762,15 @@ export function buildRealZombie(
   const jawMeshes: THREE.Mesh[] = [];
 
   cloned.traverse((obj) => {
+    const cleanBone = obj.name.replace(/^mixamorig:/, '');
     // Curl zombie fingers asymmetrically into splayed, crooked, ravenous hooked claws!
-    if (/^(Left|Right)Hand(Index|Middle|Ring|Pinky)1$/.test(obj.name)) {
+    if (/^(Left|Right)Hand(Index|Middle|Ring|Pinky)1$/.test(cleanBone)) {
       obj.rotateX(-0.12);
-      if (obj.name.includes('Index')) obj.rotateZ(obj.name.startsWith('Left') ? 0.16 : -0.16);
-      if (obj.name.includes('Pinky')) obj.rotateZ(obj.name.startsWith('Left') ? -0.18 : 0.18);
-    } else if (/^(Left|Right)Hand(Index|Middle|Ring|Pinky)[23]$/.test(obj.name)) {
+      if (cleanBone.includes('Index')) obj.rotateZ(cleanBone.startsWith('Left') ? 0.16 : -0.16);
+      if (cleanBone.includes('Pinky')) obj.rotateZ(cleanBone.startsWith('Left') ? -0.18 : 0.18);
+    } else if (/^(Left|Right)Hand(Index|Middle|Ring|Pinky)[23]$/.test(cleanBone)) {
       obj.rotateX(1.24);
-    } else if (/^(Left|Right)HandThumb[23]$/.test(obj.name)) {
+    } else if (/^(Left|Right)HandThumb[23]$/.test(cleanBone)) {
       obj.rotateX(0.68);
     }
 
@@ -4551,7 +4781,7 @@ export function buildRealZombie(
         jawMeshes.push(obj);
       }
 
-      if (obj.name === 'Wolf3D_Headwear' || obj.name === 'Mesh') {
+      if (isRPMBase && (obj.name === 'Wolf3D_Headwear' || obj.name === 'Mesh')) {
         const showHair = !isBrute && Math.abs(variantSeed) % 3 !== 0;
         obj.visible = showHair;
         if (showHair && orig) {
@@ -4618,10 +4848,45 @@ export function buildRealZombie(
         }
         obj.material = cachedZombieBootMat;
       } else if (!isRPMBase) {
-        // Preserve authentic baked Tripo3D PBR materials (`zombie_rigged_tripo.glb`) with natural depth (no flat emissive wash)
+        // Preserve baked Tripo3D zombie PBR (`zombie_rigged_tripo.glb`), or convert Mixamo humans
+        // (`Michelle.glb` female sprinter / `Soldier.glb` armored SWAT infected) with necrotic pallor & blood!
         if (orig) {
           const zMat = orig.clone();
-          zMat.roughness = Math.max(0.58, orig.roughness);
+          zMat.roughness = Math.max(0.56, orig.roughness);
+          zMat.envMapIntensity = 1.26;
+          if (obj.name === 'vanguard_visor') {
+            zMat.color.setHex(0x3a0c0c);
+            zMat.emissive = new THREE.Color(0x7f1d1d);
+            zMat.emissiveIntensity = 0.35;
+            zMat.roughness = 0.22;
+          } else if (isMixamoHumanBase) {
+            const zTint = isSoldierBase ? 0x6e7872 : [0xb4c2b8, 0x9fb0aa, 0xc2b8a8][Math.abs(variantSeed) % 3];
+            zMat.color.multiply(new THREE.Color(zTint));
+            zMat.onBeforeCompile = (shader) => {
+              shader.vertexShader = shader.vertexShader
+                .replace('#include <common>', '#include <common>\nvarying vec3 vMixZPos;')
+                .replace('#include <begin_vertex>', '#include <begin_vertex>\nvMixZPos = position;');
+              shader.fragmentShader = shader.fragmentShader
+                .replace('#include <common>', '#include <common>\nvarying vec3 vMixZPos;')
+                .replace(
+                  '#include <color_fragment>',
+                  `#include <color_fragment>
+                   float mLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+                   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(mLuma * 0.84, mLuma * 0.92, mLuma * 0.84), 0.58);
+                   float goreWave = sin(vMixZPos.x * 0.22 + vMixZPos.y * 0.17) * cos(vMixZPos.z * 0.25 + vMixZPos.y * 0.13);
+                   float chestBlood = smoothstep(0.32, 0.78, goreWave * 0.5 + 0.5) * smoothstep(85.0, 155.0, abs(vMixZPos.y) + abs(vMixZPos.z));
+                   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.24, 0.022, 0.024), chestBlood * 0.62);
+                  `,
+                )
+                .replace(
+                  '#include <lights_fragment_end>',
+                  `#include <lights_fragment_end>
+                   float mzRim = pow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 3.0);
+                   reflectedLight.indirectDiffuse += vec3(0.034, 0.042, 0.050) * mzRim;
+                  `,
+                );
+            };
+          }
           obj.material = zMat;
         }
         obj.castShadow = true;
@@ -4679,9 +4944,19 @@ const hpFillMats: Record<ZombieArchetype, THREE.MeshBasicMaterial> = {
 
 const beaconGeo = new THREE.OctahedronGeometry(0.22, 0);
 const beaconMat = new THREE.MeshBasicMaterial({ color: 0x00f5d4 });
-const civShirtTints = [0xe2e8f0, 0x94a3b8, 0xd6d3d1, 0x78909c, 0xcbd5e1, 0xbcaaa4, 0x9ca3af];
-const civPantTints = [0x334155, 0x475569, 0x3b4252, 0x3f3f46, 0x52525b];
-const civSkinTones = [0xe8c8b4, 0xd4a98c, 0xb88668, 0x8d5b3e, 0xf0d5c4, 0xa47152];
+const civShirtTints = [
+  0xf4f6f8, // Crisp Miami Linen
+  0x5b82a6, // Ocean Chambray
+  0xc87a5b, // Sunbaked Terracotta
+  0x5f7464, // Tropical Olive
+  0x2c4668, // Biscayne Navy Polo
+  0xd8cbb8, // Warm Sand Cotton
+  0xa85566, // Muted Coral Henley
+  0x7c8b99, // Harbor Slate
+  0x6b4c5e, // Plum Casual
+];
+const civPantTints = [0x334155, 0x4b5563, 0x6b5e4c, 0x2c384a, 0x8b7e6a, 0x3f4652];
+const civSkinTones = [0xeccbb6, 0xd8ad90, 0xbc896a, 0x8f5d40, 0xf2d7c6, 0xa67354];
 const civShirtColors = [0xd6d3d1, 0x64748b, 0x94a3b8, 0x475569, 0x78716c, 0xa8a29e, 0xe2e8f0];
 const civTopMats = civShirtColors.map(
   (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.78 }),
@@ -4713,9 +4988,29 @@ export function buildRealisticCivilian(
   root.add(ao);
 
   const cloned = SkeletonUtils.clone(readyPlayerGltf.scene);
-  // Average adult height 5'8"–6'0" (1.73–1.83 m) so 6'2" (1.88 m) APEX is realistically ~2–5 in taller
-  const heightScale = 0.95 + (seed % 4) * 0.02;
-  cloned.scale.setScalar(heightScale);
+  const isRPMBase = cloned.getObjectByName('Wolf3D_Head') !== undefined;
+  const isSoldierBase = cloned.getObjectByName('vanguard_Mesh') !== undefined;
+  const isMichelleBase =
+    !isRPMBase &&
+    !isSoldierBase &&
+    (cloned.getObjectByName('Ch03') !== undefined ||
+      cloned.getObjectByName('mixamorig:Hips') !== undefined);
+  if (isSoldierBase) {
+    const charNode = cloned.getObjectByName('Character') ?? cloned.children[0];
+    if (charNode) {
+      charNode.quaternion.premultiply(
+        new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI),
+      );
+    }
+  }
+  // Realistic human stature diversity: 5'6"–5'9" women (Michelle), 6'0" SWAT Vanguard, 5'8"–6'0" men (RPM)
+  const heightScale = isMichelleBase
+    ? 1.04 + (seed % 4) * 0.022
+    : isSoldierBase
+      ? 0.99 + (seed % 3) * 0.015
+      : 0.95 + (seed % 4) * 0.02;
+  const widthTaper = isPolice ? 1.03 : 0.96 + (seed % 5) * 0.022;
+  cloned.scale.set(heightScale * widthTaper, heightScale, heightScale * widthTaper);
   root.add(cloned);
 
   let bones = calibrateHumanSkeleton(cloned);
@@ -4728,7 +5023,53 @@ export function buildRealisticCivilian(
     if (obj instanceof THREE.Mesh) {
       obj.receiveShadow = true;
       const orig = obj.material instanceof THREE.MeshStandardMaterial ? obj.material : null;
-      if (obj.name === 'Wolf3D_Headwear') {
+      if (isSoldierBase && orig) {
+        const swatMat = orig.clone();
+        swatMat.envMapIntensity = 1.3;
+        if (obj.name === 'vanguard_visor') {
+          swatMat.color.setHex(0x162436);
+          swatMat.roughness = 0.14;
+          swatMat.metalness = 0.82;
+        } else {
+          // Tactical VCPD SWAT dark navy / urban slate armor tint
+          swatMat.color.multiply(new THREE.Color(seed % 2 === 0 ? 0x8ea4c8 : 0x9aa4b2));
+          swatMat.roughness = Math.max(0.46, orig.roughness);
+        }
+        obj.material = swatMat;
+        obj.castShadow = true;
+        shadowMeshes.push(obj);
+      } else if (isMichelleBase && orig) {
+        const femMat = orig.clone();
+        femMat.envMapIntensity = 1.24;
+        const shirtShift = new THREE.Color(civShirtTints[topIdx]);
+        femMat.onBeforeCompile = (shader) => {
+          shader.uniforms.uFemTint = { value: shirtShift };
+          shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', '#include <common>\nuniform vec3 uFemTint;')
+            .replace(
+              '#include <color_fragment>',
+              `#include <color_fragment>
+               // Re-tint only high-saturation fabric regions so skin, hair, eyes, and white sneakers stay natural!
+               float maxCh = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
+               float minCh = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
+               float satCh = maxCh - minCh;
+               float isTurquoiseTop = smoothstep(0.14, 0.30, satCh) * step(diffuseColor.r, diffuseColor.g + 0.04);
+               float lumCh = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+               diffuseColor.rgb = mix(diffuseColor.rgb, uFemTint * (0.45 + lumCh * 0.95), isTurquoiseTop * 0.85);
+              `,
+            )
+            .replace(
+              '#include <lights_fragment_end>',
+              `#include <lights_fragment_end>
+               float femRim = pow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 2.9);
+               reflectedLight.indirectDiffuse += (diffuseColor.rgb * 0.22 + vec3(0.024, 0.022, 0.022)) * femRim;
+              `,
+            );
+        };
+        obj.material = femMat;
+        obj.castShadow = true;
+        shadowMeshes.push(obj);
+      } else if (obj.name === 'Wolf3D_Headwear') {
         obj.visible = seed % 3 === 0;
       } else if (obj.name === 'Wolf3D_Beard') {
         obj.visible = seed % 2 === 1;
@@ -4737,7 +5078,19 @@ export function buildRealisticCivilian(
         if (!mat) {
           mat = orig.clone();
           mat.color.setHex(civShirtTints[topIdx]);
-          if (mat.normalMap) mat.normalScale = new THREE.Vector2(1.4, 1.4);
+          mat.roughness = 0.76;
+          mat.envMapIntensity = 1.22;
+          if (mat.normalMap) mat.normalScale = new THREE.Vector2(1.6, 1.6);
+          mat.customProgramCacheKey = () => 'apex-civ-cloth-sheen-v1';
+          mat.onBeforeCompile = (shader) => {
+            shader.fragmentShader = shader.fragmentShader.replace(
+              '#include <lights_fragment_end>',
+              `#include <lights_fragment_end>
+               float clothRim = pow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 3.0);
+               reflectedLight.indirectDiffuse += diffuseColor.rgb * clothRim * 0.24;
+              `,
+            );
+          };
           cachedCivTopClones.set(topIdx, mat);
         }
         obj.material = mat;
@@ -4748,7 +5101,9 @@ export function buildRealisticCivilian(
         if (!mat) {
           mat = orig.clone();
           mat.color.setHex(civPantTints[botIdx]);
-          if (mat.normalMap) mat.normalScale = new THREE.Vector2(1.4, 1.4);
+          mat.roughness = 0.8;
+          mat.envMapIntensity = 1.2;
+          if (mat.normalMap) mat.normalScale = new THREE.Vector2(1.55, 1.55);
           cachedCivBotClones.set(botIdx, mat);
         }
         obj.material = mat;
@@ -4760,10 +5115,27 @@ export function buildRealisticCivilian(
         if (!mat) {
           mat = orig.clone();
           mat.color.setHex(civSkinTones[skinIdx]);
-          mat.roughness = 0.68;
+          mat.roughness = 0.58;
+          mat.envMapIntensity = 1.22;
+          if (mat.normalMap) mat.normalScale = new THREE.Vector2(1.38, 1.38);
+          mat.customProgramCacheKey = () => 'apex-human-skin-sss-v1';
+          mat.onBeforeCompile = (shader) => {
+            shader.fragmentShader = shader.fragmentShader.replace(
+              '#include <lights_fragment_end>',
+              `#include <lights_fragment_end>
+               // Warm dermal subsurface wrap & peach-fuzz grazing rim so facial features read crisply in shade
+               float skinRim = pow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 2.8);
+               reflectedLight.indirectDiffuse += (diffuseColor.rgb * vec3(1.08, 0.86, 0.78) * 0.22 + vec3(0.026, 0.022, 0.020)) * skinRim;
+              `,
+            );
+          };
           cachedCivSkinClones.set(key, mat);
         }
         obj.material = mat;
+        if (obj.name === 'Wolf3D_Head') {
+          obj.castShadow = true;
+          shadowMeshes.push(obj);
+        }
       }
     }
   });
@@ -4794,34 +5166,136 @@ export function buildRealisticCivilian(
   beaconMesh.visible = false;
   root.add(beaconMesh);
 
-  // Subtle everyday handheld props on non-police civilians (phones, coffee cups, tote bags)
-  if (!isPolice && bones.rightHand && seed % 3 !== 2) {
-    const propVariant = seed % 3;
-    const handProp = new THREE.Group();
-    if (propVariant === 0) {
-      // Glowing smartphone
-      const phone = new THREE.Mesh(
-        new THREE.BoxGeometry(0.075, 0.14, 0.014),
-        new THREE.MeshBasicMaterial({ color: 0x1e293b }),
-      );
-      const screen = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.064, 0.12),
-        new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
-      );
-      screen.position.z = 0.008;
-      handProp.add(phone, screen);
-      handProp.position.set(0.02, 0.07, 0.04);
-      handProp.rotation.set(-0.4, 0, 0.2);
-    } else {
-      // Iced coffee cup or bodega bag
-      const cup = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.038, 0.028, 0.125, 8),
-        new THREE.MeshStandardMaterial({ color: propVariant === 1 ? 0xf8fafc : 0xc2854c, roughness: 0.6 }),
-      );
-      handProp.add(cup);
-      handProp.position.set(0.015, 0.06, 0.035);
+  cloned.updateMatrixWorld(true);
+  const attachMeterScaledAccessory = (cb: CalibratedBone | undefined, acc: THREE.Object3D) => {
+    if (!cb) return;
+    const ws = Math.abs(cb.bone.getWorldScale(new THREE.Vector3()).y) || 1;
+    acc.scale.multiplyScalar((cloned.scale.y || 1) / ws);
+    cb.bone.add(acc);
+  };
+
+  // Mount 3D tactical service pistol in LeftHand for SWAT Soldier police rigs (barrel aligned along +Y bone axis)
+  if (isPolice && isSoldierBase && bones.leftHand) {
+    const gunGroup = new THREE.Group();
+    const gunMetal = new THREE.MeshStandardMaterial({ color: 0x1b1f26, roughness: 0.34, metalness: 0.82 });
+    const gripMat = new THREE.MeshStandardMaterial({ color: 0x111317, roughness: 0.75, metalness: 0.12 });
+    const slide = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.19, 0.044), gunMetal);
+    slide.position.set(0, 0.11, 0.015);
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.030, 0.055, 0.105), gripMat);
+    grip.position.set(0, 0.045, -0.028);
+    grip.rotation.x = 0.22;
+    const tacLight = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.009, 0.009, 0.055, 8),
+      gunMetal,
+    );
+    tacLight.position.set(0, 0.13, -0.014);
+    gunGroup.add(slide, grip, tacLight);
+    attachMeterScaledAccessory(bones.leftHand, gunGroup);
+  }
+
+  // Sculpted 3D wearable civilian details (sunglasses, baseball caps, backpacks, headphones, wristwatches & handheld props)
+  if (!isPolice) {
+    // 1. Eyewear: Miami Wayfarer / Aviator Sunglasses (~45% of street pedestrians)
+    if (bones.head && seed % 9 < 4) {
+      const glasses = new THREE.Group();
+      const frameMat = new THREE.MeshStandardMaterial({
+        color: seed % 2 === 0 ? 0x16181d : 0xc69c4e,
+        roughness: 0.28,
+        metalness: seed % 2 === 0 ? 0.25 : 0.85,
+      });
+      const lensMat = new THREE.MeshPhysicalMaterial({
+        color: seed % 3 === 0 ? 0x0b1622 : 0x1c140e,
+        roughness: 0.08,
+        metalness: 0.35,
+        clearcoat: 1.0,
+      });
+      const leftLens = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.034, 0.012), lensMat);
+      leftLens.position.set(0.034, 0.072, 0.102);
+      const rightLens = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.034, 0.012), lensMat);
+      rightLens.position.set(-0.034, 0.072, 0.102);
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.132, 0.008, 0.014), frameMat);
+      bridge.position.set(0, 0.084, 0.101);
+      glasses.add(leftLens, rightLens, bridge);
+      attachMeterScaledAccessory(bones.head, glasses);
     }
-    bones.rightHand.bone.add(handProp);
+
+    // 2. Baseball Cap / Sun Visor (~25% of civilians without built-in RPM headwear)
+    if (bones.head && !isMichelleBase && seed % 3 !== 0 && seed % 4 === 1) {
+      const cap = new THREE.Group();
+      const capCol = [0x1e3a5f, 0xd8d2c5, 0x991b1b, 0x27352a][seed % 4];
+      const capMat = new THREE.MeshStandardMaterial({ color: capCol, roughness: 0.82 });
+      const crown = new THREE.Mesh(
+        new THREE.SphereGeometry(0.108, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+        capMat,
+      );
+      crown.position.set(0, 0.105, -0.004);
+      const brim = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.010, 0.095), capMat);
+      brim.position.set(0, 0.102, 0.105);
+      brim.rotation.x = 0.12;
+      cap.add(crown, brim);
+      attachMeterScaledAccessory(bones.head, cap);
+    }
+
+    // 3. Daypack Backpack with Shoulder Straps (~30% of pedestrians/tourists)
+    if (bones.chest && seed % 10 < 3) {
+      const pack = new THREE.Group();
+      const packCol = [0x27303f, 0x6b4f3a, 0x3f4d3b, 0x7c2d12][seed % 4];
+      const packMat = new THREE.MeshStandardMaterial({ color: packCol, roughness: 0.78 });
+      const strapMat = new THREE.MeshStandardMaterial({ color: 0x181a1f, roughness: 0.85 });
+      const bag = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.34, 0.13), packMat);
+      bag.position.set(0, 0.06, -0.145);
+      bag.castShadow = true;
+      const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.16, 0.045), packMat);
+      pocket.position.set(0, -0.01, -0.22);
+      const lStrap = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.28, 0.19), strapMat);
+      lStrap.position.set(0.095, 0.09, -0.01);
+      const rStrap = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.28, 0.19), strapMat);
+      rStrap.position.set(-0.095, 0.09, -0.01);
+      pack.add(bag, pocket, lStrap, rStrap);
+      attachMeterScaledAccessory(bones.chest, pack);
+    }
+
+    // 4. Metallic / Sport Wristwatch on Left Wrist (~50% of civilians)
+    if (bones.leftForeArm && seed % 2 === 0) {
+      const watch = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.036, 0.036, 0.022, 10),
+        new THREE.MeshStandardMaterial({
+          color: seed % 4 === 0 ? 0xd4af37 : 0x94a3b8,
+          roughness: 0.25,
+          metalness: 0.88,
+        }),
+      );
+      watch.position.set(0, 0.21, 0);
+      attachMeterScaledAccessory(bones.leftForeArm, watch);
+    }
+
+    // 5. Everyday handheld props (smartphones, iced coffee cups, bodega bags)
+    if (bones.rightHand && seed % 3 !== 2) {
+      const propVariant = seed % 3;
+      const handProp = new THREE.Group();
+      if (propVariant === 0) {
+        const phone = new THREE.Mesh(
+          new THREE.BoxGeometry(0.075, 0.14, 0.014),
+          new THREE.MeshBasicMaterial({ color: 0x1e293b }),
+        );
+        const screen = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.064, 0.12),
+          new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
+        );
+        screen.position.z = 0.008;
+        handProp.add(phone, screen);
+        handProp.position.set(0.02, 0.07, 0.04);
+        handProp.rotation.set(-0.4, 0, 0.2);
+      } else {
+        const cup = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.038, 0.028, 0.125, 8),
+          new THREE.MeshStandardMaterial({ color: propVariant === 1 ? 0xf8fafc : 0xc2854c, roughness: 0.6 }),
+        );
+        handProp.add(cup);
+        handProp.position.set(0.015, 0.06, 0.035);
+      }
+      attachMeterScaledAccessory(bones.rightHand, handProp);
+    }
   }
 
   return {

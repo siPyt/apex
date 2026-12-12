@@ -388,7 +388,7 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
     metalness: 0.0,
     clearcoat: 0.06,
     clearcoatRoughness: 0.42,
-    envMapIntensity: 0.62,
+    envMapIntensity: 1.08,
   });
 
   mat.onBeforeCompile = (shader) => {
@@ -551,7 +551,7 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
 
          vec2 cloudDrift = vWorldRoadXZ * 0.011 + vec2(uWorldTime * 0.18, uWorldTime * 0.07);
          float cloudPatch = 0.5 + 0.5 * sin(cloudDrift.x + cos(cloudDrift.y * 0.8) * 1.4) * cos(cloudDrift.y);
-         float cloudShade = mix(0.86, 1.0, smoothstep(0.28, 0.72, cloudPatch));
+         float cloudShade = mix(0.93, 1.0, smoothstep(0.28, 0.72, cloudPatch));
 
          if (inSidewalkOrPlaza) {
            // Crisp poured-concrete 1.25m sidewalk tiles & subtle limestone variation (sharp at street height!)
@@ -570,18 +570,18 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
            if (inCornerApron) {
              concreteCol = mix(concreteCol, vec3(0.56, 0.44, 0.16), 0.72);
            }
-           // Analytical curb-edge & building-perimeter Ambient Occlusion grime
+           // Analytical curb-edge & building-perimeter Ambient Occlusion (subtle contact crease without darkening shaded sidewalks)
            float distCurb = min(ax - 12.97, az - 12.97);
-           float curbEdgeAO = mix(0.64, 1.0, smoothstep(0.0, 0.95, distCurb));
+           float curbEdgeAO = mix(0.84, 1.0, smoothstep(0.0, 0.75, distCurb));
            float distPlaza = min(abs(ax - 18.75), abs(az - 18.75));
            bool nearBuildingEdge = (ax >= 17.6 && az >= 17.6);
-           float buildingEdgeAO = nearBuildingEdge ? mix(0.56, 1.0, smoothstep(0.0, 1.8, distPlaza)) : 1.0;
+           float buildingEdgeAO = nearBuildingEdge ? mix(0.82, 1.0, smoothstep(0.0, 1.1, distPlaza)) : 1.0;
            diffuseColor.rgb = concreteCol * curbEdgeAO * buildingEdgeAO * cloudShade;
          } else {
-           // Deep sun-baked Florida asphalt with mineral aggregate sparkle & zero hash checker noise
+           // Sun-bleached Florida limestone-aggregate asphalt (clear & readable inside building shadows)
            float fineTooth = roadHash21(floor(vWorldRoadXZ * 22.0));
-           vec3 rawAsphalt = mix(vec3(0.125, 0.131, 0.140), vec3(0.215, 0.222, 0.234), clamp(stoneLuma * 2.1, 0.0, 1.0));
-           rawAsphalt *= mix(0.90, 1.12, microRoughSample) * (0.94 + fineTooth * 0.12);
+           vec3 rawAsphalt = mix(vec3(0.180, 0.188, 0.200), vec3(0.282, 0.292, 0.306), clamp(stoneLuma * 2.1, 0.0, 1.0));
+           rawAsphalt *= mix(0.92, 1.12, microRoughSample) * (0.95 + fineTooth * 0.10);
 
            // Clean directional tire-wear tracks & subtle curbside parking-stall oil patina
            float nsRut = smoothstep(12.2, 14.5, az) * (
@@ -630,10 +630,10 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
              ax > 12.97 ? abs(az - 12.97) : 10.0
            );
            float gutterProx = 1.0 - smoothstep(0.0, 1.65, dGutter);
-           float gutterAO = mix(0.44, 1.0, smoothstep(0.0, 1.35, dGutter));
+           float gutterAO = mix(0.76, 1.0, smoothstep(0.0, 1.05, dGutter));
            float wetAmt = clamp(uRoadWetness, 0.0, 1.0);
            float puddlePool = computeRainPoolMask(vWorldRoadXZ, gutterProx) * wetAmt;
-           float wetDarken = (1.0 - 0.32 * wetAmt) * mix(1.0, 0.60, puddlePool);
+           float wetDarken = (1.0 - 0.18 * wetAmt) * mix(1.0, 0.78, puddlePool);
 
            vec3 baseSurf = asphaltCol * gutterAO * wetDarken;
            baseSurf = mix(baseSurf, yellowPaint * (1.0 - puddlePool * 0.25), marks.y * paintWear);
@@ -767,7 +767,7 @@ export function createHighwayDeckMaterial(texLoader: THREE.TextureLoader): THREE
     metalness: 0.04,
     clearcoat: 0.06,
     clearcoatRoughness: 0.42,
-    envMapIntensity: 0.65,
+    envMapIntensity: 1.08,
   });
 
   mat.onBeforeCompile = (shader) => {
@@ -873,8 +873,8 @@ export function createHighwayDeckMaterial(texLoader: THREE.TextureLoader): THREE
            float ribBeat = 1.0 - 0.16 * (1.0 - smoothstep(0.0, 0.22, abs(fract(vHwyLocalM.x / 6.0) - 0.5) * 6.0));
            float scupperCycle = abs(fract(vHwyLocalM.x / 18.0) - 0.5) * 18.0;
            float scupperStain = 1.0 - 0.22 * (1.0 - smoothstep(0.08, 0.32, scupperCycle));
-           vec3 girderConcrete = vec3(0.42, 0.41, 0.39) * mix(0.84, 1.14, luma) * ribBeat * scupperStain;
-           if (vHwyLocalN.y < -0.5) girderConcrete *= 0.72; // Natural underside shadow soffit
+           vec3 girderConcrete = vec3(0.46, 0.45, 0.43) * mix(0.86, 1.14, luma) * ribBeat * scupperStain;
+           if (vHwyLocalN.y < -0.5) girderConcrete *= 0.88; // Soft underside soffit shading without blackening underpasses
            diffuseColor.rgb = girderConcrete;
          }
         `,
@@ -1169,7 +1169,7 @@ export function createUltraHDGlassTowerMaterial(texLoader?: THREE.TextureLoader)
       .replace(
         '#include <aomap_fragment>',
         `#include <aomap_fragment>
-         float groundContactAOG = mix(0.42, 1.0, smoothstep(0.0, 4.6, vWorldPosGlass.y)) * gFacadeCavityAO;
+         float groundContactAOG = mix(0.84, 1.0, smoothstep(0.0, 0.9, vWorldPosGlass.y)) * mix(1.0, gFacadeCavityAO, 0.45);
          reflectedLight.indirectDiffuse *= groundContactAOG;
          reflectedLight.directDiffuse *= mix(1.0, groundContactAOG, 0.42);
          #if defined( USE_ENVMAP ) && defined( STANDARD )
@@ -1423,7 +1423,7 @@ export function createArtDecoStuccoMaterial(texLoader?: THREE.TextureLoader): TH
       .replace(
         '#include <aomap_fragment>',
         `#include <aomap_fragment>
-         float groundContactAOD = mix(0.40, 1.0, smoothstep(0.0, 4.2, vWorldPosDeco.y)) * gDecoCavityAO;
+         float groundContactAOD = mix(0.84, 1.0, smoothstep(0.0, 0.9, vWorldPosDeco.y)) * mix(1.0, gDecoCavityAO, 0.45);
          reflectedLight.indirectDiffuse *= groundContactAOD;
          reflectedLight.directDiffuse *= mix(1.0, groundContactAOD, 0.45);
          #if defined( USE_ENVMAP ) && defined( STANDARD )
@@ -1610,7 +1610,7 @@ export function createSuburbanHouseMaterial(texLoader?: THREE.TextureLoader): TH
       .replace(
         '#include <aomap_fragment>',
         `#include <aomap_fragment>
-         float groundContactAOS = mix(0.42, 1.0, smoothstep(0.0, 3.6, vWorldPosSub.y)) * gSubCavityAO;
+         float groundContactAOS = mix(0.85, 1.0, smoothstep(0.0, 0.85, vWorldPosSub.y)) * mix(1.0, gSubCavityAO, 0.45);
          reflectedLight.indirectDiffuse *= groundContactAOS;
          reflectedLight.directDiffuse *= mix(1.0, groundContactAOS, 0.42);
          #if defined( USE_ENVMAP ) && defined( STANDARD )
@@ -1762,7 +1762,7 @@ export function createArchitecturalPodiumMaterial(texLoader?: THREE.TextureLoade
       .replace(
         '#include <aomap_fragment>',
         `#include <aomap_fragment>
-         float podAO = mix(0.38, 1.0, smoothstep(0.0, 4.4, vWorldPosPod.y));
+         float podAO = mix(0.84, 1.0, smoothstep(0.0, 0.9, vWorldPosPod.y));
          reflectedLight.indirectDiffuse *= podAO;
          reflectedLight.directDiffuse *= mix(1.0, podAO, 0.45);
          #if defined( USE_ENVMAP ) && defined( STANDARD )
@@ -1867,7 +1867,7 @@ export function createWeatheredConcreteMaterial(
       .replace(
         '#include <aomap_fragment>',
         `#include <aomap_fragment>
-         float concAO = mix(0.38, 1.0, smoothstep(-0.2, 4.2, vWorldPosConc.y));
+         float concAO = mix(0.84, 1.0, smoothstep(-0.2, 0.9, vWorldPosConc.y));
          reflectedLight.indirectDiffuse *= concAO;
          reflectedLight.directDiffuse *= mix(1.0, concAO, 0.45);
         `,
@@ -1902,16 +1902,16 @@ export function createGroundContactShadowMaterial(mode: 'vehicle' | 'building' =
         const qy = Math.max(0, ry - 0.58) / 0.42;
         const dist = Math.hypot(qx, qy);
         const core = Math.max(0, 1 - dist);
-        alpha = Math.pow(core, 1.75) * 0.78;
+        alpha = Math.pow(core, 1.75) * 0.52;
       } else {
-        // Architectural building footprint perimeter AO skirt
+        // Subtle architectural building footprint perimeter AO seam (never blackens shaded sidewalks)
         const rx = Math.abs(nx);
         const ry = Math.abs(ny);
         const qx = Math.max(0, rx - 0.72) / 0.28;
         const qy = Math.max(0, ry - 0.72) / 0.28;
         const dist = Math.hypot(qx, qy);
         const core = Math.max(0, 1 - dist);
-        alpha = Math.pow(core, 1.65) * 0.58;
+        alpha = Math.pow(core, 1.65) * 0.18;
       }
       const idx = (y * s + x) * 4;
       img.data[idx] = 4;

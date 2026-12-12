@@ -55,7 +55,7 @@ export function createLeonidaColorGradePass(
         vec4 tex = texture2D(tDiffuse, vUv);
         vec3 col = tex.rgb;
 
-        // 1. Multi-pixel Cavity / Micro-Ambient-Occlusion (grounds edges, crevices & contact shadows!)
+        // 1. Multi-pixel Cavity / Micro-Ambient-Occlusion (grounds sunlit edges & crevices while protecting shadows)
         vec2 stepUv = uTexel * 2.2;
         float lC = getLuma(col);
         float lN = getLuma(texture2D(tDiffuse, vUv + vec2(0.0, stepUv.y)).rgb);
@@ -63,22 +63,26 @@ export function createLeonidaColorGradePass(
         float lE = getLuma(texture2D(tDiffuse, vUv + vec2(stepUv.x, 0.0)).rgb);
         float lW = getLuma(texture2D(tDiffuse, vUv - vec2(stepUv.x, 0.0)).rgb);
         float localAvg = (lN + lS + lE + lW) * 0.25;
-        // Darken recessed cavities where center is darker than neighbors (pseudo-SSAO)
-        float cavity = clamp(localAvg - lC, 0.0, 0.25);
-        col *= 1.0 - cavity * 0.75;
+        float shadowProtect = smoothstep(0.16, 0.46, lC);
+        float cavity = clamp(localAvg - lC, 0.0, 0.22);
+        col *= 1.0 - cavity * 0.42 * shadowProtect;
+
+        // 1b. Natural eye-adapted skylight shadow fill so shaded building alleys, curbs & facades stay readable
+        float shadowWeight = 1.0 - smoothstep(0.02, 0.44, lC);
+        col += (vec3(0.022, 0.026, 0.034) + col * 0.46) * shadowWeight;
 
         // 2. Soft filmic highlight knee to prevent road/sky blowout
         col = col / (1.0 + max(vec3(0.0), col - 0.74) * 0.52);
 
         float luma = getLuma(col);
 
-        // 3. Grounded natural daylight / golden-hour color balance (rich deep shadows, warm sunlight)
+        // 3. Grounded natural daylight / golden-hour color balance (clean skylight shadows, warm sunlight)
         vec3 highlightTint = vec3(1.03, 1.005, 0.965);
-        vec3 shadowCool = vec3(0.96, 0.98, 1.02);
+        vec3 shadowCool = vec3(0.99, 1.01, 1.04);
         col *= mix(shadowCool, highlightTint, smoothstep(0.18, 0.88, luma));
 
-        // 4. Crisp natural S-curve contrast (anchors black levels so materials look solid, not plastic)
-        col = mix(col, smoothstep(0.015, 0.985, col), 0.16);
+        // 4. Shadow-safe midtone contrast (never crushes dark shadow detail toward zero)
+        col = mix(col, smoothstep(0.0, 1.0, col), 0.08 * smoothstep(0.24, 0.58, luma));
 
         // 5. Restrained photorealistic vibrance (avoids toy/Roblox primary-color clipping)
         float maxC = max(col.r, max(col.g, col.b));
@@ -86,10 +90,10 @@ export function createLeonidaColorGradePass(
         float sat = maxC - minC;
         col = mix(vec3(getLuma(col)), col, 1.0 + 0.08 * (1.0 - sat) - 0.10 * smoothstep(0.55, 0.95, sat));
 
-        // 6. Subtle cinema lens vignette
+        // 6. Gentle optical lens vignette that keeps lower/outer street shadows clear
         vec2 d = vUv - 0.5;
-        float vig = 1.0 - dot(d, d) * 0.22;
-        col *= clamp(vig, 0.84, 1.0);
+        float vig = 1.0 - dot(d, d) * 0.11;
+        col *= clamp(vig, 0.94, 1.0);
 
         col += ditherNoise(gl_FragCoord.xy) * uDither;
         gl_FragColor = vec4(clamp(col, 0.0, 1.0), tex.a);

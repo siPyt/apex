@@ -717,6 +717,79 @@ export function buildCityHallLandmark(
     { x: cx, y: 0.056, z: cz - 2, w: 5.2, h: 0.02, d: 5.2, rotY: Math.PI / 4, color: brassCol },
   );
 
+  // 3D Classical Cast-Bronze Civic Justice Monument Statue on Stepped Travertine & Brass Pedestal (`cx, cz - 2`)
+  trimStoneBoxes.push(
+    { x: cx, y: 0.24, z: cz - 2, w: 2.35, h: 0.38, d: 2.35, color: warmStone },
+    { x: cx, y: 0.88, z: cz - 2, w: 1.65, h: 0.92, d: 1.65, color: paleCream },
+    { x: cx, y: 1.42, z: cz - 2, w: 1.88, h: 0.18, d: 1.88, color: warmStone },
+  );
+  brassMetalBoxes.push(
+    { x: cx, y: 0.88, z: cz - 2 - 0.84, w: 1.05, h: 0.44, d: 0.05, color: brassCol },
+    { x: cx, y: 0.88, z: cz - 2 + 0.84, w: 1.05, h: 0.44, d: 0.05, color: brassCol },
+  );
+  const bronzePatinaMat = new THREE.MeshStandardMaterial({
+    color: 0x5c4a32,
+    roughness: 0.34,
+    metalness: 0.84,
+    envMapIntensity: 1.35,
+  });
+  const statueGroup = new THREE.Group();
+  statueGroup.position.set(cx, 1.51, cz - 2);
+  // Draped classical robe lower column + contrapposto torso + shoulders + head + raised torch/scales arms
+  const robeBase = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.48, 1.25, 14), bronzePatinaMat);
+  robeBase.position.y = 0.62;
+  const statueTorso = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.29, 0.86, 12), bronzePatinaMat);
+  statueTorso.position.y = 1.62;
+  const statueHead = new THREE.Mesh(new THREE.SphereGeometry(0.19, 12, 10), bronzePatinaMat);
+  statueHead.position.set(0, 2.24, 0.02);
+  const crownLaurel = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.032, 6, 16), sharedBrassMat);
+  crownLaurel.rotation.x = Math.PI * 0.48;
+  crownLaurel.position.set(0, 2.31, 0.02);
+  const rightTorchArm = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.095, 0.92, 10), bronzePatinaMat);
+  rightTorchArm.position.set(-0.42, 2.28, 0.08);
+  rightTorchArm.rotation.z = 0.28;
+  const torchFlame = new THREE.Mesh(
+    new THREE.ConeGeometry(0.13, 0.34, 10),
+    new THREE.MeshStandardMaterial({
+      color: 0xffd166,
+      emissive: new THREE.Color(0xf59e0b),
+      emissiveIntensity: 0.75,
+      roughness: 0.25,
+      metalness: 0.6,
+    }),
+  );
+  torchFlame.position.set(-0.55, 2.84, 0.08);
+  const leftScaleArm = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.095, 0.78, 10), bronzePatinaMat);
+  leftScaleArm.position.set(0.46, 1.86, 0.16);
+  leftScaleArm.rotation.set(0.45, 0, -0.62);
+  const scaleBeam = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.035, 0.035), sharedBrassMat);
+  scaleBeam.position.set(0.68, 1.98, 0.34);
+  statueGroup.add(
+    robeBase,
+    statueTorso,
+    statueHead,
+    crownLaurel,
+    rightTorchArm,
+    torchFlame,
+    leftScaleArm,
+    scaleBeam,
+  );
+  statueGroup.traverse((m) => {
+    if (m instanceof THREE.Mesh) {
+      m.castShadow = true;
+      m.receiveShadow = true;
+    }
+  });
+  scene.add(statueGroup);
+  registerCollider({
+    minX: cx - 1.18,
+    maxX: cx + 1.18,
+    minZ: cz - 3.18,
+    maxZ: cz - 0.82,
+    roofY: 4.4,
+    skipCameraCollide: true,
+  });
+
   // 8 Double-Height Fluted Marble Rotunda Columns supporting the 2nd-floor Balcony!
   for (let i = 0; i < 8; i++) {
     const ang = (i / 8) * Math.PI * 2 + Math.PI / 8;

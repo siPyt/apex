@@ -279,14 +279,25 @@ function zombieMaterial(base: THREE.Material, tint: number): THREE.Material {
   if (!(base instanceof THREE.MeshStandardMaterial)) return base;
   const m = base.clone();
   m.color.multiply(new THREE.Color(tint));
-  m.roughness = Math.max(0.56, m.roughness);
+  m.roughness = Math.max(0.52, m.roughness);
+  m.envMapIntensity = 1.26;
+  if (m.normalMap) {
+    m.normalScale = new THREE.Vector2(1.45, 1.45);
+  }
   m.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <map_fragment>',
-      `#include <map_fragment>
-      float zLuma = max(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
-      diffuseColor.rgb *= min(pow(zLuma, -0.14), 1.45);`,
-    );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        float zLuma = max(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+        diffuseColor.rgb *= min(pow(zLuma, -0.16), 1.52);`,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+        float tripoRim = pow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 3.0);
+        reflectedLight.indirectDiffuse += (diffuseColor.rgb * 0.22 + vec3(0.032, 0.040, 0.050)) * tripoRim;`,
+      );
   };
   return m;
 }
@@ -571,60 +582,84 @@ export function animateTripoZombie(rig: TripoZombieRig, p: ZombieAnimParams): vo
   );
   pivot.position.y = (REST_LOWEST - lowest) * rig.tripo.scale;
 
-  // Pelvis & shoulders counter-rotate and the arms swing opposite the legs; all are zero at the sculpted phase
-  // (right arm forward) and peak half a cycle later
+  // Pelvis & shoulders counter-rotate and the arms/forearms/claws swing opposite the legs; all are zero at the
+  // sculpted phase (phi = pi/2 -> s = 1, mirror = 0, cos(phi) = 0) and peak half a cycle later
   const mirror = ((1 - s) / 2) * stride;
+  const cPhi = Math.cos(phi) * stride;
   b.hips.rotation.y = 0.24 * mirror;
-  b.chest.rotation.y = -0.32 * mirror;
-  b.spine.rotation.x = 0.05 * stride * Math.sin(2 * phi);
-  const back = mirror * (0.85 + ((seed * 37) % 10) / 33);
+  b.chest.rotation.y = -0.34 * mirror;
+  b.chest.rotation.z = 0.06 * cPhi;
+  b.spine.rotation.x = 0.06 * stride * Math.sin(2 * phi);
+  b.neck.rotation.x = -0.07 * mirror;
+  b.neck.rotation.y = 0.10 * mirror;
+  const back = mirror * (0.88 + ((seed * 37) % 10) / 33);
   const flail = Math.sin(phi * 2 + seed) * 0.06 * stride;
   b.rUpperArm.rotation.x = back + flail;
-  b.rForeArm.rotation.x = -back * 0.3;
-  b.lUpperArm.rotation.x = -back * 0.35 - flail;
-  b.lUpperArm.rotation.y = -back * 0.9;
+  b.rForeArm.rotation.x = -back * 0.36 - 0.14 * Math.max(0, cPhi);
+  b.rHand.rotation.x = -0.28 * mirror + 0.12 * cPhi;
+  b.lUpperArm.rotation.x = -back * 0.38 - flail;
+  b.lUpperArm.rotation.y = -back * 0.92;
+  b.lForeArm.rotation.x = -0.26 * mirror + 0.14 * Math.max(0, -cPhi);
+  b.lHand.rotation.x = -0.24 * mirror - 0.12 * cPhi;
   b.head.rotation.x = -0.05 * stride * Math.sin(2 * phi);
   b.head.rotation.y -= (b.hips.rotation.y + b.chest.rotation.y) * 0.7;
 
-  // Calm ominous breath & subtle gaze scan when standing (zero change when move == 1!)
+  // Menacing stalker breath, weight sway, and spasmodic claw flex when standing (zero change when move == 1!)
   const calm = 1 - move;
   const heave = Math.sin(p.time * 3.1 + seed);
   const sway = Math.sin(p.time * 1.4 + seed * 2.1);
-  b.hips.rotation.y += sway * 0.045 * calm;
-  b.hips.rotation.z += sway * 0.02 * calm;
-  b.chest.rotation.x += heave * 0.045 * calm;
-  b.chest.rotation.y -= sway * 0.04 * calm;
-  b.rUpperArm.rotation.x += heave * 0.07 * calm;
-  b.rForeArm.rotation.x -= heave * 0.06 * calm;
-  b.lUpperArm.rotation.y += heave * 0.06 * calm;
-  b.head.rotation.x -= heave * 0.045 * calm;
-  b.head.rotation.y += Math.sin(p.time * 1.1 + seed * 3.1) * 0.1 * calm;
+  const clawTwitch = Math.sin(p.time * 6.3 + seed * 1.7);
+  b.hips.rotation.y += sway * 0.055 * calm;
+  b.hips.rotation.z += sway * 0.026 * calm;
+  b.chest.rotation.x += heave * 0.05 * calm;
+  b.chest.rotation.y -= sway * 0.048 * calm;
+  b.neck.rotation.z += sway * 0.03 * calm;
+  b.rUpperArm.rotation.x += heave * 0.08 * calm;
+  b.rForeArm.rotation.x -= heave * 0.07 * calm;
+  b.rHand.rotation.x += clawTwitch * 0.12 * calm;
+  b.lUpperArm.rotation.y += heave * 0.07 * calm;
+  b.lHand.rotation.x -= clawTwitch * 0.12 * calm;
+  b.head.rotation.x -= heave * 0.05 * calm;
+  b.head.rotation.y += Math.sin(p.time * 1.1 + seed * 3.1) * 0.12 * calm;
 
   if (p.clawProgress > 0.001) {
-    // Windup -> slash -> recovery, lunging into the strike
+    // Windup -> slash -> recovery, lunging chest, neck & hooked hands into the strike
     const t = p.clawProgress;
     const wind = t < 0.28 ? smooth(t, 0, 0.28) : 1 - smooth(t, 0.28, 0.42);
     const slash = smooth(t, 0.28, 0.5) * (1 - smooth(t, 0.65, 1));
-    pivot.position.z += 0.2 * slash - 0.05 * wind;
-    // Arms stop short of straight overhead, where linear-blend skinning would crush the shoulder
+    pivot.position.z += 0.24 * slash - 0.06 * wind;
+    b.neck.rotation.x += -0.14 * wind + 0.18 * slash;
     if (p.clawVariant === 0) {
-      // Right-hand overhead rake
-      b.rUpperArm.rotation.x += -1.05 * wind + 0.5 * slash;
-      b.rForeArm.rotation.x += -0.6 * wind;
-      b.chest.rotation.y += -0.35 * wind + 0.45 * slash;
-      b.spine.rotation.x += -0.12 * wind + 0.22 * slash;
+      b.rUpperArm.rotation.x += -1.05 * wind + 0.52 * slash;
+      b.rForeArm.rotation.x += -0.62 * wind + 0.18 * slash;
+      b.rHand.rotation.x += 0.25 * wind - 0.42 * slash;
+      b.chest.rotation.y += -0.36 * wind + 0.48 * slash;
+      b.spine.rotation.x += -0.12 * wind + 0.24 * slash;
     } else if (p.clawVariant === 1) {
-      // Left-hand horizontal rip across the body
-      b.lUpperArm.rotation.y += 0.6 * wind - 1.25 * slash;
-      b.lUpperArm.rotation.x += -0.5 * wind - 0.3 * slash;
-      b.chest.rotation.y += 0.35 * wind - 0.45 * slash;
-      b.spine.rotation.x += 0.18 * slash;
+      b.lUpperArm.rotation.y += 0.62 * wind - 1.28 * slash;
+      b.lUpperArm.rotation.x += -0.52 * wind - 0.32 * slash;
+      b.lForeArm.rotation.x += -0.35 * wind + 0.15 * slash;
+      b.lHand.rotation.x += 0.22 * wind - 0.40 * slash;
+      b.chest.rotation.y += 0.36 * wind - 0.48 * slash;
+      b.spine.rotation.x += 0.20 * slash;
     } else {
-      // Twin-claw overhead tear
-      b.rUpperArm.rotation.x += -1.0 * wind + 0.45 * slash;
-      b.lUpperArm.rotation.x += -0.9 * wind + 0.35 * slash;
-      b.lUpperArm.rotation.y += -0.4 * wind;
-      b.spine.rotation.x += -0.2 * wind + 0.32 * slash;
+      b.rUpperArm.rotation.x += -1.02 * wind + 0.48 * slash;
+      b.lUpperArm.rotation.x += -0.92 * wind + 0.38 * slash;
+      b.lUpperArm.rotation.y += -0.42 * wind;
+      b.rHand.rotation.x += 0.24 * wind - 0.42 * slash;
+      b.lHand.rotation.x += 0.24 * wind - 0.42 * slash;
+      b.spine.rotation.x += -0.22 * wind + 0.34 * slash;
     }
+  }
+
+  const flinch = THREE.MathUtils.clamp(p.hitFlinch ?? 0, 0, 1);
+  if (flinch > 0.01) {
+    const fSide = p.hitSide ?? (seed % 2 === 0 ? 1 : -1);
+    b.spine.rotation.x -= 0.18 * flinch;
+    b.chest.rotation.x -= 0.16 * flinch;
+    b.chest.rotation.y += fSide * 0.30 * flinch;
+    b.chest.rotation.z += fSide * 0.14 * flinch;
+    b.head.rotation.x -= 0.32 * flinch;
+    b.head.rotation.y += fSide * 0.26 * flinch;
   }
 }

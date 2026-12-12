@@ -2095,5 +2095,138 @@ export function buildStreetPropsAndAtmosphere(
   cloudGroup.add(cloudInst);
   scene.add(cloudGroup);
 
+  // Heavy Throwable Sidewalk & Alley Props (Industrial Steel Dumpsters & Miami Street Taco/Hot-Dog Carts!)
+  const makeThrowableDumpsterGroup = (paintMat: THREE.MeshPhysicalMaterial): THREE.Group => {
+    const g = new THREE.Group();
+    const lidMat = new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.72, metalness: 0.18 });
+    const steelTrim = new THREE.MeshStandardMaterial({ color: 0x2b313a, roughness: 0.48, metalness: 0.72 });
+    const tub = new THREE.Mesh(new THREE.BoxGeometry(2.05, 1.24, 1.38), paintMat);
+    tub.position.y = 0.68;
+    tub.castShadow = true;
+    tub.receiveShadow = true;
+    g.add(tub);
+    for (const rz of [-0.42, 0, 0.42]) {
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(2.11, 0.09, 0.07), steelTrim);
+      rib.position.set(0, 0.72, rz);
+      g.add(rib);
+    }
+    for (const sx of [-1.06, 1.06]) {
+      const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.16, 1.15), steelTrim);
+      pocket.position.set(sx, 0.78, 0);
+      g.add(pocket);
+    }
+    const lidL = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.09, 1.42), lidMat);
+    lidL.position.set(-0.5, 1.34, 0);
+    lidL.rotation.x = 0.08;
+    const lidR = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.09, 1.42), lidMat);
+    lidR.position.set(0.5, 1.34, 0);
+    lidR.rotation.x = 0.08;
+    g.add(lidL, lidR);
+    return g;
+  };
+
+  const makeThrowableFoodCartGroup = (paintMat: THREE.MeshPhysicalMaterial): THREE.Group => {
+    const g = new THREE.Group();
+    const stainless = new THREE.MeshStandardMaterial({ color: 0xd6dde6, roughness: 0.24, metalness: 0.88 });
+    const canopyRed = new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.68 });
+    const tireMat = new THREE.MeshStandardMaterial({ color: 0x181a1e, roughness: 0.8 });
+    const cartBody = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.96, 0.98), paintMat);
+    cartBody.position.y = 0.72;
+    cartBody.castShadow = true;
+    cartBody.receiveShadow = true;
+    const counter = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.08, 1.06), stainless);
+    counter.position.y = 1.24;
+    const sneezeGlass = new THREE.Mesh(
+      new THREE.BoxGeometry(1.55, 0.36, 0.04),
+      new THREE.MeshPhysicalMaterial({ color: 0xdbeafe, roughness: 0.08, transparent: true, opacity: 0.45 }),
+    );
+    sneezeGlass.position.set(0, 1.44, 0.46);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 1.35, 8), stainless);
+    pole.position.set(0.35, 1.85, 0);
+    const umbrella = new THREE.Mesh(new THREE.ConeGeometry(1.25, 0.44, 10), canopyRed);
+    umbrella.position.set(0.35, 2.52, 0);
+    umbrella.castShadow = true;
+    for (const wz of [-0.52, 0.52]) {
+      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.08, 14), tireMat);
+      wheel.rotation.x = Math.PI / 2;
+      wheel.position.set(-0.25, 0.26, wz);
+      g.add(wheel);
+    }
+    g.add(cartBody, counter, sneezeGlass, pole, umbrella);
+    return g;
+  };
+
+  let throwPropIdx = 0;
+  for (let bx = -320; bx <= 320; bx += 80) {
+    for (let bz = -320; bz <= 320; bz += 80) {
+      if ((Math.abs(bx + bz) / 80) % 2 !== 0) continue;
+      const isCart = throwPropIdx % 2 === 1;
+      const px = bx + (isCart ? 16.4 : -17.2);
+      const pz = bz + (isCart ? 22.0 : -24.5);
+      const groundY = Math.max(0, getGroundHeightAt(px, pz, 0));
+      const colorHex = isCart ? (throwPropIdx % 4 === 1 ? 0xf59e0b : 0x0ea5e9) : (throwPropIdx % 4 === 0 ? 0x166534 : 0x1e3a8a);
+      const makePaint = () =>
+        new THREE.MeshPhysicalMaterial({
+          color: colorHex,
+          roughness: isCart ? 0.34 : 0.58,
+          metalness: isCart ? 0.25 : 0.45,
+          clearcoat: isCart ? 0.6 : 0.1,
+          envMapIntensity: 1.2,
+        });
+      const staticPaint = makePaint();
+      const staticGroup = isCart
+        ? makeThrowableFoodCartGroup(staticPaint)
+        : makeThrowableDumpsterGroup(staticPaint);
+      const rotY = (throwPropIdx % 2) * (Math.PI * 0.5);
+      staticGroup.position.set(px, groundY, pz);
+      staticGroup.rotation.y = rotY;
+      scene.add(staticGroup);
+
+      const halfW = isCart ? 0.92 : 1.05;
+      const halfL = isCart ? 0.55 : 0.72;
+      const halfH = isCart ? 0.95 : 0.72;
+      const propCol: BuildingCollider = {
+        minX: px - 1.0,
+        maxX: px + 1.0,
+        minZ: pz - 1.0,
+        maxZ: pz + 1.0,
+        roofY: groundY + halfH * 2,
+        disabled: false,
+        skipCameraCollide: true,
+      };
+      registerCollider(propCol);
+
+      const curIdx = throwPropIdx++;
+      liftableAssets.push({
+        id: 52000 + curIdx,
+        name: isCart ? 'Leonida Street Taco Cart' : 'Industrial Steel Dumpster',
+        category: 'prop',
+        x: px,
+        y: groundY + halfH,
+        z: pz,
+        rotY,
+        halfW,
+        halfH,
+        halfL,
+        sillOffsetY: 0.15,
+        colorHex,
+        claimed: false,
+        collider: propCol,
+        materializeMesh: () => {
+          propCol.disabled = true;
+          staticGroup.visible = false;
+          const dynPaint = makePaint();
+          const group = isCart
+            ? makeThrowableFoodCartGroup(dynPaint)
+            : makeThrowableDumpsterGroup(dynPaint);
+          group.position.set(px, groundY, pz);
+          group.rotation.y = rotY;
+          scene.add(group);
+          return { group, paintMat: dynPaint, wheels: [] };
+        },
+      });
+    }
+  }
+
   return { cloudGroup, trafficSignals };
 }

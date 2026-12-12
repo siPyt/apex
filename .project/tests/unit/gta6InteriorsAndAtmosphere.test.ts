@@ -236,4 +236,33 @@ describe('GTA 6 walk-in interiors, doors, and Leonida atmosphere', () => {
     expect(signColliders.length).toBe(7);
     warnSpy.mockRestore();
   });
+
+  it('fills building shadows with skylight hemisphere bounce, ambient GI, and anti-sun counter light', () => {
+    const scene = new THREE.Scene();
+    const ctrl = createLeonidaAtmosphereController({} as THREE.WebGLRenderer, scene);
+    const sun = new THREE.DirectionalLight();
+    const hemi = new THREE.HemisphereLight();
+    const ambient = new THREE.AmbientLight();
+    const bounce = new THREE.DirectionalLight();
+    const mockRenderer = { toneMappingExposure: 1.0 } as unknown as THREE.WebGLRenderer;
+
+    // Stub scene.environment probe generation without a live WebGL context by testing stepAdaptation
+    // after apply sets target intensities, or pre-seeding apply safely:
+    ctrl.stepAdaptation?.(10, false, sun, hemi, scene, mockRenderer, ambient, bounce);
+
+    expect(hemi.intensity).toBeGreaterThan(1.5);
+    expect(ambient.intensity).toBeGreaterThan(0.7);
+    expect(bounce.intensity).toBeGreaterThan(0.6);
+    // Warm concrete ground-bounce must never drop to near-black linear darkness
+    expect(hemi.groundColor.r).toBeGreaterThan(0.18);
+
+    // Stepping indoors lifts exposure and ambient shadow fill smoothly
+    const outdoorExp = mockRenderer.toneMappingExposure;
+    const outdoorAmb = ambient.intensity;
+    ctrl.stepAdaptation?.(10, true, sun, hemi, scene, mockRenderer, ambient, bounce);
+    expect(mockRenderer.toneMappingExposure).toBeGreaterThan(outdoorExp);
+    expect(ambient.intensity).toBeGreaterThan(outdoorAmb);
+
+    ctrl.dispose?.();
+  });
 });

@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { describe, expect, it } from 'vitest';
@@ -364,5 +366,109 @@ describe('Police officer rigging, left-hand gun raise, and natural walk/run', ()
     expect(leftPunchFist.z).toBeGreaterThan(0.45);
     expect(rightGuardFist.z).toBeLessThan(leftPunchFist.z - 0.35);
     expect(Math.abs(leftPunchFist.x + punchFist.x)).toBeLessThan(0.03);
+  });
+
+  it('articulates full 20-bone spine/clavicles in sprint, jump suspension, and civilian panic/distress', () => {
+    const rpm = makeReadyPlayerAPoseGLTF();
+    const hero = buildRealisticCivilian(rpm, 3, null, undefined, false);
+
+    // 1. Full sprint drives clavicles & ribcage counter-rotation (not frozen at restQuat)
+    animateHumanLocomotion(hero.bones, Math.PI / 2, 1.0, false, 1.2, 0, 0, {
+      turnBank: 0.5,
+      accelPitch: 0.6,
+    });
+    expect(hero.bones.chest!.bone.quaternion.angleTo(hero.bones.chest!.restQuat)).toBeGreaterThan(0.08);
+    expect(
+      hero.bones.leftShoulder!.bone.quaternion.angleTo(hero.bones.leftShoulder!.restQuat),
+    ).toBeGreaterThan(0.04);
+
+    // 2. Airborne jump ascent drives lead knee higher than descent landing prep
+    animateHumanLocomotion(hero.bones, 0, 0.7, false, 1.0, 0, 0, {
+      airborne: 1,
+      verticalVel: 10,
+    });
+    hero.root.updateMatrixWorld(true);
+    const ascentFootY = hero.bones.leftFoot!.bone.getWorldPosition(new THREE.Vector3()).y;
+
+    animateHumanLocomotion(hero.bones, 0, 0.7, false, 1.0, 0, 0, {
+      airborne: 1,
+      verticalVel: -10,
+    });
+    hero.root.updateMatrixWorld(true);
+    const descentFootY = hero.bones.leftFoot!.bone.getWorldPosition(new THREE.Vector3()).y;
+    expect(ascentFootY).toBeGreaterThan(descentFootY + 0.12);
+
+    // 3. Civilian panic raises protective hands higher than calm sprint, and distress wave raises hands above shoulders
+    animateHumanLocomotion(hero.bones, 0.4, 0.85, false, 2.0, 0, 0, { panicLevel: 0 });
+    hero.root.updateMatrixWorld(true);
+    const calmRunHandY = hero.bones.leftHand!.bone.getWorldPosition(new THREE.Vector3()).y;
+
+    animateHumanLocomotion(hero.bones, 0.4, 0.85, false, 2.0, 0, 0, { panicLevel: 1 });
+    hero.root.updateMatrixWorld(true);
+    const panicRunHandY = hero.bones.leftHand!.bone.getWorldPosition(new THREE.Vector3()).y;
+    expect(panicRunHandY).toBeGreaterThan(calmRunHandY + 0.1);
+
+    animateHumanLocomotion(hero.bones, 0, 0, false, 0.2, 0, 0, { distressWave: 1 });
+    hero.root.updateMatrixWorld(true);
+    const distressHandY = hero.bones.leftHand!.bone.getWorldPosition(new THREE.Vector3()).y;
+    expect(distressHandY).toBeGreaterThan(1.45);
+  });
+
+  it('calibrates real Michelle.glb female civilians/zombies and rotates Soldier.glb SWAT rigs to +Z with meter-scaled props', () => {
+    const loadRealHierarchy = (relFile: string): GLTF => {
+      const buf = fs.readFileSync(path.resolve(process.cwd(), relFile));
+      const jl = buf.readUInt32LE(12);
+      const parsed = JSON.parse(buf.subarray(20, 20 + jl).toString('utf8'));
+      const objs = parsed.nodes.map((n: Record<string, unknown>) => {
+        const o =
+          n.mesh !== undefined
+            ? new THREE.Mesh(
+                new THREE.BoxGeometry(0.1, 0.1, 0.1),
+                new THREE.MeshStandardMaterial(),
+              )
+            : new THREE.Object3D();
+        o.name = (n.name as string) || '';
+        if (Array.isArray(n.translation)) o.position.fromArray(n.translation as number[]);
+        if (Array.isArray(n.rotation)) o.quaternion.fromArray(n.rotation as number[]);
+        if (Array.isArray(n.scale)) o.scale.fromArray(n.scale as number[]);
+        return o;
+      });
+      parsed.nodes.forEach((n: { children?: number[] }, i: number) =>
+        (n.children || []).forEach((c: number) => objs[i].add(objs[c])),
+      );
+      const scene = new THREE.Group();
+      (parsed.scenes?.[parsed.scene ?? 0]?.nodes ?? [0]).forEach((r: number) =>
+        scene.add(objs[r]),
+      );
+      scene.updateWorldMatrix(true, true);
+      return { scene } as unknown as GLTF;
+    };
+
+    const michelle = loadRealHierarchy('public/assets/models/Michelle.glb');
+    const soldier = loadRealHierarchy('public/assets/models/Soldier.glb');
+
+    // Female civilian (seed 0 attaches sunglasses, backpack, wristwatch, and smartphone at 1:1 meter scale)
+    const femCiv = buildRealisticCivilian(michelle, 0, null, undefined, false);
+    animateHumanLocomotion(femCiv.bones, Math.PI / 2, 0.85, false, 1.0);
+    femCiv.root.updateMatrixWorld(true);
+    const femLeftArm = femCiv.bones.leftArm!.bone.getWorldPosition(new THREE.Vector3());
+    const femLeftFoot = femCiv.bones.leftFoot!.bone.getWorldPosition(new THREE.Vector3());
+    const femRightFoot = femCiv.bones.rightFoot!.bone.getWorldPosition(new THREE.Vector3());
+    expect(femLeftArm.x).toBeGreaterThan(0.05);
+    expect(femLeftFoot.z - femRightFoot.z).toBeGreaterThan(0.4);
+
+    // SWAT Soldier officer pre-rotates from -Z to +Z so leftArm is +X and pistol aims forward along +Z
+    const swat = buildRealisticCivilian(soldier, 2, null, undefined, true);
+    animateHumanLocomotion(swat.bones, 0, 0, false, 0, 0, 0, {
+      leftArmAim: 1,
+      leftArmPitch: 0,
+      leftArmRecoil: 0,
+    });
+    swat.root.updateMatrixWorld(true);
+    const swatLeftArm = swat.bones.leftArm!.bone.getWorldPosition(new THREE.Vector3());
+    const swatLeftHand = swat.bones.leftHand!.bone.getWorldPosition(new THREE.Vector3());
+    expect(swatLeftArm.x).toBeGreaterThan(0.15);
+    expect(swatLeftHand.z).toBeGreaterThan(0.4);
+    expect(swatLeftHand.y).toBeGreaterThan(1.3);
   });
 });

@@ -45,7 +45,7 @@ export function createBoxFacadeMaterial(
     metalness: 0.03,
     clearcoat: 1.0,
     clearcoatRoughness: 0.04,
-    envMapIntensity: 1.0,
+    envMapIntensity: 1.22,
   });
 
   const roof = opts.roofColor ?? new THREE.Color(0x4a4744);
@@ -267,7 +267,7 @@ export function createBoxFacadeMaterial(
              // Rain streaks & grime under sills, darker grounded base
              float streak = pow(0.5 + 0.5 * sin(u * 7.3 + sin(u * 1.9) * 2.0), 8.0) * 0.12;
              col *= 1.0 - streak * (1.0 - winMask);
-             col *= mix(0.62, 1.0, smoothstep(0.0, 1.4, v));
+             col *= mix(0.85, 1.0, smoothstep(0.0, 0.85, v));
              diffuseColor.rgb = col;
              gFacGlass = winMask;
            }

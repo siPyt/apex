@@ -137,5 +137,38 @@ describe('Realistic articulated zombies', () => {
       isRagdolling: false,
     });
     expect(rig.jawMeshes?.[0].morphTargetInfluences?.[0] ?? 0).toBeGreaterThan(0.75);
+
+    // Non-lethal bullet/shock hitFlinch whips chest & head sideways/back with snarling jaw open while legs keep running
+    animateZombieBiomechanics(rig, {
+      phase: 0.9,
+      speedRatio: 0.85,
+      seedId: 5,
+      time: 2.2,
+      clawProgress: 0,
+      clawVariant: 0,
+      isLeaping: false,
+      isRagdolling: false,
+      hitFlinch: 0,
+    });
+    const steadyChestQ = rig.bones.chest!.bone.quaternion.clone();
+    const steadyHeadQ = rig.bones.head!.bone.quaternion.clone();
+    const steadyLeftFootQ = rig.bones.leftFoot!.bone.quaternion.clone();
+
+    animateZombieBiomechanics(rig, {
+      phase: 0.9,
+      speedRatio: 0.85,
+      seedId: 5,
+      time: 2.2,
+      clawProgress: 0,
+      clawVariant: 0,
+      isLeaping: false,
+      isRagdolling: false,
+      hitFlinch: 1,
+      hitSide: 1,
+    });
+    expect(rig.bones.chest!.bone.quaternion.angleTo(steadyChestQ)).toBeGreaterThan(0.2);
+    expect(rig.bones.head!.bone.quaternion.angleTo(steadyHeadQ)).toBeGreaterThan(0.25);
+    expect(rig.bones.leftFoot!.bone.quaternion.angleTo(steadyLeftFootQ)).toBeLessThan(0.001);
+    expect(rig.jawMeshes?.[0].morphTargetInfluences?.[0] ?? 0).toBeGreaterThan(0.8);
   });
 });

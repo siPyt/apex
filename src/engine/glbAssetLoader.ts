@@ -15,6 +15,8 @@ export interface LoadedGameGLBs {
   zombieBruteTripo: GLTF | null;
   policeOfficerTripo: GLTF | null;
   npcLineupTripo: GLTF | null;
+  michelleGltf: GLTF | null;
+  soldierGltf: GLTF | null;
   districtCoast: GLTF | null;
   districtUrban: GLTF | null;
   districtNewYork: GLTF | null;
@@ -62,6 +64,8 @@ export function loadCoreGLBAssets(): Promise<LoadedGameGLBs> {
     loadOptionalTripoGlb('/assets/models/zombie_brute_tripo.glb'),
     loadOptionalTripoGlb('/assets/models/police_officer_tripo.glb'),
     loadOptionalTripoGlb('/assets/models/npc_lineup_tripo.glb'),
+    loadOptionalTripoGlb('/assets/models/Michelle.glb'),
+    loadOptionalTripoGlb('/assets/models/Soldier.glb'),
     loadOptionalTripoGlb('/assets/models/district_coast.glb'),
     loadOptionalTripoGlb('/assets/models/district_urban.glb'),
     loadOptionalTripoGlb('/assets/models/district_new_york.glb'),
@@ -79,6 +83,8 @@ export function loadCoreGLBAssets(): Promise<LoadedGameGLBs> {
     zombieBruteTripo,
     policeOfficerTripo,
     npcLineupTripo,
+    michelleGltf,
+    soldierGltf,
     districtCoast,
     districtUrban,
     districtNewYork,
@@ -96,6 +102,8 @@ export function loadCoreGLBAssets(): Promise<LoadedGameGLBs> {
     zombieBruteTripo,
     policeOfficerTripo,
     npcLineupTripo,
+    michelleGltf,
+    soldierGltf,
     districtCoast,
     districtUrban,
     districtNewYork,

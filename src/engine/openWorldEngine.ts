@@ -40,6 +40,7 @@ import {
   animateZombieBiomechanics,
   aimCalibratedLimb,
   poseCalibratedBone,
+  blendPoseCalibratedBone,
   poseHeroStraightPunch,
   poseDeadHumanRagdoll,
   synthesizePBRFromImage,
@@ -179,6 +180,8 @@ interface ActiveZombie {
   animPhase: number;
   grappledTargetId?: number | null;
   grappleTimer?: number;
+  hitFlinchTimer?: number;
+  hitFlinchSide?: number;
 }
 
 interface ActiveCivilian {
@@ -255,6 +258,8 @@ export class ApexOpenWorldEngine {
   private lastFrameAt = 0;
   private sunLight!: THREE.DirectionalLight;
   private hemiLight!: THREE.HemisphereLight;
+  private ambientFillLight!: THREE.AmbientLight;
+  private skyBounceLight!: THREE.DirectionalLight;
   private heroKeyLight!: THREE.PointLight;
   private atmoController!: LeonidaAtmosphereController;
   private atmoMode: LeonidaAtmosphereMode = 'sunset';
@@ -324,6 +329,9 @@ export class ApexOpenWorldEngine {
   private machPoseBlend = 0;
   private prevPlayerYaw = Math.PI;
   private bankRoll = 0;
+  private prevHorizSpeed = 0;
+  private heroAccelPitch = 0;
+  private heroAirborneBlend = 0;
   private castAnimTimer = 0;
   private castHandSide = 1;
   private punchAnimTimer = 0;
@@ -501,12 +509,21 @@ export class ApexOpenWorldEngine {
       this.composer.addPass(this.sharpenPass);
     }
 
-    this.hemiLight = new THREE.HemisphereLight(0x86aad8, 0x303848, 0.82);
+    this.hemiLight = new THREE.HemisphereLight(0xb8d8ff, 0x8f8578, 1.68);
     this.scene.add(this.hemiLight);
 
-    const shadowRes = isPhone ? 1024 : isTouchDevice ? 1536 : 2048;
-    const d = isPhone ? 60 : 68;
-    this.sunLight = new THREE.DirectionalLight(0xffcfa0, 2.02);
+    // Omnidirectional GI shadow-floor fill + anti-sun sky-bounce DirectionalLight so shaded building
+    // facades, alleys, porticoes, overpasses, and interiors always stay crisp and clearly visible.
+    this.ambientFillLight = new THREE.AmbientLight(0xdce8f8, 0.82);
+    this.scene.add(this.ambientFillLight);
+
+    this.skyBounceLight = new THREE.DirectionalLight(0xc4deff, 0.76);
+    this.skyBounceLight.castShadow = false;
+    this.scene.add(this.skyBounceLight);
+
+    const shadowRes = isPhone ? 1024 : isTouchDevice ? 1536 : 4096;
+    const d = isPhone ? 60 : isTouchDevice ? 68 : 102;
+    this.sunLight = new THREE.DirectionalLight(0xffd2a6, 2.04);
     const sunDir = this.atmoController.apply(
       this.atmoMode,
       this.isRaining,
@@ -514,6 +531,8 @@ export class ApexOpenWorldEngine {
       this.hemiLight,
       this.scene,
       this.renderer,
+      this.ambientFillLight,
+      this.skyBounceLight,
     );
     this.sunLight.position.copy(sunDir).multiplyScalar(185);
     this.sunLight.castShadow = true;
@@ -560,8 +579,8 @@ export class ApexOpenWorldEngine {
     this.rainLines.visible = this.isRaining;
     this.scene.add(this.rainLines);
 
-    // Close-range character key/rim fill light so dark-armored APEX, zombies & civilians are ALWAYS easy to see, even in alleys or indoors!
-    this.heroKeyLight = new THREE.PointLight(0xf0f6ff, 1.45, 14, 1.4);
+    // Close-range character & alley key/rim fill light so APEX, nearby zombies, doorways, and vehicles stay easy to see in deep shade
+    this.heroKeyLight = new THREE.PointLight(0xf4f8ff, 1.45, 32, 1.1);
     this.scene.add(this.heroKeyLight);
 
     this.physicsWorld = new CANNON.World({
@@ -649,7 +668,7 @@ export class ApexOpenWorldEngine {
     this.worldEnv = buildViceCityWorld(this.scene, this.physicsWorld, 'desktop');
     this.parkedAssetGrid.clear();
     for (const a of this.worldEnv.liftableAssets) {
-      if (a.category === 'boat') continue;
+      if (a.category === 'boat' || a.category === 'prop') continue;
       const gx = Math.floor(a.x / 32);
       const gz = Math.floor(a.z / 32);
       const key = ((gx + 2048) << 12) ^ (gz + 2048);
@@ -1262,6 +1281,8 @@ export class ApexOpenWorldEngine {
       this.hemiLight,
       this.scene,
       this.renderer,
+      this.ambientFillLight,
+      this.skyBounceLight,
     );
   }
 
@@ -1275,6 +1296,8 @@ export class ApexOpenWorldEngine {
       this.hemiLight,
       this.scene,
       this.renderer,
+      this.ambientFillLight,
+      this.skyBounceLight,
     );
     if (this.rainLines) this.rainLines.visible = this.isRaining;
   }
@@ -1642,7 +1665,7 @@ export class ApexOpenWorldEngine {
     }
 
     for (const a of this.worldEnv.liftableAssets) {
-      if (a.claimed || a.category === 'boat' || a.category === 'aircraft') continue;
+      if (a.claimed || a.category === 'boat' || a.category === 'aircraft' || a.category === 'prop') continue;
       const d = Math.max(
         0,
         Math.hypot(a.x - this.playerPos.x, a.z - this.playerPos.z) - Math.max(a.halfW, a.halfL) * 0.72,
@@ -2474,14 +2497,26 @@ export class ApexOpenWorldEngine {
       return pooled;
     }
 
-    const police = isPolice ? this.glbs!.policeOfficerTripo : null;
-    // Use 35k-triangle studio ReadyPlayer humans for non-police street civilians instead of 1k-tri low-poly cutouts.
+    if (isPolice) {
+      const useSwat =
+        Boolean(this.glbs!.soldierGltf) &&
+        (this.vitals.threatLevel >= 2 || this.wantedLevel >= 2 || seed % 3 === 0);
+      const basePoliceGltf = useSwat ? this.glbs!.soldierGltf! : this.glbs!.readyPlayer;
+      const tripoOverlay = useSwat ? null : (this.glbs!.policeOfficerTripo ?? null);
+      const created = buildRealisticCivilian(basePoliceGltf, seed, tripoOverlay, undefined, true);
+      this.scene.add(created.root);
+      return created;
+    }
+
+    // Mix 35k-triangle ReadyPlayer male civilians with studio-rigged Michelle female civilians + 3D accessories!
+    const useFemaleCiv = Boolean(this.glbs!.michelleGltf) && seed % 5 < 2;
+    const baseCivGltf = useFemaleCiv ? this.glbs!.michelleGltf! : this.glbs!.readyPlayer;
     const created = buildRealisticCivilian(
-      this.glbs!.readyPlayer,
+      baseCivGltf,
       seed,
-      police ?? null,
+      null,
       undefined,
-      isPolice,
+      false,
     );
     this.scene.add(created.root);
     return created;
@@ -2579,12 +2614,25 @@ export class ApexOpenWorldEngine {
     }
     const variantSeed = this.nextEntityId++;
     let created: RealZombieRig | null = null;
-    if (archetype === 'brute' && this.glbs!.zombieBruteTripo) {
-      created = buildRealZombie(this.glbs!.readyPlayer, archetype, this.glbs!.zombieBruteTripo, variantSeed);
+    if (archetype === 'brute') {
+      if (variantSeed % 3 === 0 && this.glbs!.soldierGltf) {
+        created = buildRealZombie(this.glbs!.soldierGltf, archetype, null, variantSeed);
+      } else if (this.glbs!.zombieBruteTripo) {
+        created = buildRealZombie(this.glbs!.readyPlayer, archetype, this.glbs!.zombieBruteTripo, variantSeed);
+      }
     } else if (archetype === 'leaper' && this.glbs!.zombieLeaperTripo) {
       created = buildTripoZombie(this.glbs!.zombieLeaperTripo, archetype);
-    } else if (archetype === 'sprinter' && variantSeed % 2 === 0 && this.glbs!.zombieRiggedTripo) {
-      created = buildRealZombie(this.glbs!.zombieRiggedTripo, archetype, null, variantSeed);
+    } else if (archetype === 'sprinter') {
+      const pick = variantSeed % 5;
+      if (pick === 0 && this.glbs!.zombieRiggedTripo) {
+        created = buildRealZombie(this.glbs!.zombieRiggedTripo, archetype, null, variantSeed);
+      } else if (pick === 1 && this.glbs!.michelleGltf) {
+        created = buildRealZombie(this.glbs!.michelleGltf, archetype, null, variantSeed);
+      } else if (pick === 2 && this.glbs!.soldierGltf) {
+        created = buildRealZombie(this.glbs!.soldierGltf, archetype, null, variantSeed);
+      } else if (this.glbs!.zombieTripo) {
+        created = buildTripoZombie(this.glbs!.zombieTripo, archetype);
+      }
     } else if (this.glbs!.zombieTripo) {
       created = buildTripoZombie(this.glbs!.zombieTripo, archetype);
     }
@@ -3086,6 +3134,10 @@ export class ApexOpenWorldEngine {
     if (Math.abs(z.hp) < z.maxHp * 0.000001) z.hp = 0;
     const isHardLaunch = z.hp <= 0 && knockback.lengthSq() > 49;
     this.applyZombieKnockback(z, knockback, isHardLaunch ? 4.5 : 0.52);
+    if (z.hp > 0) {
+      z.hitFlinchTimer = 0.26;
+      z.hitFlinchSide = (z.id + Math.floor(this.elapsedTotal * 17)) % 2 === 0 ? 1 : -1;
+    }
     if (suppressDeathVfx) {
       z.cleanPunchFlight = true;
     }
@@ -3597,6 +3649,8 @@ export class ApexOpenWorldEngine {
       this.hemiLight,
       this.scene,
       this.renderer,
+      this.ambientFillLight,
+      this.skyBounceLight,
     );
 
     // Coastal Leonida Beach Seagulls + startled flap bursts when thunder or detonations sound
@@ -3951,7 +4005,9 @@ export class ApexOpenWorldEngine {
     const ux = zy * rz;
     const uy = zz * rx - zx * rz;
     const uz = -zy * rx;
-    const shadowTexel = (2 * 68) / 2048;
+    const shadowSpan = Math.max(40, this.sunLight.shadow.camera.right);
+    const shadowMapW = Math.max(512, this.sunLight.shadow.mapSize.width);
+    const shadowTexel = (2 * shadowSpan) / shadowMapW;
     const qx = Math.round((this.playerPos.x * rx + this.playerPos.z * rz) / shadowTexel) * shadowTexel;
     const qy =
       Math.round((this.playerPos.x * ux + this.playerPos.y * uy + this.playerPos.z * uz) / shadowTexel) *
@@ -4255,18 +4311,39 @@ export class ApexOpenWorldEngine {
       this.hero.modelPivot.position.y = 1.1 * (1 - Math.cos(appliedPitch)) + hoverBob + turb;
       this.hero.modelPivot.position.z = -1.1 * Math.sin(appliedPitch);
 
-      // Spine & Head: Natural breathing & aim-tracking in hover -> straight forward gaze in Mach!
+      // Spine, Chest, Clavicles & Head: Natural breathing & bank-coupled gaze in hover -> aerodynamic Mach posture!
+      poseCalibratedBone(
+        b.spineLower,
+        THREE.MathUtils.lerp(0.02 + breath * 0.012, -0.03, m),
+        this.bankRoll * 0.16 * (1 - m),
+        relHeadYaw * 0.12 * (1 - m),
+      );
       poseCalibratedBone(
         b.spine,
-        THREE.MathUtils.lerp(0.04 + breath * 0.025, -0.06, m),
-        drift * 0.02 * (1 - m),
-        relHeadYaw * 0.25 * (1 - m),
+        THREE.MathUtils.lerp(0.04 + breath * 0.022, -0.05, m),
+        (drift * 0.02 + this.bankRoll * 0.22) * (1 - m),
+        relHeadYaw * 0.22 * (1 - m),
+      );
+      poseCalibratedBone(
+        b.chest,
+        THREE.MathUtils.lerp(0.02 + breath * 0.018, -0.03, m),
+        this.bankRoll * 0.18 * (1 - m),
+        relHeadYaw * 0.16 * (1 - m),
+      );
+      const hoverClav = Math.max(0, breath) * 0.03 * (1 - m);
+      poseCalibratedBone(b.leftShoulder, 0, -hoverClav, 0.05 * m);
+      poseCalibratedBone(b.rightShoulder, 0, hoverClav, -0.05 * m);
+      poseCalibratedBone(
+        b.neck,
+        THREE.MathUtils.lerp(-hoverLean * 0.22, -0.35, m),
+        this.bankRoll * 0.14 * (1 - m),
+        THREE.MathUtils.lerp(relHeadYaw * 0.25, 0, m),
       );
       poseCalibratedBone(
         b.head,
-        THREE.MathUtils.lerp(relHeadPitch - hoverLean * 0.55, -1.45, m),
-        0,
-        THREE.MathUtils.lerp(relHeadYaw * 0.75, 0, m),
+        THREE.MathUtils.lerp(relHeadPitch - hoverLean * 0.45, -1.12, m),
+        this.bankRoll * 0.10 * (1 - m),
+        THREE.MathUtils.lerp(relHeadYaw * 0.65, 0, m),
       );
 
       // Legs: Iconic asymmetric superhero levitation (left knee raised, right leg trailing) -> sleek straight legs in Mach!
@@ -4306,18 +4383,34 @@ export class ApexOpenWorldEngine {
         aimCalibratedLimb(foreBone, b.modelRoot, fX, fY, fZ, -sgn * 0.2, 1, 0.2, -sgn, 0, 0);
       }
     } else {
-      // Grounded gritty combat stance, natural walk, weighty sprint & physical landing compression!
+      // Grounded gritty combat stance, dynamic acceleration/braking weight shift, corner banking & jump suspension!
       this.machPoseBlend = 0;
       const loadFactor = this.heldVehicle ? 0.78 : 1.0;
       const moveIntensity =
         THREE.MathUtils.clamp(horizSpeed / (boosting ? 26 : 16), 0, 1) *
         (boosting ? 1.0 : 0.76);
+      const rawAccel = (horizSpeed - this.prevHorizSpeed) / Math.max(0.008, dt);
+      this.prevHorizSpeed = horizSpeed;
+      this.heroAccelPitch = THREE.MathUtils.lerp(
+        this.heroAccelPitch,
+        THREE.MathUtils.clamp(rawAccel / 22, -0.85, 1.0),
+        Math.min(1, dt * 9),
+      );
+      const grounded = this.isPlayerGrounded();
+      this.heroAirborneBlend = THREE.MathUtils.lerp(
+        this.heroAirborneBlend,
+        !grounded && !this.isSlamming ? 1 : 0,
+        Math.min(1, dt * 14),
+      );
+
       if (this.punchAnimTimer > 0) {
         this.hero.modelPivot.rotation.x = 0;
       } else {
-        const targetGroundLean = isMoving
-          ? (boosting ? 0.19 : 0.095) * moveIntensity * loadFactor
+        const cruiseLean = isMoving
+          ? (boosting ? 0.18 : 0.09) * moveIntensity * loadFactor
           : 0;
+        const accelTilt = this.heroAccelPitch * 0.075 * loadFactor;
+        const targetGroundLean = THREE.MathUtils.clamp(cruiseLean + accelTilt, -0.06, 0.25);
         this.hero.modelPivot.rotation.x = THREE.MathUtils.lerp(
           this.hero.modelPivot.rotation.x,
           targetGroundLean,
@@ -4365,14 +4458,26 @@ export class ApexOpenWorldEngine {
         this.elapsedTotal,
         relHeadYaw,
         relHeadPitch,
+        {
+          turnBank: THREE.MathUtils.clamp(this.bankRoll * 2.8, -1, 1),
+          accelPitch: this.heroAccelPitch,
+          airborne: this.heroAirborneBlend,
+          verticalVel: this.playerVel.y,
+        },
       );
 
-      if (landComp > 0.02 && horizSpeed < 2.5) {
-        poseCalibratedBone(b.spine, 0.24 * landComp, 0, 0);
-        poseCalibratedBone(b.leftUpLeg, -0.52 * landComp, 0.06 * landComp);
-        poseCalibratedBone(b.leftLeg, 0.92 * landComp);
-        poseCalibratedBone(b.rightUpLeg, -0.44 * landComp, -0.06 * landComp);
-        poseCalibratedBone(b.rightLeg, 0.82 * landComp);
+      if (landComp > 0.02 && horizSpeed < 9.5) {
+        const lw = landComp * (1 - THREE.MathUtils.smoothstep(horizSpeed, 3.5, 9.5) * 0.55);
+        blendPoseCalibratedBone(b.hips, 0.06 * lw, 0, 0, lw);
+        blendPoseCalibratedBone(b.spineLower, 0.14 * lw, 0, 0, lw);
+        blendPoseCalibratedBone(b.spine, 0.22 * lw, 0, 0, lw);
+        blendPoseCalibratedBone(b.chest, 0.10 * lw, 0, 0, lw);
+        blendPoseCalibratedBone(b.leftUpLeg, -0.56 * lw, 0.06 * lw, 0, lw);
+        blendPoseCalibratedBone(b.leftLeg, 0.98 * lw, 0, 0, lw);
+        blendPoseCalibratedBone(b.leftFoot, -0.22 * lw, 0, 0, lw);
+        blendPoseCalibratedBone(b.rightUpLeg, -0.46 * lw, -0.06 * lw, 0, lw);
+        blendPoseCalibratedBone(b.rightLeg, 0.86 * lw, 0, 0, lw);
+        blendPoseCalibratedBone(b.rightFoot, -0.18 * lw, 0, 0, lw);
       }
 
       // Procedural Curb / Hill Foot IK when planted on uneven ground + Parkour Vault pose
@@ -5758,21 +5863,43 @@ export class ApexOpenWorldEngine {
         civ.rig.root.rotation.y = civ.heading;
 
         if (distPlayer < 72 || civ.endangered || civ.isPolice || (this.animTick + civ.id) % 2 === 0) {
+          let civHeadYaw = 0;
+          let civHeadPitch = 0;
+          if (!civ.isPolice && distPlayer < 16 && distPlayer > 0.8) {
+            const yawToHero = Math.atan2(this.playerPos.x - civ.x, this.playerPos.z - civ.z);
+            const relGaze = shortestAngleDelta(civ.heading, yawToHero);
+            if (Math.abs(relGaze) < 1.35) {
+              const lookW = (1 - distPlayer / 16) * (1 - THREE.MathUtils.clamp(civ.panicTimer / 3, 0, 1) * 0.5);
+              civHeadYaw = THREE.MathUtils.clamp(relGaze, -0.72, 0.72) * lookW;
+              civHeadPitch = THREE.MathUtils.clamp(
+                Math.atan2(this.playerPos.y - standY, distPlayer) * 0.65,
+                -0.25,
+                0.48,
+              ) * lookW;
+            }
+          }
+          const civPanic = !civ.isPolice ? THREE.MathUtils.clamp(civ.panicTimer / 2.6, 0, 1) : 0;
+          const civDistress =
+            !civ.isPolice && civ.endangered && civ.currentSpeed < 0.85 && distPlayer < 26 ? 1 : 0;
+
           animateHumanLocomotion(
             civ.rig.bones,
             civ.rig.animPhase,
             THREE.MathUtils.clamp(civ.currentSpeed / 4.8, 0, 1),
             false,
             this.elapsedTotal + civ.id,
-            0,
-            0,
+            civHeadYaw,
+            civHeadPitch,
             civ.isPolice
               ? {
                   leftArmAim: civ.aimBlend,
                   leftArmPitch: civ.aimPitch,
                   leftArmRecoil: THREE.MathUtils.clamp(civ.recoilTimer / 0.22, 0, 1),
                 }
-              : undefined,
+              : {
+                  panicLevel: civPanic,
+                  distressWave: civDistress,
+                },
           );
         }
         if (pendingPoliceShotTarget) {
@@ -6143,7 +6270,12 @@ export class ApexOpenWorldEngine {
         // Slow down naturally as the zombie reaches its melee clawing slot instead of marching in place
         const arrivalScale = heroClose ? THREE.MathUtils.clamp(gLen / 1.1, 0, 1) : 1;
         const clawSlowdown = z.clawTimer > 0 ? 0.28 : 1;
-        const moveSpeed = desiredSpeed * arrivalScale * clawSlowdown;
+        z.hitFlinchTimer = Math.max(0, (z.hitFlinchTimer ?? 0) - dt);
+        const isShamble = z.currentMoveRatio < 0.62;
+        const limpSurge = isShamble
+          ? 1 + 0.22 * Math.sin(z.animPhase) * (z.id % 2 === 0 ? 1 : -1)
+          : 1;
+        const moveSpeed = desiredSpeed * arrivalScale * clawSlowdown * limpSurge;
 
         let sepX = 0;
         let sepZ = 0;
@@ -6165,8 +6297,13 @@ export class ApexOpenWorldEngine {
 
         const prevX = z.x;
         const prevZ = z.z;
-        const finalX = dirX * arrivalScale + sepX * 0.65;
-        const finalZ = dirZ * arrivalScale + sepZ * 0.65;
+        // Rabid sprinters/leapers weave slightly laterally as they close in rather than tracking on a laser line
+        const weaveAmt =
+          heroClose && z.archetype !== 'brute' && distToHero2D > 3.2 && distToHero2D < 22
+            ? Math.sin(this.elapsedTotal * 3.4 + z.id * 1.9) * 0.22
+            : 0;
+        const finalX = dirX * arrivalScale - dirZ * weaveAmt + sepX * 0.65;
+        const finalZ = dirZ * arrivalScale + dirX * weaveAmt + sepZ * 0.65;
         const fLen = Math.hypot(finalX, finalZ);
         const targetVelocity = {
           x: fLen > 0.04 && moveSpeed > 0.15 ? (finalX / fLen) * moveSpeed : 0,
@@ -6370,6 +6507,11 @@ export class ApexOpenWorldEngine {
           isRagdolling: isKnockbackPose,
           ragdollElapsed: z.ragdollElapsed ?? 0,
           ragdollCollapse: liveCollapse,
+          hitFlinch:
+            (z.hitFlinchTimer ?? 0) > 0
+              ? Math.sin(((z.hitFlinchTimer ?? 0) / 0.26) * Math.PI)
+              : 0,
+          hitSide: z.hitFlinchSide ?? 1,
         };
         if (isTripoZombieRig(z.rig)) animateTripoZombie(z.rig, animParams);
         else animateZombieBiomechanics(z.rig, animParams);
