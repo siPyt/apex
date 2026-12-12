@@ -1,0 +1,100 @@
+================================================================================
+APEX SOVEREIGN: LEONIDA OUTBREAK — PROJECT STATUS & NEXT STEPS
+Saved: December 12, 2026
+Project Folder: c:\Users\cfree\OneDrive\Desktop\apex
+================================================================================
+
+1. CURRENT STATUS SUMMARY
+--------------------------------------------------------------------------------
+- All running tools/processes (Android Studio 2026.2.3, Android Emulator, ADB,
+  and Gradle daemons) have been cleanly shut down.
+- All 19 unit test suites (109 / 109 tests) are passing.
+- Both the Web/Vercel build (dist/) and the signed Google Play Store Android
+  App Bundle (.aab) are built, verified, and ready for launch at $2.99 USD.
+
+2. COMPLETED FEATURES & FIXES IN THIS SESSION
+--------------------------------------------------------------------------------
+- APEX Cape & Realism:
+  * APEX's black cape extends flush all the way up his back to the nape of his
+    neck and tucks cleanly during supersonic flight.
+  * Every civilian turned into a zombie transforms into one of your custom
+    Tripo3D zombie models (sprinter, leaper, brute, shambler, stalker).
+  * Impenetrable swept wall collisions + rounded-OBB car collisions for APEX,
+    civilians, police/SWAT, and zombies. APEX glides around cars at glancing
+    angles, shoves stalled cars when walking into them, and knocks cars out of
+    the way when sprinting, flying low, or punching them.
+
+- Web (Vercel) Login Gate & Live Loading Screen:
+  * Vercel Routing Middleware (middleware.ts) + React fallback gate enforcing
+    username: admin123 / password: admin123 on web deployments.
+  * Public /assets/privacy.html and /manifest.webmanifest stay open without
+    login so Google Play's compliance crawler can verify your privacy policy.
+  * Native Android/iOS Capacitor builds bypass the web login gate automatically.
+  * Full-screen live progress loading screen (GameLoadingScreen.tsx) tracks HDR
+    init, city generation, 3D GLB model streaming, and shader compilation.
+
+- Always-Horizontal (Edge-to-Edge Widescreen Landscape):
+  * Native Android locked to horizontal widescreen (sensorLandscape +
+    resizeableActivity="false" + shortEdges camera-cutout full-bleed + hidden
+    system bars in MainActivity.java and values-v28/styles.xml).
+  * Native Capacitor platform detection wired into touch controls & mobile GPU
+    DPR governor so Android phones, tablets, Chromebooks, emulators, and Google
+    Play Robo-testers always get the thumb joystick and touch power buttons
+    (never desktop LMB/RMB labels).
+  * Android Studio AVDs (Pixel_7_API_33 & Nexus_6_API_33A) configured with
+    4 GB RAM (hw.ramSize=4096) and horizontal boot (hw.initialOrientation=landscape).
+  * Web/PWA manifest locked to landscape + mobile portrait rotate guard overlay.
+
+- Android Studio 2026.2.3 + Google Play Store ($2.99 USD) Readiness:
+  * Upgraded Android Studio to 2026.2.3 and pinned Gradle 8.14.3 / AGP 8.13.0
+    (compileSdk = 36, targetSdk = 36) to Eclipse Adoptium JDK 21 in both
+    Android Studio and VS Code (fixing Java 25 class version 69 & Gradle 9.8
+    node_modules conflicts).
+  * Linked root Antigravity and Android Studio's embedded Antigravity via
+    shared AGENTS.md and android/AGENTS.md.
+  * Remastered all 5 mipmap density buckets of ic_launcher_foreground.png inside
+    Android's 66dp/108dp safe zone over a seamless neon-storm background layer,
+    plus smooth anti-aliased ic_launcher_round.png icons.
+  * Hardened R8/ProGuard keep rules (android/app/proguard-rules.pro) and
+    verified automatic R8 proguard.map embedding inside app-release.aab.
+
+3. GOOGLE PLAY STORE UPLOAD FILES (READY ON DISK)
+--------------------------------------------------------------------------------
+- Signed App Bundle (.aab) to upload in Play Console:
+  c:\Users\cfree\OneDrive\Desktop\apex\android\app\build\outputs\bundle\release\app-release.aab
+
+- Store Graphics, Screenshots & Copy-Paste Guide:
+  c:\Users\cfree\OneDrive\Desktop\apex\play-store\
+  (Also mirrored inside: c:\Users\cfree\OneDrive\Desktop\apex\android\play-store\)
+    * PLAY_STORE_SUBMISSION.md          (Step-by-step $2.99 setup, copy & answers)
+    * icon-512x512.png                  (512x512 Play Store App Icon)
+    * feature-graphic-1024x500.png      (1024x500 24-bit Feature Graphic)
+    * mapping.txt                       (Standalone backup of embedded R8 map)
+    * screenshots\phone-landscape-1.png         (1920x1080 16:9 24-bit RGB)
+    * screenshots\phone-landscape-2.png         (1920x1080 16:9 24-bit RGB)
+    * screenshots\tablet-7inch-landscape-1.png  (1920x1080 16:9 24-bit RGB)
+    * screenshots\tablet-7inch-landscape-2.png  (1920x1080 16:9 24-bit RGB)
+    * screenshots\tablet-10inch-landscape-1.png (2560x1440 16:9 24-bit RGB)
+    * screenshots\tablet-10inch-landscape-2.png (2560x1440 16:9 24-bit RGB)
+
+- IMPORTANT BACKUP REMINDER:
+  Keep a safe off-PC backup of the release keystore file referenced in:
+  c:\Users\cfree\OneDrive\Desktop\apex\android\keystore.properties
+  (It is intentionally gitignored for security; Google Play requires the same
+  upload key for future updates.)
+
+4. WHERE TO PICK UP NEXT TIME
+--------------------------------------------------------------------------------
+1) Push latest commits to GitHub/Vercel (`git push`) so your Vercel login gate
+   (`admin123` / `admin123`) and public privacy policy URL
+   (`https://<your-vercel-domain>/assets/privacy.html`) are live online.
+2) Open https://play.google.com/console -> Create app (Game, Paid: $2.99 USD) ->
+   follow play-store\PLAY_STORE_SUBMISSION.md to upload your graphics and
+   `app-release.aab`.
+3) Quick Commands Whenever You Make Future Game Edits:
+   - Run local web dev server:          npm run dev
+   - Run unit tests:                    npm test
+   - Sync web changes to Android:       npm run cap:sync
+   - Rebuild signed Play Store .aab:    npm run android:bundle
+   - Open Android Studio project:       npx cap open android
+================================================================================
