@@ -62,6 +62,12 @@ export const App: React.FC = () => {
   }, [controls, pauseMenuOpen, isPortraitTouch]);
 
   useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('is-touch-ui', isTouchUi);
+    }
+  }, [isTouchUi]);
+
+  useEffect(() => {
     const cleanups: Array<() => void> = [];
     const onPauseKey = (e: KeyboardEvent) => {
       if (e.repeat) return;
@@ -213,7 +219,7 @@ export const App: React.FC = () => {
   const dmgOpacity = damageRatio > 0.04 ? Math.min(0.85, damageRatio * 1.15) : 0;
 
   return (
-    <IonApp>
+    <IonApp className={isTouchUi ? 'is-touch-ui' : undefined}>
       <IonPage>
         <IonContent fullscreen scrollY={false}>
           {/* Unified 64-bit HDR & Real-Time Shadow Pipeline across Desktop & Mobile */}

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
+import { Capacitor } from '@capacitor/core';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -551,13 +552,15 @@ export class ApexOpenWorldEngine {
   private initScene(): void {
     const width = Math.max(320, this.container.clientWidth || window.innerWidth);
     const height = Math.max(240, this.container.clientHeight || window.innerHeight);
-    // Touch-first devices only: touchscreen laptops with a mouse/trackpad keep the desktop pipeline.
+    // Touch-first & native mobile devices: touchscreen laptops on web with a mouse/trackpad keep the desktop pipeline,
+    // while native Android/iOS Capacitor builds always engage mobile touch controls & mobile GPU DPR scaling.
     const isTouchDevice =
-      typeof window !== 'undefined' &&
-      (window.matchMedia('(pointer: coarse)').matches ||
-        (typeof navigator !== 'undefined' &&
-          navigator.maxTouchPoints > 0 &&
-          !window.matchMedia('(any-pointer: fine)').matches));
+      Capacitor.isNativePlatform() ||
+      (typeof window !== 'undefined' &&
+        (window.matchMedia('(pointer: coarse)').matches ||
+          (typeof navigator !== 'undefined' &&
+            navigator.maxTouchPoints > 0 &&
+            !window.matchMedia('(any-pointer: fine)').matches)));
     this.isMobileDevice = isTouchDevice;
     const minViewportDim = Math.min(width, height);
     const isPhone = isTouchDevice && minViewportDim < 700;

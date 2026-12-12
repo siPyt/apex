@@ -161,6 +161,18 @@ ion-content {
   text-transform: uppercase;
 }
 
+:root.is-touch-ui .leonida-minimap {
+  top: max(10px, env(safe-area-inset-top));
+  right: max(14px, env(safe-area-inset-right));
+  bottom: auto;
+  left: auto;
+}
+
+:root.is-touch-ui .leonida-minimap canvas {
+  width: 90px;
+  height: 90px;
+}
+
 @media (pointer: coarse) {
   .leonida-minimap {
     top: max(10px, env(safe-area-inset-top));
@@ -397,14 +409,14 @@ ion-content {
   color: #fda4af;
 }
 
-/* Mouse users (narrow desktop windows): let clicks reach the 3D canvas for pointer lock. */
+/* Mouse users (narrow desktop web windows): let clicks reach the 3D canvas for pointer lock. */
 @media (pointer: fine) and (hover: hover) {
-  .mobile-look-pad {
+  :root:not(.is-touch-ui) .mobile-look-pad {
     pointer-events: none;
   }
 
-  .touch-only-action,
-  .mobile-utility-strip {
+  :root:not(.is-touch-ui) .touch-only-action,
+  :root:not(.is-touch-ui) .mobile-utility-strip {
     display: none;
   }
 }
@@ -451,6 +463,51 @@ ion-content {
   font-size: 12px;
   letter-spacing: 0.3em;
   opacity: 0.8;
+}
+
+:root.is-touch-ui .hud-corner-strip {
+  backdrop-filter: none;
+  background: rgba(9, 12, 22, 0.78);
+}
+
+:root.is-touch-ui .power-key,
+:root.is-touch-ui .flight-only-mobile {
+  display: none;
+}
+
+:root.is-touch-ui .touch-only-action,
+:root.is-touch-ui .mobile-utility-strip {
+  display: flex;
+}
+
+:root.is-touch-ui .mobile-joystick-zone,
+:root.is-touch-ui .mobile-look-pad {
+  display: block;
+}
+
+:root.is-touch-ui .power-slot-btn {
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  min-width: 58px;
+  height: 52px;
+}
+
+:root.is-touch-ui .power-bar-dock {
+  backdrop-filter: none;
+  background: rgba(11, 10, 22, 0.88);
+  left: auto;
+  right: max(14px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  transform: none;
+  flex-wrap: wrap;
+  max-width: 288px;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 9px 11px;
+}
+
+:root.is-touch-ui .hud-lower-left {
+  bottom: calc(max(20px, env(safe-area-inset-bottom)) + 132px);
 }
 
 @media (pointer: coarse) {
