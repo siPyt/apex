@@ -73,6 +73,43 @@ describe('Mobile touch deck & contextual driving/interior controls', () => {
     expect(screen.getByText('MUTED')).toBeTruthy();
   });
 
+  it('supports touch LIFT CAR / HURL for throwable vehicles & street props plus flight UP/DOWN controls', () => {
+    const engine = makeControlsMock();
+    const liftTelemetry = {
+      ...createInitialTelemetry(),
+      isFlying: true,
+      heldVehicleName: null,
+      nearbyDriveVehicleName: null, // Non-driveable throwable street props keep DRIVE hidden on touch
+    };
+
+    const { rerender } = render(<MobileTouchDeck engine={engine} telemetry={liftTelemetry} />);
+    expect(screen.queryByText('DRIVE')).toBeNull();
+
+    fireEvent.pointerDown(screen.getByText('LIFT CAR').closest('button')!, {
+      pointerId: 11,
+      pointerType: 'touch',
+    });
+    expect(engine.triggerCarGrabOrThrow).toHaveBeenCalledTimes(1);
+
+    const upBtn = screen.getByText('UP').closest('button')!;
+    fireEvent.pointerDown(upBtn, { pointerId: 12, pointerType: 'touch' });
+    expect(engine.setMobileAscend).toHaveBeenCalledWith(1);
+    fireEvent.pointerUp(upBtn, { pointerId: 12, pointerType: 'touch' });
+    expect(engine.setMobileAscend).toHaveBeenCalledWith(0);
+
+    rerender(
+      <MobileTouchDeck
+        engine={engine}
+        telemetry={{ ...liftTelemetry, heldVehicleName: 'Steel Dumpster' }}
+      />,
+    );
+    fireEvent.pointerDown(screen.getByText('HURL').closest('button')!, {
+      pointerId: 13,
+      pointerType: 'touch',
+    });
+    expect(engine.triggerCarGrabOrThrow).toHaveBeenCalledTimes(2);
+  });
+
   it('switches the action dock into driving mode (DRIFT, HORN, TURBO, EXIT) inside a car', () => {
     const engine = makeControlsMock();
     const telemetry = {
@@ -197,5 +234,35 @@ describe('Vercel-safe Android & Apple store config checks', () => {
     expect(engineSrc).toContain("getImportedDistrictsForTier('desktop')");
     expect(engineSrc).toContain("getCityDensityBudget('desktop')");
     expect(engineSrc).toContain('const baseRange = 15000;');
+    expect(engineSrc).toContain('const shadowRes = isPhone ? 1024 : isTouchDevice ? 2048 : 4096;');
+    expect(engineSrc).toContain('const shadowMapW = Math.max(512, this.sunLight.shadow.mapSize.width);');
+    expect(engineSrc).toContain('if (!this.isPhoneDevice || (this.animTick & 1) === 0)');
+    expect(engineSrc).toContain(
+      "if (a.claimed || a.category === 'boat' || a.category === 'aircraft' || a.category === 'prop') continue;",
+    );
+  });
+
+  it('guards mobile/tablet WebGL2 shaders against GLSL ES 3.00 pow(<=0) NaNs and pools character/prop buffers', () => {
+    const shaderFiles = [
+      'src/engine/imageCharacterForge.ts',
+      'src/engine/zombieForge.ts',
+      'src/engine/world/ambientCrowds.ts',
+      'src/engine/world/worldMaterials.ts',
+      'src/engine/world/facadeMaterials.ts',
+      'src/engine/world/neighborhoodsAndGates.ts',
+      'src/engine/viceCityWorld.ts',
+    ];
+    for (const rel of shaderFiles) {
+      const src = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+      expect(src).not.toContain('pow(1.0 - saturate(');
+      expect(src).not.toContain('exp(-pow(');
+    }
+
+    const charForgeSrc = fs.readFileSync(path.join(repoRoot, 'src/engine/imageCharacterForge.ts'), 'utf8');
+    expect(charForgeSrc).toContain('const sharedAccGeos = {');
+    expect(charForgeSrc).toContain('const sharedAccMats = {');
+
+    const crowdSrc = fs.readFileSync(path.join(repoRoot, 'src/engine/world/ambientCrowds.ts'), 'utf8');
+    expect(crowdSrc).toContain('varying vec3 vPartTint;');
   });
 });

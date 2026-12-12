@@ -453,7 +453,8 @@ export function buildViceCityWorld(
          float waveCrest = sin(vOceanXZ.x * 0.22 + uOceanTime * 1.85 + cos(vOceanXZ.y * 0.14) * 1.5);
          float surfRibbon = smoothstep(0.68, 0.96, waveCrest) * shoal;
          // Breaking shoreline whitewater surge along South Beach (x ~ 470..520) & East Island beaches
-         float eastShore = exp(-pow((vOceanXZ.x - (492.0 + sin(vOceanXZ.y * 0.012) * 10.0 + sin(uOceanTime * 1.15) * 4.5)) * 0.095, 2.0));
+         float eastShoreD = (vOceanXZ.x - (492.0 + sin(vOceanXZ.y * 0.012) * 10.0 + sin(uOceanTime * 1.15) * 4.5)) * 0.095;
+         float eastShore = exp(-eastShoreD * eastShoreD);
          float foamLace = smoothstep(0.2, 0.85, sin(vOceanXZ.x * 0.7 - uOceanTime * 2.2) * cos(vOceanXZ.y * 0.5 + uOceanTime * 1.4) * 0.5 + 0.5);
          float foam = clamp(eastShore * (0.35 + 0.65 * foamLace) + surfRibbon * 0.16, 0.0, 0.88);
          diffuseColor.rgb = mix(baseWater, vec3(0.84, 0.94, 0.96), foam);

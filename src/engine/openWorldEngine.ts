@@ -332,6 +332,9 @@ export class ApexOpenWorldEngine {
   private prevHorizSpeed = 0;
   private heroAccelPitch = 0;
   private heroAirborneBlend = 0;
+  private capeTurnLag = 0;
+  private heroHandOpenL = 0.38;
+  private heroHandOpenR = 0.38;
   private castAnimTimer = 0;
   private castHandSide = 1;
   private punchAnimTimer = 0;
@@ -521,8 +524,8 @@ export class ApexOpenWorldEngine {
     this.skyBounceLight.castShadow = false;
     this.scene.add(this.skyBounceLight);
 
-    const shadowRes = isPhone ? 1024 : isTouchDevice ? 1536 : 4096;
-    const d = isPhone ? 60 : isTouchDevice ? 68 : 102;
+    const shadowRes = isPhone ? 1024 : isTouchDevice ? 2048 : 4096;
+    const d = isPhone ? 60 : isTouchDevice ? 76 : 102;
     this.sunLight = new THREE.DirectionalLight(0xffd2a6, 2.04);
     const sunDir = this.atmoController.apply(
       this.atmoMode,
@@ -4565,7 +4568,37 @@ export class ApexOpenWorldEngine {
       this.contrailRight.geometry.setFromPoints(this.contrailHistoryR);
     }
 
-    // Shoulder-Anchored Cloth Simulation: by=0.0 is locked to shoulders (dCollar=0), NEVER rising above head!
+    // Dynamic anatomical hand & fist discipline (tight combat fist in punches/sprint/Mach, poised half-curl at rest, open palm in car lift)
+    const clenchCombat =
+      this.punchAnimTimer > 0 ||
+      this.isSlamming ||
+      this.castAnimTimer > 0 ||
+      (this.isFlying && m > 0.32) ||
+      (boosting && isMoving);
+    const targetOpenL = this.heldVehicle || this.liftPhase !== 'none'
+      ? 0.16
+      : clenchCombat
+        ? 0.0
+        : this.isFlying
+          ? 0.52
+          : 0.38;
+    this.heroHandOpenL = THREE.MathUtils.lerp(this.heroHandOpenL, targetOpenL, Math.min(1, dt * 16));
+    this.hero.setHandOpen('left', this.heroHandOpenL);
+    if (!this.heldVehicle && this.liftPhase === 'none') {
+      const targetOpenR = clenchCombat ? 0.0 : this.isFlying ? 0.52 : 0.38;
+      this.heroHandOpenR = THREE.MathUtils.lerp(this.heroHandOpenR, targetOpenR, Math.min(1, dt * 16));
+      this.hero.setHandOpen('right', this.heroHandOpenR);
+    }
+
+    // Shoulder-Anchored Aerodynamic Cloth Simulation: angular turn whip + vertical drop billow + live fold normals!
+    const punchWhip =
+      this.punchAnimTimer > 0 ? Math.sin((1 - this.punchAnimTimer / 0.24) * Math.PI) * 0.28 : 0;
+    this.capeTurnLag = THREE.MathUtils.lerp(
+      this.capeTurnLag,
+      THREE.MathUtils.clamp(-this.bankRoll * 1.45 + punchWhip, -0.55, 0.55),
+      Math.min(1, dt * 7.5),
+    );
+    const fallBillow = THREE.MathUtils.clamp(-this.playerVel.y * 0.022, -0.14, 0.42) * (1 - m * 0.75);
     const capeAttr = this.hero.capeMesh.geometry.attributes.position as THREE.BufferAttribute;
     const base = this.hero.capeBasePositions;
     const capeLen = this.hero.capeLength || 1.32;
@@ -4575,18 +4608,24 @@ export class ApexOpenWorldEngine {
       const by = base[i * 3 + 1]; // 0.0 at collar -> -capeLen at frayed hem
       const bz = base[i * 3 + 2];
       const dCollar = Math.max(0, -by / capeLen);
+      const dQuad = dCollar * dCollar;
       const waveZ =
         Math.sin(this.elapsedTotal * (6.5 + totalSpeed * 0.13) - dCollar * 4.8 + bx * 3.2) *
         windAmp *
         dCollar;
       const waveX =
         Math.cos(this.elapsedTotal * 4.2 - dCollar * 3.1 + by * 2.0) *
-        (windAmp * 0.35) *
-        dCollar;
-      const trail = -dCollar * Math.min(0.64, totalSpeed * 0.011) * (1 - m * 0.88);
-      capeAttr.setXYZ(i, bx + waveX, by, bz + waveZ + trail);
+          (windAmp * 0.35) *
+          dCollar +
+        this.capeTurnLag * dQuad;
+      const trail = -dCollar * Math.min(0.64, totalSpeed * 0.011) * (1 - m * 0.88) - fallBillow * dQuad * 0.65;
+      const billowY = by + fallBillow * dQuad * 0.38;
+      capeAttr.setXYZ(i, bx + waveX, Math.min(0, billowY), bz + waveZ + trail);
     }
     capeAttr.needsUpdate = true;
+    if (!this.isPhoneDevice || (this.animTick & 1) === 0) {
+      this.hero.capeMesh.geometry.computeVertexNormals();
+    }
 
     // Menacing stuttering high-voltage gauntlet arcs + flickering cobalt aura
     this.auraFlickerTimer -= dt;
@@ -5631,8 +5670,8 @@ export class ApexOpenWorldEngine {
             civ.pauseTimer = Math.max(0, civ.pauseTimer - dt);
           } else if (civ.wanderTimer <= 0) {
             civ.wanderTimer = 5 + Math.random() * 6;
-            if (Math.random() < 0.14) {
-              civ.pauseTimer = 0.35 + Math.random() * 0.85;
+            if (Math.random() < 0.22) {
+              civ.pauseTimer = 1.4 + Math.random() * 2.2;
             }
             civ.speed = civ.isPolice
               ? Math.random() < 0.16
@@ -5881,6 +5920,16 @@ export class ApexOpenWorldEngine {
           const civPanic = !civ.isPolice ? THREE.MathUtils.clamp(civ.panicTimer / 2.6, 0, 1) : 0;
           const civDistress =
             !civ.isPolice && civ.endangered && civ.currentSpeed < 0.85 && distPlayer < 26 ? 1 : 0;
+          const pv = civ.rig.propVariant ?? -1;
+          const actKind: 'none' | 'phone' | 'coffee' | 'watch' =
+            pv === 0 ? 'phone' : pv === 1 ? 'coffee' : civ.id % 2 === 0 ? 'watch' : 'none';
+          const actBlend =
+            civ.pauseTimer > 0.05
+              ? THREE.MathUtils.clamp(civ.pauseTimer / 0.4, 0, 1)
+              : pv === 0 && civ.currentSpeed < 1.75
+                ? 0.48
+                : 0;
+          const heroProx = distPlayer < 12 ? 1 - distPlayer / 12 : 0;
 
           animateHumanLocomotion(
             civ.rig.bones,
@@ -5895,10 +5944,17 @@ export class ApexOpenWorldEngine {
                   leftArmAim: civ.aimBlend,
                   leftArmPitch: civ.aimPitch,
                   leftArmRecoil: THREE.MathUtils.clamp(civ.recoilTimer / 0.22, 0, 1),
+                  faceMeshes: civ.rig.faceMeshes,
                 }
               : {
                   panicLevel: civPanic,
                   distressWave: civDistress,
+                  faceMeshes: civ.rig.faceMeshes,
+                  idleActivity: actKind,
+                  activityBlend: actBlend,
+                  inRain: this.isRaining,
+                  isGrappled: (civ.grappleSlowTimer ?? 0) > 0,
+                  heroProximity: heroProx,
                 },
           );
         }

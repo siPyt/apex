@@ -104,7 +104,7 @@ const BOLT_FRAG = /* glsl */ `
 
   void main() {
     float d = clamp(abs(vSide), 0.0, 1.0);
-    float profile = pow(1.0 - d, uHardness);
+    float profile = pow(max(1.0 - d, 1e-4), uHardness);
 
     // Gritty crackle: stepped noise along the bolt that re-rolls ~45x per second
     float cell = floor(vT * 120.0 + uSeed * 17.0);

@@ -295,7 +295,8 @@ function zombieMaterial(base: THREE.Material, tint: number): THREE.Material {
       .replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
-        float tripoRim = pow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 3.0);
+        float tripoRimF = 1.0 - saturate(dot(geometryNormal, geometryViewDir));
+        float tripoRim = tripoRimF * tripoRimF * tripoRimF;
         reflectedLight.indirectDiffuse += (diffuseColor.rgb * 0.22 + vec3(0.032, 0.040, 0.050)) * tripoRim;`,
       );
   };

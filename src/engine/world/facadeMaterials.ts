@@ -153,7 +153,8 @@ export function createBoxFacadeMaterial(
            }
 
            float lum = mix(0.24, 1.18, lit);
-           float fresnel = pow(1.0 - clamp(rz, 0.0, 1.0), 3.0);
+           float fRz = 1.0 - clamp(rz, 0.0, 1.0);
+           float fresnel = fRz * fRz * fRz;
            vec3 skyRefl = vec3(0.36, 0.50, 0.66) * (0.28 + 0.55 * fresnel);
            return roomCol * lum + skyRefl * mix(0.55, 0.22, lit);
          }
@@ -265,7 +266,10 @@ export function createBoxFacadeMaterial(
              vec3 col = mix(wallCol, uFrameCol, frameMask);
              col = mix(col, paneCol, winMask);
              // Rain streaks & grime under sills, darker grounded base
-             float streak = pow(0.5 + 0.5 * sin(u * 7.3 + sin(u * 1.9) * 2.0), 8.0) * 0.12;
+             float streakB = clamp(0.5 + 0.5 * sin(u * 7.3 + sin(u * 1.9) * 2.0), 0.0, 1.0);
+             float streak2 = streakB * streakB;
+             float streak4 = streak2 * streak2;
+             float streak = streak4 * streak4 * 0.12;
              col *= 1.0 - streak * (1.0 - winMask);
              col *= mix(0.85, 1.0, smoothstep(0.0, 0.85, v));
              diffuseColor.rgb = col;

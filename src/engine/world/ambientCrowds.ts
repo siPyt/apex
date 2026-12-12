@@ -343,25 +343,20 @@ export function buildAmbientCityCrowds(
          attribute vec3 aSkinTint;
          attribute vec3 aPantsTint;
          uniform float uCrowdTime;
-         varying vec3 vShirtTint;
-         varying vec3 vSkinTint;
-         varying vec3 vPantsTint;
-         varying float vShirtMask;
+         varying vec3 vPartTint;
+         varying float vUsePartTint;
         `,
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-         vShirtTint = aShirtTint;
-         vSkinTint = aSkinTint;
-         vPantsTint = aPantsTint;
-         vShirtMask = aShirtMask;
+         vUsePartTint = step(0.5, aShirtMask);
+         vPartTint = aShirtMask > 2.5 ? aPantsTint : (aShirtMask > 1.5 ? aSkinTint : aShirtTint);
 
          float ph = uCrowdTime * aWalkAnim.y + aWalkAnim.x;
          float runAmt = clamp((aWalkAnim.y - 6.8) / 8.5, 0.0, 1.0);
          float amp = mix(0.46, 0.82, runAmt);
          float sPh = sin(ph);
-         float cPh = cos(ph);
 
          // Upper chest & head counter-rotation opposite advancing hip + sprint forward lean
          if (aLimbId > 6.5 && aLimbId < 7.5) {
@@ -434,28 +429,21 @@ export function buildAmbientCityCrowds(
       .replace(
         '#include <common>',
         `#include <common>
-         varying vec3 vShirtTint;
-         varying vec3 vSkinTint;
-         varying vec3 vPantsTint;
-         varying float vShirtMask;
+         varying vec3 vPartTint;
+         varying float vUsePartTint;
         `,
       )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-         if (vShirtMask > 0.5 && vShirtMask < 1.5) {
-           diffuseColor.rgb = vShirtTint;
-         } else if (vShirtMask > 1.5 && vShirtMask < 2.5) {
-           diffuseColor.rgb = vSkinTint;
-         } else if (vShirtMask > 2.5) {
-           diffuseColor.rgb = vPantsTint;
-         }
+         diffuseColor.rgb = mix(diffuseColor.rgb, vPartTint, vUsePartTint);
         `,
       )
       .replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
-         float pedRim = pow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 3.0);
+         float pedRimF = 1.0 - saturate(dot(geometryNormal, geometryViewDir));
+         float pedRim = pedRimF * pedRimF * pedRimF;
          reflectedLight.indirectDiffuse += diffuseColor.rgb * pedRim * 0.22;
         `,
       );

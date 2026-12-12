@@ -700,8 +700,10 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
          // Curb lip bevel + granite curb-block joint grooves at ±12.97m
          float curbSignX = sign(nS.x);
          float curbSignZ = sign(nS.y);
-         float curbBandX = exp(-pow((nAx - 12.97) * 7.5, 2.0));
-         float curbBandZ = exp(-pow((nAz - 12.97) * 7.5, 2.0));
+         float curbDx = (nAx - 12.97) * 7.5;
+         float curbDz = (nAz - 12.97) * 7.5;
+         float curbBandX = exp(-curbDx * curbDx);
+         float curbBandZ = exp(-curbDz * curbDz);
          float curbJointX = 1.0 - smoothstep(0.02, 0.06, abs(fract(vWorldRoadXZ.y / 1.85) - 0.5) * 1.85);
          float curbJointZ = 1.0 - smoothstep(0.02, 0.06, abs(fract(vWorldRoadXZ.x / 1.85) - 0.5) * 1.85);
          if (nAz > 12.8) {
@@ -1097,8 +1099,12 @@ export function createUltraHDGlassTowerMaterial(texLoader?: THREE.TextureLoader)
            // Analytical 3D bevels + subtle per-pane thermal glass waviness for realistic skyscraper reflections!
            float paneWaveX = sin(cellId.x * 4.1 + cellId.y * 2.3 + fUv.x * 3.14159) * 0.032;
            float paneWaveY = cos(cellId.y * 3.7 + fUv.y * 3.14159) * 0.026;
-           float mullBevelX = (exp(-pow((fUv.x - 0.07) * 38.0, 2.0)) - exp(-pow((fUv.x - 0.93) * 38.0, 2.0))) * 0.55;
-           float slabBevelY = (exp(-pow((fUv.y - 0.095) * 36.0, 2.0)) - exp(-pow((fUv.y - 0.945) * 36.0, 2.0))) * 0.78;
+           float mbX0 = (fUv.x - 0.07) * 38.0;
+           float mbX1 = (fUv.x - 0.93) * 38.0;
+           float sbY0 = (fUv.y - 0.095) * 36.0;
+           float sbY1 = (fUv.y - 0.945) * 36.0;
+           float mullBevelX = (exp(-mbX0 * mbX0) - exp(-mbX1 * mbX1)) * 0.55;
+           float slabBevelY = (exp(-sbY0 * sbY0) - exp(-sbY1 * sbY1)) * 0.78;
            gFacadeBevel = mix(vec2(mullBevelX, slabBevelY), vec2(paneWaveX, paneWaveY), gGlassPaneMask);
 
            // Recessed glass edge AO & under-slab drop shadow
@@ -1290,8 +1296,12 @@ export function createArtDecoStuccoMaterial(texLoader?: THREE.TextureLoader): TH
            vec3 openingCol = mix(storeInterior, bronzeCol, bronzeFrame);
            diffuseColor.rgb = mix(wallCol, openingCol, opening);
 
-           gDecoBevel.y = (exp(-pow((vWorldPosDeco.y - 3.18) * 18.0, 2.0)) - exp(-pow((vWorldPosDeco.y - 3.56) * 18.0, 2.0))) * 0.72;
-           gDecoBevel.x = (exp(-pow((bay - 0.17) * 35.0, 2.0)) - exp(-pow((bay - 0.83) * 35.0, 2.0))) * 0.52 * inWinY;
+           float dBy0 = (vWorldPosDeco.y - 3.18) * 18.0;
+           float dBy1 = (vWorldPosDeco.y - 3.56) * 18.0;
+           float dBx0 = (bay - 0.17) * 35.0;
+           float dBx1 = (bay - 0.83) * 35.0;
+           gDecoBevel.y = (exp(-dBy0 * dBy0) - exp(-dBy1 * dBy1)) * 0.72;
+           gDecoBevel.x = (exp(-dBx0 * dBx0) - exp(-dBx1 * dBx1)) * 0.52 * inWinY;
            gDecoCavityAO = mix(1.0, 0.68, opening * (1.0 - smoothstep(2.15, 2.42, vWorldPosDeco.y)) * 0.35 + smoothstep(2.92, 3.18, vWorldPosDeco.y) * 0.35);
          } else {
            // Upper 3.4m hotel & apartment stories with sculpted 3D Art-Deco "eyebrow" sun-ledges & recessed sky-reflective windows!
@@ -1341,12 +1351,18 @@ export function createArtDecoStuccoMaterial(texLoader?: THREE.TextureLoader): TH
            diffuseColor.rgb = mix(trimMaskCol, fullWindow, winBox);
 
            // Strong 3D normal bevels on Art-Deco eyebrows (+Y top, -Y soffit), window sills & recessed jambs!
-           float eyeTop = exp(-pow((f.y - 0.85) * 42.0, 2.0)) * step(0.07, f.x) * step(f.x, 0.93);
-           float eyeBot = exp(-pow((f.y - 0.76) * 42.0, 2.0)) * step(0.07, f.x) * step(f.x, 0.93);
-           float sillTop = exp(-pow((f.y - 0.22) * 45.0, 2.0)) * step(0.16, f.x) * step(f.x, 0.84);
-           float winTopRecess = exp(-pow((f.y - 0.73) * 45.0, 2.0)) * winBox;
-           float jambL = exp(-pow((f.x - 0.22) * 42.0, 2.0)) * winBox;
-           float jambR = exp(-pow((f.x - 0.78) * 42.0, 2.0)) * winBox;
+           float etD = (f.y - 0.85) * 42.0;
+           float ebD = (f.y - 0.76) * 42.0;
+           float stD = (f.y - 0.22) * 45.0;
+           float wrD = (f.y - 0.73) * 45.0;
+           float jlD = (f.x - 0.22) * 42.0;
+           float jrD = (f.x - 0.78) * 42.0;
+           float eyeTop = exp(-etD * etD) * step(0.07, f.x) * step(f.x, 0.93);
+           float eyeBot = exp(-ebD * ebD) * step(0.07, f.x) * step(f.x, 0.93);
+           float sillTop = exp(-stD * stD) * step(0.16, f.x) * step(f.x, 0.84);
+           float winTopRecess = exp(-wrD * wrD) * winBox;
+           float jambL = exp(-jlD * jlD) * winBox;
+           float jambR = exp(-jrD * jrD) * winBox;
            gDecoBevel.y = (eyeTop - eyeBot) * 0.95 + sillTop * 0.65 - winTopRecess * 0.65;
            gDecoBevel.x = (jambL - jambR) * 0.62;
 
@@ -1550,7 +1566,9 @@ export function createSuburbanHouseMaterial(texLoader?: THREE.TextureLoader): TH
            diffuseColor.rgb = mix(diffuseColor.rgb, trimCol, clamp(trimBoxS - winBoxS + muntinS, 0.0, 1.0));
            diffuseColor.rgb = mix(diffuseColor.rgb, paneColS, gSubGlassMask);
 
-           gSubBevel.y = (exp(-pow((styY - 0.91) * 32.0, 2.0)) - exp(-pow((styY - 2.18) * 32.0, 2.0))) * 0.62 * trimBoxS
+           float subD0 = (styY - 0.91) * 32.0;
+           float subD1 = (styY - 2.18) * 32.0;
+           gSubBevel.y = (exp(-subD0 * subD0) - exp(-subD1 * subD1)) * 0.62 * trimBoxS
                        + cos(vWorldPosSub.y * 28.0) * 0.08 * (1.0 - trimBoxS);
            gSubCavityAO = mix(1.0, 0.72, gSubGlassMask * smoothstep(1.85, 2.14, styY));
          }
@@ -1718,8 +1736,11 @@ export function createArchitecturalPodiumMaterial(texLoader?: THREE.TextureLoade
 
            float podSplashGrime = mix(0.68, 1.0, smoothstep(0.0, 0.95, vWorldPosPod.y));
            diffuseColor.rgb = mix(honedLimestone, mix(retailGlassCol, bronzeFrameP, mullionP), openingP) * podSplashGrime;
-           gPodBevel.x = (exp(-pow((bayP - 0.18) * 32.0, 2.0)) - exp(-pow((bayP - 0.82) * 32.0, 2.0))) * 0.65 * inBayY;
-           gPodBevel.y = -exp(-pow((lvlY - 3.68) * 28.0, 2.0)) * 0.72 * inBayX;
+           float podX0 = (bayP - 0.18) * 32.0;
+           float podX1 = (bayP - 0.82) * 32.0;
+           float podY0 = (lvlY - 3.68) * 28.0;
+           gPodBevel.x = (exp(-podX0 * podX0) - exp(-podX1 * podX1)) * 0.65 * inBayY;
+           gPodBevel.y = -exp(-podY0 * podY0) * 0.72 * inBayX;
          }
         `,
       )

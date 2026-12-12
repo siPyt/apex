@@ -533,7 +533,7 @@ ion-content {
   }
 
   .power-bar-dock {
-    max-width: 306px;
+    max-width: 344px;
     gap: 10px;
     padding: 11px 14px;
   }
@@ -558,7 +558,7 @@ ion-content {
   }
 
   .power-bar-dock {
-    max-width: 268px;
+    max-width: 288px;
     gap: 5px;
     padding: 6px 8px;
   }
@@ -566,6 +566,11 @@ ion-content {
   .power-slot-btn {
     min-width: 58px;
     height: 45px;
+    padding: 3px 6px;
+  }
+
+  .power-label {
+    font-size: 10px;
   }
 }
 

@@ -39,9 +39,13 @@ export interface CalibratedHumanSkeleton {
   leftUpLeg?: CalibratedBone;
   leftLeg?: CalibratedBone;
   leftFoot?: CalibratedBone;
+  leftToe?: CalibratedBone;
   rightUpLeg?: CalibratedBone;
   rightLeg?: CalibratedBone;
   rightFoot?: CalibratedBone;
+  rightToe?: CalibratedBone;
+  leftEye?: CalibratedBone;
+  rightEye?: CalibratedBone;
 }
 
 export interface ApexHeroRig {
@@ -92,6 +96,8 @@ export interface CivilianExactRig {
   beaconMesh: THREE.Mesh;
   shadowMeshes: THREE.Mesh[];
   isPolice: boolean;
+  faceMeshes?: THREE.Mesh[];
+  propVariant?: number;
 }
 
 const pbrCache = new Map<string, Promise<DerivedPBRMaps>>();
@@ -184,9 +190,13 @@ function calibrateHumanSkeleton(modelRoot: THREE.Object3D): CalibratedHumanSkele
         'LeftUpLeg',
         'LeftLeg',
         'LeftFoot',
+        'LeftToeBase',
         'RightUpLeg',
         'RightLeg',
         'RightFoot',
+        'RightToeBase',
+        'LeftEye',
+        'RightEye',
       ].includes(clean)
     ) {
       found[clean] = obj;
@@ -212,9 +222,13 @@ function calibrateHumanSkeleton(modelRoot: THREE.Object3D): CalibratedHumanSkele
     leftUpLeg: calibrate(found['LeftUpLeg']),
     leftLeg: calibrate(found['LeftLeg']),
     leftFoot: calibrate(found['LeftFoot']),
+    leftToe: calibrate(found['LeftToeBase']),
     rightUpLeg: calibrate(found['RightUpLeg']),
     rightLeg: calibrate(found['RightLeg']),
     rightFoot: calibrate(found['RightFoot']),
+    rightToe: calibrate(found['RightToeBase']),
+    leftEye: calibrate(found['LeftEye']),
+    rightEye: calibrate(found['RightEye']),
   };
 }
 
@@ -337,6 +351,18 @@ export interface HumanLocomotionOptions {
   panicLevel?: number;
   /** 0..1 cornered civilian waving/shielding urgently for rescue when stationary. */
   distressWave?: number;
+  /** Morph-target face meshes (`[0] = mouthOpen`, `[1] = mouthSmile`) for live human expressions. */
+  faceMeshes?: THREE.Mesh[];
+  /** Everyday sidewalk activity when strolling or paused (`phone`, `coffee`, `watch`). */
+  idleActivity?: 'none' | 'phone' | 'coffee' | 'watch';
+  /** 0..1 blend weight for `idleActivity`. */
+  activityBlend?: number;
+  /** True when tropical rain is falling (civilians hunch slightly & shield brow). */
+  inRain?: boolean;
+  /** True when a zombie is actively grappling this civilian (visceral fend-off struggle). */
+  isGrappled?: boolean;
+  /** 0..1 proximity awe/smile when calm civilian watches APEX up close. */
+  heroProximity?: number;
 }
 
 const _aimBlendTmp = new THREE.Quaternion();
@@ -389,6 +415,11 @@ export function animateHumanLocomotion(
   const vertVel = options?.verticalVel ?? 0;
   const panic = feralZombie ? 0 : THREE.MathUtils.clamp(options?.panicLevel ?? 0, 0, 1);
   const distress = feralZombie ? 0 : THREE.MathUtils.clamp(options?.distressWave ?? 0, 0, 1);
+  const actKind = feralZombie ? 'none' : (options?.idleActivity ?? 'none');
+  const actRaw = feralZombie ? 0 : THREE.MathUtils.clamp(options?.activityBlend ?? 0, 0, 1);
+  const inRain = !feralZombie && Boolean(options?.inRain);
+  const isGrappled = !feralZombie && Boolean(options?.isGrappled);
+  const heroProx = feralZombie ? 0 : THREE.MathUtils.clamp(options?.heroProximity ?? 0, 0, 1);
 
   if (feralZombie) {
     const s = Math.sin(phase);
@@ -644,6 +675,84 @@ export function animateHumanLocomotion(
       left ? bones.leftFoot : bones.rightFoot,
       THREE.MathUtils.lerp(left ? -0.03 : -0.02, ankle, walkBlend),
     );
+    // Metatarsal forefoot toe-roll keeps ball of shoe planted flat against pavement as heel peels up on push-off
+    const toeRoll = -Math.max(0, ankle) * 0.85 * walkBlend;
+    poseCalibratedBone(left ? bones.leftToe : bones.rightToe, toeRoll);
+  }
+
+  // 5b. Step-Smoothed Human Eye Saccades & Gaze Lead (eliminates thousand-yard mannequin stare)
+  if (bones.leftEye || bones.rightEye) {
+    const saccadeX = Math.tanh(Math.sin(idleTime * 1.45 + 0.6) * 4.5) * 0.055 * (1 - aim);
+    const saccadeY = Math.tanh(Math.cos(idleTime * 1.05 + 1.9) * 4.2) * 0.032 * (1 - aim);
+    const eyeYaw = THREE.MathUtils.clamp(headYaw * 0.34 + saccadeX + turnBank * 0.06, -0.34, 0.34);
+    const eyePitch = THREE.MathUtils.clamp(headPitch * 0.30 + saccadeY, -0.24, 0.24);
+    poseCalibratedBone(bones.leftEye, eyePitch, 0, eyeYaw);
+    poseCalibratedBone(bones.rightEye, eyePitch, 0, eyeYaw);
+  }
+
+  // 5c. Everyday Sidewalk Micro-Habits (reading/scrolling smartphone, sipping iced coffee, checking wristwatch, rain brow-shield & grapple struggle)
+  const actW = actRaw * (1 - run * 0.85) * (1 - panic) * (1 - distress) * (1 - aim) * (isGrappled ? 0 : 1);
+  if (actW > 0.01 && actKind !== 'none') {
+    if (actKind === 'phone') {
+      const scroll = Math.sin(idleTime * 3.8) * 0.03;
+      slerpCalibratedLimb(bones.rightArm, bones.modelRoot, -0.14, -0.82, 0.34, 0, 0.45, 0.89, 0, 0, 1, actW * 0.9);
+      slerpCalibratedLimb(bones.rightForeArm, bones.modelRoot, 0.16, 0.32 + scroll, 0.88, 0, 0.55, 0.83, 0, 0, 1, actW * 0.92);
+      blendPoseCalibratedBone(bones.head, headPitch + 0.28, 0, headYaw - 0.06, actW * 0.78);
+      blendPoseCalibratedBone(bones.leftEye, 0.18, 0, -0.04, actW * 0.85);
+      blendPoseCalibratedBone(bones.rightEye, 0.18, 0, -0.04, actW * 0.85);
+    } else if (actKind === 'coffee') {
+      const sip = THREE.MathUtils.smoothstep(Math.sin(idleTime * 1.25), 0.25, 0.88);
+      const cupW = actW * (0.35 + 0.65 * sip);
+      slerpCalibratedLimb(bones.rightArm, bones.modelRoot, -0.15, THREE.MathUtils.lerp(-0.84, -0.58, sip), THREE.MathUtils.lerp(0.30, 0.62, sip), 0, 0.45, 0.89, 0, 0, 1, cupW);
+      slerpCalibratedLimb(bones.rightForeArm, bones.modelRoot, 0.14, THREE.MathUtils.lerp(0.22, 0.86, sip), THREE.MathUtils.lerp(0.88, 0.46, sip), 0, 0.55, 0.83, 0, 0, 1, cupW);
+    } else if (actKind === 'watch') {
+      slerpCalibratedLimb(bones.leftArm, bones.modelRoot, 0.16, -0.78, 0.38, 0, 0.45, 0.89, 0, 0, 1, actW * 0.88);
+      slerpCalibratedLimb(bones.leftForeArm, bones.modelRoot, -0.28, 0.38, 0.82, 0, 0.55, 0.83, 0, 0, 1, actW * 0.9);
+      blendPoseCalibratedBone(bones.head, headPitch + 0.24, 0.05, headYaw + 0.16, actW * 0.75);
+    }
+  }
+
+  if (inRain && aim < 0.05 && panic < 0.25 && distress < 0.1 && !isGrappled) {
+    const rainShieldW = 0.72 * (0.4 + 0.6 * walkBlend);
+    blendPoseCalibratedBone(bones.leftShoulder, 0, -0.08, 0.08, rainShieldW);
+    blendPoseCalibratedBone(bones.rightShoulder, 0, 0.08, 0.06, rainShieldW);
+    slerpCalibratedLimb(bones.leftArm, bones.modelRoot, 0.18, -0.35, 0.68, 0, 0.5, 0.86, 0, 0, 1, rainShieldW * 0.75);
+    slerpCalibratedLimb(bones.leftForeArm, bones.modelRoot, -0.16, 0.78, 0.56, 0, 0.5, 0.86, 0, 0, 1, rainShieldW * 0.8);
+  }
+
+  if (isGrappled) {
+    const struggle = Math.sin(idleTime * 14.0);
+    blendPoseCalibratedBone(bones.spine, -0.14, struggle * 0.08, struggle * 0.26, 0.9);
+    blendPoseCalibratedBone(bones.chest, -0.10, 0, -struggle * 0.22, 0.9);
+    blendPoseCalibratedBone(bones.head, -0.22, struggle * 0.10, -struggle * 0.28, 0.9);
+    slerpCalibratedLimb(bones.leftArm, bones.modelRoot, 0.24, 0.12 + struggle * 0.15, 0.86, 0, 0.5, 0.86, 0, 0, 1, 0.92);
+    slerpCalibratedLimb(bones.leftForeArm, bones.modelRoot, -0.18, 0.76, 0.58, 0, 0.5, 0.86, 0, 0, 1, 0.92);
+    slerpCalibratedLimb(bones.rightArm, bones.modelRoot, -0.24, 0.12 - struggle * 0.15, 0.86, 0, 0.5, 0.86, 0, 0, 1, 0.92);
+    slerpCalibratedLimb(bones.rightForeArm, bones.modelRoot, 0.18, 0.76, 0.58, 0, 0.5, 0.86, 0, 0, 1, 0.92);
+  }
+
+  // 5d. Live Facial Expression Morphs (`mouthOpen` [0], `mouthSmile` [1])
+  if (options?.faceMeshes && options.faceMeshes.length > 0) {
+    let mouthOpen = 0;
+    let mouthSmile = 0;
+    if (isGrappled || panic > 0.25 || distress > 0.2) {
+      const fearAmt = isGrappled ? 1.0 : Math.max(panic, distress);
+      mouthOpen = THREE.MathUtils.clamp((0.48 + 0.36 * Math.abs(Math.sin(idleTime * 6.2))) * fearAmt, 0, 0.92);
+      mouthSmile = 0;
+    } else {
+      const talking =
+        (actW > 0.2 && actKind === 'phone') || (idleWeight > 0.5 && Math.sin(idleTime * 0.7) > 0.25)
+          ? Math.max(0, Math.sin(idleTime * 9.5) * Math.cos(idleTime * 4.1)) * 0.22
+          : 0;
+      mouthOpen = THREE.MathUtils.clamp(talking + heroProx * 0.16, 0, 0.45);
+      mouthSmile = THREE.MathUtils.clamp(0.14 + heroProx * 0.34 + (actKind === 'phone' ? 0.12 * actW : 0), 0, 0.58);
+    }
+    for (const fm of options.faceMeshes) {
+      if (fm.morphTargetInfluences) {
+        if (fm.morphTargetInfluences.length > 0) fm.morphTargetInfluences[0] = mouthOpen;
+        if (fm.morphTargetInfluences.length > 1) fm.morphTargetInfluences[1] = mouthSmile;
+      }
+    }
   }
 
   // 6. Dedicated Airborne Jump Suspension (ascent knee drive -> apex float -> descent touchdown reach)
@@ -1279,6 +1388,7 @@ export function animateZombieBiomechanics(
       );
       poseCalibratedBone(left ? b.leftLeg : b.rightLeg, knee);
       poseCalibratedBone(left ? b.leftFoot : b.rightFoot, ankle);
+      poseCalibratedBone(left ? b.leftToe : b.rightToe, -Math.max(0, ankle) * 0.8);
     }
 
     setJawOpen(
@@ -2118,6 +2228,7 @@ function createGrittyApexFaceMaterial(baseMat: THREE.MeshStandardMaterial): THRE
            float nx1 = mix(n010, n110, f.x);
            return mix(nx0, nx1, f.y);
          }
+         float apexSq(float x) { return x * x; }
         `,
       )
       .replace(
@@ -2141,12 +2252,12 @@ function createGrittyApexFaceMaterial(baseMat: THREE.MeshStandardMaterial): THRE
          // 3. Thick, low, fierce jet-black scowling eyebrows angled inward toward bridge
          float browCenterY = 1.737 + clamp(ax - 0.008, 0.0, 0.050) * 0.20;
          float inBrowX = smoothstep(0.006, 0.011, ax) * (1.0 - smoothstep(0.050, 0.059, ax));
-         float browBand = exp(-pow((cp.y - browCenterY) * 205.0, 2.0)) * inBrowX * frontMask;
+         float browBand = exp(-apexSq((cp.y - browCenterY) * 205.0)) * inBrowX * frontMask;
          float browHair = 0.72 + 0.28 * sin(cp.x * 1500.0 + cp.y * 520.0);
          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.04, 0.04, 0.05) * browHair, browBand * 0.96);
 
          // 4. Intense vertical "11" glabellar warrior scowl furrow between eyebrows (like apex_hero.jpg)
-         float scowl11 = exp(-pow((ax - 0.0065) * 350.0, 2.0)) * smoothstep(1.733, 1.740, cp.y) * (1.0 - smoothstep(1.756, 1.764, cp.y)) * frontMask;
+         float scowl11 = exp(-apexSq((ax - 0.0065) * 350.0)) * smoothstep(1.733, 1.740, cp.y) * (1.0 - smoothstep(1.756, 1.764, cp.y)) * frontMask;
          diffuseColor.rgb *= 1.0 - scowl11 * 0.44;
 
          // 5. Dense dark hair roots on scalp, low straight hairline (y = 1.770), vertical temple bars, sideburns & high-cheek beard!
@@ -2167,7 +2278,7 @@ function createGrittyApexFaceMaterial(baseMat: THREE.MeshStandardMaterial): THRE
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-         float tZone = exp(-pow(vCranialPos.x * 22.0, 2.0)) * smoothstep(1.69, 1.77, vCranialPos.y) * smoothstep(0.05, 0.11, vCranialPos.z);
+         float tZone = exp(-apexSq(vCranialPos.x * 22.0)) * smoothstep(1.69, 1.77, vCranialPos.y) * smoothstep(0.05, 0.11, vCranialPos.z);
          float rainBead = step(0.962, hashSkin(floor(vCranialPos * 390.0)));
          roughnessFactor = clamp(0.62 - 0.22 * tZone - 0.46 * rainBead, 0.16, 0.86);
         `,
@@ -2181,7 +2292,7 @@ function createGrittyApexFaceMaterial(baseMat: THREE.MeshStandardMaterial): THRE
          float px = noiseSkin((cpN + vec3(eN, 0.0, 0.0)) * 540.0);
          float py = noiseSkin((cpN + vec3(0.0, eN, 0.0)) * 540.0);
          float fMaskN = smoothstep(0.04, 0.09, cpN.z);
-         float scowlGradX = (abs(cpN.x) - 0.0065) * exp(-pow((abs(cpN.x) - 0.0065) * 350.0, 2.0)) * sign(cpN.x) * 40.0
+         float scowlGradX = (abs(cpN.x) - 0.0065) * exp(-apexSq((abs(cpN.x) - 0.0065) * 350.0)) * sign(cpN.x) * 40.0
            * smoothstep(1.733, 1.740, cpN.y) * (1.0 - smoothstep(1.756, 1.764, cpN.y)) * fMaskN;
          normal = normalize(normal + vec3((p0 - px) * 0.50 + scowlGradX, (p0 - py) * 0.50, 0.0));
         `,
@@ -3177,18 +3288,20 @@ function attachMuscleDefinitionShader(mat: THREE.MeshPhysicalMaterial): void {
         `#include <common>
          varying float vMuscleCrest;
          varying vec3 vSuitBindPos;
+         float suitSq(float x) { return x * x; }
+         float suitPow8(float x) { float x2 = x * x; float x4 = x2 * x2; return x4 * x4; }
          // Per-pixel continuous anatomical muscle groove & striation heightfield for razor-sharp normal lighting!
          float evalMuscleRelief(vec3 p) {
            float ax = abs(p.x);
            float front = smoothstep(0.02, 0.07, p.z);
            // Sternal cleavage + lower pectoral shelf undercut
-           float sternal = -exp(-pow(ax * 105.0, 2.0)) * smoothstep(1.28, 1.31, p.y) * (1.0 - smoothstep(1.44, 1.47, p.y)) * front;
-           float pecUnder = -exp(-pow((p.y - 1.288) * 135.0, 2.0)) * smoothstep(0.012, 0.03, ax) * (1.0 - smoothstep(0.13, 0.155, ax)) * front;
+           float sternal = -exp(-suitSq(ax * 105.0)) * smoothstep(1.28, 1.31, p.y) * (1.0 - smoothstep(1.44, 1.47, p.y)) * front;
+           float pecUnder = -exp(-suitSq((p.y - 1.288) * 135.0)) * smoothstep(0.012, 0.03, ax) * (1.0 - smoothstep(0.13, 0.155, ax)) * front;
            // 6-Pack linea alba + 3 horizontal tendinous intersections + semilunaris border
            float inAbsY = smoothstep(1.03, 1.06, p.y) * (1.0 - smoothstep(1.26, 1.29, p.y)) * front;
-           float lineaAlba = -exp(-pow(ax * 135.0, 2.0)) * inAbsY;
-           float abTendons = -pow(max(0.0, cos((p.y - 1.035) * 40.2)), 8.0) * smoothstep(0.01, 0.02, ax) * (1.0 - smoothstep(0.062, 0.076, ax)) * inAbsY;
-           float semilunaris = -exp(-pow((ax - 0.074) * 115.0, 2.0)) * inAbsY;
+           float lineaAlba = -exp(-suitSq(ax * 135.0)) * inAbsY;
+           float abTendons = -suitPow8(max(0.0, cos((p.y - 1.035) * 40.2))) * smoothstep(0.01, 0.02, ax) * (1.0 - smoothstep(0.062, 0.076, ax)) * inAbsY;
+           float semilunaris = -exp(-suitSq((ax - 0.074) * 115.0)) * inAbsY;
            // Diagonal serratus anterior & external oblique ribs
            float serratus = 0.35 * sin(p.y * 84.0 + ax * 48.0) * smoothstep(0.08, 0.095, ax) * (1.0 - smoothstep(0.145, 0.165, ax)) * inAbsY;
            return vMuscleCrest + (sternal + pecUnder + lineaAlba + abTendons * 0.85 + semilunaris * 0.8 + serratus) * 0.85;
@@ -3864,9 +3977,9 @@ function mountTripoGlbOnApexSkeleton(
         .replace(
           '#include <lights_fragment_end>',
           `#include <lights_fragment_end>
-           // Subtle grazing Fresnel skylight rim-sheen separating shoulders, jawline, muscles & uniform folds in 3D
-           float rimNdotV = saturate(dot(geometryNormal, geometryViewDir));
-           float rimFresnel = pow(1.0 - rimNdotV, 3.2);
+           // Subtle grazing Fresnel skylight rim-sheen (polynomial multiply avoids Adreno/Mali pow(0,y) NaN pixels!)
+           float rimF = 1.0 - saturate(dot(geometryNormal, geometryViewDir));
+           float rimFresnel = rimF * rimF * rimF;
            reflectedLight.indirectDiffuse += diffuseColor.rgb * rimFresnel * 0.26 + vec3(0.030, 0.038, 0.050) * rimFresnel;
           `,
         );
@@ -4602,7 +4715,7 @@ function getZombieSkinMaterial(
         '#include <begin_vertex>\nvZombieLocalPos = position;',
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vZombieLocalPos;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vZombieLocalPos;\nfloat zSkinSq(float x) { return x * x; }')
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
@@ -4616,12 +4729,12 @@ function getZombieSkinMaterial(
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.14, 0.19, 0.26), veinMask);
 
         // Sunken dark bruised sockets around eye region
-        float eyeBand = exp(-pow((vZombieLocalPos.y - 1.71) / 0.038, 2.0)) * step(0.03, vZombieLocalPos.z);
-        float eyePair = exp(-pow((abs(vZombieLocalPos.x) - 0.032) / 0.022, 2.0));
+        float eyeBand = exp(-zSkinSq((vZombieLocalPos.y - 1.71) / 0.038)) * step(0.03, vZombieLocalPos.z);
+        float eyePair = exp(-zSkinSq((abs(vZombieLocalPos.x) - 0.032) / 0.022));
         diffuseColor.rgb *= mix(1.0, 0.36, clamp(eyeBand * eyePair * 1.15, 0.0, 0.86));
 
         // Wet coagulated crimson blood streaking mouth/chin/neck & clawed hands/forearms
-        float mouthBleed = exp(-pow((vZombieLocalPos.y - 1.60) / 0.068, 2.0)) * exp(-pow(vZombieLocalPos.x / 0.048, 2.0)) * step(0.035, vZombieLocalPos.z);
+        float mouthBleed = exp(-zSkinSq((vZombieLocalPos.y - 1.60) / 0.068)) * exp(-zSkinSq(vZombieLocalPos.x / 0.048)) * step(0.035, vZombieLocalPos.z);
         float handBleed = smoothstep(0.26, 0.44, abs(vZombieLocalPos.x)) * (0.55 + 0.45 * sin(vZombieLocalPos.x * 24.0 + vZombieLocalPos.y * 19.0));
         float splatter = clamp(mouthBleed * 1.15 + handBleed * 0.65, 0.0, 1.0);
         vec3 clottedBlood = vec3(0.28, 0.024, 0.026);
@@ -4631,7 +4744,7 @@ function getZombieSkinMaterial(
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-        float mouthWet = exp(-pow((vZombieLocalPos.y - 1.60) / 0.068, 2.0)) * exp(-pow(vZombieLocalPos.x / 0.048, 2.0)) * step(0.035, vZombieLocalPos.z);
+        float mouthWet = exp(-zSkinSq((vZombieLocalPos.y - 1.60) / 0.068)) * exp(-zSkinSq(vZombieLocalPos.x / 0.048)) * step(0.035, vZombieLocalPos.z);
         float handWet = smoothstep(0.26, 0.44, abs(vZombieLocalPos.x));
         float wetBlood = clamp(mouthWet + handWet * 0.55, 0.0, 1.0);
         roughnessFactor = mix(roughnessFactor, 0.12, wetBlood * 0.88);
@@ -4640,7 +4753,8 @@ function getZombieSkinMaterial(
       .replace(
         '#include <lights_fragment_end>',
         `#include <lights_fragment_end>
-        float zRim = pow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 3.0);
+        float zRimF = 1.0 - saturate(dot(geometryNormal, geometryViewDir));
+        float zRim = zRimF * zRimF * zRimF;
         reflectedLight.indirectDiffuse += vec3(0.036, 0.044, 0.052) * zRim;
         `,
       );
@@ -4673,13 +4787,13 @@ function getZombieOutfitTopMaterial(
       .replace('#include <common>', '#include <common>\nvarying vec3 vZClothPos;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvZClothPos = position;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vZClothPos;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vZClothPos;\nfloat zClothSq(float x) { return x * x; }')
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
         float grimeNoise = clamp(0.5 + 0.5 * sin(vZClothPos.x * 22.0 + vZClothPos.y * 14.0) * cos(vZClothPos.z * 24.0), 0.0, 1.0);
-        float collarStain = exp(-pow((vZClothPos.y - 1.38) / 0.14, 2.0)) * step(-0.02, vZClothPos.z);
-        float bloodSplash = smoothstep(0.62, 0.92, grimeNoise) * clamp(collarStain + exp(-pow((vZClothPos.y - 1.12) / 0.16, 2.0)) * 0.7, 0.0, 1.0);
+        float collarStain = exp(-zClothSq((vZClothPos.y - 1.38) / 0.14)) * step(-0.02, vZClothPos.z);
+        float bloodSplash = smoothstep(0.62, 0.92, grimeNoise) * clamp(collarStain + exp(-zClothSq((vZClothPos.y - 1.12) / 0.16)) * 0.7, 0.0, 1.0);
         diffuseColor.rgb *= mix(0.86, 0.52, grimeNoise * 0.45);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.20, 0.02, 0.022), bloodSplash * 0.82);
         `,
@@ -4881,7 +4995,8 @@ export function buildRealZombie(
                 .replace(
                   '#include <lights_fragment_end>',
                   `#include <lights_fragment_end>
-                   float mzRim = pow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 3.0);
+                   float mzRimF = 1.0 - saturate(dot(geometryNormal, geometryViewDir));
+                   float mzRim = mzRimF * mzRimF * mzRimF;
                    reflectedLight.indirectDiffuse += vec3(0.034, 0.042, 0.050) * mzRim;
                   `,
                 );
@@ -4968,6 +5083,52 @@ const driverHairMat = new THREE.MeshStandardMaterial({ color: 0x181920, roughnes
 const cachedCivTopClones = new Map<number, THREE.MeshStandardMaterial>();
 const cachedCivBotClones = new Map<number, THREE.MeshStandardMaterial>();
 const cachedCivSkinClones = new Map<number, THREE.MeshStandardMaterial>();
+const _accScaleVec = new THREE.Vector3();
+
+// Shared static VRAM geometry & material pool for all civilian/SWAT wearable accessories (zero duplicate mobile buffers!)
+const sharedAccGeos = {
+  gunSlide: new THREE.BoxGeometry(0.034, 0.19, 0.044),
+  gunGrip: new THREE.BoxGeometry(0.030, 0.055, 0.105),
+  gunLight: new THREE.CylinderGeometry(0.009, 0.009, 0.055, 8),
+  glassLens: new THREE.BoxGeometry(0.052, 0.034, 0.012),
+  glassBridge: new THREE.BoxGeometry(0.132, 0.008, 0.014),
+  capCrown: new THREE.SphereGeometry(0.108, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+  capBrim: new THREE.BoxGeometry(0.145, 0.010, 0.095),
+  packBag: new THREE.BoxGeometry(0.25, 0.34, 0.13),
+  packPocket: new THREE.BoxGeometry(0.20, 0.16, 0.045),
+  packStrap: new THREE.BoxGeometry(0.038, 0.28, 0.19),
+  watch: new THREE.CylinderGeometry(0.036, 0.036, 0.022, 10),
+  phoneBody: new THREE.BoxGeometry(0.075, 0.14, 0.014),
+  phoneScreen: new THREE.PlaneGeometry(0.064, 0.12),
+  cup: new THREE.CylinderGeometry(0.038, 0.028, 0.125, 8),
+};
+const sharedAccMats = {
+  gunMetal: new THREE.MeshStandardMaterial({ color: 0x1b1f26, roughness: 0.34, metalness: 0.82 }),
+  gunGrip: new THREE.MeshStandardMaterial({ color: 0x111317, roughness: 0.75, metalness: 0.12 }),
+  glassFrames: [
+    new THREE.MeshStandardMaterial({ color: 0x16181d, roughness: 0.28, metalness: 0.25 }),
+    new THREE.MeshStandardMaterial({ color: 0xc69c4e, roughness: 0.28, metalness: 0.85 }),
+  ],
+  glassLenses: [
+    new THREE.MeshPhysicalMaterial({ color: 0x0b1622, roughness: 0.08, metalness: 0.35, clearcoat: 1.0 }),
+    new THREE.MeshPhysicalMaterial({ color: 0x1c140e, roughness: 0.08, metalness: 0.35, clearcoat: 1.0 }),
+  ],
+  caps: [0x1e3a5f, 0xd8d2c5, 0x991b1b, 0x27352a].map(
+    (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.82 }),
+  ),
+  packs: [0x27303f, 0x6b4f3a, 0x3f4d3b, 0x7c2d12].map(
+    (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.78 }),
+  ),
+  packStrap: new THREE.MeshStandardMaterial({ color: 0x181a1f, roughness: 0.85 }),
+  watches: [
+    new THREE.MeshStandardMaterial({ color: 0xd4af37, roughness: 0.25, metalness: 0.88 }),
+    new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.25, metalness: 0.88 }),
+  ],
+  phoneBody: new THREE.MeshBasicMaterial({ color: 0x1e293b }),
+  phoneScreen: new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
+  cupWhite: new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.6 }),
+  cupKraft: new THREE.MeshStandardMaterial({ color: 0xc2854c, roughness: 0.6 }),
+};
 
 /**
  * Builds a 100% UPRIGHT, lifelike 35,000-triangle Vice City Civilian (`readyplayer.me.glb`)
@@ -5018,10 +5179,58 @@ export function buildRealisticCivilian(
   const botIdx = seed % civPantTints.length;
   const skinIdx = seed % civSkinTones.length;
   const shadowMeshes: THREE.Mesh[] = [];
+  const faceMeshes: THREE.Mesh[] = [];
+  const hasRightHandProp = !isPolice && seed % 3 !== 2;
+  const propVariant = hasRightHandProp ? seed % 3 : -1;
 
   cloned.traverse((obj) => {
+    // Natural anatomical finger cascade (eliminates stiff flat T-pose mannequin paddles) + snug prop/weapon grip!
+    const cleanFinger = obj.name.replace(/^mixamorig:/, '');
+    const fingerMatch = /^(Left|Right)Hand(Thumb|Index|Middle|Ring|Pinky)([123])$/.exec(cleanFinger);
+    if (fingerMatch) {
+      const isLeftHand = fingerMatch[1] === 'Left';
+      const digit = fingerMatch[2];
+      const jointIdx = Number(fingerMatch[3]);
+      const grippingGun = isPolice && isSoldierBase && isLeftHand;
+      const grippingProp = !isPolice && hasRightHandProp && !isLeftHand;
+      if (grippingGun) {
+        if (digit === 'Thumb') {
+          obj.rotateX(0.45);
+          obj.rotateZ(0.28);
+        } else if (digit === 'Index') {
+          // Trigger-finger index discipline along frame/guard
+          obj.rotateX(jointIdx === 1 ? 0.25 : 0.52);
+        } else {
+          obj.rotateX(jointIdx === 1 ? 0.85 : 1.05);
+        }
+      } else if (grippingProp) {
+        if (digit === 'Thumb') {
+          obj.rotateX(0.42);
+          obj.rotateZ(-0.24);
+        } else {
+          obj.rotateX(propVariant === 0 ? 0.58 : 0.78);
+        }
+      } else {
+        // Relaxed living human finger cascade (Index lightest curl -> Pinky deepest natural curl)
+        const cascade =
+          digit === 'Index'
+            ? 0.14
+            : digit === 'Middle'
+              ? 0.21
+              : digit === 'Ring'
+                ? 0.28
+                : digit === 'Pinky'
+                  ? 0.35
+                  : 0.12;
+        obj.rotateX(cascade * (jointIdx === 3 ? 0.7 : 1.0));
+      }
+    }
+
     if (obj instanceof THREE.Mesh) {
       obj.receiveShadow = true;
+      if (obj.morphTargetInfluences && obj.morphTargetInfluences.length > 0) {
+        faceMeshes.push(obj);
+      }
       const orig = obj.material instanceof THREE.MeshStandardMaterial ? obj.material : null;
       if (isSoldierBase && orig) {
         const swatMat = orig.clone();
@@ -5061,7 +5270,8 @@ export function buildRealisticCivilian(
             .replace(
               '#include <lights_fragment_end>',
               `#include <lights_fragment_end>
-               float femRim = pow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 2.9);
+               float femRimF = 1.0 - saturate(dot(geometryNormal, geometryViewDir));
+               float femRim = femRimF * femRimF * femRimF;
                reflectedLight.indirectDiffuse += (diffuseColor.rgb * 0.22 + vec3(0.024, 0.022, 0.022)) * femRim;
               `,
             );
@@ -5086,7 +5296,8 @@ export function buildRealisticCivilian(
             shader.fragmentShader = shader.fragmentShader.replace(
               '#include <lights_fragment_end>',
               `#include <lights_fragment_end>
-               float clothRim = pow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 3.0);
+               float clothRimF = 1.0 - saturate(dot(geometryNormal, geometryViewDir));
+               float clothRim = clothRimF * clothRimF * clothRimF;
                reflectedLight.indirectDiffuse += diffuseColor.rgb * clothRim * 0.24;
               `,
             );
@@ -5123,8 +5334,9 @@ export function buildRealisticCivilian(
             shader.fragmentShader = shader.fragmentShader.replace(
               '#include <lights_fragment_end>',
               `#include <lights_fragment_end>
-               // Warm dermal subsurface wrap & peach-fuzz grazing rim so facial features read crisply in shade
-               float skinRim = pow(1.0 - saturate(dot(geometryNormal, geometryViewDir)), 2.8);
+               // Warm dermal subsurface wrap & peach-fuzz grazing rim (polynomial multiply avoids mobile pow(0,y) NaNs)
+               float skinRimF = 1.0 - saturate(dot(geometryNormal, geometryViewDir));
+               float skinRim = skinRimF * skinRimF * skinRimF;
                reflectedLight.indirectDiffuse += (diffuseColor.rgb * vec3(1.08, 0.86, 0.78) * 0.22 + vec3(0.026, 0.022, 0.020)) * skinRim;
               `,
             );
@@ -5169,51 +5381,37 @@ export function buildRealisticCivilian(
   cloned.updateMatrixWorld(true);
   const attachMeterScaledAccessory = (cb: CalibratedBone | undefined, acc: THREE.Object3D) => {
     if (!cb) return;
-    const ws = Math.abs(cb.bone.getWorldScale(new THREE.Vector3()).y) || 1;
+    const ws = Math.abs(cb.bone.getWorldScale(_accScaleVec).y) || 1;
     acc.scale.multiplyScalar((cloned.scale.y || 1) / ws);
     cb.bone.add(acc);
   };
 
-  // Mount 3D tactical service pistol in LeftHand for SWAT Soldier police rigs (barrel aligned along +Y bone axis)
+  // Mount shared-VRAM 3D tactical service pistol in LeftHand for SWAT Soldier police rigs
   if (isPolice && isSoldierBase && bones.leftHand) {
     const gunGroup = new THREE.Group();
-    const gunMetal = new THREE.MeshStandardMaterial({ color: 0x1b1f26, roughness: 0.34, metalness: 0.82 });
-    const gripMat = new THREE.MeshStandardMaterial({ color: 0x111317, roughness: 0.75, metalness: 0.12 });
-    const slide = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.19, 0.044), gunMetal);
+    const slide = new THREE.Mesh(sharedAccGeos.gunSlide, sharedAccMats.gunMetal);
     slide.position.set(0, 0.11, 0.015);
-    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.030, 0.055, 0.105), gripMat);
+    const grip = new THREE.Mesh(sharedAccGeos.gunGrip, sharedAccMats.gunGrip);
     grip.position.set(0, 0.045, -0.028);
     grip.rotation.x = 0.22;
-    const tacLight = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.009, 0.009, 0.055, 8),
-      gunMetal,
-    );
+    const tacLight = new THREE.Mesh(sharedAccGeos.gunLight, sharedAccMats.gunMetal);
     tacLight.position.set(0, 0.13, -0.014);
     gunGroup.add(slide, grip, tacLight);
     attachMeterScaledAccessory(bones.leftHand, gunGroup);
   }
 
-  // Sculpted 3D wearable civilian details (sunglasses, baseball caps, backpacks, headphones, wristwatches & handheld props)
+  // Sculpted 3D wearable civilian details sharing a single static VRAM geometry/material pool across phones & tablets!
   if (!isPolice) {
     // 1. Eyewear: Miami Wayfarer / Aviator Sunglasses (~45% of street pedestrians)
     if (bones.head && seed % 9 < 4) {
       const glasses = new THREE.Group();
-      const frameMat = new THREE.MeshStandardMaterial({
-        color: seed % 2 === 0 ? 0x16181d : 0xc69c4e,
-        roughness: 0.28,
-        metalness: seed % 2 === 0 ? 0.25 : 0.85,
-      });
-      const lensMat = new THREE.MeshPhysicalMaterial({
-        color: seed % 3 === 0 ? 0x0b1622 : 0x1c140e,
-        roughness: 0.08,
-        metalness: 0.35,
-        clearcoat: 1.0,
-      });
-      const leftLens = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.034, 0.012), lensMat);
+      const frameMat = sharedAccMats.glassFrames[seed % 2];
+      const lensMat = sharedAccMats.glassLenses[seed % 3 === 0 ? 0 : 1];
+      const leftLens = new THREE.Mesh(sharedAccGeos.glassLens, lensMat);
       leftLens.position.set(0.034, 0.072, 0.102);
-      const rightLens = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.034, 0.012), lensMat);
+      const rightLens = new THREE.Mesh(sharedAccGeos.glassLens, lensMat);
       rightLens.position.set(-0.034, 0.072, 0.102);
-      const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.132, 0.008, 0.014), frameMat);
+      const bridge = new THREE.Mesh(sharedAccGeos.glassBridge, frameMat);
       bridge.position.set(0, 0.084, 0.101);
       glasses.add(leftLens, rightLens, bridge);
       attachMeterScaledAccessory(bones.head, glasses);
@@ -5222,14 +5420,10 @@ export function buildRealisticCivilian(
     // 2. Baseball Cap / Sun Visor (~25% of civilians without built-in RPM headwear)
     if (bones.head && !isMichelleBase && seed % 3 !== 0 && seed % 4 === 1) {
       const cap = new THREE.Group();
-      const capCol = [0x1e3a5f, 0xd8d2c5, 0x991b1b, 0x27352a][seed % 4];
-      const capMat = new THREE.MeshStandardMaterial({ color: capCol, roughness: 0.82 });
-      const crown = new THREE.Mesh(
-        new THREE.SphereGeometry(0.108, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
-        capMat,
-      );
+      const capMat = sharedAccMats.caps[seed % 4];
+      const crown = new THREE.Mesh(sharedAccGeos.capCrown, capMat);
       crown.position.set(0, 0.105, -0.004);
-      const brim = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.010, 0.095), capMat);
+      const brim = new THREE.Mesh(sharedAccGeos.capBrim, capMat);
       brim.position.set(0, 0.102, 0.105);
       brim.rotation.x = 0.12;
       cap.add(crown, brim);
@@ -5239,17 +5433,15 @@ export function buildRealisticCivilian(
     // 3. Daypack Backpack with Shoulder Straps (~30% of pedestrians/tourists)
     if (bones.chest && seed % 10 < 3) {
       const pack = new THREE.Group();
-      const packCol = [0x27303f, 0x6b4f3a, 0x3f4d3b, 0x7c2d12][seed % 4];
-      const packMat = new THREE.MeshStandardMaterial({ color: packCol, roughness: 0.78 });
-      const strapMat = new THREE.MeshStandardMaterial({ color: 0x181a1f, roughness: 0.85 });
-      const bag = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.34, 0.13), packMat);
+      const packMat = sharedAccMats.packs[seed % 4];
+      const bag = new THREE.Mesh(sharedAccGeos.packBag, packMat);
       bag.position.set(0, 0.06, -0.145);
       bag.castShadow = true;
-      const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.16, 0.045), packMat);
+      const pocket = new THREE.Mesh(sharedAccGeos.packPocket, packMat);
       pocket.position.set(0, -0.01, -0.22);
-      const lStrap = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.28, 0.19), strapMat);
+      const lStrap = new THREE.Mesh(sharedAccGeos.packStrap, sharedAccMats.packStrap);
       lStrap.position.set(0.095, 0.09, -0.01);
-      const rStrap = new THREE.Mesh(new THREE.BoxGeometry(0.038, 0.28, 0.19), strapMat);
+      const rStrap = new THREE.Mesh(sharedAccGeos.packStrap, sharedAccMats.packStrap);
       rStrap.position.set(-0.095, 0.09, -0.01);
       pack.add(bag, pocket, lStrap, rStrap);
       attachMeterScaledAccessory(bones.chest, pack);
@@ -5258,12 +5450,8 @@ export function buildRealisticCivilian(
     // 4. Metallic / Sport Wristwatch on Left Wrist (~50% of civilians)
     if (bones.leftForeArm && seed % 2 === 0) {
       const watch = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.036, 0.036, 0.022, 10),
-        new THREE.MeshStandardMaterial({
-          color: seed % 4 === 0 ? 0xd4af37 : 0x94a3b8,
-          roughness: 0.25,
-          metalness: 0.88,
-        }),
+        sharedAccGeos.watch,
+        sharedAccMats.watches[seed % 4 === 0 ? 0 : 1],
       );
       watch.position.set(0, 0.21, 0);
       attachMeterScaledAccessory(bones.leftForeArm, watch);
@@ -5271,25 +5459,19 @@ export function buildRealisticCivilian(
 
     // 5. Everyday handheld props (smartphones, iced coffee cups, bodega bags)
     if (bones.rightHand && seed % 3 !== 2) {
-      const propVariant = seed % 3;
+      const pv = seed % 3;
       const handProp = new THREE.Group();
-      if (propVariant === 0) {
-        const phone = new THREE.Mesh(
-          new THREE.BoxGeometry(0.075, 0.14, 0.014),
-          new THREE.MeshBasicMaterial({ color: 0x1e293b }),
-        );
-        const screen = new THREE.Mesh(
-          new THREE.PlaneGeometry(0.064, 0.12),
-          new THREE.MeshBasicMaterial({ color: 0x38bdf8 }),
-        );
+      if (pv === 0) {
+        const phone = new THREE.Mesh(sharedAccGeos.phoneBody, sharedAccMats.phoneBody);
+        const screen = new THREE.Mesh(sharedAccGeos.phoneScreen, sharedAccMats.phoneScreen);
         screen.position.z = 0.008;
         handProp.add(phone, screen);
         handProp.position.set(0.02, 0.07, 0.04);
         handProp.rotation.set(-0.4, 0, 0.2);
       } else {
         const cup = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.038, 0.028, 0.125, 8),
-          new THREE.MeshStandardMaterial({ color: propVariant === 1 ? 0xf8fafc : 0xc2854c, roughness: 0.6 }),
+          sharedAccGeos.cup,
+          pv === 1 ? sharedAccMats.cupWhite : sharedAccMats.cupKraft,
         );
         handProp.add(cup);
         handProp.position.set(0.015, 0.06, 0.035);
@@ -5305,32 +5487,78 @@ export function buildRealisticCivilian(
     beaconMesh,
     shadowMeshes,
     isPolice,
+    faceMeshes,
+    propVariant,
   };
 }
 
 /**
- * Builds an ultra-fast static seated 3D Civilian Driver inside the Ferrari cockpit
+ * Builds an ultra-fast static seated 3D Civilian Driver inside vehicle cockpits
+ * with diverse skin tones, hairstyles/caps/sunglasses, neck, shoulders & steering-wheel arms
  * (eliminating 1,470,000 unnecessary skinned triangles across 42 moving traffic cars!).
  */
+const driverNeckGeo = new THREE.CylinderGeometry(0.044, 0.052, 0.085, 8);
+const driverArmGeo = new THREE.CapsuleGeometry(0.042, 0.26, 4, 8);
+const driverGlassesGeo = new THREE.BoxGeometry(0.135, 0.032, 0.024);
+const driverHairColors = [0x181920, 0x3b281c, 0x6b4a2b, 0xb88b4a, 0x4b5563];
+const driverHairMats = driverHairColors.map(
+  (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.86 }),
+);
+const driverSkinMats = civSkinTones.map(
+  (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.58 }),
+);
+const driverGlassesMat = new THREE.MeshPhysicalMaterial({
+  color: 0x11161f,
+  roughness: 0.12,
+  metalness: 0.4,
+  clearcoat: 1.0,
+});
+
 export function buildSeatedCarDriver(
   _readyPlayerGltf: GLTF,
   seed: number,
 ): THREE.Group {
   const driverGroup = new THREE.Group();
+  const sIdx = Math.abs(seed);
+  const topMat = civTopMats[sIdx % civTopMats.length];
+  const skinMat = driverSkinMats[sIdx % driverSkinMats.length];
+  const hairMat = driverHairMats[sIdx % driverHairMats.length];
 
-  const torso = new THREE.Mesh(driverTorsoGeo, civTopMats[seed % civTopMats.length]);
+  const torso = new THREE.Mesh(driverTorsoGeo, topMat);
   torso.position.set(0, 0.56, -0.04);
   torso.rotation.x = -0.18;
   driverGroup.add(torso);
 
-  const head = new THREE.Mesh(driverHeadGeo, driverSkinMat);
+  const neck = new THREE.Mesh(driverNeckGeo, skinMat);
+  neck.position.set(0, 0.78, -0.065);
+  driverGroup.add(neck);
+
+  const head = new THREE.Mesh(driverHeadGeo, skinMat);
   head.position.set(0, 0.88, -0.08);
   driverGroup.add(head);
 
-  const hair = new THREE.Mesh(driverHeadGeo, driverHairMat);
-  hair.scale.set(1.03, 0.92, 1.04);
+  const hair = new THREE.Mesh(driverHeadGeo, hairMat);
+  hair.scale.set(1.04, 0.94, 1.05);
   hair.position.set(0, 0.91, -0.1);
   driverGroup.add(hair);
+
+  if (sIdx % 2 === 0) {
+    const shades = new THREE.Mesh(driverGlassesGeo, driverGlassesMat);
+    shades.position.set(0, 0.885, 0.025);
+    driverGroup.add(shades);
+  }
+
+  // Left & right arms reaching forward at 10-and-2 onto the steering wheel
+  for (const side of [-1, 1]) {
+    const upperArm = new THREE.Mesh(driverArmGeo, topMat);
+    upperArm.position.set(side * 0.18, 0.63, 0.08);
+    upperArm.rotation.set(1.12, side * -0.18, 0);
+    const foreArm = new THREE.Mesh(driverArmGeo, skinMat);
+    foreArm.scale.set(0.85, 0.88, 0.85);
+    foreArm.position.set(side * 0.135, 0.61, 0.28);
+    foreArm.rotation.set(1.42, side * -0.25, 0);
+    driverGroup.add(upperArm, foreArm);
+  }
 
   return driverGroup;
 }

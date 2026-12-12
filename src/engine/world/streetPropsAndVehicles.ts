@@ -2095,30 +2095,51 @@ export function buildStreetPropsAndAtmosphere(
   cloudGroup.add(cloudInst);
   scene.add(cloudGroup);
 
-  // Heavy Throwable Sidewalk & Alley Props (Industrial Steel Dumpsters & Miami Street Taco/Hot-Dog Carts!)
+  // Heavy Throwable Sidewalk & Alley Props (shared mobile-friendly geometry & material pool across all instances!)
+  const dumpTubGeo = new THREE.BoxGeometry(2.05, 1.24, 1.38);
+  const dumpRibGeo = new THREE.BoxGeometry(2.11, 0.09, 0.07);
+  const dumpPocketGeo = new THREE.BoxGeometry(0.12, 0.16, 1.15);
+  const dumpLidGeo = new THREE.BoxGeometry(0.98, 0.09, 1.42);
+  const dumpLidMat = new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.72, metalness: 0.18 });
+  const dumpSteelTrim = new THREE.MeshStandardMaterial({ color: 0x2b313a, roughness: 0.48, metalness: 0.72 });
+
+  const cartBodyGeo = new THREE.BoxGeometry(1.75, 0.96, 0.98);
+  const cartCounterGeo = new THREE.BoxGeometry(1.84, 0.08, 1.06);
+  const cartGlassGeo = new THREE.BoxGeometry(1.55, 0.36, 0.04);
+  const cartPoleGeo = new THREE.CylinderGeometry(0.032, 0.032, 1.35, 8);
+  const cartUmbGeo = new THREE.ConeGeometry(1.25, 0.44, 10);
+  const cartWheelGeo = new THREE.CylinderGeometry(0.26, 0.26, 0.08, 14);
+  const cartStainless = new THREE.MeshStandardMaterial({ color: 0xd6dde6, roughness: 0.24, metalness: 0.88 });
+  const cartCanopyRed = new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.68 });
+  const cartTireMat = new THREE.MeshStandardMaterial({ color: 0x181a1e, roughness: 0.8 });
+  const cartGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0xdbeafe,
+    roughness: 0.08,
+    transparent: true,
+    opacity: 0.45,
+  });
+
   const makeThrowableDumpsterGroup = (paintMat: THREE.MeshPhysicalMaterial): THREE.Group => {
     const g = new THREE.Group();
-    const lidMat = new THREE.MeshStandardMaterial({ color: 0x16181c, roughness: 0.72, metalness: 0.18 });
-    const steelTrim = new THREE.MeshStandardMaterial({ color: 0x2b313a, roughness: 0.48, metalness: 0.72 });
-    const tub = new THREE.Mesh(new THREE.BoxGeometry(2.05, 1.24, 1.38), paintMat);
+    const tub = new THREE.Mesh(dumpTubGeo, paintMat);
     tub.position.y = 0.68;
     tub.castShadow = true;
     tub.receiveShadow = true;
     g.add(tub);
     for (const rz of [-0.42, 0, 0.42]) {
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(2.11, 0.09, 0.07), steelTrim);
+      const rib = new THREE.Mesh(dumpRibGeo, dumpSteelTrim);
       rib.position.set(0, 0.72, rz);
       g.add(rib);
     }
     for (const sx of [-1.06, 1.06]) {
-      const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.16, 1.15), steelTrim);
+      const pocket = new THREE.Mesh(dumpPocketGeo, dumpSteelTrim);
       pocket.position.set(sx, 0.78, 0);
       g.add(pocket);
     }
-    const lidL = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.09, 1.42), lidMat);
+    const lidL = new THREE.Mesh(dumpLidGeo, dumpLidMat);
     lidL.position.set(-0.5, 1.34, 0);
     lidL.rotation.x = 0.08;
-    const lidR = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.09, 1.42), lidMat);
+    const lidR = new THREE.Mesh(dumpLidGeo, dumpLidMat);
     lidR.position.set(0.5, 1.34, 0);
     lidR.rotation.x = 0.08;
     g.add(lidL, lidR);
@@ -2127,27 +2148,21 @@ export function buildStreetPropsAndAtmosphere(
 
   const makeThrowableFoodCartGroup = (paintMat: THREE.MeshPhysicalMaterial): THREE.Group => {
     const g = new THREE.Group();
-    const stainless = new THREE.MeshStandardMaterial({ color: 0xd6dde6, roughness: 0.24, metalness: 0.88 });
-    const canopyRed = new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.68 });
-    const tireMat = new THREE.MeshStandardMaterial({ color: 0x181a1e, roughness: 0.8 });
-    const cartBody = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.96, 0.98), paintMat);
+    const cartBody = new THREE.Mesh(cartBodyGeo, paintMat);
     cartBody.position.y = 0.72;
     cartBody.castShadow = true;
     cartBody.receiveShadow = true;
-    const counter = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.08, 1.06), stainless);
+    const counter = new THREE.Mesh(cartCounterGeo, cartStainless);
     counter.position.y = 1.24;
-    const sneezeGlass = new THREE.Mesh(
-      new THREE.BoxGeometry(1.55, 0.36, 0.04),
-      new THREE.MeshPhysicalMaterial({ color: 0xdbeafe, roughness: 0.08, transparent: true, opacity: 0.45 }),
-    );
+    const sneezeGlass = new THREE.Mesh(cartGlassGeo, cartGlassMat);
     sneezeGlass.position.set(0, 1.44, 0.46);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.032, 1.35, 8), stainless);
+    const pole = new THREE.Mesh(cartPoleGeo, cartStainless);
     pole.position.set(0.35, 1.85, 0);
-    const umbrella = new THREE.Mesh(new THREE.ConeGeometry(1.25, 0.44, 10), canopyRed);
+    const umbrella = new THREE.Mesh(cartUmbGeo, cartCanopyRed);
     umbrella.position.set(0.35, 2.52, 0);
     umbrella.castShadow = true;
     for (const wz of [-0.52, 0.52]) {
-      const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.08, 14), tireMat);
+      const wheel = new THREE.Mesh(cartWheelGeo, cartTireMat);
       wheel.rotation.x = Math.PI / 2;
       wheel.position.set(-0.25, 0.26, wz);
       g.add(wheel);

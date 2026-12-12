@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import {
   animateHumanLocomotion,
   buildRealisticCivilian,
+  buildSeatedCarDriver,
   poseDeadHumanRagdoll,
   poseHeroStraightPunch,
 } from '../../../src/engine/imageCharacterForge';
@@ -470,5 +471,50 @@ describe('Police officer rigging, left-hand gun raise, and natural walk/run', ()
     expect(swatLeftArm.x).toBeGreaterThan(0.15);
     expect(swatLeftHand.z).toBeGreaterThan(0.4);
     expect(swatLeftHand.y).toBeGreaterThan(1.3);
+
+    // Real ReadyPlayerMe hierarchy: eye gaze saccades, metatarsal toe push-off, facial morphs, phone habit & car driver
+    const rpmReal = loadRealHierarchy('public/assets/models/readyplayer.me.glb');
+    rpmReal.scene.traverse((o) => {
+      if (o instanceof THREE.Mesh && (o.name === 'Wolf3D_Head' || o.name === 'Wolf3D_Teeth')) {
+        o.morphTargetInfluences = [0, 0];
+      }
+    });
+    const civ = buildRealisticCivilian(rpmReal, 0, null, undefined, false);
+    expect(civ.bones.leftEye).toBeDefined();
+    expect(civ.bones.leftToe).toBeDefined();
+    expect(civ.faceMeshes?.length).toBeGreaterThan(0);
+
+    // Late-stance push-off (phase = -Math.PI * 0.62 -> ankle plantar-flexes, toe rolls dorsally)
+    animateHumanLocomotion(civ.bones, -Math.PI * 0.62, 0.9, false, 1.5, 0.4, 0);
+    expect(civ.bones.leftEye!.bone.quaternion.angleTo(civ.bones.leftEye!.restQuat)).toBeGreaterThan(0.05);
+    expect(civ.bones.leftToe!.bone.quaternion.angleTo(civ.bones.leftToe!.restQuat)).toBeGreaterThan(0.05);
+
+    // Phone reading activity raises right hand in front of chest & smiles/talks calmly
+    animateHumanLocomotion(civ.bones, 0, 0, false, 0, 0, 0);
+    civ.root.updateMatrixWorld(true);
+    const baseRightHandY = civ.bones.rightHand!.bone.getWorldPosition(new THREE.Vector3()).y;
+
+    animateHumanLocomotion(civ.bones, 0, 0, false, 0.8, 0, 0, {
+      faceMeshes: civ.faceMeshes,
+      idleActivity: 'phone',
+      activityBlend: 1,
+      heroProximity: 0.7,
+    });
+    civ.root.updateMatrixWorld(true);
+    const phoneRightHandY = civ.bones.rightHand!.bone.getWorldPosition(new THREE.Vector3()).y;
+    expect(phoneRightHandY).toBeGreaterThan(baseRightHandY + 0.2);
+    expect(civ.faceMeshes![0].morphTargetInfluences![1]).toBeGreaterThan(0.25);
+
+    // Zombie grapple struggle triggers open-mouthed scream & raised defensive arms
+    animateHumanLocomotion(civ.bones, 0, 0.2, false, 1.1, 0, 0, {
+      faceMeshes: civ.faceMeshes,
+      isGrappled: true,
+    });
+    expect(civ.faceMeshes![0].morphTargetInfluences![0]).toBeGreaterThan(0.45);
+    expect(civ.faceMeshes![0].morphTargetInfluences![1]).toBe(0);
+
+    // Seated car driver includes torso, neck, head, hair, eyewear, and 4 upper/forearm segments on steering wheel
+    const driver = buildSeatedCarDriver(rpmReal, 2);
+    expect(driver.children.length).toBeGreaterThanOrEqual(8);
   });
 });

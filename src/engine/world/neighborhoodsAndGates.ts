@@ -386,7 +386,9 @@ export function createRunDownBlightMaterial(texLoader?: THREE.TextureLoader): TH
            // Peeling paint blotches + vertical rust/mold water-damage streaks
            float peelPatch = smoothstep(0.44, 0.66, stoneG.r * 0.7 + 0.3 * sin(hC * 1.9 + vBlightWorld.y * 1.3));
            vec3 wall = mix(basePaint * (0.76 + 0.38 * stoneG.g), rawCinder, peelPatch * 0.68);
-           float leakStreak = pow(0.5 + 0.5 * sin(hC * 5.3 + sin(hC * 1.7) * 2.0), 6.0) * smoothstep(0.5, 3.2, vBlightWorld.y);
+           float leakB = clamp(0.5 + 0.5 * sin(hC * 5.3 + sin(hC * 1.7) * 2.0), 0.0, 1.0);
+           float leak2 = leakB * leakB;
+           float leakStreak = leak2 * leak2 * leak2 * smoothstep(0.5, 3.2, vBlightWorld.y);
            wall *= 1.0 - leakStreak * 0.36;
 
            // Windows every 3.4m: ~38% boarded up with weathered OSB plywood, ~24% dim yellow bulb, ~38% dark burglar-bar glass!
