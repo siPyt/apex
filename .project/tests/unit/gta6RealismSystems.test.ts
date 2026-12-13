@@ -10,7 +10,10 @@ import {
   setWorldShaderTime,
   setWorldWindStrength,
 } from '../../../src/engine/world/worldMaterials';
-import { createRedBrickMasonryMaterial } from '../../../src/engine/world/neighborhoodsAndGates';
+import {
+  buildDiverseBuildingsAndNeighborhoods,
+  createRedBrickMasonryMaterial,
+} from '../../../src/engine/world/neighborhoodsAndGates';
 import { buildLandmarksAndDistricts } from '../../../src/engine/world/landmarksAndDistricts';
 import { buildStreetPropsAndAtmosphere } from '../../../src/engine/world/streetPropsAndVehicles';
 import {
@@ -329,12 +332,57 @@ describe('GTA 6 realism upgrades — traffic signals, car suspension/lights, spa
       liftables,
       rand,
     );
+    buildDiverseBuildingsAndNeighborhoods(
+      scene,
+      physicsWorld,
+      loader,
+      (c) => colliders.push(c),
+      destructibles,
+      rand,
+    );
     buildStreetPropsAndAtmosphere(scene, loader, districtOut, (c) => colliders.push(c), liftables, rand);
 
-    // Downtown supertalls exceed 320m height and broad skyscraper podiums exceed 43m width
+    // Downtown supertalls exceed 420m height (~225x a 1.88m person!) while podiums stay <= 42.6m for 360-deg walkable sidewalks
     const maxRoofY = colliders.reduce((acc, c) => Math.max(acc, c.roofY), 0);
-    expect(maxRoofY).toBeGreaterThan(320);
-    expect(districtOut.storefrontAnchorBlocks.some((b) => b.halfW * 2 >= 43)).toBe(true);
+    expect(maxRoofY).toBeGreaterThan(420);
+    expect(
+      districtOut.storefrontAnchorBlocks.some((b) => b.halfW * 2 >= 40.5 && b.halfW * 2 <= 42.6),
+    ).toBe(true);
+
+    // Spawn-adjacent Federal Reserve Bank Supertall at (40, 40) towers > 220m into the sky
+    const bankSupertall = colliders.find(
+      (c) => c.minX <= 40 && c.maxX >= 40 && c.minZ <= 40 && c.maxZ >= 40 && c.roofY > 220,
+    );
+    expect(bankSupertall).toBeDefined();
+
+    // Verify unobstructed 360-degree walkable perimeter sidewalks (`bx/bz ± 23.2m`, 0.45m human radius, 0..1.88m human height) around major blocks!
+    const humanRadius = 0.45;
+    const humanHeight = 1.88;
+    for (const [bx, bz] of [
+      [40, 40],
+      [40, -40],
+      [-40, 40],
+      [120, 40],
+      [-120, -40],
+    ] as const) {
+      const ring = 23.2;
+      const samples: Array<[number, number]> = [];
+      for (let t = -ring; t <= ring; t += 2.32) {
+        samples.push([bx + t, bz - ring], [bx + ring, bz + t], [bx - t, bz + ring], [bx - ring, bz - t]);
+      }
+      for (const [px, pz] of samples) {
+        const blocking = colliders.find(
+          (c) =>
+            (c.minY ?? 0) < humanHeight &&
+            c.roofY > 0.32 &&
+            px + humanRadius > c.minX &&
+            px - humanRadius < c.maxX &&
+            pz + humanRadius > c.minZ &&
+            pz - humanRadius < c.maxZ,
+        );
+        expect(blocking, `Sidewalk blocked at (${px.toFixed(1)}, ${pz.toFixed(1)}) around block (${bx}, ${bz})`).toBeUndefined();
+      }
+    }
 
     // Translucent low-E glass balcony railings exist in the scene
     const hasTranslucentBalconyGlass = scene.children.some(

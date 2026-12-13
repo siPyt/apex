@@ -611,90 +611,87 @@ export function buildCityHallLandmark(
     }),
   );
 
-  // Iconic Clock & Rotunda Civic Tower (`y = 14.1 .. 43.0m`) with Corner Pilasters, Belfry Columns & Ribbed Copper Dome!
-  facadeBoxes.push({ x: cx, y: 19.8, z: cz, w: 13.6, h: 11.4, d: 13.6, color: limestone });
-  for (const tx of [-6.85, 6.85]) {
-    for (const tz of [-6.85, 6.85]) {
-      trimStoneBoxes.push({ x: cx + tx, y: 19.8, z: cz + tz, w: 0.92, h: 11.4, d: 0.92, color: paleCream });
+  // Iconic Towering Capitol Clock & Rotunda Dome (`y = 14.1 .. 78.5m`) so City Hall commands Downtown at monumental civic scale!
+  facadeBoxes.push({ x: cx, y: 25.0, z: cz, w: 18.2, h: 21.8, d: 18.2, color: limestone });
+  for (const tx of [-9.15, 9.15]) {
+    for (const tz of [-9.15, 9.15]) {
+      trimStoneBoxes.push({ x: cx + tx, y: 25.0, z: cz + tz, w: 1.25, h: 21.8, d: 1.25, color: paleCream });
     }
   }
-  trimStoneBoxes.push({ x: cx, y: 25.7, z: cz, w: 14.8, h: 0.65, d: 14.8, color: paleCream });
-  // Clock Housing Tier (`10.2m × 10.2m`, `y = 26.0 .. 32.0`)
-  facadeBoxes.push({ x: cx, y: 29.0, z: cz, w: 10.2, h: 6.0, d: 10.2, color: paleCream });
-  trimStoneBoxes.push({ x: cx, y: 32.2, z: cz, w: 11.4, h: 0.58, d: 11.4, color: paleCream });
+  trimStoneBoxes.push({ x: cx, y: 36.2, z: cz, w: 19.8, h: 0.9, d: 19.8, color: paleCream });
+  // Clock Housing Tier (`13.8m × 13.8m`, `y = 36.6 .. 47.6`)
+  facadeBoxes.push({ x: cx, y: 42.1, z: cz, w: 13.8, h: 11.0, d: 13.8, color: paleCream });
+  trimStoneBoxes.push({ x: cx, y: 47.9, z: cz, w: 15.4, h: 0.85, d: 15.4, color: paleCream });
 
-  // 4 Illuminated Clock Faces (N / S / E / W) + True 3D Projecting Bronze Bezels & 3D Physical Clock Hands!
+  // 4 Illuminated Monumental Clock Faces (N / S / E / W) + True 3D Projecting Bronze Bezels & 3D Physical Clock Hands!
   const clockMat = createClockFaceMaterial();
-  const clockGeo = new THREE.PlaneGeometry(4.2, 4.2);
-  const bezelGeo = new THREE.TorusGeometry(2.12, 0.16, 10, 28);
+  const clockGeo = new THREE.PlaneGeometry(6.2, 6.2);
+  const bezelGeo = new THREE.TorusGeometry(3.14, 0.22, 10, 28);
   for (const [dx, dz, ry] of [
-    [0, -5.18, Math.PI],
-    [0, 5.18, 0],
-    [-5.18, 0, -Math.PI / 2],
-    [5.18, 0, Math.PI / 2],
+    [0, -7.02, Math.PI],
+    [0, 7.02, 0],
+    [-7.02, 0, -Math.PI / 2],
+    [7.02, 0, Math.PI / 2],
   ] as Array<[number, number, number]>) {
     const face = new THREE.Mesh(clockGeo, clockMat);
-    face.position.set(cx + dx, 29.2, cz + dz);
+    face.position.set(cx + dx, 42.2, cz + dz);
     face.rotation.y = ry;
     const bezel = new THREE.Mesh(bezelGeo, sharedBrassMat);
-    bezel.position.set(cx + dx * 1.02, 29.2, cz + dz * 1.02);
+    bezel.position.set(cx + dx * 1.02, 42.2, cz + dz * 1.02);
     bezel.rotation.y = ry;
-    // Physical 3D Hour & Minute Hands projecting 0.16m out from dial
     const handHub = new THREE.Group();
-    handHub.position.set(cx + dx * 1.03, 29.2, cz + dz * 1.03);
+    handHub.position.set(cx + dx * 1.03, 42.2, cz + dz * 1.03);
     handHub.rotation.y = ry;
-    const hourHand = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.15, 0.12), sharedBrassMat);
-    hourHand.position.set(0.36, 0.24, 0.08);
+    const hourHand = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.65, 0.14), sharedBrassMat);
+    hourHand.position.set(0.52, 0.34, 0.08);
     hourHand.rotation.z = -0.95;
-    const minHand = new THREE.Mesh(new THREE.BoxGeometry(0.13, 1.68, 0.12), sharedBrassMat);
-    minHand.position.set(-0.2, 0.68, 0.12);
+    const minHand = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.45, 0.14), sharedBrassMat);
+    minHand.position.set(-0.28, 0.96, 0.12);
     minHand.rotation.z = 0.24;
     handHub.add(hourHand, minHand);
     scene.add(face, bezel, handHub);
   }
 
-  // Open 3D Belfry Colonnade (8 fluted columns encircling the lantern drum!) + Ribbed Verde-Copper Dome
+  // Open 3D Belfry Colonnade (12 fluted columns encircling the lantern drum!) + Grand Ribbed Verde-Copper Capitol Dome
   const domeMat = new THREE.MeshStandardMaterial({ color: copperGreen, roughness: 0.42, metalness: 0.58 });
-  for (let bi = 0; bi < 8; bi++) {
-    const ba = (bi / 8) * Math.PI * 2 + Math.PI / 8;
+  for (let bi = 0; bi < 12; bi++) {
+    const ba = (bi / 12) * Math.PI * 2 + Math.PI / 12;
     colSpecs.push({
-      x: cx + Math.cos(ba) * 4.55,
-      y: 33.9,
-      z: cz + Math.sin(ba) * 4.55,
-      rTop: 0.24,
-      rBot: 0.28,
-      h: 3.0,
+      x: cx + Math.cos(ba) * 6.55,
+      y: 52.0,
+      z: cz + Math.sin(ba) * 6.55,
+      rTop: 0.34,
+      rBot: 0.40,
+      h: 7.4,
       color: paleCream,
     });
   }
-  const lanternDrum = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 4.1, 3.2, 16), sharedStoneMat);
-  lanternDrum.position.set(cx, 33.9, cz);
-  const domeCupola = new THREE.Mesh(new THREE.SphereGeometry(4.65, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.55), domeMat);
-  domeCupola.position.set(cx, 35.3, cz);
-  // 8 Sculpted 3D Raised Copper Ribs converging to the cupola lantern!
+  const lanternDrum = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 6.0, 7.6, 20), sharedStoneMat);
+  lanternDrum.position.set(cx, 52.0, cz);
+  const domeCupola = new THREE.Mesh(new THREE.SphereGeometry(7.2, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.55), domeMat);
+  domeCupola.position.set(cx, 55.6, cz);
   const domeGroup = new THREE.Group();
   domeGroup.add(lanternDrum, domeCupola);
-  const ribArchGeo = new THREE.TorusGeometry(4.68, 0.11, 8, 20, Math.PI * 0.52);
+  const ribArchGeo = new THREE.TorusGeometry(7.25, 0.16, 8, 20, Math.PI * 0.52);
   for (let ri = 0; ri < 8; ri++) {
     const rib = new THREE.Mesh(ribArchGeo, domeMat);
-    rib.position.set(cx, 35.3, cz);
+    rib.position.set(cx, 55.6, cz);
     rib.rotation.y = (ri / 8) * Math.PI;
-    // Torus in XY plane from 0..PI/2; rotate so arcs crest over +Y!
     rib.rotation.z = Math.PI * 0.24;
     domeGroup.add(rib);
   }
-  const spireShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.48, 5.2, 10), sharedBrassMat);
-  spireShaft.position.set(cx, 41.2, cz);
+  const spireShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.65, 13.5, 10), sharedBrassMat);
+  spireShaft.position.set(cx, 69.2, cz);
   scene.add(domeGroup, spireShaft);
-  emissiveBoxes.push({ x: cx, y: 44.0, z: cz, w: 0.5, h: 0.5, d: 0.5, color: goldCol });
+  emissiveBoxes.push({ x: cx, y: 76.4, z: cz, w: 0.72, h: 0.72, d: 0.72, color: goldCol });
 
   registerCollider({
-    minX: cx - 7.0,
-    maxX: cx + 7.0,
-    minZ: cz - 7.0,
-    maxZ: cz + 7.0,
+    minX: cx - 9.2,
+    maxX: cx + 9.2,
+    minZ: cz - 9.2,
+    maxZ: cz + 9.2,
     minY: 13.8,
-    roofY: 39.5,
+    roofY: 70.0,
   });
 
   // =========================================================================

@@ -372,11 +372,15 @@ describe('Batch 2 & 3 Tripo3D SWAT officers, zombies, vehicles, glass skyscraper
       expect(plot.bx - c.minX).toBeLessThan(20);
       expect(c.maxZ - plot.bz).toBeLessThan(20);
       expect(plot.bz - c.minZ).toBeLessThan(20);
-      expect(c.roofY).toBeGreaterThan(8);
+      expect(c.roofY).toBeGreaterThan(18);
       if (plot.asset.type !== 'glass') {
-        // Restaurants stay at authentic 1–2 story human scale (< 12m) with furnished outdoor café plazas
-        expect(c.roofY).toBeLessThan(12);
+        // Full-scale 2–3 story flagship restaurants (19.6m–22.4m with ~3.6m–4.0m entrance doors) + furnished outdoor café plazas
+        expect(c.roofY).toBeGreaterThan(18.5);
+        expect(c.roofY).toBeLessThan(26);
         expect(spawned[i].children.length).toBeGreaterThan(5);
+      } else {
+        // Colossal 174m–264m glass skyscrapers mounted atop 9.2m double-height granite/bronze colonnade podiums
+        expect(c.roofY).toBeGreaterThan(170);
       }
     });
   });

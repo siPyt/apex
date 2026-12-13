@@ -770,99 +770,99 @@ export function buildHillsideSuburbs(
     if (type === 'modern') {
       const wallCol = colorPick(modernPalette, 21);
       const accent = hash2(cx, cz, 22) > 0.5 ? woodCol : new THREE.Color(0x2b2e33);
-      if (foundH > 0.25) add(concrete, 0, low + foundH / 2, 0, w, foundH, d, concreteCol);
-      add(modernWalls, 0, base + 1.7, 0, w, 3.4, d, wallCol);
-      add(darkTrim, 0, base + 3.54, 0, w + 0.9, 0.28, d + 0.9, trimCol);
-      const w2 = w * 0.82;
-      const d2 = d * 0.86;
-      const off2 = -d * 0.22;
-      add(modernWalls, w * 0.06, base + 3.68 + 1.6, off2, w2, 3.2, d2, hash2(cx, cz, 23) > 0.6 ? accent : wallCol);
-      add(darkTrim, w * 0.06, base + 7.0, off2, w2 + 1.4, 0.3, d2 + 1.4, trimCol);
+      const mw = w * 1.28;
+      const md = d * 1.24;
+      if (foundH > 0.25) add(concrete, 0, low + foundH / 2, 0, mw, foundH, md, concreteCol);
+      add(modernWalls, 0, base + 2.55, 0, mw, 5.1, md, wallCol);
+      add(darkTrim, 0, base + 5.26, 0, mw + 1.1, 0.34, md + 1.1, trimCol);
+      const w2 = mw * 0.84;
+      const d2 = md * 0.86;
+      const off2 = -md * 0.20;
+      add(modernWalls, mw * 0.06, base + 5.44 + 2.35, off2, w2, 4.7, d2, hash2(cx, cz, 23) > 0.6 ? accent : wallCol);
+      add(darkTrim, mw * 0.06, base + 10.3, off2, w2 + 1.5, 0.36, d2 + 1.5, trimCol);
       // Roof terrace glass rail on the lower roof (front)
-      add(glassRail, 0, base + 4.2, d / 2 - 0.1, w * 0.9, 1.05, 0.06);
+      add(glassRail, 0, base + 5.95, md / 2 - 0.1, mw * 0.9, 1.15, 0.06);
       // Cantilevered rear deck with glass balustrade and steel posts down the slope
-      const deckZ = -d / 2 - 2.7;
-      add(wood, 0, base + 0.1, deckZ, w * 0.92, 0.24, 5.4, woodCol);
-      add(glassRail, 0, base + 0.75, deckZ - 2.65, w * 0.92, 1.05, 0.06);
-      for (const px of [-w * 0.42, 0, w * 0.42]) {
+      const deckZ = -md / 2 - 3.0;
+      add(wood, 0, base + 0.12, deckZ, mw * 0.92, 0.28, 6.0, woodCol);
+      add(glassRail, 0, base + 0.82, deckZ - 2.95, mw * 0.92, 1.15, 0.06);
+      for (const px of [-mw * 0.42, 0, mw * 0.42]) {
         const postH = Math.max(0.3, base - low);
-        add(metal, px, low + postH / 2, deckZ - 2.5, 0.24, postH, 0.24);
+        add(metal, px, low + postH / 2, deckZ - 2.8, 0.28, postH, 0.28);
       }
       if (seed > 0.5) {
-        add(concrete, w * 0.16, base + 0.28, deckZ, w * 0.5, 0.18, 3.6, new THREE.Color(0xd8d3ca));
-        add(pools, w * 0.16, base + 0.32, deckZ, w * 0.44, 0.14, 3.0);
-        // 3D Poolside Sun-Loungers on cantilevered deck
-        add(wood, -w * 0.22, base + 0.38, deckZ - 0.6, 0.75, 0.28, 1.85, new THREE.Color(0xf5f5f4));
-        add(wood, -w * 0.32, base + 0.38, deckZ - 0.6, 0.75, 0.28, 1.85, new THREE.Color(0xf5f5f4));
+        add(concrete, mw * 0.16, base + 0.28, deckZ, mw * 0.5, 0.18, 4.0, new THREE.Color(0xd8d3ca));
+        add(pools, mw * 0.16, base + 0.32, deckZ, mw * 0.44, 0.14, 3.4);
+        add(wood, -mw * 0.22, base + 0.38, deckZ - 0.6, 0.85, 0.3, 2.0, new THREE.Color(0xf5f5f4));
+        add(wood, -mw * 0.32, base + 0.38, deckZ - 0.6, 0.85, 0.3, 2.0, new THREE.Color(0xf5f5f4));
       }
-      // 3D Cedar Pergola Sun-Louvers over upper front roof terrace!
-      for (let lx = -w * 0.36; lx <= w * 0.36; lx += 1.15) {
-        add(wood, lx, base + 3.74, d * 0.32, 0.16, 0.22, d * 0.28, woodCol);
+      for (let lx = -mw * 0.36; lx <= mw * 0.36; lx += 1.25) {
+        add(wood, lx, base + 5.52, md * 0.32, 0.18, 0.24, md * 0.28, woodCol);
       }
-      // 3D Paneled Garage Door Ribs, Entry Canopy & Warm Porch Sconces facing the street
-      add(darkTrim, w * 0.24, base + 1.3, d / 2 + 0.04, 4.8, 2.6, 0.12, garageCol);
-      for (const gy of [0.55, 1.15, 1.75, 2.32]) {
-        add(metal, w * 0.24, base + gy, d / 2 + 0.11, 4.65, 0.06, 0.05);
+      add(darkTrim, mw * 0.24, base + 1.85, md / 2 + 0.04, 6.0, 3.7, 0.12, garageCol);
+      for (const gy of [0.8, 1.65, 2.5, 3.35]) {
+        add(metal, mw * 0.24, base + gy, md / 2 + 0.11, 5.8, 0.07, 0.05);
       }
-      add(wood, -w * 0.18, base + 1.25, d / 2 + 0.05, 1.2, 2.5, 0.1, doorCol);
-      add(darkTrim, -w * 0.18, base + 2.68, d / 2 + 0.65, 2.4, 0.16, 1.3, trimCol);
-      add(lampHeads, -w * 0.18 - 0.95, base + 1.95, d / 2 + 0.14, 0.18, 0.32, 0.18);
-      add(lampHeads, w * 0.24 + 2.68, base + 2.05, d / 2 + 0.14, 0.18, 0.32, 0.18);
-      footD = d + 5.4;
-      roofTop = base + 7.15;
+      add(wood, -mw * 0.18, base + 1.8, md / 2 + 0.05, 1.75, 3.6, 0.1, doorCol);
+      add(darkTrim, -mw * 0.18, base + 3.85, md / 2 + 0.75, 3.1, 0.2, 1.5, trimCol);
+      add(lampHeads, -mw * 0.18 - 1.25, base + 2.45, md / 2 + 0.14, 0.2, 0.36, 0.2);
+      add(lampHeads, mw * 0.24 + 3.3, base + 2.55, md / 2 + 0.14, 0.2, 0.36, 0.2);
+      footW = mw;
+      footD = md + 6.0;
+      roofTop = base + 10.5;
     } else if (type === 'villa') {
       const wallCol = colorPick(villaPalette, 24);
       const roofCol = colorPick(roofPalette, 25);
+      const vw = w * 1.28;
+      const vd = d * 1.24;
       const terrace = lot.base - lot.low < 4.5;
-      if (foundH > 0.25) add(concrete, 0, low + foundH / 2, terrace ? -2.6 : 0, w, foundH, terrace ? d + 5.2 : d, stoneWallCol);
-      add(villaWalls, 0, base + 3.2, 0, w, 6.4, d, wallCol);
-      add(hipRoofs, 0, base + 6.4 + 1.35, 0, (w / 2 + 0.7) * Math.SQRT2, 2.7, (d / 2 + 0.7) * Math.SQRT2, roofCol);
-      // 3D Stucco Chimney Stack + Clay Chimney Pots!
-      add(concrete, -w * 0.32, base + 7.4, -d * 0.18, 1.15, 2.6, 1.15, wallCol);
-      add(darkTrim, -w * 0.32, base + 8.76, -d * 0.18, 1.32, 0.16, 1.32, roofCol);
-      // 3D Entry Portico Columns supporting the 2nd-floor balcony + Coach Lanterns
-      add(concrete, 0, base + 3.25, d / 2 + 0.75, w * 0.38, 0.22, 1.5, new THREE.Color(0xe6dccb));
-      add(concrete, -w * 0.16, base + 1.58, d / 2 + 1.32, 0.34, 3.16, 0.34, new THREE.Color(0xe6dccb));
-      add(concrete, w * 0.16, base + 1.58, d / 2 + 1.32, 0.34, 3.16, 0.34, new THREE.Color(0xe6dccb));
-      add(darkTrim, 0, base + 3.8, d / 2 + 1.42, w * 0.38, 0.9, 0.06, trimCol);
-      add(wood, 0, base + 1.3, d / 2 + 0.05, 1.6, 2.6, 0.1, doorCol);
-      add(lampHeads, -1.15, base + 2.0, d / 2 + 0.14, 0.18, 0.34, 0.18);
-      add(lampHeads, 1.15, base + 2.0, d / 2 + 0.14, 0.18, 0.34, 0.18);
-      // Attached garage wing with 3D horizontal panel seams
-      add(villaWalls, w / 2 + 3.2, base + 1.6, d / 2 - 3.6, 6.4, 3.2, 7.2, wallCol);
-      add(hipRoofs, w / 2 + 3.2, base + 3.2 + 0.7, d / 2 - 3.6, 4.6 * Math.SQRT2 * 0.82, 1.4, 4.4 * Math.SQRT2, roofCol);
-      add(darkTrim, w / 2 + 3.2, base + 1.25, d / 2 + 0.05, 4.6, 2.5, 0.1, garageCol);
-      for (const gy of [0.55, 1.15, 1.75]) {
-        add(metal, w / 2 + 3.2, base + gy, d / 2 + 0.11, 4.45, 0.06, 0.05);
+      if (foundH > 0.25) add(concrete, 0, low + foundH / 2, terrace ? -2.8 : 0, vw, foundH, terrace ? vd + 5.6 : vd, stoneWallCol);
+      add(villaWalls, 0, base + 4.75, 0, vw, 9.5, vd, wallCol);
+      add(hipRoofs, 0, base + 9.5 + 1.9, 0, (vw / 2 + 0.9) * Math.SQRT2, 3.8, (vd / 2 + 0.9) * Math.SQRT2, roofCol);
+      add(concrete, -vw * 0.32, base + 10.8, -vd * 0.18, 1.35, 3.2, 1.35, wallCol);
+      add(darkTrim, -vw * 0.32, base + 12.48, -vd * 0.18, 1.52, 0.18, 1.52, roofCol);
+      add(concrete, 0, base + 4.75, vd / 2 + 0.95, vw * 0.40, 0.26, 1.9, new THREE.Color(0xe6dccb));
+      add(concrete, -vw * 0.16, base + 2.35, vd / 2 + 1.65, 0.42, 4.7, 0.42, new THREE.Color(0xe6dccb));
+      add(concrete, vw * 0.16, base + 2.35, vd / 2 + 1.65, 0.42, 4.7, 0.42, new THREE.Color(0xe6dccb));
+      add(darkTrim, 0, base + 5.38, vd / 2 + 1.82, vw * 0.40, 1.0, 0.07, trimCol);
+      add(wood, 0, base + 1.85, vd / 2 + 0.05, 2.2, 3.7, 0.1, doorCol);
+      add(lampHeads, -1.45, base + 2.55, vd / 2 + 0.14, 0.2, 0.38, 0.2);
+      add(lampHeads, 1.45, base + 2.55, vd / 2 + 0.14, 0.2, 0.38, 0.2);
+      add(villaWalls, vw / 2 + 3.8, base + 2.35, vd / 2 - 4.2, 7.6, 4.7, 8.4, wallCol);
+      add(hipRoofs, vw / 2 + 3.8, base + 4.7 + 0.95, vd / 2 - 4.2, 5.4 * Math.SQRT2 * 0.82, 1.9, 5.1 * Math.SQRT2, roofCol);
+      add(darkTrim, vw / 2 + 3.8, base + 1.8, vd / 2 + 0.05, 5.6, 3.6, 0.1, garageCol);
+      for (const gy of [0.8, 1.65, 2.5, 3.3]) {
+        add(metal, vw / 2 + 3.8, base + gy, vd / 2 + 0.11, 5.45, 0.07, 0.05);
       }
       if (terrace) {
-        add(concrete, -w * 0.12, base + 0.06, -d / 2 - 3.4, w * 0.5, 0.14, 3.6, new THREE.Color(0xd8d3ca));
-        add(pools, -w * 0.12, base + 0.1, -d / 2 - 3.4, w * 0.44, 0.14, 3.0);
-        add(wood, w * 0.24, base + 0.2, -d / 2 - 3.4, 0.75, 0.26, 1.85, new THREE.Color(0xf5f5f4));
+        add(concrete, -vw * 0.12, base + 0.06, -vd / 2 - 3.6, vw * 0.5, 0.14, 4.0, new THREE.Color(0xd8d3ca));
+        add(pools, -vw * 0.12, base + 0.1, -vd / 2 - 3.6, vw * 0.44, 0.14, 3.4);
+        add(wood, vw * 0.24, base + 0.2, -vd / 2 - 3.6, 0.85, 0.28, 2.0, new THREE.Color(0xf5f5f4));
       }
-      footW = w + 6.4;
-      footD = terrace ? d + 5.2 : d;
-      roofTop = base + 9.1;
+      footW = vw + 7.6;
+      footD = terrace ? vd + 5.6 : vd;
+      roofTop = base + 13.3;
     } else {
       const wallCol = colorPick(villaPalette, 26);
       const roofCol = colorPick(roofPalette, 27);
-      const rw = w * 1.12;
-      if (foundH > 0.25) add(concrete, 0, low + foundH / 2, 0, rw, foundH, d, concreteCol);
-      add(villaWalls, 0, base + 1.8, 0, rw, 3.6, d, wallCol);
-      add(hipRoofs, 0, base + 3.6 + 0.9, 0, (rw / 2 + 0.9) * Math.SQRT2, 1.8, (d / 2 + 0.9) * Math.SQRT2, roofCol);
-      add(concrete, rw * 0.3, base + 5.2, -d * 0.1, 1.1, 2.4, 1.1, new THREE.Color(0x8a6a58));
-      add(darkTrim, -rw * 0.26, base + 1.25, d / 2 + 0.05, 4.8, 2.5, 0.1, garageCol);
-      for (const gy of [0.55, 1.15, 1.75]) {
-        add(metal, -rw * 0.26, base + gy, d / 2 + 0.11, 4.65, 0.06, 0.05);
+      const rw = w * 1.36;
+      const rd = d * 1.25;
+      if (foundH > 0.25) add(concrete, 0, low + foundH / 2, 0, rw, foundH, rd, concreteCol);
+      add(villaWalls, 0, base + 2.8, 0, rw, 5.6, rd, wallCol);
+      add(hipRoofs, 0, base + 5.6 + 1.4, 0, (rw / 2 + 1.1) * Math.SQRT2, 2.8, (rd / 2 + 1.1) * Math.SQRT2, roofCol);
+      add(concrete, rw * 0.3, base + 7.4, -rd * 0.1, 1.3, 3.0, 1.3, new THREE.Color(0x8a6a58));
+      add(darkTrim, -rw * 0.26, base + 1.8, rd / 2 + 0.05, 5.8, 3.6, 0.1, garageCol);
+      for (const gy of [0.8, 1.65, 2.5, 3.3]) {
+        add(metal, -rw * 0.26, base + gy, rd / 2 + 0.11, 5.6, 0.07, 0.05);
       }
-      add(wood, rw * 0.12, base + 1.2, d / 2 + 0.05, 1.1, 2.4, 0.1, doorCol);
-      // 3D Covered Front Porch Overhang & Timber Posts!
-      add(wood, rw * 0.16, base + 2.75, d / 2 + 0.95, rw * 0.38, 0.18, 1.9, roofCol);
-      add(wood, rw * 0.0, base + 1.38, d / 2 + 1.75, 0.22, 2.76, 0.22, woodCol);
-      add(wood, rw * 0.32, base + 1.38, d / 2 + 1.75, 0.22, 2.76, 0.22, woodCol);
-      add(lampHeads, rw * 0.12 + 0.85, base + 1.9, d / 2 + 0.14, 0.18, 0.3, 0.18);
+      add(wood, rw * 0.12, base + 1.75, rd / 2 + 0.05, 1.65, 3.5, 0.1, doorCol);
+      add(wood, rw * 0.16, base + 3.9, rd / 2 + 1.15, rw * 0.38, 0.22, 2.3, roofCol);
+      add(wood, rw * 0.0, base + 1.92, rd / 2 + 2.05, 0.26, 3.85, 0.26, woodCol);
+      add(wood, rw * 0.32, base + 1.92, rd / 2 + 2.05, 0.26, 3.85, 0.26, woodCol);
+      add(lampHeads, rw * 0.12 + 1.05, base + 2.45, rd / 2 + 0.14, 0.2, 0.34, 0.2);
       footW = rw;
-      roofTop = base + 5.4;
+      footD = rd;
+      roofTop = base + 8.4;
     }
 
     // Tight inscribed core collider around true structural center so rotated corners never bulge into driveways/roads
@@ -870,7 +870,7 @@ export function buildHillsideSuburbs(
     const coreLocalZ = type === 'modern' ? -0.9 : 0;
     const coreCenter = toWorld(coreLocalX, coreLocalZ);
     const coreW = footW * 0.82;
-    const coreD = d * 0.86;
+    const coreD = footD * 0.82;
     const hx = (Math.abs(cos) * coreW + Math.abs(sin) * coreD) * 0.5;
     const hz = (Math.abs(sin) * coreW + Math.abs(cos) * coreD) * 0.5;
     registerCollider({

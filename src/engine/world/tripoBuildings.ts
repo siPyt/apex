@@ -34,22 +34,22 @@ export interface TripoBuildingPlotSpec {
  * and verified 100% free of signature landmarks, parks, highway corridors, and walk-in test doors.
  */
 export const TRIPO_BUILDING_PLOTS: readonly TripoBuildingPlotSpec[] = [
-  // Monumental Downtown, Brickell & Bayfront Glass Skyscrapers + Expanded Flagship Outdoor-Terrace Restaurants
-  { id: 'downtown-glass-supertall-se', bx: 40, bz: 120, asset: { type: 'glass', index: 4 }, targetSpanM: 41.6, heightScale: 1.52, yawRad: Math.PI },
-  { id: 'bayfront-glass-tower-ne', bx: 120, bz: -120, asset: { type: 'glass', index: 6 }, targetSpanM: 39.2, heightScale: 1.48, yawRad: 0 },
-  { id: 'midtown-glass-tower-nnw', bx: -40, bz: -200, asset: { type: 'glass', index: 8 }, targetSpanM: 41.2, heightScale: 1.46, yawRad: Math.PI },
-  { id: 'brickell-glass-center', bx: 120, bz: 200, asset: { type: 'glass', index: 1 }, targetSpanM: 41.8, heightScale: 1.54, yawRad: Math.PI },
-  { id: 'oceanside-pizza-restaurant', bx: 200, bz: 120, asset: { type: 'pizza' }, targetSpanM: 27.6, targetHeightM: 10.8, yawRad: 0, forecourtDir: [-1, 1] },
-  { id: 'southbeach-lodge-restaurant', bx: 200, bz: 200, asset: { type: 'lodge1' }, targetSpanM: 28.4, targetHeightM: 11.3, yawRad: 0, forecourtDir: [-1, 1] },
-  { id: 'bayfront-lodge-bistro', bx: 200, bz: -40, asset: { type: 'lodge2' }, targetSpanM: 28.0, targetHeightM: 11.0, yawRad: 0, forecourtDir: [-1, -1] },
-  { id: 'south-downtown-glass-hq', bx: 40, bz: 280, asset: { type: 'glass', index: 7 }, targetSpanM: 41.6, heightScale: 1.5, yawRad: 0 },
-  { id: 'south-atrium-glass-tower', bx: -40, bz: 280, asset: { type: 'glass', index: 2 }, targetSpanM: 41.6, heightScale: 1.48, yawRad: 0 },
-  { id: 'brickell-glass-plaza', bx: 120, bz: 280, asset: { type: 'glass', index: 5 }, targetSpanM: 41.8, heightScale: 1.52, yawRad: Math.PI / 2 },
-  { id: 'north-curtainwall-tower', bx: 120, bz: -280, asset: { type: 'glass', index: 3 }, targetSpanM: 41.2, heightScale: 1.78, yawRad: -Math.PI / 2 },
-  { id: 'north-glass-pavilion', bx: 40, bz: -280, asset: { type: 'glass', index: 0 }, targetSpanM: 41.4, heightScale: 1.45, yawRad: Math.PI },
-  { id: 'north-midtown-glass-spire', bx: -40, bz: -280, asset: { type: 'glass', index: 4 }, targetSpanM: 41.2, heightScale: 1.56, yawRad: 0 },
-  { id: 'south-ocean-pizzeria', bx: 200, bz: 280, asset: { type: 'pizza' }, targetSpanM: 27.6, targetHeightM: 10.8, yawRad: 0, forecourtDir: [-1, -1] },
-  { id: 'north-bayfront-glass-spire', bx: 200, bz: -280, asset: { type: 'glass', index: 6 }, targetSpanM: 39.4, heightScale: 1.52, yawRad: 0 },
+  // Colossal Downtown, Brickell & Bayfront Glass Skyscrapers (174m–264m atop 9.2m granite/bronze colonnade podiums) + Full-Scale Flagship Restaurants (19.6m–22.4m)
+  { id: 'downtown-glass-supertall-se', bx: 40, bz: 120, asset: { type: 'glass', index: 4 }, targetSpanM: 40.6, targetHeightM: 256, heightScale: 1.52, yawRad: Math.PI },
+  { id: 'bayfront-glass-tower-ne', bx: 120, bz: -120, asset: { type: 'glass', index: 6 }, targetSpanM: 39.6, targetHeightM: 218, heightScale: 1.48, yawRad: 0 },
+  { id: 'midtown-glass-tower-nnw', bx: -40, bz: -200, asset: { type: 'glass', index: 8 }, targetSpanM: 40.4, targetHeightM: 196, heightScale: 1.46, yawRad: Math.PI },
+  { id: 'brickell-glass-center', bx: 120, bz: 200, asset: { type: 'glass', index: 1 }, targetSpanM: 40.8, targetHeightM: 242, heightScale: 1.54, yawRad: Math.PI },
+  { id: 'oceanside-pizza-restaurant', bx: 200, bz: 120, asset: { type: 'pizza' }, targetSpanM: 36.8, targetHeightM: 19.6, yawRad: 0, forecourtDir: [-1, 1] },
+  { id: 'southbeach-lodge-restaurant', bx: 200, bz: 200, asset: { type: 'lodge1' }, targetSpanM: 37.6, targetHeightM: 22.4, yawRad: 0, forecourtDir: [-1, 1] },
+  { id: 'bayfront-lodge-bistro', bx: 200, bz: -40, asset: { type: 'lodge2' }, targetSpanM: 37.2, targetHeightM: 21.2, yawRad: 0, forecourtDir: [-1, -1] },
+  { id: 'south-downtown-glass-hq', bx: 40, bz: 280, asset: { type: 'glass', index: 7 }, targetSpanM: 40.6, targetHeightM: 212, heightScale: 1.5, yawRad: 0 },
+  { id: 'south-atrium-glass-tower', bx: -40, bz: 280, asset: { type: 'glass', index: 2 }, targetSpanM: 40.4, targetHeightM: 188, heightScale: 1.48, yawRad: 0 },
+  { id: 'brickell-glass-plaza', bx: 120, bz: 280, asset: { type: 'glass', index: 5 }, targetSpanM: 40.6, targetHeightM: 198, heightScale: 1.52, yawRad: Math.PI / 2 },
+  { id: 'north-curtainwall-tower', bx: 120, bz: -280, asset: { type: 'glass', index: 3 }, targetSpanM: 40.4, targetHeightM: 264, heightScale: 1.78, yawRad: -Math.PI / 2 },
+  { id: 'north-glass-pavilion', bx: 40, bz: -280, asset: { type: 'glass', index: 0 }, targetSpanM: 40.6, targetHeightM: 174, heightScale: 1.45, yawRad: Math.PI },
+  { id: 'north-midtown-glass-spire', bx: -40, bz: -280, asset: { type: 'glass', index: 4 }, targetSpanM: 40.4, targetHeightM: 228, heightScale: 1.56, yawRad: 0 },
+  { id: 'south-ocean-pizzeria', bx: 200, bz: 280, asset: { type: 'pizza' }, targetSpanM: 36.8, targetHeightM: 19.6, yawRad: 0, forecourtDir: [-1, -1] },
+  { id: 'north-bayfront-glass-spire', bx: 200, bz: -280, asset: { type: 'glass', index: 6 }, targetSpanM: 39.6, targetHeightM: 206, heightScale: 1.52, yawRad: 0 },
 ];
 
 const RESERVED_TRIPO_BLOCKS = new Set<string>(
@@ -79,6 +79,7 @@ let sharedPlazaGeos: {
   lobbyCanopy: THREE.BoxGeometry;
   lobbyCanopyGlow: THREE.BoxGeometry;
   lobbyColumn: THREE.CylinderGeometry;
+  podiumGlassBay: THREE.BoxGeometry;
   spireMast: THREE.CylinderGeometry;
   beaconBulb: THREE.SphereGeometry;
   hostPodium: THREE.BoxGeometry;
@@ -97,15 +98,16 @@ let sharedPlazaMats: {
   planterStone: THREE.MeshStandardMaterial;
   hedgeGreen: THREE.MeshStandardMaterial;
   warmLantern: THREE.MeshBasicMaterial;
+  lobbyGlass: THREE.MeshStandardMaterial;
   beaconRed: THREE.MeshBasicMaterial;
 } | null = null;
 
 function ensurePlazaAssets(): void {
   if (sharedPlazaGeos && sharedPlazaMats) return;
   sharedPlazaGeos = {
-    graniteApron: new THREE.BoxGeometry(44.4, 0.22, 44.4),
-    terraceApron: new THREE.BoxGeometry(43.6, 0.16, 43.6),
-    bollard: new THREE.CylinderGeometry(0.12, 0.13, 0.92, 10),
+    graniteApron: new THREE.BoxGeometry(41.6, 0.22, 41.6),
+    terraceApron: new THREE.BoxGeometry(41.2, 0.16, 41.2),
+    bollard: new THREE.CylinderGeometry(0.12, 0.13, 0.96, 10),
     bollardCap: new THREE.CylinderGeometry(0.125, 0.125, 0.12, 10),
     tableTop: new THREE.CylinderGeometry(0.76, 0.76, 0.05, 14),
     tablePedestal: new THREE.CylinderGeometry(0.09, 0.24, 0.78, 8),
@@ -115,15 +117,16 @@ function ensurePlazaAssets(): void {
     umbrellaCanopy: new THREE.ConeGeometry(1.72, 0.56, 10),
     planterBox: new THREE.BoxGeometry(5.6, 0.62, 0.86),
     planterHedge: new THREE.BoxGeometry(5.3, 0.56, 0.68),
-    bistroPost: new THREE.CylinderGeometry(0.055, 0.075, 3.3, 8),
+    bistroPost: new THREE.CylinderGeometry(0.055, 0.075, 3.5, 8),
     bistroBulb: new THREE.SphereGeometry(0.17, 8, 6),
-    lobbyCanopy: new THREE.BoxGeometry(12.6, 0.42, 3.4),
-    lobbyCanopyGlow: new THREE.BoxGeometry(11.4, 0.08, 2.7),
-    lobbyColumn: new THREE.CylinderGeometry(0.24, 0.28, 4.4, 12),
-    spireMast: new THREE.CylinderGeometry(0.08, 0.24, 10.5, 10),
-    beaconBulb: new THREE.SphereGeometry(0.26, 8, 6),
-    hostPodium: new THREE.BoxGeometry(0.76, 1.18, 0.58),
-    hostMenuGlow: new THREE.BoxGeometry(0.56, 0.42, 0.06),
+    lobbyCanopy: new THREE.BoxGeometry(15.2, 0.54, 3.2),
+    lobbyCanopyGlow: new THREE.BoxGeometry(13.8, 0.1, 2.5),
+    lobbyColumn: new THREE.CylinderGeometry(0.32, 0.36, 7.1, 12),
+    podiumGlassBay: new THREE.BoxGeometry(5.4, 6.8, 0.16),
+    spireMast: new THREE.CylinderGeometry(0.12, 0.34, 18.5, 10),
+    beaconBulb: new THREE.SphereGeometry(0.34, 8, 6),
+    hostPodium: new THREE.BoxGeometry(0.78, 1.22, 0.6),
+    hostMenuGlow: new THREE.BoxGeometry(0.58, 0.44, 0.06),
   };
   sharedPlazaMats = {
     granite: new THREE.MeshStandardMaterial({ color: 0x373d47, roughness: 0.36, metalness: 0.22 }),
@@ -137,6 +140,13 @@ function ensurePlazaAssets(): void {
     planterStone: new THREE.MeshStandardMaterial({ color: 0x736f67, roughness: 0.8 }),
     hedgeGreen: new THREE.MeshStandardMaterial({ color: 0x2d5e35, roughness: 0.84 }),
     warmLantern: new THREE.MeshBasicMaterial({ color: 0xffe2a8 }),
+    lobbyGlass: new THREE.MeshStandardMaterial({
+      color: 0x385872,
+      emissive: 0xffdca8,
+      emissiveIntensity: 0.42,
+      roughness: 0.1,
+      metalness: 0.55,
+    }),
     beaconRed: new THREE.MeshBasicMaterial({ color: 0xff2626 }),
   };
 }
@@ -155,24 +165,30 @@ function getCurtainWallGlassMaterial(): THREE.MeshPhysicalMaterial {
     clearcoatRoughness: 0.06,
     envMapIntensity: 1.78,
   });
-  mat.customProgramCacheKey = () => 'apex-curtainwall-glass-v2';
+  mat.customProgramCacheKey = () => 'apex-curtainwall-glass-v3';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uNightGlow = sharedCityNightGlowUniform;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vCwPos;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCwPos = position;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 vCwWorld;')
+      .replace(
+        '#include <worldpos_vertex>',
+        `#include <worldpos_vertex>
+         vec4 cwWp = modelMatrix * vec4(transformed, 1.0);
+         vCwWorld = cwWp.xyz;
+        `,
+      );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vCwPos;\nuniform float uNightGlow;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vCwWorld;\nuniform float uNightGlow;')
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-         float fy = fract(vCwPos.y * 28.0);
-         float fx = fract((vCwPos.x + vCwPos.z) * 32.0);
+         float fy = fract(vCwWorld.y / 4.75);
+         float fx = fract((vCwWorld.x + vCwWorld.z) / 3.65);
          float floorBand = abs(fy - 0.5);
          float colBand = abs(fx - 0.5);
          float spandrel = step(0.80, fy);
-         float isMullion = step(0.44, max(floorBand, colBand));
-         float cellSeed = fract(sin(floor(vCwPos.y * 28.0) * 19.37 + floor((vCwPos.x + vCwPos.z) * 32.0) * 43.11) * 43758.5453);
+         float isMullion = step(0.45, max(floorBand, colBand));
+         float cellSeed = fract(sin(floor(vCwWorld.y / 4.75) * 19.37 + floor((vCwWorld.x + vCwWorld.z) / 3.65) * 43.11) * 43758.5453);
          vec3 skyGrad = mix(vec3(0.18, 0.34, 0.48), vec3(0.32, 0.52, 0.66), fy);
          vec3 litOffice = mix(vec3(0.88, 0.74, 0.50), vec3(0.68, 0.80, 0.92), step(0.5, cellSeed));
          vec3 glassTint = mix(skyGrad, litOffice, step(0.64, cellSeed) * (0.26 + 0.55 * uNightGlow));
@@ -231,13 +247,20 @@ export function spawnSingleTripoBuildingPlot(
   if (rawW <= 1e-4 || rawH <= 1e-4 || rawD <= 1e-4) return null;
 
   const isRestaurant = plot.asset.type !== 'glass';
+  const podiumH = isRestaurant ? 0 : 9.2;
+  const podiumSeatY = isRestaurant ? 0 : 8.8;
   let horizScale = plot.targetSpanM / Math.max(rawW, rawD);
   let vertScale = horizScale * (plot.heightScale ?? 1.0);
   if (plot.targetHeightM !== undefined) {
-    const hScale = plot.targetHeightM / rawH;
-    // Allow generous flagship restaurant span while preserving natural human-scale doors & windows!
-    horizScale = Math.min(horizScale, hScale * 1.28);
-    vertScale = hScale;
+    if (isRestaurant) {
+      const hScale = plot.targetHeightM / rawH;
+      // Full-scale 2–3 story flagship restaurant span with soaring ~3.6m–4.0m entrance portals!
+      horizScale = Math.min(horizScale, hScale * 1.48);
+      vertScale = hScale;
+    } else {
+      // Mount colossal 174m–264m Tripo3D glass tower atop a monumental 9.2m granite/bronze street colonnade podium!
+      vertScale = Math.max(120, plot.targetHeightM - podiumSeatY) / rawH;
+    }
   }
 
   clone.scale.set(horizScale, vertScale, horizScale);
@@ -246,19 +269,28 @@ export function spawnSingleTripoBuildingPlot(
   const scaledBox = new THREE.Box3().setFromObject(clone);
   const cx = (scaledBox.min.x + scaledBox.max.x) * 0.5;
   const cz = (scaledBox.min.z + scaledBox.max.z) * 0.5;
-  const finalW = Math.min(41.8, scaledBox.max.x - scaledBox.min.x);
-  const finalD = Math.min(41.8, scaledBox.max.z - scaledBox.min.z);
+  const finalW = Math.min(40.8, scaledBox.max.x - scaledBox.min.x);
+  const finalD = Math.min(40.8, scaledBox.max.z - scaledBox.min.z);
   const finalH = scaledBox.max.y - scaledBox.min.y;
+  const podiumSpanW = isRestaurant ? finalW : Math.min(39.4, Math.max(33.5, finalW + 1.4));
+  const podiumSpanD = isRestaurant ? finalD : Math.min(39.4, Math.max(33.5, finalD + 1.4));
+  const effectiveW = Math.max(finalW, podiumSpanW);
+  const effectiveD = Math.max(finalD, podiumSpanD);
+  const halfW = Math.min(19.2, Math.max(2.6, effectiveW * 0.46));
+  const halfD = Math.min(19.2, Math.max(2.6, effectiveD * 0.46));
 
-  // Offset human-scale restaurants slightly back from the avenue side to open a lively outdoor dining forecourt!
+  // Offset human-scale restaurants slightly back from the avenue side while strictly staying inside `±19.2m` so 360-deg outer sidewalks remain clear!
   const fcX = plot.forecourtDir ? plot.forecourtDir[0] : 0;
   const fcZ = plot.forecourtDir ? plot.forecourtDir[1] : 0;
-  const bldgOffX = isRestaurant ? -fcX * Math.min(4.2, Math.max(0, (36 - finalW) * 0.35)) : 0;
-  const bldgOffZ = isRestaurant ? -fcZ * Math.min(4.2, Math.max(0, (36 - finalD) * 0.35)) : 0;
+  const maxSafeOffX = Math.max(0, 19.2 - halfW);
+  const maxSafeOffZ = Math.max(0, 19.2 - halfD);
+  const bldgOffX = isRestaurant ? -fcX * Math.min(maxSafeOffX, Math.min(3.4, Math.max(0, (38.2 - finalW) * 0.35))) : 0;
+  const bldgOffZ = isRestaurant ? -fcZ * Math.min(maxSafeOffZ, Math.min(3.4, Math.max(0, (38.2 - finalD) * 0.35))) : 0;
   const apronTopY = isRestaurant ? 0.14 : 0.20;
+  const totalStructH = isRestaurant ? finalH : podiumSeatY + finalH;
 
-  // Seat bottom slightly inside the stone plaza slab (-0.04m) so any raw Tripo base fringe blends invisibly!
-  clone.position.set(-cx + bldgOffX, -scaledBox.min.y + apronTopY - 0.04, -cz + bldgOffZ);
+  // Seat bottom slightly inside the stone plaza slab or atop the 9.2m granite lobby podium so raw Tripo base fringe blends invisibly!
+  clone.position.set(-cx + bldgOffX, -scaledBox.min.y + apronTopY + podiumSeatY - 0.04, -cz + bldgOffZ);
 
   clone.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
@@ -377,82 +409,108 @@ export function spawnSingleTripoBuildingPlot(
       root.add(podium, menuGlow);
     }
 
-    // Perimeter hedge planters & warm bistro string-post lanterns along avenue corners
+    // Perimeter hedge planters & warm bistro string-post lanterns kept inside ±19.0m so outer 360-deg sidewalks stay wide open
     for (const cSign of [-1, 1]) {
       const planter = new THREE.Mesh(sharedPlazaGeos!.planterBox, sharedPlazaMats!.planterStone);
-      planter.position.set(patioSideX * 19.4, apronTopY + 0.31, cSign * 10.5);
+      planter.position.set(patioSideX * 18.8, apronTopY + 0.31, cSign * 10.5);
       planter.rotation.y = Math.PI / 2;
       const hedge = new THREE.Mesh(sharedPlazaGeos!.planterHedge, sharedPlazaMats!.hedgeGreen);
-      hedge.position.set(patioSideX * 19.4, apronTopY + 0.72, cSign * 10.5);
+      hedge.position.set(patioSideX * 18.8, apronTopY + 0.72, cSign * 10.5);
       hedge.rotation.y = Math.PI / 2;
       root.add(planter, hedge);
 
       const planterZ = new THREE.Mesh(sharedPlazaGeos!.planterBox, sharedPlazaMats!.planterStone);
-      planterZ.position.set(cSign * 10.5, apronTopY + 0.31, patioSideZ * 19.4);
+      planterZ.position.set(cSign * 10.5, apronTopY + 0.31, patioSideZ * 18.8);
       const hedgeZ = new THREE.Mesh(sharedPlazaGeos!.planterHedge, sharedPlazaMats!.hedgeGreen);
-      hedgeZ.position.set(cSign * 10.5, apronTopY + 0.72, patioSideZ * 19.4);
+      hedgeZ.position.set(cSign * 10.5, apronTopY + 0.72, patioSideZ * 18.8);
       root.add(planterZ, hedgeZ);
 
-      for (const lZ of [-16.8, 0, 16.8]) {
+      for (const lZ of [-16.2, 0, 16.2]) {
         if (cSign === 1 && lZ === 0) continue;
         const post = new THREE.Mesh(sharedPlazaGeos!.bistroPost, sharedPlazaMats!.steel);
-        post.position.set(patioSideX * 19.2, apronTopY + 1.65, lZ * cSign);
+        post.position.set(patioSideX * 18.6, apronTopY + 1.75, lZ * cSign);
         const bulb = new THREE.Mesh(sharedPlazaGeos!.bistroBulb, sharedPlazaMats!.warmLantern);
-        bulb.position.set(patioSideX * 19.2, apronTopY + 3.36, lZ * cSign);
+        bulb.position.set(patioSideX * 18.6, apronTopY + 3.56, lZ * cSign);
         root.add(post, bulb);
       }
     }
   } else {
-    // 2B. Corporate Glass Skyscraper Architectural Details:
-    // Cantilevered dark-bronze lobby porte-cochere canopy facing the primary avenue + corner planters + glowing plaza bollards + rooftop crown spire!
+    // 2B. Colossal Corporate Glass Skyscraper Street-Level Architecture:
+    // Monumental 9.2m-tall double-height granite & dark-bronze colonnade podium (`5x` human height!) + 6.8m illuminated lobby glass bays + 7.1m porte-cochere canopy!
+    const podiumBody = new THREE.Mesh(
+      new THREE.BoxGeometry(podiumSpanW, podiumH, podiumSpanD),
+      sharedPlazaMats!.granite,
+    );
+    podiumBody.position.set(0, apronTopY + podiumH * 0.5, 0);
+    podiumBody.castShadow = true;
+    podiumBody.receiveShadow = true;
+    const podiumCornice = new THREE.Mesh(
+      new THREE.BoxGeometry(podiumSpanW + 0.9, 0.72, podiumSpanD + 0.9),
+      sharedPlazaMats!.bronzeMetal,
+    );
+    podiumCornice.position.set(0, apronTopY + podiumH + 0.16, 0);
+    root.add(podiumBody, podiumCornice);
+
+    // Tall 6.8m double-height recessed illuminated lobby curtain-wall bays around all 4 sides of the 9.2m granite podium!
+    for (const side of [-1, 1]) {
+      for (const bayOff of [-10.6, 0, 10.6]) {
+        const glassZ = new THREE.Mesh(sharedPlazaGeos!.podiumGlassBay, sharedPlazaMats!.lobbyGlass);
+        glassZ.position.set(bayOff, apronTopY + 3.9, side * (podiumSpanD * 0.5 + 0.03));
+        const glassX = new THREE.Mesh(sharedPlazaGeos!.podiumGlassBay, sharedPlazaMats!.lobbyGlass);
+        glassX.position.set(side * (podiumSpanW * 0.5 + 0.03), apronTopY + 3.9, bayOff);
+        glassX.rotation.y = Math.PI / 2;
+        root.add(glassZ, glassX);
+      }
+    }
+
     const frontDirX = Math.sin(plot.yawRad);
     const frontDirZ = Math.cos(plot.yawRad);
-    const canopyDist = Math.min(20.2, Math.max(finalW, finalD) * 0.5 + 1.3);
+    const canopyDist = Math.min(19.6, Math.max(podiumSpanW, podiumSpanD) * 0.5 + 1.15);
     const lobbyGroup = new THREE.Group();
     lobbyGroup.position.set(frontDirX * canopyDist, apronTopY, frontDirZ * canopyDist);
     lobbyGroup.rotation.y = plot.yawRad;
     const canopySlab = new THREE.Mesh(sharedPlazaGeos!.lobbyCanopy, sharedPlazaMats!.bronzeMetal);
-    canopySlab.position.set(0, 4.42, 0);
+    canopySlab.position.set(0, 7.15, 0);
     canopySlab.castShadow = true;
     const canopyLight = new THREE.Mesh(sharedPlazaGeos!.lobbyCanopyGlow, sharedPlazaMats!.warmLantern);
-    canopyLight.position.set(0, 4.18, 0);
-    for (const colX of [-4.8, 4.8]) {
+    canopyLight.position.set(0, 6.85, 0);
+    for (const colX of [-5.8, 5.8]) {
       const col = new THREE.Mesh(sharedPlazaGeos!.lobbyColumn, sharedPlazaMats!.steel);
-      col.position.set(colX, 2.2, 1.15);
+      col.position.set(colX, 3.55, 0.95);
       lobbyGroup.add(col);
     }
     lobbyGroup.add(canopySlab, canopyLight);
     root.add(lobbyGroup);
 
-    // Rooftop mechanical crown mast & red FAA aviation beacon atop tall glass towers
-    if (finalH > 42) {
+    // Rooftop mechanical crown mast & red FAA aviation beacon atop colossal glass towers
+    if (totalStructH > 80) {
       const spire = new THREE.Mesh(sharedPlazaGeos!.spireMast, sharedPlazaMats!.steel);
-      spire.position.set(0, apronTopY + finalH + 4.8, 0);
+      spire.position.set(0, apronTopY + totalStructH + 8.8, 0);
       const beacon = new THREE.Mesh(sharedPlazaGeos!.beaconBulb, sharedPlazaMats!.beaconRed);
-      beacon.position.set(0, apronTopY + finalH + 10.15, 0);
+      beacon.position.set(0, apronTopY + totalStructH + 18.2, 0);
       root.add(spire, beacon);
     }
 
-    // Corner stone hedge planters & illuminated stainless-steel plaza bollards along sidewalk perimeter
+    // Corner stone hedge planters & illuminated stainless-steel plaza bollards kept inside ±20.1m so outer 360-deg sidewalks stay unobstructed
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
         const planter = new THREE.Mesh(sharedPlazaGeos!.planterBox, sharedPlazaMats!.planterStone);
-        planter.position.set(sx * 17.6, apronTopY + 0.31, sz * 20.6);
+        planter.position.set(sx * 16.4, apronTopY + 0.31, sz * 19.6);
         const hedge = new THREE.Mesh(sharedPlazaGeos!.planterHedge, sharedPlazaMats!.hedgeGreen);
-        hedge.position.set(sx * 17.6, apronTopY + 0.72, sz * 20.6);
+        hedge.position.set(sx * 16.4, apronTopY + 0.72, sz * 19.6);
         root.add(planter, hedge);
       }
     }
     for (const side of [-1, 1]) {
-      for (const offset of [-14.5, -5.5, 5.5, 14.5]) {
+      for (const offset of [-13.5, -4.8, 4.8, 13.5]) {
         const b1 = new THREE.Mesh(sharedPlazaGeos!.bollard, sharedPlazaMats!.steel);
-        b1.position.set(side * 21.1, apronTopY + 0.46, offset);
+        b1.position.set(side * 20.1, apronTopY + 0.48, offset);
         const c1 = new THREE.Mesh(sharedPlazaGeos!.bollardCap, sharedPlazaMats!.warmLantern);
-        c1.position.set(side * 21.1, apronTopY + 0.94, offset);
+        c1.position.set(side * 20.1, apronTopY + 0.98, offset);
         const b2 = new THREE.Mesh(sharedPlazaGeos!.bollard, sharedPlazaMats!.steel);
-        b2.position.set(offset, apronTopY + 0.46, side * 21.1);
+        b2.position.set(offset, apronTopY + 0.48, side * 20.1);
         const c2 = new THREE.Mesh(sharedPlazaGeos!.bollardCap, sharedPlazaMats!.warmLantern);
-        c2.position.set(offset, apronTopY + 0.94, side * 21.1);
+        c2.position.set(offset, apronTopY + 0.98, side * 20.1);
         root.add(b1, c1, b2, c2);
       }
     }
@@ -463,9 +521,7 @@ export function spawnSingleTripoBuildingPlot(
 
   const worldCenterX = plot.bx + bldgOffX;
   const worldCenterZ = plot.bz + bldgOffZ;
-  const halfW = Math.max(2.6, finalW * 0.46);
-  const halfD = Math.max(2.6, finalD * 0.46);
-  const roofY = groundY + apronTopY + finalH;
+  const roofY = groundY + apronTopY + totalStructH;
   registerCollider({
     minX: worldCenterX - halfW,
     maxX: worldCenterX + halfW,
@@ -476,8 +532,8 @@ export function spawnSingleTripoBuildingPlot(
 
   const body = new CANNON.Body({
     mass: 0,
-    shape: new CANNON.Box(new CANNON.Vec3(halfW, finalH * 0.5, halfD)),
-    position: new CANNON.Vec3(worldCenterX, groundY + apronTopY + finalH * 0.5, worldCenterZ),
+    shape: new CANNON.Box(new CANNON.Vec3(halfW, totalStructH * 0.5, halfD)),
+    position: new CANNON.Vec3(worldCenterX, groundY + apronTopY + totalStructH * 0.5, worldCenterZ),
   });
   physicsWorld.addBody(body);
 

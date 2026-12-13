@@ -870,7 +870,7 @@ export function buildStreetPropsAndAtmosphere(
       contactShadows.push({ x: ax + westSide * 14.3, y: 0.025, z: bz - 16, w: 0.95, d: 0.95, rotY: 0 });
 
       solidProps.push({
-        x: ax + westSide * 16.4,
+        x: ax + westSide * 14.45,
         y: 0.42,
         z: bz,
         w: 0.65,
@@ -879,11 +879,11 @@ export function buildStreetPropsAndAtmosphere(
         rotY: 0,
         color: benchWoodCol,
       });
-      contactShadows.push({ x: ax + westSide * 16.4, y: 0.025, z: bz, w: 1.15, d: 2.35, rotY: 0 });
+      contactShadows.push({ x: ax + westSide * 14.45, y: 0.025, z: bz, w: 1.15, d: 2.35, rotY: 0 });
 
-      // Glass Transit Bus Shelter + Ground-Contact AO Shadow Quad!
+      // Glass Transit Bus Shelter + Ground-Contact AO Shadow Quad (seated along curb strip so 360-deg sidewalks stay wide open)!
       if (Math.abs(bz % 160) === 40 || (ax === 0 && bz === 40)) {
-        const sx = ax + westSide * 15.2;
+        const sx = ax + westSide * 14.65;
         const sz = bz - 18;
         contactShadows.push({ x: sx + westSide * 0.15, y: 0.025, z: sz, w: 2.45, d: 5.05, rotY: 0 });
 

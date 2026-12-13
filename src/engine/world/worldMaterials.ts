@@ -1029,13 +1029,13 @@ export function createUltraHDGlassTowerMaterial(texLoader?: THREE.TextureLoader)
            vec3 roofTex = texture2D(uWallDiff, vWorldPosGlass.xz / 4.5).rgb;
            diffuseColor.rgb = vec3(0.36, 0.35, 0.33) * clamp(0.72 + dot(roofTex, vec3(0.333)) * 1.9, 0.60, 1.28);
            gStoneSpandrelMask = 1.0;
-         } else if (vWorldPosGlass.y < 4.4) {
-           // Human-scale ground-floor architectural stone & bronze storefront lobby
-           float bay = fract(hCoordG / 3.2);
-           float isPillar = (1.0 - smoothstep(0.10, 0.13, bay)) + smoothstep(0.87, 0.90, bay);
-           float isTransom = smoothstep(2.36, 2.40, vWorldPosGlass.y) * (1.0 - smoothstep(2.56, 2.60, vWorldPosGlass.y));
-           float isTopLint = smoothstep(3.95, 4.02, vWorldPosGlass.y);
-           float isDoorFrame = (1.0 - smoothstep(0.02, 0.04, abs(bay - 0.5))) * (1.0 - smoothstep(2.36, 2.40, vWorldPosGlass.y));
+         } else if (vWorldPosGlass.y < 8.4) {
+           // Monumental 8.4m double-height granite & bronze skyscraper lobby arcade (4.5x person height!)
+           float bay = fract(hCoordG / 5.2);
+           float isPillar = (1.0 - smoothstep(0.11, 0.145, bay)) + smoothstep(0.855, 0.89, bay);
+           float isTransom = smoothstep(5.12, 5.20, vWorldPosGlass.y) * (1.0 - smoothstep(5.46, 5.54, vWorldPosGlass.y));
+           float isTopLint = smoothstep(7.55, 7.68, vWorldPosGlass.y);
+           float isDoorFrame = (1.0 - smoothstep(0.018, 0.036, abs(bay - 0.5))) * (1.0 - smoothstep(5.12, 5.20, vWorldPosGlass.y));
            float stoneMask = clamp(isPillar + isTopLint, 0.0, 1.0);
            float bronzeMask = clamp(isTransom + isDoorFrame, 0.0, 1.0) * (1.0 - stoneMask);
            float frameMask = clamp(stoneMask + bronzeMask, 0.0, 1.0);
@@ -1044,16 +1044,16 @@ export function createUltraHDGlassTowerMaterial(texLoader?: THREE.TextureLoader)
 
            vec3 travertineCol = vec3(0.58, 0.55, 0.50) * stoneGrainG;
            vec3 bronzeCol = vec3(0.11, 0.10, 0.09) * stoneGrainG;
-           vec3 lobbyDepth = mix(vec3(0.56, 0.44, 0.30), vec3(0.10, 0.10, 0.11), clamp(vWorldPosGlass.y / 4.2, 0.0, 1.0));
+           vec3 lobbyDepth = mix(vec3(0.62, 0.49, 0.34), vec3(0.12, 0.14, 0.17), clamp(vWorldPosGlass.y / 7.8, 0.0, 1.0));
            vec3 frameCol = mix(bronzeCol, travertineCol, stoneMask);
            diffuseColor.rgb = mix(lobbyDepth, frameCol, frameMask);
 
-           gFacadeBevel.x = (smoothstep(0.09, 0.13, bay) - smoothstep(0.87, 0.91, bay)) * 0.45 * gGlassPaneMask;
-           gFacadeBevel.y = -smoothstep(3.85, 4.02, vWorldPosGlass.y) * 0.65;
-           gFacadeCavityAO = mix(1.0, 0.72, smoothstep(3.6, 4.0, vWorldPosGlass.y) * gGlassPaneMask);
+           gFacadeBevel.x = (smoothstep(0.10, 0.145, bay) - smoothstep(0.855, 0.90, bay)) * 0.48 * gGlassPaneMask;
+           gFacadeBevel.y = -smoothstep(7.45, 7.68, vWorldPosGlass.y) * 0.68;
+           gFacadeCavityAO = mix(1.0, 0.70, smoothstep(7.0, 7.65, vWorldPosGlass.y) * gGlassPaneMask);
          } else {
-           // Upper 3.85m curtain-wall stories with anti-aliased aluminum mullions, transom sub-frames, mechanical louver floors & luminous low-E glass!
-           vec2 cellUv = vec2(hCoordG / 2.65, vWorldPosGlass.y / 3.85);
+           // Massive 4.75m commercial floor-to-floor curtain-wall stories x 3.65m structural glass modules!
+           vec2 cellUv = vec2(hCoordG / 3.65, (vWorldPosGlass.y - 8.4) / 4.75);
            vec2 cellId = floor(cellUv);
            vec2 fUv = fract(cellUv);
            vec2 fw = clamp(fwidth(cellUv), 0.002, 0.35);
@@ -1211,11 +1211,11 @@ export function createUltraHDGlassTowerMaterial(texLoader?: THREE.TextureLoader)
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
          if (abs(vWorldNormGlass.y) < 0.7 && gGlassPaneMask > 0.5) {
-           if (vWorldPosGlass.y < 4.0) {
+           if (vWorldPosGlass.y < 8.4) {
              totalEmissiveRadiance += diffuseColor.rgb * 0.28;
            } else {
              float hCoordE = abs(vWorldNormGlass.x) > 0.5 ? vWorldPosGlass.z : vWorldPosGlass.x;
-             vec2 cellIdE = floor(vec2(hCoordE / 2.5, vWorldPosGlass.y / 3.75));
+             vec2 cellIdE = floor(vec2(hCoordE / 3.65, (vWorldPosGlass.y - 8.4) / 4.75));
              float roomSeedE = hash21G(cellIdE + floor(vWorldPosGlass.xz * 0.015));
              if (roomSeedE > 0.79) {
                totalEmissiveRadiance += diffuseColor.rgb * 0.34;
@@ -1325,39 +1325,39 @@ export function createArtDecoStuccoMaterial(texLoader?: THREE.TextureLoader): TH
            // Sun-bleached gravel/terrazzo roof deck with parapet edge darkening
            vec3 roofD = texture2D(uWallDiff, vWorldPosDeco.xz / 3.6).rgb;
            diffuseColor.rgb = mix(stuccoCol, vec3(0.76, 0.74, 0.70), 0.72) * clamp(0.75 + dot(roofD, vec3(0.333)) * 1.7, 0.65, 1.22);
-         } else if (vWorldPosDeco.y < 3.6) {
-           // Human-scale 3.6m ground floor: coral-limestone base plinth, bronze-framed boutique storefront glass & Art-Deco frieze
-           float bay = fract(hXD / 3.4);
-           float inWinX = smoothstep(0.16, 0.185, bay) * (1.0 - smoothstep(0.815, 0.84, bay));
-           float inWinY = smoothstep(0.32, 0.35, vWorldPosDeco.y) * (1.0 - smoothstep(2.42, 2.46, vWorldPosDeco.y));
+         } else if (vWorldPosDeco.y < 6.5) {
+           // Grand 6.5m double-height Art-Deco hotel & boutique storefront arcade (4.85m tall showcase glass!)
+           float bay = fract(hXD / 4.8);
+           float inWinX = smoothstep(0.15, 0.18, bay) * (1.0 - smoothstep(0.82, 0.85, bay));
+           float inWinY = smoothstep(0.45, 0.50, vWorldPosDeco.y) * (1.0 - smoothstep(4.85, 4.92, vWorldPosDeco.y));
            float opening = inWinX * inWinY;
            float bronzeFrame = opening * clamp(
-             (1.0 - smoothstep(0.185, 0.215, bay)) + smoothstep(0.785, 0.815, bay) +
-             (1.0 - smoothstep(0.02, 0.04, abs(bay - 0.5))) +
-             (1.0 - smoothstep(0.35, 0.39, vWorldPosDeco.y)) + smoothstep(2.38, 2.42, vWorldPosDeco.y),
+             (1.0 - smoothstep(0.18, 0.21, bay)) + smoothstep(0.79, 0.82, bay) +
+             (1.0 - smoothstep(0.018, 0.036, abs(bay - 0.5))) +
+             (1.0 - smoothstep(0.50, 0.55, vWorldPosDeco.y)) + smoothstep(4.78, 4.85, vWorldPosDeco.y),
              0.0, 1.0
            );
            gDecoGlassMask = opening * (1.0 - bronzeFrame);
 
-           float plinth = 1.0 - smoothstep(0.55, 0.62, vWorldPosDeco.y);
-           float frieze = smoothstep(3.15, 3.22, vWorldPosDeco.y);
-           vec3 wallCol = mix(stuccoCol, bleachedLimestone, clamp(plinth * 0.55 + frieze * 0.82, 0.0, 1.0));
+           float plinth = 1.0 - smoothstep(0.82, 0.92, vWorldPosDeco.y);
+           float frieze = smoothstep(5.72, 5.84, vWorldPosDeco.y);
+           vec3 wallCol = mix(stuccoCol, bleachedLimestone, clamp(plinth * 0.58 + frieze * 0.85, 0.0, 1.0));
 
-           vec3 storeInterior = mix(vec3(0.52, 0.40, 0.26), vec3(0.07, 0.08, 0.10), clamp(vWorldPosDeco.y / 2.45, 0.0, 1.0));
+           vec3 storeInterior = mix(vec3(0.58, 0.45, 0.30), vec3(0.09, 0.11, 0.14), clamp(vWorldPosDeco.y / 4.85, 0.0, 1.0));
            vec3 bronzeCol = vec3(0.12, 0.10, 0.085);
            vec3 openingCol = mix(storeInterior, bronzeCol, bronzeFrame);
            diffuseColor.rgb = mix(wallCol, openingCol, opening);
 
-           float dBy0 = (vWorldPosDeco.y - 3.18) * 18.0;
-           float dBy1 = (vWorldPosDeco.y - 3.56) * 18.0;
+           float dBy0 = (vWorldPosDeco.y - 5.75) * 14.0;
+           float dBy1 = (vWorldPosDeco.y - 6.42) * 14.0;
            float dBx0 = (bay - 0.17) * 35.0;
            float dBx1 = (bay - 0.83) * 35.0;
-           gDecoBevel.y = (exp(-dBy0 * dBy0) - exp(-dBy1 * dBy1)) * 0.72;
-           gDecoBevel.x = (exp(-dBx0 * dBx0) - exp(-dBx1 * dBx1)) * 0.52 * inWinY;
-           gDecoCavityAO = mix(1.0, 0.68, opening * (1.0 - smoothstep(2.15, 2.42, vWorldPosDeco.y)) * 0.35 + smoothstep(2.92, 3.18, vWorldPosDeco.y) * 0.35);
+           gDecoBevel.y = (exp(-dBy0 * dBy0) - exp(-dBy1 * dBy1)) * 0.76;
+           gDecoBevel.x = (exp(-dBx0 * dBx0) - exp(-dBx1 * dBx1)) * 0.55 * inWinY;
+           gDecoCavityAO = mix(1.0, 0.68, opening * (1.0 - smoothstep(4.35, 4.85, vWorldPosDeco.y)) * 0.35 + smoothstep(5.35, 5.75, vWorldPosDeco.y) * 0.35);
          } else {
-           // Upper 3.4m hotel & apartment stories with sculpted 3D Art-Deco "eyebrow" sun-ledges & recessed sky-reflective windows!
-           vec2 winUv = vec2(hXD / 2.9, (vWorldPosDeco.y - 3.6) / 3.4);
+           // Upper 4.45m grand hotel & apartment stories with sculpted 3D Art-Deco "eyebrow" sun-ledges!
+           vec2 winUv = vec2(hXD / 3.85, (vWorldPosDeco.y - 6.5) / 4.45);
            vec2 winId = floor(winUv);
            vec2 f = fract(winUv);
 
@@ -1476,10 +1476,10 @@ export function createArtDecoStuccoMaterial(texLoader?: THREE.TextureLoader): TH
         `#include <emissivemap_fragment>
          if (abs(vWorldNormDeco.y) < 0.7 && gDecoGlassMask > 0.5) {
            float hXE = abs(vWorldNormDeco.x) > 0.5 ? vWorldPosDeco.z : vWorldPosDeco.x;
-           if (vWorldPosDeco.y < 2.5) {
+           if (vWorldPosDeco.y < 5.0) {
              totalEmissiveRadiance += vec3(0.24, 0.18, 0.11);
-           } else if (vWorldPosDeco.y >= 3.6) {
-             vec2 winIdE = floor(vec2(hXE / 2.9, (vWorldPosDeco.y - 3.6) / 3.4));
+           } else if (vWorldPosDeco.y >= 6.5) {
+             vec2 winIdE = floor(vec2(hXE / 3.85, (vWorldPosDeco.y - 6.5) / 4.45));
              float rSeedE = hash21D(winIdE + floor(vWorldPosDeco.xz * 0.02));
              if (rSeedE > 0.76) {
                totalEmissiveRadiance += diffuseColor.rgb * 0.34;
@@ -1580,33 +1580,33 @@ export function createSuburbanHouseMaterial(texLoader?: THREE.TextureLoader): TH
            float sidingLap = 0.96 + 0.04 * sin(vWorldPosSub.y * 28.0);
            vec3 wallColS = diffuseColor.rgb * grainS * sidingLap;
 
-           // Concrete block foundation plinth at base (y < 0.46m)
-           float plinthS = 1.0 - smoothstep(0.42, 0.48, vWorldPosSub.y);
+           // Concrete block foundation plinth at base (y < 0.68m)
+           float plinthS = 1.0 - smoothstep(0.62, 0.70, vWorldPosSub.y);
            wallColS = mix(wallColS, vec3(0.48, 0.46, 0.43) * grainS, plinthS);
 
-           float cellX = fract(hxS / 3.1);
-           float cellIdX = floor(hxS / 3.1);
-           float styY = mod(vWorldPosSub.y, 3.2);
-           float styIdY = floor(vWorldPosSub.y / 3.2);
+           float cellX = fract(hxS / 4.2);
+           float cellIdX = floor(hxS / 4.2);
+           float styY = mod(vWorldPosSub.y, 4.35);
+           float styIdY = floor(vWorldPosSub.y / 4.35);
 
-           float winBoxS = smoothstep(0.27, 0.29, cellX) * (1.0 - smoothstep(0.71, 0.73, cellX))
-                         * smoothstep(0.95, 0.98, styY) * (1.0 - smoothstep(2.12, 2.15, styY));
-           float trimBoxS = smoothstep(0.22, 0.24, cellX) * (1.0 - smoothstep(0.76, 0.78, cellX))
-                          * smoothstep(0.88, 0.91, styY) * (1.0 - smoothstep(2.20, 2.23, styY));
+           float winBoxS = smoothstep(0.26, 0.28, cellX) * (1.0 - smoothstep(0.72, 0.74, cellX))
+                         * smoothstep(1.12, 1.16, styY) * (1.0 - smoothstep(3.22, 3.26, styY));
+           float trimBoxS = smoothstep(0.21, 0.23, cellX) * (1.0 - smoothstep(0.77, 0.79, cellX))
+                          * smoothstep(1.02, 1.06, styY) * (1.0 - smoothstep(3.32, 3.36, styY));
            float shutterMask = (
-             smoothstep(0.13, 0.145, cellX) * (1.0 - smoothstep(0.215, 0.23, cellX)) +
-             smoothstep(0.77, 0.785, cellX) * (1.0 - smoothstep(0.855, 0.87, cellX))
-           ) * smoothstep(0.92, 0.95, styY) * (1.0 - smoothstep(2.15, 2.18, styY));
+             smoothstep(0.12, 0.135, cellX) * (1.0 - smoothstep(0.205, 0.22, cellX)) +
+             smoothstep(0.78, 0.795, cellX) * (1.0 - smoothstep(0.865, 0.88, cellX))
+           ) * smoothstep(1.08, 1.12, styY) * (1.0 - smoothstep(3.25, 3.29, styY));
 
            float muntinS = winBoxS * clamp(
-             (1.0 - smoothstep(0.018, 0.032, abs(cellX - 0.5))) +
-             (1.0 - smoothstep(0.025, 0.045, abs(styY - 1.55))),
+             (1.0 - smoothstep(0.016, 0.030, abs(cellX - 0.5))) +
+             (1.0 - smoothstep(0.025, 0.048, abs(styY - 2.18))),
              0.0, 1.0
            );
            gSubGlassMask = winBoxS * (1.0 - muntinS);
 
            float wSeed = hash21S(vec2(cellIdX, styIdY) + floor(vWorldPosSub.xz * 0.05));
-           vec3 glassDarkS = vec3(0.04, 0.065, 0.085);
+           vec3 glassDarkS = mix(vec3(0.10, 0.17, 0.24), vec3(0.22, 0.34, 0.44), clamp((styY - 1.12) / 2.14, 0.0, 1.0));
            vec3 glassLitS = vec3(0.88, 0.71, 0.44);
            vec3 paneColS = wSeed > 0.72 ? glassLitS : glassDarkS;
 
@@ -1618,11 +1618,11 @@ export function createSuburbanHouseMaterial(texLoader?: THREE.TextureLoader): TH
            diffuseColor.rgb = mix(diffuseColor.rgb, trimCol, clamp(trimBoxS - winBoxS + muntinS, 0.0, 1.0));
            diffuseColor.rgb = mix(diffuseColor.rgb, paneColS, gSubGlassMask);
 
-           float subD0 = (styY - 0.91) * 32.0;
-           float subD1 = (styY - 2.18) * 32.0;
+           float subD0 = (styY - 1.05) * 28.0;
+           float subD1 = (styY - 3.30) * 28.0;
            gSubBevel.y = (exp(-subD0 * subD0) - exp(-subD1 * subD1)) * 0.62 * trimBoxS
-                       + cos(vWorldPosSub.y * 28.0) * 0.08 * (1.0 - trimBoxS);
-           gSubCavityAO = mix(1.0, 0.72, gSubGlassMask * smoothstep(1.85, 2.14, styY));
+                       + cos(vWorldPosSub.y * 24.0) * 0.08 * (1.0 - trimBoxS);
+           gSubCavityAO = mix(1.0, 0.72, gSubGlassMask * smoothstep(2.85, 3.24, styY));
          }
         `,
       )
@@ -1670,7 +1670,7 @@ export function createSuburbanHouseMaterial(texLoader?: THREE.TextureLoader): TH
         `#include <emissivemap_fragment>
          if (abs(vWorldNormSub.y) < 0.7 && gSubGlassMask > 0.5) {
            float hxSE = abs(vWorldNormSub.x) > 0.5 ? vWorldPosSub.z : vWorldPosSub.x;
-           float wSeedE = hash21S(vec2(floor(hxSE / 3.1), floor(vWorldPosSub.y / 3.2)) + floor(vWorldPosSub.xz * 0.05));
+           float wSeedE = hash21S(vec2(floor(hxSE / 4.2), floor(vWorldPosSub.y / 4.35)) + floor(vWorldPosSub.xz * 0.05));
            if (wSeedE > 0.72) {
              totalEmissiveRadiance += vec3(0.28, 0.20, 0.10);
            }
@@ -1764,33 +1764,33 @@ export function createArchitecturalPodiumMaterial(texLoader?: THREE.TextureLoade
            vec3 deckTex = texture2D(uWallDiff, vWorldPosPod.xz / 4.0).rgb;
            diffuseColor.rgb = vec3(0.56, 0.54, 0.50) * clamp(0.74 + dot(deckTex, vec3(0.333)) * 1.8, 0.62, 1.24);
          } else {
-           // Honed warm charcoal-travertine stone piers + recessed double-height retail/parking louvers & storefront glass
-           float bayP = fract(hXP / 4.0);
-           float lvlY = mod(vWorldPosPod.y, 4.5);
+           // Honed warm charcoal-travertine stone piers + monumental 7.4m x 6.0m double-height colonnade portals!
+           float bayP = fract(hXP / 6.0);
+           float lvlY = mod(vWorldPosPod.y, 7.4);
            float inBayX = smoothstep(0.16, 0.19, bayP) * (1.0 - smoothstep(0.81, 0.84, bayP));
-           float inBayY = smoothstep(0.35, 0.40, lvlY) * (1.0 - smoothstep(3.65, 3.72, lvlY));
+           float inBayY = smoothstep(0.45, 0.52, lvlY) * (1.0 - smoothstep(6.05, 6.18, lvlY));
            float openingP = inBayX * inBayY;
            float mullionP = openingP * clamp(
              (1.0 - smoothstep(0.015, 0.03, abs(bayP - 0.5))) +
-             (1.0 - smoothstep(0.03, 0.06, abs(lvlY - 2.45))),
+             (1.0 - smoothstep(0.03, 0.06, abs(lvlY - 4.25))),
              0.0, 1.0
            );
            gPodGlass = openingP * (1.0 - mullionP);
 
-           // Ashlar stone block joint lines every 1.33m x 0.75m
-           vec2 ashlarF = fract(vec2(hXP / 1.333, vWorldPosPod.y / 0.75));
-           float jointP = step(ashlarF.x, 0.03) + step(ashlarF.y, 0.04);
+           // Massive cut granite ashlar stone blocks every 2.0m x 1.15m
+           vec2 ashlarF = fract(vec2(hXP / 2.0, vWorldPosPod.y / 1.15));
+           float jointP = step(ashlarF.x, 0.026) + step(ashlarF.y, 0.034);
            vec3 honedLimestone = vec3(0.54, 0.51, 0.47) * grainP * mix(1.0, 0.76, clamp(jointP, 0.0, 1.0));
            vec3 bronzeFrameP = vec3(0.11, 0.10, 0.09) * grainP;
-           vec3 retailGlassCol = vWorldPosPod.y < 4.6
-             ? mix(vec3(0.42, 0.33, 0.22), vec3(0.05, 0.07, 0.09), clamp(lvlY / 3.7, 0.0, 1.0))
-             : vec3(0.04, 0.065, 0.088);
+           vec3 retailGlassCol = vWorldPosPod.y < 7.6
+             ? mix(vec3(0.48, 0.38, 0.26), vec3(0.08, 0.12, 0.16), clamp(lvlY / 6.1, 0.0, 1.0))
+             : vec3(0.09, 0.15, 0.22);
 
-           float podSplashGrime = mix(0.68, 1.0, smoothstep(0.0, 0.95, vWorldPosPod.y));
+           float podSplashGrime = mix(0.68, 1.0, smoothstep(0.0, 1.25, vWorldPosPod.y));
            diffuseColor.rgb = mix(honedLimestone, mix(retailGlassCol, bronzeFrameP, mullionP), openingP) * podSplashGrime;
            float podX0 = (bayP - 0.18) * 32.0;
            float podX1 = (bayP - 0.82) * 32.0;
-           float podY0 = (lvlY - 3.68) * 28.0;
+           float podY0 = (lvlY - 6.10) * 24.0;
            gPodBevel.x = (exp(-podX0 * podX0) - exp(-podX1 * podX1)) * 0.65 * inBayY;
            gPodBevel.y = -exp(-podY0 * podY0) * 0.72 * inBayX;
          }

@@ -1011,10 +1011,10 @@ export function buildLandmarksAndDistricts(
       const isNorthShores = bz < -1480;
 
       if (isOceanDrive && bz >= -2360 && bz <= 760) {
-        // Grand Oceanfront Miami Art-Deco Resort Hotels & Apartments (5 to 11 stories = 21m..44m, full 42-47m parcel footprint!)
-        const h = bx === 280 ? 21.0 + rand() * 19.0 : 25 + rand() * 21;
-        const w = 41.5 + rand() * 4.5;
-        const d = 44.0 + rand() * 4.5;
+        // Grand Oceanfront Miami Art-Deco Resort Hotels & Towers (9 to 18 stories = 38m..78m, leaving a clear 5.6m 360° wrap-around sidewalk!)
+        const h = bx === 280 ? 38.0 + rand() * 32.0 : 44 + rand() * 34;
+        const w = 40.4 + rand() * 1.8;
+        const d = 40.8 + rand() * 1.8;
         decoBlocks.push({
           x: bx,
           z: bz,
@@ -1031,15 +1031,15 @@ export function buildLandmarksAndDistricts(
           storefrontAnchorBlocks.push({ x: bx, z: bz, halfW: w * 0.5, halfD: d * 0.5, style: 'artdeco' });
         }
       } else if (isNorthShores && bx < 160 && rand() > 0.48) {
-        // North Leonida Shores waterfront resort hotels & apartment blocks
+        // North Leonida Shores grand waterfront resort hotels & apartment blocks
         lawnPads.push([bx, bz, 50, 50]);
-        const h = 17.5 + rand() * 20;
+        const h = 32.0 + rand() * 32;
         decoBlocks.push({
           x: bx,
           z: bz,
-          w: 38 + rand() * 6,
+          w: 39.5 + rand() * 2.5,
           h,
-          d: 38 + rand() * 6,
+          d: 39.5 + rand() * 2.5,
           color: pastelDecoPalette[Math.floor(rand() * pastelDecoPalette.length)],
           neonColor: neonPalette[Math.floor(rand() * neonPalette.length)],
           hasRoofPool: rand() > 0.45,
@@ -1048,27 +1048,28 @@ export function buildLandmarksAndDistricts(
         });
       } else {
         // Monumental Downtown Leonida Supertalls, Midtown High-Rises, North Beach Condos & West Industrial Complexes
-        const podiumW = 43.2 + rand() * 3.6;
-        const podiumD = 43.2 + rand() * 3.6;
-        const podiumH = distCore < 360 ? 17 + rand() * 8 : 12 + rand() * 6;
+        // Podiums stay within 41.2..42.4m (±20.6..21.2m) so a wide 5.6m promenade sidewalk wraps 360° around every skyscraper!
+        const podiumW = 41.2 + rand() * 1.2;
+        const podiumD = 41.2 + rand() * 1.2;
+        const podiumH = distCore < 360 ? 25 + rand() * 9 : 18 + rand() * 7;
 
         let shaftH: number;
         if (distCore < 360) {
-          // Monumental Downtown Leonida Supertalls! (175m - 385m)
-          shaftH = 175 + Math.pow(rand(), 0.70) * 210;
+          // Colossal Downtown Leonida Supertalls! (225m - 475m)
+          shaftH = 225 + Math.pow(rand(), 0.70) * 250;
         } else if (distCore < 920 || (bx >= 40 && bz < -400 && bz >= -2360)) {
-          // Extended Midtown & North Beach Resort Skyline (78m - 210m)
-          shaftH = 78 + rand() * 132;
+          // Extended Midtown & North Beach Resort Skyline (125m - 295m)
+          shaftH = 125 + rand() * 170;
         } else if (bx < -480 && bz > -1500) {
-          // West Vice Heavy Industrial & Multi-Story Distribution Complexes (26m - 72m)
-          shaftH = 26 + rand() * 46;
+          // West Vice Heavy Industrial & Multi-Story Distribution Complexes (38m - 96m)
+          shaftH = 38 + rand() * 58;
         } else {
-          shaftH = 52 + rand() * 88;
+          shaftH = 85 + rand() * 125;
         }
 
-        const shaftW = podiumW * (shaftH < 55 ? 0.92 : 0.82);
-        const shaftD = podiumD * (shaftH < 55 ? 0.92 : 0.82);
-        const topH = shaftH > 85 ? shaftH + 22 + rand() * 34 : shaftH + 9;
+        const shaftW = podiumW * (shaftH < 70 ? 0.92 : 0.84);
+        const shaftD = podiumD * (shaftH < 70 ? 0.92 : 0.84);
+        const topH = shaftH > 95 ? shaftH + 28 + rand() * 44 : shaftH + 14;
 
         const arch = towerArchetypes[Math.floor(rand() * towerArchetypes.length)];
         glassTowers.push({
@@ -1130,10 +1131,10 @@ export function buildLandmarksAndDistricts(
 
       const isCalleOcho = Math.abs(bz) <= 60 || Math.abs(bz - -440) <= 45;
       if (isCalleOcho && bx >= -2120) {
-        // 4-to-7 story Little Havana urban blocks, cigar emporiums, cafés & apartment buildings (15m - 27m, full 42-46m parcel)
-        const w = 42.5 + rand() * 4.0;
-        const d = 41.0 + rand() * 4.5;
-        const h = 15.2 + rand() * 11.8;
+        // 6-to-12 story Little Havana urban blocks, cigar emporiums, cafés & apartment buildings (26m - 48m, clear 360° sidewalks!)
+        const w = 40.4 + rand() * 1.8;
+        const d = 40.4 + rand() * 1.8;
+        const h = 26.0 + rand() * 22.0;
         decoBlocks.push({
           x: bx,
           z: bz,
@@ -1150,13 +1151,15 @@ export function buildLandmarksAndDistricts(
           storefrontAnchorBlocks.push({ x: bx, z: bz, halfW: w * 0.5, halfD: d * 0.5, style: 'havana' });
         }
       } else {
-        // Lush grassy residential block with TWO larger, realistic 1.5–2.5 story Leonida suburban homes!
+        // Lush grassy residential block with massive, full-scale 2-to-3 story Florida residences (9.2m-13.4m walls + 4m roof, open walkable lawns all around!)
         lawnPads.push([bx, bz, 50, 50]);
-        for (const subOffZ of [-13.5, 13.5]) {
-          const hw = 21.5 + rand() * 4.5;
-          const hd = 16.2 + rand() * 3.2;
-          const hh = rand() > 0.36 ? 5.3 + rand() * 1.2 : 7.4 + rand() * 1.4;
-          const hx = bx + (rand() - 0.5) * 5;
+        const singleGrandVilla = rand() > 0.45;
+        const offsets = singleGrandVilla ? [0] : [-12.5, 12.5];
+        for (const subOffZ of offsets) {
+          const hw = singleGrandVilla ? 29.0 + rand() * 5.0 : 25.0 + rand() * 4.0;
+          const hd = singleGrandVilla ? 23.0 + rand() * 4.0 : 16.5 + rand() * 2.5;
+          const hh = singleGrandVilla ? 10.6 + rand() * 3.2 : 8.8 + rand() * 2.8;
+          const hx = bx + (rand() - 0.5) * 4;
           const hz = bz + subOffZ;
           suburbanHouses.push({
             x: hx,
@@ -1169,9 +1172,9 @@ export function buildLandmarksAndDistricts(
           });
           if (bx >= -1960 && Math.abs(bz) <= 1280 && rand() > 0.52) {
             suburbanDriveways.push({
-              x: hx + (subOffZ > 0 ? 12.5 : -12.5),
-              z: hz + (subOffZ > 0 ? 5.5 : -5.5),
-              rotY: subOffZ > 0 ? 0 : Math.PI,
+              x: hx + (subOffZ >= 0 ? 14.5 : -14.5),
+              z: hz + (subOffZ >= 0 ? 5.5 : -5.5),
+              rotY: subOffZ >= 0 ? 0 : Math.PI,
             });
           }
         }
@@ -1195,14 +1198,14 @@ export function buildLandmarksAndDistricts(
       const isNorthHarbor = sz <= -1480;
       const onWaterfront = sx === 840 || sx === 1480 || Math.abs(sz) >= 760 && !isNorthHarbor || sz <= -2200;
       if (onWaterfront) {
-        // Billionaire Waterfront Villa Estate / Coastal Harbor Resort Mansion (13m - 22m + pool + lawn)
+        // Billionaire Waterfront Villa Palace / Coastal Harbor Resort Mansion (19m - 32m + pool + lawn)
         lawnPads.push([sx, sz, 50, 50]);
         decoBlocks.push({
           x: sx,
           z: sz,
-          w: 34 + rand() * 6,
-          h: 12.8 + rand() * 8.6,
-          d: 32 + rand() * 6,
+          w: 36 + rand() * 5,
+          h: 19.0 + rand() * 13.0,
+          d: 35 + rand() * 5,
           color: pastelDecoPalette[Math.floor(rand() * pastelDecoPalette.length)],
           neonColor: neonPalette[Math.floor(rand() * neonPalette.length)],
           hasRoofPool: true,
@@ -1211,19 +1214,19 @@ export function buildLandmarksAndDistricts(
         });
       } else if ((isNorthHarbor || (Math.abs(sz) <= 520)) && sx >= 1000 && sx <= 1320) {
         // Central Island & North Bay Harbor Luxury Glass Sky-Condos
-        const shaftH = 88 + rand() * 145;
+        const shaftH = 135 + rand() * 165;
         glassTowers.push({
           x: sx,
           z: sz,
-          podiumW: 43,
-          podiumD: 43,
-          podiumH: 15,
+          podiumW: 41.6,
+          podiumD: 41.6,
+          podiumH: 20,
           shaftW: 33,
           shaftD: 33,
           shaftH,
           topW: 22,
           topD: 22,
-          topH: shaftH + 22,
+          topH: shaftH + 28,
           archetype: towerArchetypes[Math.floor(rand() * towerArchetypes.length)],
           tint: glassTints[Math.floor(rand() * glassTints.length)],
           crownColor: neonPalette[Math.floor(rand() * neonPalette.length)],
@@ -1251,9 +1254,9 @@ export function buildLandmarksAndDistricts(
         decoBlocks.push({
           x: ex,
           z: ez,
-          w: 42,
-          h: 22 + rand() * 24,
-          d: 45,
+          w: 41.2,
+          h: 36 + rand() * 38,
+          d: 41.6,
           color: pastelDecoPalette[Math.floor(rand() * pastelDecoPalette.length)],
           neonColor: neonPalette[Math.floor(rand() * neonPalette.length)],
           hasRoofPool: rand() > 0.38,
@@ -1262,19 +1265,19 @@ export function buildLandmarksAndDistricts(
         });
       } else if (ex === 1960 || ex === 2120) {
         // Atlantic Resort Glass Towers
-        const shaftH = 78 + rand() * 136;
+        const shaftH = 125 + rand() * 165;
         glassTowers.push({
           x: ex,
           z: ez,
-          podiumW: 43,
-          podiumD: 43,
-          podiumH: 14,
+          podiumW: 41.6,
+          podiumD: 41.6,
+          podiumH: 19,
           shaftW: 33,
           shaftD: 33,
           shaftH,
           topW: 23,
           topD: 23,
-          topH: shaftH + 18,
+          topH: shaftH + 26,
           archetype: towerArchetypes[Math.floor(rand() * 3)],
           tint: glassTints[Math.floor(rand() * glassTints.length)],
           crownColor: neonPalette[Math.floor(rand() * neonPalette.length)],
@@ -1818,9 +1821,9 @@ export function buildLandmarksAndDistricts(
     const cxT = t.x + (t.archetype === 'slab_ew' ? t.podiumW * 0.08 : 0);
     const czT = t.z + (t.archetype === 'slab_ns' ? -t.podiumD * 0.08 : 0);
 
-    // 1. Two-Tier Street-Level Projecting Colonnade Canopy (y = 4.9m) + Podium Crown Cornice (y = podiumH)
-    exoBoxes.push({ x: t.x, y: 4.88, z: t.z, w: t.podiumW + 2.6, h: 0.52, d: t.podiumD + 2.6, color: exoWarmLimestone });
-    exoBoxes.push({ x: t.x, y: t.podiumH - 0.15, z: t.z, w: t.podiumW + 1.5, h: 0.68, d: t.podiumD + 1.5, color: exoWarmLimestone });
+    // 1. Two-Tier Street-Level Projecting Colonnade Canopy (y = 7.6m, 4x person height!) + Podium Crown Cornice (y = podiumH)
+    exoBoxes.push({ x: t.x, y: 7.6, z: t.z, w: t.podiumW + 2.2, h: 0.64, d: t.podiumD + 2.2, color: exoWarmLimestone });
+    exoBoxes.push({ x: t.x, y: t.podiumH - 0.15, z: t.z, w: t.podiumW + 1.5, h: 0.76, d: t.podiumD + 1.5, color: exoWarmLimestone });
 
     // Intermediate vertical podium colonnade pilasters along all 4 street fronts (skip center door bay)
     for (const side of [-1, 1]) {
@@ -2269,9 +2272,9 @@ export function buildLandmarksAndDistricts(
     dummy.updateMatrix();
     buildingAOInst.setMatrixAt(bAoIdx++, dummy.matrix);
 
-    const roofH = 2.65;
+    const roofH = 3.85;
     dummy.position.set(sh.x, sh.h + roofH * 0.5, sh.z);
-    dummy.scale.set(sh.w + 1.85, roofH, sh.d + 1.85);
+    dummy.scale.set(sh.w + 2.2, roofH, sh.d + 2.2);
     dummy.updateMatrix();
     houseRoofInst.setMatrixAt(idx, dummy.matrix);
     houseRoofInst.setColorAt(idx, sh.roofColor);

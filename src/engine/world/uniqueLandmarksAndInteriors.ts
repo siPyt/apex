@@ -716,17 +716,24 @@ export function createLandmarkAndInteriorBuilder(
       const leftMinX = x - w * 0.5;
       const rightMaxX = x + w * 0.5;
 
+      const isGrandPortal = totalH >= 9.5 || Boolean(opts.skipOuterRoofVisual);
+      const portalTopY = isGrandPortal ? Math.min(totalH - 0.5, 6.8) : doorH + 0.2;
+      const canopyY = isGrandPortal ? portalTopY + 0.18 : doorH + 0.48;
+      const winY = isGrandPortal ? 2.45 : 2.05;
+      const winH = isGrandPortal ? 3.25 : 2.05;
+      const winMaxW = isGrandPortal ? 6.4 : 4.8;
+
       if (doorMinX - leftMinX > 0.4) {
         const lw = doorMinX - leftMinX;
         addWallBoxAndCollider(leftMinX + lw * 0.5, ceilY * 0.5, frontZ, lw, ceilY, wallT, wallColor);
-        // Framed storefront/house window on left pier
+        // Framed showcase storefront/house window on left pier
         if (lw > 3.2) {
           shellGlassBoxes.push({
             x: leftMinX + lw * 0.5,
-            y: 1.85,
+            y: winY,
             z: frontZ + sign * 0.06,
-            w: Math.min(lw - 1.4, 4.6),
-            h: 1.75,
+            w: Math.min(lw - 1.4, winMaxW),
+            h: winH,
             d: wallT + 0.08,
             color: new THREE.Color(0x9fb8c8),
           });
@@ -738,10 +745,10 @@ export function createLandmarkAndInteriorBuilder(
         if (rw > 3.2) {
           shellGlassBoxes.push({
             x: doorMaxX + rw * 0.5,
-            y: 1.85,
+            y: winY,
             z: frontZ + sign * 0.06,
-            w: Math.min(rw - 1.4, 4.6),
-            h: 1.75,
+            w: Math.min(rw - 1.4, winMaxW),
+            h: winH,
             d: wallT + 0.08,
             color: new THREE.Color(0x9fb8c8),
           });
@@ -762,24 +769,53 @@ export function createLandmarkAndInteriorBuilder(
         });
       }
 
-      // 3D Doorway Jamb Pilasters, Threshold Step, Awning Canopy & Glowing Transom Light!
-      const doorFaceZ = frontZ + sign * 0.24;
+      // Monumental 3D Doorway Jamb Pilasters, Over-Door Clerestory Transom Glass, Threshold Step & High Canopy!
+      const doorFaceZ = frontZ + sign * 0.26;
       shellStoneBoxes.push(
-        { x: doorMinX - 0.16, y: doorH * 0.5, z: doorFaceZ, w: 0.34, h: doorH + 0.2, d: 0.42, color: trimColor },
-        { x: doorMaxX + 0.16, y: doorH * 0.5, z: doorFaceZ, w: 0.34, h: doorH + 0.2, d: 0.42, color: trimColor },
-        { x: x + doorOffset, y: doorH + 0.18, z: doorFaceZ + sign * 0.05, w: doorW + 0.72, h: 0.36, d: 0.52, color: trimColor },
-        { x: x + doorOffset, y: 0.06, z: frontZ + sign * 0.42, w: doorW + 0.9, h: 0.12, d: 1.1, color: trimColor },
-        { x: x + doorOffset, y: doorH + 0.48, z: frontZ + sign * 0.95, w: doorW + 1.4, h: 0.26, d: 1.65, color: awningColor },
+        { x: doorMinX - 0.22, y: portalTopY * 0.5, z: doorFaceZ, w: isGrandPortal ? 0.52 : 0.36, h: portalTopY, d: 0.48, color: trimColor },
+        { x: doorMaxX + 0.22, y: portalTopY * 0.5, z: doorFaceZ, w: isGrandPortal ? 0.52 : 0.36, h: portalTopY, d: 0.48, color: trimColor },
+        { x: x + doorOffset, y: doorH + 0.18, z: doorFaceZ + sign * 0.05, w: doorW + 0.86, h: 0.36, d: 0.54, color: trimColor },
+        { x: x + doorOffset, y: 0.06, z: frontZ + sign * 0.44, w: doorW + 1.1, h: 0.12, d: 1.2, color: trimColor },
+        {
+          x: x + doorOffset,
+          y: canopyY,
+          z: frontZ + sign * (isGrandPortal ? 1.15 : 0.95),
+          w: doorW + (isGrandPortal ? 2.4 : 1.4),
+          h: isGrandPortal ? 0.38 : 0.26,
+          d: isGrandPortal ? 2.15 : 1.65,
+          color: awningColor,
+        },
       );
-      // Storefront doorway threshold glow & upper facade transom light so walk-in entrances stand out cleanly
+      if (isGrandPortal && portalTopY > doorH + 0.9) {
+        const clerestoryH = portalTopY - (doorH + 0.52);
+        shellStoneBoxes.push({
+          x: x + doorOffset,
+          y: portalTopY + 0.22,
+          z: doorFaceZ + sign * 0.08,
+          w: doorW + 1.35,
+          h: 0.44,
+          d: 0.62,
+          color: trimColor,
+        });
+        shellGlassBoxes.push({
+          x: x + doorOffset,
+          y: doorH + 0.44 + clerestoryH * 0.5,
+          z: doorFaceZ + sign * 0.04,
+          w: doorW - 0.08,
+          h: clerestoryH,
+          d: 0.14,
+          color: new THREE.Color(0xa6c4d8),
+        });
+      }
+      // Storefront doorway threshold glow & canopy soffit light so walk-in entrances stand out cleanly
       emissiveBoxes.push(
         {
           x: x + doorOffset,
-          y: doorH + 0.32,
-          z: frontZ + sign * 0.72,
-          w: doorW * 0.65,
+          y: canopyY - 0.18,
+          z: frontZ + sign * (isGrandPortal ? 0.95 : 0.72),
+          w: doorW * 0.75,
           h: 0.12,
-          d: 0.28,
+          d: 0.34,
           color: new THREE.Color(0xffdca8),
         },
         {
@@ -822,17 +858,24 @@ export function createLandmarkAndInteriorBuilder(
       const leftMinZ = z - d * 0.5;
       const rightMaxZ = z + d * 0.5;
 
+      const isGrandPortal = totalH >= 9.5 || Boolean(opts.skipOuterRoofVisual);
+      const portalTopY = isGrandPortal ? Math.min(totalH - 0.5, 6.8) : doorH + 0.2;
+      const canopyY = isGrandPortal ? portalTopY + 0.18 : doorH + 0.48;
+      const winY = isGrandPortal ? 2.45 : 2.05;
+      const winH = isGrandPortal ? 3.25 : 2.05;
+      const winMaxD = isGrandPortal ? 6.4 : 4.8;
+
       if (doorMinZ - leftMinZ > 0.4) {
         const ld = doorMinZ - leftMinZ;
         addWallBoxAndCollider(frontX, ceilY * 0.5, leftMinZ + ld * 0.5, wallT, ceilY, ld, wallColor);
         if (ld > 3.2) {
           shellGlassBoxes.push({
             x: frontX + sign * 0.06,
-            y: 1.85,
+            y: winY,
             z: leftMinZ + ld * 0.5,
             w: wallT + 0.08,
-            h: 1.75,
-            d: Math.min(ld - 1.4, 4.6),
+            h: winH,
+            d: Math.min(ld - 1.4, winMaxD),
             color: new THREE.Color(0x9fb8c8),
           });
         }
@@ -843,11 +886,11 @@ export function createLandmarkAndInteriorBuilder(
         if (rd > 3.2) {
           shellGlassBoxes.push({
             x: frontX + sign * 0.06,
-            y: 1.85,
+            y: winY,
             z: doorMaxZ + rd * 0.5,
             w: wallT + 0.08,
-            h: 1.75,
-            d: Math.min(rd - 1.4, 4.6),
+            h: winH,
+            d: Math.min(rd - 1.4, winMaxD),
             color: new THREE.Color(0x9fb8c8),
           });
         }
@@ -866,22 +909,51 @@ export function createLandmarkAndInteriorBuilder(
         });
       }
 
-      const doorFaceX = frontX + sign * 0.24;
+      const doorFaceX = frontX + sign * 0.26;
       shellStoneBoxes.push(
-        { x: doorFaceX, y: doorH * 0.5, z: doorMinZ - 0.16, w: 0.42, h: doorH + 0.2, d: 0.34, color: trimColor },
-        { x: doorFaceX, y: doorH * 0.5, z: doorMaxZ + 0.16, w: 0.42, h: doorH + 0.2, d: 0.34, color: trimColor },
-        { x: doorFaceX + sign * 0.05, y: doorH + 0.18, z: z + doorOffset, w: 0.52, h: 0.36, d: doorW + 0.72, color: trimColor },
-        { x: frontX + sign * 0.42, y: 0.06, z: z + doorOffset, w: 1.1, h: 0.12, d: doorW + 0.9, color: trimColor },
-        { x: frontX + sign * 0.95, y: doorH + 0.48, z: z + doorOffset, w: 1.65, h: 0.26, d: doorW + 1.4, color: awningColor },
+        { x: doorFaceX, y: portalTopY * 0.5, z: doorMinZ - 0.22, w: 0.48, h: portalTopY, d: isGrandPortal ? 0.52 : 0.36, color: trimColor },
+        { x: doorFaceX, y: portalTopY * 0.5, z: doorMaxZ + 0.22, w: 0.48, h: portalTopY, d: isGrandPortal ? 0.52 : 0.36, color: trimColor },
+        { x: doorFaceX + sign * 0.05, y: doorH + 0.18, z: z + doorOffset, w: 0.54, h: 0.36, d: doorW + 0.86, color: trimColor },
+        { x: frontX + sign * 0.44, y: 0.06, z: z + doorOffset, w: 1.2, h: 0.12, d: doorW + 1.1, color: trimColor },
+        {
+          x: frontX + sign * (isGrandPortal ? 1.15 : 0.95),
+          y: canopyY,
+          z: z + doorOffset,
+          w: isGrandPortal ? 2.15 : 1.65,
+          h: isGrandPortal ? 0.38 : 0.26,
+          d: doorW + (isGrandPortal ? 2.4 : 1.4),
+          color: awningColor,
+        },
       );
+      if (isGrandPortal && portalTopY > doorH + 0.9) {
+        const clerestoryH = portalTopY - (doorH + 0.52);
+        shellStoneBoxes.push({
+          x: doorFaceX + sign * 0.08,
+          y: portalTopY + 0.22,
+          z: z + doorOffset,
+          w: 0.62,
+          h: 0.44,
+          d: doorW + 1.35,
+          color: trimColor,
+        });
+        shellGlassBoxes.push({
+          x: doorFaceX + sign * 0.04,
+          y: doorH + 0.44 + clerestoryH * 0.5,
+          z: z + doorOffset,
+          w: 0.14,
+          h: clerestoryH,
+          d: doorW - 0.08,
+          color: new THREE.Color(0xa6c4d8),
+        });
+      }
       emissiveBoxes.push(
         {
-          x: frontX + sign * 0.72,
-          y: doorH + 0.32,
+          x: frontX + sign * (isGrandPortal ? 0.95 : 0.72),
+          y: canopyY - 0.18,
           z: z + doorOffset,
-          w: 0.28,
+          w: 0.34,
           h: 0.12,
-          d: doorW * 0.65,
+          d: doorW * 0.75,
           color: new THREE.Color(0xffdca8),
         },
         {
@@ -1078,22 +1150,22 @@ export function createLandmarkAndInteriorBuilder(
 
   const buildSignatureLandmarksAndStreetDetails = () => {
     // ==========================================================================
-    // 1. (40, 40) — LEONIDA CENTRAL BANK & GOLD VAULT (Right beside Spawn!)
-    // Neoclassical travertine colonnade, 8 fluted columns, triangular stone pediment,
-    // gilded dome drum & blow-open bronze double doors into marble vault interior!
+    // 1. (40, 40) — LEONIDA CENTRAL BANK & FEDERAL RESERVE SUPERTALL HQ (246m!)
+    // Monumental 26m Neoclassical travertine colonnade podium + 48-story Federal Reserve
+    // Glass-and-Granite Supertall Headquarters Tower rising directly beside Spawn!
     // ==========================================================================
     {
       const bx = 40;
       const bz = 40;
       addEnterableBuilding({
-        x: bx + 2,
+        x: bx + 1.5,
         z: bz,
-        w: 32,
-        d: 36,
-        totalH: 18.5,
+        w: 36,
+        d: 39,
+        totalH: 26.5,
         facing: '-x',
-        doorW: 3.6,
-        doorH: 3.5,
+        doorW: 4.0,
+        doorH: 3.9,
         doorKind: 'glass_door',
         doorColorHex: 0xd4af37,
         wallColor: new THREE.Color(0xe5dfd3),
@@ -1101,33 +1173,60 @@ export function createLandmarkAndInteriorBuilder(
         awningColor: new THREE.Color(0x85683a),
         theme: 'bank',
       });
-      // Grand West Portico Steps & 6 Classical Fluted Limestone Columns facing Avenue x = 0!
-      shellStoneBoxes.push({ x: bx - 16.5, y: 0.18, z: bz, w: 5.5, h: 0.36, d: 28, color: new THREE.Color(0xded8cc) });
-      for (const czOff of [-11.5, -6.9, -2.3, 2.3, 6.9, 11.5]) {
+      // Grand West Portico Steps & 6 Colossal 18.6m Fluted Limestone Columns facing Avenue x = 0!
+      shellStoneBoxes.push({ x: bx - 17.8, y: 0.18, z: bz, w: 4.6, h: 0.36, d: 31, color: new THREE.Color(0xded8cc) });
+      for (const czOff of [-12.5, -7.5, -2.5, 2.5, 7.5, 12.5]) {
         cylColumns.push({
-          x: bx - 17.8,
-          y: 6.8,
+          x: bx - 18.8,
+          y: 9.5,
           z: bz + czOff,
-          rTop: 0.68,
-          rBot: 0.78,
-          h: 13.2,
+          rTop: 0.84,
+          rBot: 0.98,
+          h: 18.6,
           color: new THREE.Color(0xf0ece1),
         });
       }
-      // Classical Entablature & Stepped Pediment Crown + Rooftop Rotunda Drum
+      // Classical Entablature & Stepped Pediment Crown atop the 26.5m Podium
       shellStoneBoxes.push(
-        { x: bx - 16.8, y: 14.2, z: bz, w: 4.8, h: 1.8, d: 29, color: new THREE.Color(0xeae4d7) },
-        { x: bx - 16.8, y: 16.0, z: bz, w: 4.4, h: 1.8, d: 21, color: new THREE.Color(0xf2ede2) },
-        { x: bx - 16.8, y: 17.5, z: bz, w: 4.0, h: 1.4, d: 12, color: new THREE.Color(0xf5f0e6) },
+        { x: bx - 17.8, y: 19.8, z: bz, w: 4.6, h: 2.2, d: 32, color: new THREE.Color(0xeae4d7) },
+        { x: bx - 17.8, y: 22.1, z: bz, w: 4.2, h: 2.2, d: 23, color: new THREE.Color(0xf2ede2) },
+        { x: bx - 17.8, y: 24.2, z: bz, w: 3.8, h: 1.8, d: 13.5, color: new THREE.Color(0xf5f0e6) },
       );
-      cylColumns.push({ x: bx + 2, y: 22.5, z: bz, rTop: 8.5, rBot: 9.2, h: 8.0, color: new THREE.Color(0xd9ccb4) });
-      emissiveBoxes.push({ x: bx - 19.2, y: 14.2, z: bz, w: 0.24, h: 0.75, d: 18, color: new THREE.Color(0xfbbf24) });
-      addUpperPhysicsTowerBox(bx + 2, 4.65, 18.5, bz, 32, 36);
+      emissiveBoxes.push({ x: bx - 20.1, y: 19.8, z: bz, w: 0.24, h: 0.85, d: 21, color: new THREE.Color(0xfbbf24) });
+
+      // Towering 228m Federal Reserve Glass-and-Granite Supertall Shaft + Gilded Crown Rotunda & Spire!
+      shellGlassBoxes.push(
+        { x: bx + 1.5, y: 106.5, z: bz, w: 28.5, h: 160, d: 30.5, color: new THREE.Color(0xb6cdd8) },
+        { x: bx + 1.5, y: 207.0, z: bz, w: 21.0, h: 41, d: 22.5, color: new THREE.Color(0xc4d8e2) },
+      );
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          shellStoneBoxes.push({
+            x: bx + 1.5 + sx * 14.3,
+            y: 106.5,
+            z: bz + sz * 15.3,
+            w: 1.6,
+            h: 160,
+            d: 1.6,
+            color: new THREE.Color(0xe5dfd3),
+          });
+        }
+      }
+      shellStoneBoxes.push(
+        { x: bx + 1.5, y: 186.8, z: bz, w: 30.2, h: 1.2, d: 32.2, color: new THREE.Color(0xefe9dc) },
+        { x: bx + 1.5, y: 228.0, z: bz, w: 22.6, h: 1.2, d: 24.2, color: new THREE.Color(0xefe9dc) },
+      );
+      cylColumns.push(
+        { x: bx + 1.5, y: 234.0, z: bz, rTop: 7.8, rBot: 8.6, h: 11.0, color: new THREE.Color(0xd9ccb4) },
+        { x: bx + 1.5, y: 248.5, z: bz, rTop: 0.22, rBot: 0.65, h: 18.0, color: new THREE.Color(0xd4af37) },
+      );
+      registerCollider({ minX: bx - 16.5, maxX: bx + 19.5, minZ: bz - 19.5, maxZ: bz + 19.5, minY: 4.55, roofY: 228.5 });
+      addUpperPhysicsTowerBox(bx + 1.5, 4.65, 228.5, bz, 34, 36);
     }
 
     // ==========================================================================
-    // 2. (40, -40) — SOLARIS HELICAL TWISTED SKY-CONDO TOWER (158m!)
-    // 32 progressively twisted (2.5° per story) glass & white balcony floorplates + enterable concierge lobby!
+    // 2. (40, -40) — SOLARIS HELICAL TWISTED SKY-CONDO SUPERTALL (268m!)
+    // 48 progressively twisted glass & white balcony floorplates + enterable concierge lobby!
     // ==========================================================================
     {
       const bx = 40;
@@ -1135,30 +1234,31 @@ export function createLandmarkAndInteriorBuilder(
       addEnterableBuilding({
         x: bx,
         z: bz,
-        w: 34,
-        d: 34,
-        totalH: 9.2,
+        w: 40,
+        d: 40,
+        totalH: 14.5,
         facing: '-x',
-        doorW: 3.4,
+        doorW: 3.8,
+        doorH: 3.8,
         doorKind: 'glass_door',
         wallColor: new THREE.Color(0xdcd7cd),
         trimColor: new THREE.Color(0xf4f1ea),
         awningColor: new THREE.Color(0x0f172a),
         theme: 'lobby',
       });
-      const floors = 32;
-      const floorH = 4.4;
+      const floors = 48;
+      const floorH = 4.85;
       for (let f = 0; f < floors; f++) {
-        const y = 9.4 + f * floorH;
-        const twist = f * 0.046;
-        const taper = 1.0 - f * 0.006;
+        const y = 14.7 + f * floorH;
+        const twist = f * 0.042;
+        const taper = 1.0 - f * 0.0042;
         shellGlassBoxes.push({
           x: bx,
           y: y + floorH * 0.45,
           z: bz,
-          w: 23.5 * taper,
+          w: 30.5 * taper,
           h: floorH * 0.86,
-          d: 23.5 * taper,
+          d: 30.5 * taper,
           rotY: twist,
           color: new THREE.Color(0xa8ccd8),
         });
@@ -1166,33 +1266,33 @@ export function createLandmarkAndInteriorBuilder(
           x: bx,
           y: y + floorH * 0.92,
           z: bz,
-          w: 26.2 * taper,
-          h: 0.36,
-          d: 26.2 * taper,
+          w: 34.0 * taper,
+          h: 0.42,
+          d: 34.0 * taper,
           rotY: twist,
           color: new THREE.Color(0xf1efe9),
         });
       }
-      const roofY = 9.4 + floors * floorH;
+      const roofY = 14.7 + floors * floorH;
       const crownRing = new THREE.Mesh(
-        new THREE.TorusGeometry(10.8, 0.55, 10, 32),
+        new THREE.TorusGeometry(13.2, 0.65, 10, 32),
         new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.24, metalness: 0.78 }),
       );
       crownRing.rotation.x = Math.PI / 2;
-      crownRing.position.set(bx, roofY + 5.2, bz);
+      crownRing.position.set(bx, roofY + 6.4, bz);
       scene.add(crownRing);
       cylColumns.push(
-        { x: bx, y: roofY + 3.2, z: bz, rTop: 7.2, rBot: 8.4, h: 6.4, color: new THREE.Color(0xcbd5e1) },
-        { x: bx, y: roofY + 12.5, z: bz, rTop: 0.18, rBot: 0.55, h: 14, color: new THREE.Color(0x94a3b8) },
+        { x: bx, y: roofY + 4.2, z: bz, rTop: 9.2, rBot: 10.6, h: 8.4, color: new THREE.Color(0xcbd5e1) },
+        { x: bx, y: roofY + 17.5, z: bz, rTop: 0.22, rBot: 0.68, h: 20, color: new THREE.Color(0x94a3b8) },
       );
-      emissiveBoxes.push({ x: bx, y: roofY + 0.6, z: bz, w: 15, h: 0.6, d: 15, color: new THREE.Color(0x38bdf8) });
-      registerCollider({ minX: bx - 13, maxX: bx + 13, minZ: bz - 13, maxZ: bz + 13, minY: 9.2, roofY });
-      addUpperPhysicsTowerBox(bx, 9.2, roofY, bz, 26, 26);
+      emissiveBoxes.push({ x: bx, y: roofY + 0.6, z: bz, w: 19, h: 0.7, d: 19, color: new THREE.Color(0x38bdf8) });
+      registerCollider({ minX: bx - 17, maxX: bx + 17, minZ: bz - 17, maxZ: bz + 17, minY: 14.5, roofY });
+      addUpperPhysicsTowerBox(bx, 14.5, roofY, bz, 34, 34);
     }
 
     // ==========================================================================
-    // 3. (120, -40) — THE ATLANTIS SKY-COURT ARCH TOWER (Brickell / GTA 6 Icon!)
-    // Wide glass slab tower with a giant 28m OPEN SKY-COURT CUTOUT HOLE right through its heart!
+    // 3. (120, -40) — THE ATLANTIS SKY-COURT ARCH SUPERTALL (236m GTA 6 Icon!)
+    // Monumental glass slab tower with a colossal 68m OPEN SKY-COURT CUTOUT HOLE right through its heart!
     // ==========================================================================
     {
       const bx = 120;
@@ -1200,84 +1300,102 @@ export function createLandmarkAndInteriorBuilder(
       addEnterableBuilding({
         x: bx,
         z: bz,
-        w: 38,
-        d: 28,
-        totalH: 10.5,
+        w: 41,
+        d: 32,
+        totalH: 15.5,
         facing: '-x',
-        doorW: 3.4,
+        doorW: 3.8,
+        doorH: 3.8,
         doorKind: 'glass_door',
         wallColor: new THREE.Color(0xd5d9de),
         awningColor: new THREE.Color(0x0284c7),
         theme: 'lobby',
       });
-      // Lower glass shaft (`y = 10.5 .. 54`)
-      shellGlassBoxes.push({ x: bx, y: 32.25, z: bz, w: 36, h: 43.5, d: 22, color: new THREE.Color(0x9ac4d8) });
-      // Left & Right Sky-Frame Legs (`y = 54 .. 90`) framing a giant 16m x 36m OPEN SKY-COURT WINDOW!
+      // Lower glass shaft (`y = 15.5 .. 94`)
+      shellGlassBoxes.push({ x: bx, y: 54.75, z: bz, w: 39.6, h: 78.5, d: 26, color: new THREE.Color(0x9ac4d8) });
+      // Left & Right Sky-Frame Legs (`y = 94 .. 164`) framing a colossal 18m x 70m OPEN SKY-COURT WINDOW!
       shellGlassBoxes.push(
-        { x: bx - 13, y: 72, z: bz, w: 10, h: 36, d: 22, color: new THREE.Color(0x9ac4d8) },
-        { x: bx + 13, y: 72, z: bz, w: 10, h: 36, d: 22, color: new THREE.Color(0x9ac4d8) },
+        { x: bx - 14.3, y: 129, z: bz, w: 11, h: 70, d: 26, color: new THREE.Color(0x9ac4d8) },
+        { x: bx + 14.3, y: 129, z: bz, w: 11, h: 70, d: 26, color: new THREE.Color(0x9ac4d8) },
       );
       // Iconic Crimson Spiral Stair Core suspended inside the open Sky-Court cutout!
-      cylColumns.push({ x: bx + 2, y: 66, z: bz, rTop: 2.8, rBot: 2.8, h: 24, color: new THREE.Color(0xdc2626) });
-      shellStoneBoxes.push({ x: bx, y: 54.4, z: bz, w: 16, h: 0.8, d: 21, color: new THREE.Color(0xe2e8f0) });
-      // Upper Sky-Bridge Penthouse Span (`y = 90 .. 126`) closing the arch + 3D Floor-Slab Spandrel Ledges!
-      shellGlassBoxes.push({ x: bx, y: 108, z: bz, w: 36, h: 36, d: 22, color: new THREE.Color(0x9ac4d8) });
-      for (let sy = 16; sy <= 122; sy += 8.5) {
-        if (sy > 55 && sy < 89) {
+      cylColumns.push({ x: bx + 2, y: 118, z: bz, rTop: 3.4, rBot: 3.4, h: 48, color: new THREE.Color(0xdc2626) });
+      shellStoneBoxes.push({ x: bx, y: 94.6, z: bz, w: 18, h: 1.1, d: 25, color: new THREE.Color(0xe2e8f0) });
+      // Upper Sky-Bridge Penthouse Span (`y = 164 .. 236`) closing the arch + 3D Floor-Slab Spandrel Ledges!
+      shellGlassBoxes.push({ x: bx, y: 200, z: bz, w: 39.6, h: 72, d: 26, color: new THREE.Color(0x9ac4d8) });
+      for (let sy = 22; sy <= 232; sy += 9.5) {
+        if (sy > 95 && sy < 163) {
           twistedPlates.push(
-            { x: bx - 13, y: sy, z: bz, w: 10.7, h: 0.34, d: 22.7, color: new THREE.Color(0xe2e8f0) },
-            { x: bx + 13, y: sy, z: bz, w: 10.7, h: 0.34, d: 22.7, color: new THREE.Color(0xe2e8f0) },
+            { x: bx - 14.3, y: sy, z: bz, w: 11.8, h: 0.42, d: 26.8, color: new THREE.Color(0xe2e8f0) },
+            { x: bx + 14.3, y: sy, z: bz, w: 11.8, h: 0.42, d: 26.8, color: new THREE.Color(0xe2e8f0) },
           );
         } else {
-          twistedPlates.push({ x: bx, y: sy, z: bz, w: 36.8, h: 0.38, d: 22.8, color: new THREE.Color(0xe2e8f0) });
+          twistedPlates.push({ x: bx, y: sy, z: bz, w: 40.5, h: 0.46, d: 26.9, color: new THREE.Color(0xe2e8f0) });
         }
       }
-      emissiveBoxes.push({ x: bx, y: 126.5, z: bz, w: 36.8, h: 0.65, d: 22.8, color: new THREE.Color(0x00e5ff) });
-      registerCollider({ minX: bx - 18, maxX: bx + 18, minZ: bz - 11, maxZ: bz + 11, minY: 10.5, roofY: 126.5 });
-      addUpperPhysicsTowerBox(bx, 10.5, 126.5, bz, 36, 22);
+      emissiveBoxes.push({ x: bx, y: 236.6, z: bz, w: 40.5, h: 0.75, d: 26.9, color: new THREE.Color(0x00e5ff) });
+      registerCollider({ minX: bx - 19.8, maxX: bx + 19.8, minZ: bz - 13, maxZ: bz + 13, minY: 15.5, roofY: 236.5 });
+      addUpperPhysicsTowerBox(bx, 15.5, 236.5, bz, 39.6, 26);
     }
 
     // ==========================================================================
-    // 4. (-120, -40) — LEONIDA METRO POLICE PRECINCT HQ & GATED MOTOR POOL
-    // Solid destructible perimeter walls + locked motor pool gate + blow-open Precinct HQ doors!
+    // 4. (-120, -40) — LEONIDA METRO POLICE HEADQUARTERS TOWER & MOTOR POOL (122m!)
+    // Fortified 24m civic precinct podium + 22-story VCPD Headquarters Glass/Stone Tower
+    // with perimeter walls tucked inside ±20.4m so outer sidewalks wrap 360° unobstructed!
     // ==========================================================================
     {
       const bx = -120;
       const bz = -40;
       addEnterableBuilding({
-        x: bx - 4,
-        z: bz - 6,
-        w: 28,
-        d: 24,
-        totalH: 14.5,
+        x: bx - 3,
+        z: bz - 4,
+        w: 33,
+        d: 26,
+        totalH: 24.0,
         facing: '+z',
-        doorW: 3.4,
+        doorW: 3.8,
+        doorH: 3.8,
         doorKind: 'glass_door',
         wallColor: new THREE.Color(0xcbd2da),
         trimColor: new THREE.Color(0x1e3a8a),
         awningColor: new THREE.Color(0x172554),
         theme: 'precinct',
       });
-      // Glowing Blue VCPD Sign Band + Rooftop Communications Mast & Helipad
-      emissiveBoxes.push({ x: bx - 4, y: 13.4, z: bz + 6.2, w: 18, h: 0.65, d: 0.25, color: new THREE.Color(0x2563eb) });
-      cylColumns.push({ x: bx - 12, y: 21, z: bz - 10, rTop: 0.25, rBot: 0.65, h: 13, color: new THREE.Color(0x94a3b8) });
-      emissiveBoxes.push({ x: bx - 12, y: 27.8, z: bz - 10, w: 0.45, h: 0.45, d: 0.45, color: new THREE.Color(0xef4444) });
+      // 22-Story VCPD Metro Headquarters Tower rising above the Precinct Podium (`y = 24 .. 122m`)
+      shellGlassBoxes.push({ x: bx - 3, y: 73.0, z: bz - 4, w: 25, h: 98, d: 20, color: new THREE.Color(0x93b8d4) });
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          shellStoneBoxes.push({
+            x: bx - 3 + sx * 12.5,
+            y: 73.0,
+            z: bz - 4 + sz * 10.0,
+            w: 1.5,
+            h: 98,
+            d: 1.5,
+            color: new THREE.Color(0xcbd2da),
+          });
+        }
+      }
+      shellStoneBoxes.push({ x: bx - 3, y: 122.5, z: bz - 4, w: 26.8, h: 1.1, d: 21.8, color: new THREE.Color(0xe2e8f0) });
+      emissiveBoxes.push({ x: bx - 3, y: 21.8, z: bz + 9.2, w: 22, h: 0.85, d: 0.25, color: new THREE.Color(0x2563eb) });
+      cylColumns.push({ x: bx - 10, y: 132, z: bz - 8, rTop: 0.25, rBot: 0.72, h: 19, color: new THREE.Color(0x94a3b8) });
+      emissiveBoxes.push({ x: bx - 10, y: 141.8, z: bz - 8, w: 0.55, h: 0.55, d: 0.55, color: new THREE.Color(0xef4444) });
+      registerCollider({ minX: bx - 16, maxX: bx + 10, minZ: bz - 15, maxZ: bz + 7, minY: 24.0, roofY: 123.0 });
+      addUpperPhysicsTowerBox(bx - 3, 24.0, 123.0, bz - 4, 25, 20);
 
-      // Locked Precinct Motor-Pool Perimeter Wall (Segmented & Destructible by Lightning!)
-      addSegmentedDestructibleWall(bx - 18, bz + 22, bx - 6, bz + 22, 2.3, 0.45, 0x94a3b8, 'stone_wall');
-      addSegmentedDestructibleWall(bx + 4, bz + 22, bx + 21, bz + 22, 2.3, 0.45, 0x94a3b8, 'stone_wall');
-      addSegmentedDestructibleWall(bx + 21, bz - 18, bx + 21, bz + 22, 2.3, 0.45, 0x94a3b8, 'stone_wall');
-      // Solid Locked Steel Security Gate across Motor Pool Driveway (`bx - 1`) — blast open with lightning!
+      // Locked Precinct Motor-Pool Perimeter Wall tucked inside ±20.4m so outer 6.4m sidewalks stay 100% walkable!
+      addSegmentedDestructibleWall(bx - 19.5, bz + 20.2, bx - 6, bz + 20.2, 2.5, 0.45, 0x94a3b8, 'stone_wall');
+      addSegmentedDestructibleWall(bx + 4, bz + 20.2, bx + 20.2, bz + 20.2, 2.5, 0.45, 0x94a3b8, 'stone_wall');
+      addSegmentedDestructibleWall(bx + 20.2, bz - 17, bx + 20.2, bz + 20.2, 2.5, 0.45, 0x94a3b8, 'stone_wall');
       registerDestructibleBox(
         'rollup_door',
-        { x: bx - 1, y: 1.15, z: bz + 22, w: 9.6, h: 2.3, d: 0.22, rotY: 0, color: new THREE.Color(0x334155) },
+        { x: bx - 1, y: 1.25, z: bz + 20.2, w: 9.6, h: 2.5, d: 0.22, rotY: 0, color: new THREE.Color(0x334155) },
         'rollupDoor',
       );
     }
 
     // ==========================================================================
-    // 5. (200, 40) — CLUB BABYLON ART-DECO THEATER & NIGHTCLUB PALACE
-    // Curved Streamline-Moderne neon marquee, 28m vertical blade fin & blow-open doors into neon club!
+    // 5. (200, 40) — CLUB BABYLON GRAND ART-DECO PALACE & RESORT HOTEL TOWER (108m!)
     // ==========================================================================
     {
       const bx = 200;
@@ -1285,11 +1403,12 @@ export function createLandmarkAndInteriorBuilder(
       addEnterableBuilding({
         x: bx,
         z: bz,
-        w: 34,
-        d: 38,
-        totalH: 15.5,
+        w: 39,
+        d: 40,
+        totalH: 28.0,
         facing: '-x',
-        doorW: 3.6,
+        doorW: 3.9,
+        doorH: 3.9,
         doorKind: 'door',
         doorColorHex: 0x881337,
         wallColor: new THREE.Color(0xf0d2dc),
@@ -1297,60 +1416,64 @@ export function createLandmarkAndInteriorBuilder(
         awningColor: new THREE.Color(0xbe185d),
         theme: 'club',
       });
-      // Towering Art-Deco Vertical Neon Fin Spire + Cantilevered Marquee!
-      shellStuccoBoxes.push({ x: bx - 16.5, y: 15.5, z: bz, w: 3.2, h: 17, d: 6.5, color: new THREE.Color(0xfbcfe8) });
-      emissiveBoxes.push(
-        { x: bx - 18.3, y: 16.5, z: bz, w: 0.45, h: 19, d: 1.2, color: new THREE.Color(0xf43f5e) },
-        { x: bx - 19.0, y: 5.4, z: bz, w: 4.2, h: 1.35, d: 14.5, color: new THREE.Color(0x2dd4bf) },
+      // Stepped Streamline-Moderne Resort Hotel Tower (`y = 28 .. 104m`) + 124m Vertical Neon Blade Spire!
+      shellStuccoBoxes.push(
+        { x: bx + 2, y: 66.0, z: bz, w: 28, h: 76, d: 30, color: new THREE.Color(0xf5dce4) },
+        { x: bx - 18.0, y: 42.0, z: bz, w: 3.6, h: 56, d: 7.5, color: new THREE.Color(0xfbcfe8) },
       );
+      emissiveBoxes.push(
+        { x: bx - 20.0, y: 52.0, z: bz, w: 0.5, h: 88, d: 1.4, color: new THREE.Color(0xf43f5e) },
+        { x: bx - 20.4, y: 7.2, z: bz, w: 3.6, h: 1.65, d: 17.5, color: new THREE.Color(0x2dd4bf) },
+      );
+      registerCollider({ minX: bx - 12, maxX: bx + 16, minZ: bz - 15, maxZ: bz + 15, minY: 28.0, roofY: 104.0 });
+      addUpperPhysicsTowerBox(bx + 2, 4.65, 104.0, bz, 30, 32);
     }
 
     // ==========================================================================
-    // 6. (-280, -120) — VICE HYPERBOLIC COOLING-TOWER POWER & REFINERY MEGAPLANT
-    // True curved hyperbolic concrete cooling tower + spherical pressure tanks + enterable SCADA Hall!
+    // 6. (-280, -120) — VICE HYPERBOLIC COOLING-TOWER POWER & REFINERY MEGAPLANT (68m!)
+    // Perimeter walls tucked inside ±20.5m so outer sidewalks wrap 360° around the plant!
     // ==========================================================================
     {
       const bx = -280;
       const bz = -120;
-      // Waisted Hyperbolic Concrete Cooling Tower (`LatheGeometry` profile: r=12.5 base -> r=7.8 waist -> r=9.4 rim, h=38m!)
       const lathePts = [
-        new THREE.Vector2(12.4, 0),
-        new THREE.Vector2(10.6, 8),
-        new THREE.Vector2(8.8, 17),
-        new THREE.Vector2(7.8, 25),
-        new THREE.Vector2(8.3, 32),
-        new THREE.Vector2(9.2, 38),
+        new THREE.Vector2(13.2, 0),
+        new THREE.Vector2(11.4, 14),
+        new THREE.Vector2(9.4, 30),
+        new THREE.Vector2(8.4, 45),
+        new THREE.Vector2(9.0, 57),
+        new THREE.Vector2(10.2, 68),
       ];
-      const coolGeo = new THREE.LatheGeometry(lathePts, 28);
+      const coolGeo = new THREE.LatheGeometry(lathePts, 32);
       const coolMat = createWeatheredConcreteMaterial(texLoader, 0xbab5ac);
       coolMat.side = THREE.DoubleSide;
       const coolMesh = new THREE.Mesh(coolGeo, coolMat);
-      coolMesh.position.set(bx - 9, 0, bz - 9);
+      coolMesh.position.set(bx - 6.8, 0, bz - 6.8);
       coolMesh.castShadow = true;
       coolMesh.receiveShadow = true;
       scene.add(coolMesh);
-      registerCollider({ minX: bx - 21, maxX: bx + 3, minZ: bz - 21, maxZ: bz + 3, roofY: 38 });
+      registerCollider({ minX: bx - 19.8, maxX: bx + 6.2, minZ: bz - 19.8, maxZ: bz + 6.2, roofY: 68 });
 
-      // 2 Spherical Horton Pressurized Gas Storage Tanks on Legs (`bx + 14, bz - 12`)
+      // 2 Colossal Spherical Horton Pressurized Gas Storage Tanks (`bx + 13.5`)
       const sphereMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35, metalness: 0.62 });
-      for (const szOff of [-12, 2]) {
-        const sp = new THREE.Mesh(new THREE.SphereGeometry(5.2, 20, 16), sphereMat);
-        sp.position.set(bx + 14, 6.2, bz + szOff);
+      for (const szOff of [-11.5, 3.0]) {
+        const sp = new THREE.Mesh(new THREE.SphereGeometry(6.2, 22, 18), sphereMat);
+        sp.position.set(bx + 13.2, 7.8, bz + szOff);
         sp.castShadow = true;
         scene.add(sp);
-        registerCollider({ minX: bx + 9, maxX: bx + 19, minZ: bz + szOff - 5, maxZ: bz + szOff + 5, roofY: 11.4 });
+        registerCollider({ minX: bx + 7.2, maxX: bx + 19.2, minZ: bz + szOff - 6, maxZ: bz + szOff + 6, roofY: 14.2 });
       }
 
-      // Enterable SCADA Turbine Control Building (`bz + 14`) with Blow-Open Steel Roll-Up Door!
+      // High-Bay Enterable SCADA Turbine Control Hall (`14.8m` tall!)
       addEnterableBuilding({
-        x: bx - 4,
-        z: bz + 14,
-        w: 24,
-        d: 14,
-        totalH: 7.8,
+        x: bx - 3,
+        z: bz + 12.5,
+        w: 26,
+        d: 14.5,
+        totalH: 14.8,
         facing: '+z',
-        doorW: 3.8,
-        doorH: 3.4,
+        doorW: 4.0,
+        doorH: 3.8,
         doorKind: 'rollup_door',
         wallColor: new THREE.Color(0x64748b),
         trimColor: new THREE.Color(0xf59e0b),
@@ -1358,19 +1481,17 @@ export function createLandmarkAndInteriorBuilder(
         theme: 'plant_control',
       });
 
-      // Solid Destructible Security Wall around Megaplant Yard!
-      addSegmentedDestructibleWall(bx - 23, bz + 23.5, bx - 9, bz + 23.5, 2.3, 0.42, 0x78716c, 'cinder_wall');
-      addSegmentedDestructibleWall(bx + 2, bz + 23.5, bx + 23, bz + 23.5, 2.3, 0.42, 0x78716c, 'cinder_wall');
+      addSegmentedDestructibleWall(bx - 20.4, bz + 20.5, bx - 8.8, bz + 20.5, 2.5, 0.42, 0x78716c, 'cinder_wall');
+      addSegmentedDestructibleWall(bx + 2.2, bz + 20.5, bx + 20.4, bz + 20.5, 2.5, 0.42, 0x78716c, 'cinder_wall');
       registerDestructibleBox(
         'rollup_door',
-        { x: bx - 3.5, y: 1.2, z: bz + 23.5, w: 10.5, h: 2.4, d: 0.2, rotY: 0, color: new THREE.Color(0xd97706) },
+        { x: bx - 3.3, y: 1.25, z: bz + 20.5, w: 10.6, h: 2.5, d: 0.2, rotY: 0, color: new THREE.Color(0xd97706) },
         'rollupDoor',
       );
     }
 
     // ==========================================================================
-    // 7. (-200, 200) — SANTA MARIA OLD MISSION CHURCH (Southside / Little Havana)
-    // Twin limestone belltowers with terracotta domes, gated courtyard & enterable pew sanctuary!
+    // 7. (-200, 200) — SANTA MARIA GRAND BASILICA CATHEDRAL (52m Belltowers!)
     // ==========================================================================
     {
       const bx = -200;
@@ -1378,12 +1499,12 @@ export function createLandmarkAndInteriorBuilder(
       addEnterableBuilding({
         x: bx,
         z: bz - 2,
-        w: 22,
-        d: 32,
-        totalH: 12.5,
+        w: 28,
+        d: 34,
+        totalH: 22.5,
         facing: '+z',
-        doorW: 3.4,
-        doorH: 3.6,
+        doorW: 3.8,
+        doorH: 3.9,
         doorKind: 'door',
         doorColorHex: 0x5c3a21,
         wallColor: new THREE.Color(0xede2ce),
@@ -1391,26 +1512,25 @@ export function createLandmarkAndInteriorBuilder(
         awningColor: new THREE.Color(0x9a3412),
         theme: 'church',
       });
-      // Twin Front Belltowers + Glowing Rose Window + Crosses!
-      for (const side of [-10.5, 10.5]) {
-        shellStuccoBoxes.push({ x: bx + side, y: 11.5, z: bz + 12, w: 6.4, h: 23, d: 6.4, color: new THREE.Color(0xeadbc5) });
-        cylColumns.push({ x: bx + side, y: 24.8, z: bz + 12, rTop: 0.4, rBot: 3.4, h: 3.8, color: new THREE.Color(0x9a3412) });
-        registerCollider({ minX: bx + side - 3.2, maxX: bx + side + 3.2, minZ: bz + 8.8, maxZ: bz + 15.2, roofY: 25 });
+      // Central Basilica Dome + Twin 52m Limestone Belltowers + Glowing Rose Window!
+      cylColumns.push({ x: bx, y: 29.5, z: bz - 5, rTop: 6.4, rBot: 7.4, h: 14.0, color: new THREE.Color(0x9a3412) });
+      for (const side of [-12.2, 12.2]) {
+        shellStuccoBoxes.push({ x: bx + side, y: 22.5, z: bz + 12.5, w: 7.6, h: 45, d: 7.6, color: new THREE.Color(0xeadbc5) });
+        cylColumns.push({ x: bx + side, y: 48.2, z: bz + 12.5, rTop: 0.5, rBot: 4.1, h: 6.6, color: new THREE.Color(0x9a3412) });
+        registerCollider({ minX: bx + side - 3.8, maxX: bx + side + 3.8, minZ: bz + 8.7, maxZ: bz + 16.3, roofY: 51.5 });
       }
-      emissiveBoxes.push({ x: bx, y: 8.8, z: bz + 14.1, w: 3.4, h: 3.4, d: 0.25, color: new THREE.Color(0xf59e0b) });
-      // Destructible Coral-Stone Courtyard Wall & Gate!
-      addSegmentedDestructibleWall(bx - 21, bz + 22.5, bx - 3.2, bz + 22.5, 1.95, 0.42, 0xd6c7b2, 'stone_wall');
-      addSegmentedDestructibleWall(bx + 3.2, bz + 22.5, bx + 21, bz + 22.5, 1.95, 0.42, 0xd6c7b2, 'stone_wall');
+      emissiveBoxes.push({ x: bx, y: 14.5, z: bz + 15.1, w: 4.8, h: 4.8, d: 0.25, color: new THREE.Color(0xf59e0b) });
+      addSegmentedDestructibleWall(bx - 20.2, bz + 20.4, bx - 3.4, bz + 20.4, 2.15, 0.42, 0xd6c7b2, 'stone_wall');
+      addSegmentedDestructibleWall(bx + 3.4, bz + 20.4, bx + 20.2, bz + 20.4, 2.15, 0.42, 0xd6c7b2, 'stone_wall');
       registerDestructibleBox(
         'door',
-        { x: bx, y: 1.05, z: bz + 22.5, w: 6.2, h: 2.1, d: 0.18, rotY: 0, color: new THREE.Color(0x27272a) },
+        { x: bx, y: 1.15, z: bz + 20.4, w: 6.4, h: 2.3, d: 0.18, rotY: 0, color: new THREE.Color(0x27272a) },
         'woodDoor',
       );
     }
 
     // ==========================================================================
-    // 8. (40, -200) — LEONIDA TRAUMA & EMERGENCY MEDICAL CENTER
-    // Modernist stepped white hospital wings, Red-Cross ER Canopy & blow-open Emergency Doors!
+    // 8. (40, -200) — LEONIDA REGIONAL TRAUMA & MEDICAL CENTER TOWER (156m!)
     // ==========================================================================
     {
       const bx = 40;
@@ -1418,47 +1538,57 @@ export function createLandmarkAndInteriorBuilder(
       addEnterableBuilding({
         x: bx,
         z: bz,
-        w: 36,
-        d: 32,
-        totalH: 28,
+        w: 40,
+        d: 38,
+        totalH: 25.0,
         facing: '-x',
-        doorW: 3.6,
+        doorW: 4.0,
+        doorH: 3.9,
         doorKind: 'glass_door',
         wallColor: new THREE.Color(0xf1f5f9),
         trimColor: new THREE.Color(0xcbd5e1),
         awningColor: new THREE.Color(0xdc2626),
         theme: 'hospital',
       });
-      // Glowing Red Medical Cross on Tower Facade!
+      // 30-Story Regional Medical Hospital Glass/Stone Tower (`y = 25 .. 156m`) + Glowing Red Medical Cross!
+      shellGlassBoxes.push({ x: bx + 2, y: 90.5, z: bz, w: 30, h: 131, d: 28, color: new THREE.Color(0xb8d8e8) });
+      shellStoneBoxes.push({ x: bx + 2, y: 156.5, z: bz, w: 31.6, h: 1.2, d: 29.6, color: new THREE.Color(0xf8fafc) });
       emissiveBoxes.push(
-        { x: bx - 18.2, y: 21, z: bz, w: 0.3, h: 5.4, d: 1.6, color: new THREE.Color(0xef4444) },
-        { x: bx - 18.2, y: 21, z: bz, w: 0.3, h: 1.6, d: 5.4, color: new THREE.Color(0xef4444) },
+        { x: bx - 13.2, y: 132, z: bz, w: 0.4, h: 9.2, d: 2.8, color: new THREE.Color(0xef4444) },
+        { x: bx - 13.2, y: 132, z: bz, w: 0.4, h: 2.8, d: 9.2, color: new THREE.Color(0xef4444) },
       );
-      addUpperPhysicsTowerBox(bx, 4.65, 28, bz, 36, 32);
+      registerCollider({ minX: bx - 13, maxX: bx + 17, minZ: bz - 14, maxZ: bz + 14, minY: 25.0, roofY: 157.0 });
+      addUpperPhysicsTowerBox(bx, 4.65, 157.0, bz, 36, 34);
     }
 
     // ==========================================================================
-    // 9. (120, 120) — VICE EXOTIC & HEAVY MOTORS GLASS SHOWROOM & SERVICE BAYS
+    // 9. (120, 120) — VICE EXOTIC MOTORS FLAGSHIP ATRIUM & CORPORATE TOWER (136m!)
     // ==========================================================================
     {
       const bx = 120;
       const bz = 120;
       addEnterableBuilding({
         x: bx,
-        z: bz - 4,
-        w: 36,
-        d: 24,
-        totalH: 7.4,
+        z: bz - 2,
+        w: 40,
+        d: 32,
+        totalH: 18.5,
         facing: '+z',
         doorOffset: -7,
-        doorW: 3.6,
+        doorW: 4.0,
+        doorH: 3.9,
         doorKind: 'glass_door',
         wallColor: new THREE.Color(0xe2e8f0),
         trimColor: new THREE.Color(0x0f172a),
         awningColor: new THREE.Color(0xe11d48),
         theme: 'chop_shop',
       });
-      emissiveBoxes.push({ x: bx, y: 6.8, z: bz + 8.2, w: 28, h: 0.55, d: 0.25, color: new THREE.Color(0xf43f5e) });
+      // Corporate Glass Luxury Tower rising above the Exotic Motors Atrium (`y = 18.5 .. 136m`)
+      shellGlassBoxes.push({ x: bx, y: 77.25, z: bz - 3, w: 28, h: 117.5, d: 22, color: new THREE.Color(0xa6c8dc) });
+      shellStoneBoxes.push({ x: bx, y: 136.5, z: bz - 3, w: 29.6, h: 1.1, d: 23.6, color: new THREE.Color(0xe2e8f0) });
+      emissiveBoxes.push({ x: bx, y: 15.8, z: bz + 14.2, w: 30, h: 0.75, d: 0.25, color: new THREE.Color(0xf43f5e) });
+      registerCollider({ minX: bx - 14, maxX: bx + 14, minZ: bz - 14, maxZ: bz + 8, minY: 18.5, roofY: 137.0 });
+      addUpperPhysicsTowerBox(bx, 18.5, 137.0, bz - 3, 28, 22);
     }
 
     // ==========================================================================
@@ -1594,11 +1724,11 @@ export function createLandmarkAndInteriorBuilder(
     addCommercialSign3D(21.4, 7.2, -200, 13, 2.0, -Math.PI / 2, 'TRAUMA MEDICAL', '24H EMERGENCY & HELIPORT', '#f8fafc', '#dc2626');
     addCommercialSign3D(120, 6.2, 128.4, 15, 2.1, 0, 'VICE EXOTIC MOTORS', 'SUPERCAR & TRUCK SHOWROOM', '#0f172a', '#f43f5e');
 
-    // Elevated Steel-and-Glass Daytime Pedestrian Skybridges across Downtown Avenues (`minY: 26.5`!)
+    // Elevated Steel-and-Glass Daytime Pedestrian Skybridges across Downtown Avenues (`minY: 36.5`!)
     const skyBridges: Array<[number, number, number, boolean]> = [
-      [0, 29.0, -120, true],   // Spans E-W across x = 0 avenue between (-40,-120) and (40,-120)
-      [80, 32.0, -40, true],   // Spans E-W across x = 80 avenue between Solaris (40,-40) & Atlantis (120,-40)!
-      [40, 27.5, -120, false], // Spans N-S across z = -120 avenue
+      [0, 39.0, -120, true],   // Spans E-W across x = 0 avenue between (-40,-120) and (40,-120)
+      [80, 42.0, -40, true],   // Spans E-W across x = 80 avenue between Solaris (40,-40) & Atlantis (120,-40)!
+      [40, 37.5, -120, false], // Spans N-S across z = -120 avenue
     ];
     for (const [sbx, sby, sbz, spanAlongX] of skyBridges) {
       const bw = spanAlongX ? 46 : 5.8;

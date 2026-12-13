@@ -3033,17 +3033,94 @@ export class ApexOpenWorldEngine {
       energyPlant: glbs.districtEnergyPlant,
     };
 
-    // Cache source bounding box once per GLTF asset (6 evaluations instead of 18 massive city clones!)
-    const cachedBounds = new Map<ImportedDistrictAsset, THREE.Box3>();
+    // Vertical relief multipliers restoring full skyscraper proportions on low-aspect district meshes (`skyline` rawH=0.175, `coast` 0.308, `urban` 0.360)
+    const verticalReliefByAsset: Record<ImportedDistrictAsset, number> = {
+      coast: 1.28,
+      urban: 1.22,
+      newYork: 1.0,
+      melbourne: 1.0,
+      skyline: 1.65,
+      energyPlant: 1.0,
+    };
+
+    interface CachedDistrictTemplateProfile {
+      box: THREE.Box3;
+      streetLocalY: number;
+      towerCells: Array<{ lx: number; lz: number; halfW: number; halfD: number; relPeakY: number }>;
+    }
+
+    // Cache source bounding box + 28x28 street-vs-tower collision heightfield once per GLTF asset (6 evaluations total)
+    const cachedProfiles = new Map<ImportedDistrictAsset, CachedDistrictTemplateProfile>();
+    const tmpVert = new THREE.Vector3();
+    const invRootMat = new THREE.Matrix4();
+    const localMeshMat = new THREE.Matrix4();
+    const GRID_N = 28;
+
     for (const spec of getImportedDistrictsForTier('desktop')) {
       const gltf = models[spec.asset];
       if (!gltf) continue;
-      let box = cachedBounds.get(spec.asset);
-      if (!box) {
+      let profile = cachedProfiles.get(spec.asset);
+      if (!profile) {
         gltf.scene.updateMatrixWorld(true);
-        box = new THREE.Box3().setFromObject(gltf.scene);
-        cachedBounds.set(spec.asset, box);
+        const box = new THREE.Box3().setFromObject(gltf.scene);
+        const wSpan = box.max.x - box.min.x;
+        const dSpan = box.max.z - box.min.z;
+        const hSpan = box.max.y - box.min.y;
+        const cellPeaks = new Float32Array(GRID_N * GRID_N).fill(-Infinity);
+
+        if (wSpan > 1e-4 && dSpan > 1e-4 && hSpan > 1e-4) {
+          invRootMat.copy(gltf.scene.matrixWorld).invert();
+          gltf.scene.traverse((obj) => {
+            if (!(obj instanceof THREE.Mesh)) return;
+            const posAttr = obj.geometry?.attributes?.position;
+            if (!posAttr) return;
+            localMeshMat.multiplyMatrices(invRootMat, obj.matrixWorld);
+            for (let vi = 0; vi < posAttr.count; vi++) {
+              tmpVert.fromBufferAttribute(posAttr, vi).applyMatrix4(localMeshMat);
+              const gx = Math.min(GRID_N - 1, Math.max(0, Math.floor(((tmpVert.x - box.min.x) / wSpan) * GRID_N)));
+              const gz = Math.min(GRID_N - 1, Math.max(0, Math.floor(((tmpVert.z - box.min.z) / dSpan) * GRID_N)));
+              const idx = gz * GRID_N + gx;
+              if (tmpVert.y > cellPeaks[idx]) cellPeaks[idx] = tmpVert.y;
+            }
+          });
+        }
+
+        const populated: number[] = [];
+        for (let i = 0; i < cellPeaks.length; i++) {
+          if (Number.isFinite(cellPeaks[i])) populated.push(cellPeaks[i]);
+        }
+        populated.sort((a, b) => a - b);
+        const p20 = populated.length > 0 ? populated[Math.floor(populated.length * 0.2)] : box.min.y;
+        const streetLocalY = Math.min(box.min.y + hSpan * 0.055, Math.max(box.min.y, p20));
+
+        const midX = (box.min.x + box.max.x) * 0.5;
+        const midZ = (box.min.z + box.max.z) * 0.5;
+        const cellW = wSpan / GRID_N;
+        const cellD = dSpan / GRID_N;
+        const towerCells: CachedDistrictTemplateProfile['towerCells'] = [];
+        for (let gz = 0; gz < GRID_N; gz++) {
+          for (let gx = 0; gx < GRID_N; gx++) {
+            const peak = cellPeaks[gz * GRID_N + gx];
+            if (!Number.isFinite(peak)) continue;
+            const relPeakY = peak - streetLocalY;
+            if (relPeakY <= hSpan * 0.035) continue;
+            const lx = box.min.x + (gx + 0.5) * cellW - midX;
+            const lz = box.min.z + (gz + 0.5) * cellD - midZ;
+            towerCells.push({
+              lx,
+              lz,
+              halfW: cellW * 0.44,
+              halfD: cellD * 0.44,
+              relPeakY,
+            });
+          }
+        }
+
+        profile = { box, streetLocalY, towerCells };
+        cachedProfiles.set(spec.asset, profile);
       }
+
+      const { box, streetLocalY, towerCells } = profile;
       const width = box.max.x - box.min.x;
       const depth = box.max.z - box.min.z;
       const height = box.max.y - box.min.y;
@@ -3052,23 +3129,55 @@ export class ApexOpenWorldEngine {
 
       const model = gltf.scene.clone(true);
       const scale = spec.footprint / Math.max(width, depth);
+      const scaleY = scale * verticalReliefByAsset[spec.asset];
       const root = new THREE.Group();
       root.name = spec.name;
+      // Sink the diorama's base plinth (`-streetLocalY`) so the district's internal streets meet world terrain flush at foot level!
       model.position.set(
         -(box.min.x + box.max.x) * 0.5,
-        -box.min.y,
+        -streetLocalY,
         -(box.min.z + box.max.z) * 0.5,
       );
       model.traverse((obj) => {
         if (!(obj instanceof THREE.Mesh)) return;
         obj.receiveShadow = true;
         obj.castShadow = false;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const mat of mats) {
+          if (mat instanceof THREE.MeshStandardMaterial) {
+            if (mat.map) mat.map.anisotropy = 8;
+            if (mat.normalMap) mat.normalMap.anisotropy = 8;
+            mat.envMapIntensity = Math.max(1.2, mat.envMapIntensity);
+          }
+        }
       });
       root.add(model);
-      root.scale.setScalar(scale);
+      root.scale.set(scale, scaleY, scale);
       root.rotation.y = spec.yaw;
-      root.position.set(spec.x, ground + 0.05, spec.z);
+      root.position.set(spec.x, ground + 0.04, spec.z);
       this.scene.add(root);
+
+      // Register solid walk-around / roof-landable building colliders for every raised skyscraper & building cluster in the district!
+      const cosY = Math.cos(spec.yaw);
+      const sinY = Math.sin(spec.yaw);
+      for (const cell of towerCells) {
+        const towerH = cell.relPeakY * scaleY;
+        if (towerH < 6.0) continue;
+        const dx = cell.lx * scale;
+        const dz = cell.lz * scale;
+        const wx = spec.x + dx * cosY + dz * sinY;
+        const wz = spec.z - dx * sinY + dz * cosY;
+        const hw = cell.halfW * scale * Math.abs(cosY) + cell.halfD * scale * Math.abs(sinY);
+        const hd = cell.halfW * scale * Math.abs(sinY) + cell.halfD * scale * Math.abs(cosY);
+        this.worldEnv.registerCollider({
+          minX: wx - hw,
+          maxX: wx + hw,
+          minZ: wz - hd,
+          maxZ: wz + hd,
+          roofY: ground + 0.04 + towerH,
+        });
+      }
+
       this.importedDistrictRoots.push({
         root,
         x: spec.x,
