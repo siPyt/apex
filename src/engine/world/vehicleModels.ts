@@ -63,52 +63,52 @@ export function getVehicleMetricSpec(kind: ParkedVehicleKind): VehicleMetricSpec
   switch (kind) {
     case 'muscle':
       return {
-        width: 1.98,
-        length: 4.96,
-        height: 1.40,
-        wheelR: 0.37,
-        wheelW: 0.29,
-        wheelBaseFrac: 0.31,
-        groundClear: 0.19,
-        beltY: 0.90,
-        frontBumperZ: 0.48,
-        hoodStartZ: 0.43,
-        cowlZ: 0.14,
-        roofFrontZ: -0.04,
+        width: 2.16,
+        length: 5.34,
+        height: 1.50,
+        wheelR: 0.41,
+        wheelW: 0.32,
+        wheelBaseFrac: 0.282,
+        groundClear: 0.20,
+        beltY: 0.96,
+        frontBumperZ: 0.482,
+        hoodStartZ: 0.432,
+        cowlZ: 0.145,
+        roofFrontZ: -0.035,
         roofRearZ: -0.24,
         deckZ: -0.44,
         tumblehome: 0.78,
-        fenderFlare: 0.065,
+        fenderFlare: 0.076,
       };
     case 'suv':
       return {
-        width: 2.08,
-        length: 5.14,
-        height: 1.84,
-        wheelR: 0.43,
-        wheelW: 0.30,
+        width: 2.24,
+        length: 5.62,
+        height: 2.00,
+        wheelR: 0.47,
+        wheelW: 0.33,
         wheelBaseFrac: 0.31,
-        groundClear: 0.27,
-        beltY: 1.16,
-        frontBumperZ: 0.48,
+        groundClear: 0.28,
+        beltY: 1.25,
+        frontBumperZ: 0.482,
         hoodStartZ: 0.44,
         cowlZ: 0.19,
         roofFrontZ: 0.04,
         roofRearZ: -0.42,
         deckZ: -0.48,
         tumblehome: 0.84,
-        fenderFlare: 0.055,
+        fenderFlare: 0.065,
       };
     case 'van':
       return {
-        width: 2.10,
-        length: 5.48,
-        height: 2.24,
-        wheelR: 0.40,
-        wheelW: 0.28,
+        width: 2.26,
+        length: 6.08,
+        height: 2.46,
+        wheelR: 0.44,
+        wheelW: 0.30,
         wheelBaseFrac: 0.33,
-        groundClear: 0.25,
-        beltY: 1.22,
+        groundClear: 0.26,
+        beltY: 1.32,
         frontBumperZ: 0.485,
         hoodStartZ: 0.44,
         cowlZ: 0.31,
@@ -116,37 +116,37 @@ export function getVehicleMetricSpec(kind: ParkedVehicleKind): VehicleMetricSpec
         roofRearZ: -0.46,
         deckZ: -0.49,
         tumblehome: 0.89,
-        fenderFlare: 0.035,
+        fenderFlare: 0.04,
       };
     case 'pickup':
       return {
-        width: 2.14,
-        length: 5.86,
-        height: 1.94,
-        wheelR: 0.45,
-        wheelW: 0.32,
+        width: 2.32,
+        length: 6.36,
+        height: 2.12,
+        wheelR: 0.50,
+        wheelW: 0.35,
         wheelBaseFrac: 0.33,
-        groundClear: 0.29,
-        beltY: 1.24,
-        frontBumperZ: 0.48,
+        groundClear: 0.31,
+        beltY: 1.34,
+        frontBumperZ: 0.482,
         hoodStartZ: 0.44,
         cowlZ: 0.18,
         roofFrontZ: 0.04,
         roofRearZ: -0.06,
         deckZ: -0.10,
         tumblehome: 0.85,
-        fenderFlare: 0.072,
+        fenderFlare: 0.08,
       };
     case 'boxtruck':
       return {
-        width: 2.46,
-        length: 8.35,
-        height: 2.48,
-        wheelR: 0.48,
-        wheelW: 0.34,
+        width: 2.58,
+        length: 9.08,
+        height: 2.70,
+        wheelR: 0.52,
+        wheelW: 0.36,
         wheelBaseFrac: 0.33,
-        groundClear: 0.30,
-        beltY: 1.38,
+        groundClear: 0.32,
+        beltY: 1.48,
         frontBumperZ: 0.49,
         hoodStartZ: 0.46,
         cowlZ: 0.35,
@@ -154,37 +154,37 @@ export function getVehicleMetricSpec(kind: ParkedVehicleKind): VehicleMetricSpec
         roofRearZ: 0.14,
         deckZ: 0.11,
         tumblehome: 0.90,
-        fenderFlare: 0.035,
+        fenderFlare: 0.04,
       };
     case 'police':
       return {
-        width: 1.96,
-        length: 5.02,
-        height: 1.49,
-        wheelR: 0.37,
-        wheelW: 0.28,
+        width: 2.12,
+        length: 5.42,
+        height: 1.60,
+        wheelR: 0.41,
+        wheelW: 0.30,
         wheelBaseFrac: 0.31,
         groundClear: 0.21,
-        beltY: 0.94,
-        frontBumperZ: 0.48,
+        beltY: 1.01,
+        frontBumperZ: 0.482,
         hoodStartZ: 0.43,
         cowlZ: 0.17,
         roofFrontZ: -0.01,
         roofRearZ: -0.24,
         deckZ: -0.38,
         tumblehome: 0.81,
-        fenderFlare: 0.048,
+        fenderFlare: 0.056,
       };
     case 'bus':
       return {
-        width: 2.58,
-        length: 11.4,
-        height: 3.12,
-        wheelR: 0.52,
-        wheelW: 0.34,
+        width: 2.68,
+        length: 12.25,
+        height: 3.36,
+        wheelR: 0.56,
+        wheelW: 0.36,
         wheelBaseFrac: 0.32,
-        groundClear: 0.30,
-        beltY: 1.48,
+        groundClear: 0.31,
+        beltY: 1.58,
         frontBumperZ: 0.49,
         hoodStartZ: 0.485,
         cowlZ: 0.47,
@@ -192,27 +192,27 @@ export function getVehicleMetricSpec(kind: ParkedVehicleKind): VehicleMetricSpec
         roofRearZ: -0.46,
         deckZ: -0.49,
         tumblehome: 0.93,
-        fenderFlare: 0.02,
+        fenderFlare: 0.024,
       };
     case 'sedan':
     default:
       return {
-        width: 1.92,
-        length: 4.86,
-        height: 1.46,
-        wheelR: 0.36,
-        wheelW: 0.27,
+        width: 2.08,
+        length: 5.28,
+        height: 1.56,
+        wheelR: 0.40,
+        wheelW: 0.29,
         wheelBaseFrac: 0.31,
         groundClear: 0.20,
-        beltY: 0.92,
-        frontBumperZ: 0.48,
+        beltY: 0.98,
+        frontBumperZ: 0.482,
         hoodStartZ: 0.43,
         cowlZ: 0.17,
         roofFrontZ: -0.01,
         roofRearZ: -0.24,
         deckZ: -0.38,
         tumblehome: 0.80,
-        fenderFlare: 0.048,
+        fenderFlare: 0.056,
       };
   }
 }
@@ -322,9 +322,9 @@ function sampleVehicleProfile(spec: VehicleMetricSpec, zn: number, kind: ParkedV
 export function buildSculptedVehicleGeometry(kind: ParkedVehicleKind): THREE.BufferGeometry {
   const spec = getVehicleMetricSpec(kind);
   const zFracs = [
-    -0.50, -0.485, -0.46, -0.42, -0.38, -0.345, -0.31, -0.275, -0.24,
+    -0.50, -0.485, -0.46, -0.42, -0.38, -0.345, -0.31, -0.282, -0.255, -0.23,
     -0.18, -0.11, -0.04, 0.02, 0.08, 0.14, 0.18, 0.22,
-    0.275, 0.31, 0.345, 0.38, 0.42, 0.455, 0.48, 0.494, 0.50,
+    0.255, 0.282, 0.31, 0.345, 0.38, 0.42, 0.455, 0.48, 0.494, 0.50,
   ];
   const RING = 18;
   const stationRings: Array<Array<[number, number, number]>> = [];
@@ -334,22 +334,31 @@ export function buildSculptedVehicleGeometry(kind: ParkedVehicleKind): THREE.Buf
     const p = sampleVehicleProfile(spec, zn, kind);
     const wBase = p.halfW;
     const archCut = THREE.MathUtils.clamp((p.archLift - 0.015) / 0.16, 0, 1);
-    const wSill = wBase * (0.90 - 0.16 * archCut);
-    const wMidDoor = wBase * (0.97 + p.archFlare * 0.72);
-    const wShoulder = wBase * (1.0 + p.archFlare * 1.15);
-    const wBelt = wBase * 0.945;
+    const doorScallop = zn > -0.20 && zn < 0.18 && kind !== 'bus' ? 0.016 : 0;
+    const wSill = wBase * (0.90 - 0.17 * archCut);
+    const wMidDoor = wBase * (0.972 - doorScallop + p.archFlare * 0.78);
+    const wShoulder = wBase * (1.006 + p.archFlare * 1.24);
+    const wBelt = wBase * 0.946;
     const cabinRise = Math.max(0, p.yTop - p.yBelt);
     const cabinBlend = smoothStep(0.03, 0.32, cabinRise);
     const wUpper = THREE.MathUtils.lerp(wBelt * 0.91, wBase * spec.tumblehome, cabinBlend);
     const wRoofEdge = wUpper * 0.92;
     const wRoofMid = wRoofEdge * 0.52;
 
+    // Sculpted center hood power-dome bulge on muscle cars, pickups, interceptors & SUVs
+    const inHoodSpan = zn > spec.cowlZ + 0.02 && zn < spec.hoodStartZ + 0.02;
+    const hoodDome =
+      inHoodSpan && (kind === 'muscle' || kind === 'pickup' || kind === 'suv' || kind === 'police')
+        ? Math.sin(((zn - spec.cowlZ) / Math.max(0.05, spec.hoodStartZ - spec.cowlZ)) * Math.PI) *
+          (kind === 'muscle' ? 0.048 : 0.032)
+        : 0;
+
     const ySill = Math.max(p.yBot + 0.03, p.yBot + p.archLift);
     const yMidDoor = THREE.MathUtils.lerp(ySill, p.yBelt, 0.46);
-    const yShoulder = p.yBelt - 0.045;
+    const yShoulder = p.yBelt - 0.048;
     const yUpper = THREE.MathUtils.lerp(p.yBelt, p.yTop, 0.68);
     const yRoofEdge = p.yTop - 0.028 * cabinBlend - 0.01;
-    const yCrown = p.yTop + 0.018;
+    const yCrown = p.yTop + 0.02 + hoodDome;
 
     stationRings.push([
       [0, p.yBot, z],
@@ -360,9 +369,9 @@ export function buildSculptedVehicleGeometry(kind: ParkedVehicleKind): THREE.Buf
       [wBelt, p.yBelt, z],
       [wUpper, yUpper, z],
       [wRoofEdge, yRoofEdge, z],
-      [wRoofMid, yCrown - 0.005, z],
+      [wRoofMid, yCrown - 0.005 - hoodDome * 0.35, z],
       [0, yCrown, z],
-      [-wRoofMid, yCrown - 0.005, z],
+      [-wRoofMid, yCrown - 0.005 - hoodDome * 0.35, z],
       [-wRoofEdge, yRoofEdge, z],
       [-wUpper, yUpper, z],
       [-wBelt, p.yBelt, z],
@@ -1371,29 +1380,40 @@ export function buildVehicleDetailLayout(kind: ParkedVehicleKind): {
   const trim: VehicleDetailPartBox[] = [];
   const lights: VehicleDetailPartBox[] = [];
 
-  // 1. Recessed underbody wheel-well shadow liner + aerodynamic lower front splitter & rear diffuser
+  // 1. Recessed underbody wheel-well shadow liner + aerodynamic lower front splitter & rear straked diffuser
   trim.push({ x: 0, y: spec.wheelR * 0.92, z: 0, w: w * 0.78, h: spec.wheelR * 1.05, d: len * 0.80, role: 'dark_trim' });
-  trim.push({ x: 0, y: spec.groundClear + 0.03, z: len * 0.468, w: w * 0.88, h: 0.055, d: 0.24, role: 'dark_trim' });
-  trim.push({ x: 0, y: spec.groundClear + 0.06, z: -len * 0.474, w: w * 0.82, h: 0.11, d: 0.18, role: 'dark_trim' });
-
-  // Matte rocker skirts between front/rear wheel wells
-  for (const side of [-1, 1]) {
-    trim.push({ x: side * (w * 0.465), y: spec.groundClear + 0.04, z: 0, w: 0.06, h: 0.075, d: len * 0.46, role: 'dark_trim' });
+  trim.push({ x: 0, y: spec.groundClear + 0.03, z: len * 0.468, w: w * 0.88, h: 0.06, d: 0.26, role: 'dark_trim' });
+  trim.push({ x: 0, y: spec.groundClear + 0.065, z: -len * 0.474, w: w * 0.82, h: 0.12, d: 0.20, role: 'dark_trim' });
+  // Vertical aerodynamic rear diffuser strake fins
+  for (const sx of [-w * 0.20, 0, w * 0.20]) {
+    trim.push({ x: sx, y: spec.groundClear + 0.055, z: -len * 0.486, w: 0.026, h: 0.10, d: 0.16, role: 'dark_trim' });
   }
 
-  // 2. Sculpted Honeycomb Front Grille + Horizontal Chrome Louver Bar + Front/Rear Plates
-  const grilleY = spec.groundClear + 0.24;
-  const grilleH = kind === 'suv' || kind === 'pickup' || kind === 'boxtruck' ? 0.38 : 0.22;
-  trim.push({ x: 0, y: grilleY, z: len * 0.492, w: w * 0.56, h: grilleH, d: 0.06, role: 'dark_trim' });
-  trim.push({ x: 0, y: grilleY + 0.02, z: len * 0.499, w: w * 0.52, h: 0.035, d: 0.03, role: 'chrome' });
-  if (kind === 'suv' || kind === 'pickup') {
-    trim.push({ x: 0, y: grilleY - 0.07, z: len * 0.499, w: w * 0.50, h: 0.028, d: 0.03, role: 'chrome' });
+  // Matte sculpted rocker skirts between front/rear wheel wells + mudflap guards
+  for (const side of [-1, 1]) {
+    trim.push({ x: side * (w * 0.466), y: spec.groundClear + 0.045, z: 0, w: 0.07, h: 0.085, d: len * 0.45, role: 'dark_trim' });
+    // Lower front bumper corner brake-cooling air-intake ducts + LED fog-lamp chrome bezels
+    if (kind !== 'bus') {
+      trim.push({ x: side * (w * 0.34), y: spec.groundClear + 0.14, z: len * 0.476, w: 0.24, h: 0.11, d: 0.06, role: 'dark_trim' });
+      trim.push({ x: side * (w * 0.34), y: spec.groundClear + 0.15, z: len * 0.481, w: 0.16, h: 0.032, d: 0.04, role: 'chrome' });
+    }
+  }
+
+  // 2. Sculpted Multi-Slat Honeycomb Front Grille + Chrome Surround & Louver Bars + Front/Rear Plates
+  const grilleY = spec.groundClear + 0.27;
+  const grilleH = kind === 'suv' || kind === 'pickup' || kind === 'boxtruck' ? 0.44 : 0.26;
+  trim.push({ x: 0, y: grilleY, z: len * 0.491, w: w * 0.56, h: grilleH, d: 0.07, role: 'dark_trim' });
+  trim.push({ x: 0, y: grilleY + grilleH * 0.48, z: len * 0.497, w: w * 0.57, h: 0.026, d: 0.035, role: 'chrome' });
+  trim.push({ x: 0, y: grilleY + 0.025, z: len * 0.499, w: w * 0.53, h: 0.034, d: 0.035, role: 'chrome' });
+  trim.push({ x: 0, y: grilleY - grilleH * 0.32, z: len * 0.498, w: w * 0.51, h: 0.024, d: 0.03, role: 'chrome' });
+  if (kind === 'suv' || kind === 'pickup' || kind === 'boxtruck') {
+    trim.push({ x: 0, y: grilleY + grilleH * 0.24, z: len * 0.499, w: w * 0.52, h: 0.028, d: 0.032, role: 'chrome' });
   }
   // Chrome nose & trunk emblem badges + stamped Leonida license plates recessed inside nose & rear fascia
-  trim.push({ x: 0, y: grilleY + grilleH * 0.42, z: len * 0.494, w: 0.11, h: 0.055, d: 0.025, role: 'chrome' });
-  trim.push({ x: 0, y: spec.groundClear + 0.13, z: len * 0.492, w: 0.33, h: 0.135, d: 0.025, role: 'plate' });
-  trim.push({ x: 0, y: spec.beltY * 0.66, z: -len * 0.490, w: 0.33, h: 0.145, d: 0.03, role: 'plate' });
-  trim.push({ x: 0, y: spec.beltY * 0.86, z: -len * 0.489, w: w * 0.36, h: 0.032, d: 0.03, role: 'chrome' });
+  trim.push({ x: 0, y: grilleY + grilleH * 0.38, z: len * 0.499, w: 0.12, h: 0.06, d: 0.03, role: 'chrome' });
+  trim.push({ x: 0, y: spec.groundClear + 0.135, z: len * 0.493, w: 0.34, h: 0.145, d: 0.028, role: 'plate' });
+  trim.push({ x: 0, y: spec.beltY * 0.66, z: -len * 0.491, w: 0.34, h: 0.15, d: 0.03, role: 'plate' });
+  trim.push({ x: 0, y: spec.beltY * 0.86, z: -len * 0.489, w: w * 0.38, h: 0.034, d: 0.032, role: 'chrome' });
 
   // 3. Dual / Quad Chrome Exhaust Tips tucked neatly beneath rear diffuser
   const exhaustOffsets =
@@ -1405,143 +1425,284 @@ export function buildVehicleDetailLayout(kind: ParkedVehicleKind): {
   for (const exX of exhaustOffsets) {
     trim.push({
       x: exX,
-      y: spec.groundClear + 0.055,
+      y: spec.groundClear + 0.06,
       z: -len * 0.495,
-      w: 0.085,
-      h: 0.075,
-      d: 0.13,
+      w: 0.095,
+      h: 0.082,
+      d: 0.15,
       role: 'chrome',
     });
   }
 
-  // 4. Sculpted Two-Piece Wing Mirrors, Cowl Wipers, Beltline Chrome, Side-Marker Reflectors & Sunroof/Antennas
+  // 4. Sculpted Two-Piece Wing Mirrors, Cowl Wipers, B-Pillar Posts, 3D Cabin Dashboard/Headrests, Beltline Chrome & Sunroof
   if (kind !== 'bus') {
-    const mirrorZ = spec.cowlZ * len - 0.12;
-    // Matte cowl wiper plenum strip + twin 3D wiper arms
-    trim.push({ x: 0, y: spec.beltY + 0.025, z: spec.cowlZ * len + 0.02, w: w * 0.74, h: 0.032, d: 0.11, role: 'dark_trim' });
-    for (const wx of [-w * 0.18, w * 0.14]) {
-      trim.push({ x: wx, y: spec.beltY + 0.05, z: spec.cowlZ * len - 0.04, w: w * 0.26, h: 0.024, d: 0.035, role: 'dark_trim' });
+    const mirrorZ = spec.cowlZ * len - 0.13;
+    // 3D Interior Cabin Dashboard Cowl + Twin Front Seat Headrests visible behind glass
+    trim.push({ x: 0, y: spec.beltY - 0.02, z: spec.cowlZ * len - 0.24, w: w * 0.72, h: 0.18, d: 0.36, role: 'dark_trim' });
+    for (const seatX of [-w * 0.20, w * 0.20]) {
+      trim.push({ x: seatX, y: spec.beltY + 0.14, z: -len * 0.04, w: 0.24, h: 0.21, d: 0.11, role: 'dark_trim' });
     }
+    // Matte cowl wiper plenum strip + twin 3D wiper arms
+    trim.push({ x: 0, y: spec.beltY + 0.026, z: spec.cowlZ * len + 0.02, w: w * 0.74, h: 0.035, d: 0.12, role: 'dark_trim' });
+    for (const wx of [-w * 0.18, w * 0.14]) {
+      trim.push({ x: wx, y: spec.beltY + 0.052, z: spec.cowlZ * len - 0.04, w: w * 0.27, h: 0.026, d: 0.038, role: 'dark_trim' });
+    }
+    const pillarH = Math.max(0.18, (spec.height - spec.beltY) * 0.76);
     for (const side of [-1, 1]) {
-      trim.push({ x: side * (w * 0.45), y: spec.beltY + 0.04, z: mirrorZ, w: 0.11, h: 0.04, d: 0.06, role: 'dark_trim' });
-      trim.push({ x: side * (w * 0.515), y: spec.beltY + 0.065, z: mirrorZ - 0.015, w: 0.15, h: 0.095, d: 0.17, role: 'body_paint' });
+      // Gloss-black 3D B-pillar window divider post
+      trim.push({
+        x: side * (w * 0.435),
+        y: spec.beltY + pillarH * 0.52,
+        z: -len * 0.03,
+        w: 0.035,
+        h: pillarH,
+        d: 0.11,
+        role: 'dark_trim',
+      });
+      // Two-piece aerodynamic wing mirror stalk + painted cap + mirror glass face
+      trim.push({ x: side * (w * 0.455), y: spec.beltY + 0.042, z: mirrorZ, w: 0.12, h: 0.045, d: 0.065, role: 'dark_trim' });
+      trim.push({ x: side * (w * 0.518), y: spec.beltY + 0.072, z: mirrorZ - 0.015, w: 0.17, h: 0.108, d: 0.19, role: 'body_paint' });
+      trim.push({ x: side * (w * 0.518), y: spec.beltY + 0.072, z: mirrorZ - 0.108, w: 0.14, h: 0.084, d: 0.018, role: 'chrome' });
       // Bright chrome window beltline trim strip + front/rear flush chrome handles
-      trim.push({ x: side * (w * 0.474), y: spec.beltY + 0.014, z: -len * 0.04, w: 0.024, h: 0.022, d: len * 0.42, role: 'chrome' });
-      trim.push({ x: side * (w * 0.482), y: spec.beltY - 0.09, z: len * 0.03, w: 0.035, h: 0.032, d: 0.17, role: 'chrome' });
+      trim.push({ x: side * (w * 0.475), y: spec.beltY + 0.015, z: -len * 0.04, w: 0.026, h: 0.024, d: len * 0.43, role: 'chrome' });
+      trim.push({ x: side * (w * 0.484), y: spec.beltY - 0.095, z: len * 0.03, w: 0.038, h: 0.035, d: 0.18, role: 'chrome' });
       if (kind !== 'muscle' && kind !== 'pickup') {
-        trim.push({ x: side * (w * 0.482), y: spec.beltY - 0.09, z: -len * 0.15, w: 0.035, h: 0.032, d: 0.16, role: 'chrome' });
+        trim.push({ x: side * (w * 0.484), y: spec.beltY - 0.095, z: -len * 0.15, w: 0.038, h: 0.035, d: 0.17, role: 'chrome' });
       }
       // FMVSS Amber front & crimson rear bumper side-marker reflectors flush inside fenders
-      lights.push({ x: side * (w * 0.468), y: spec.groundClear + 0.28, z: len * 0.39, w: 0.035, h: 0.045, d: 0.12, role: 'amber' });
-      lights.push({ x: side * (w * 0.472), y: spec.groundClear + 0.32, z: -len * 0.40, w: 0.035, h: 0.045, d: 0.12, role: 'marker_red' });
+      lights.push({ x: side * (w * 0.468), y: spec.groundClear + 0.30, z: len * 0.39, w: 0.038, h: 0.048, d: 0.13, role: 'amber' });
+      lights.push({ x: side * (w * 0.472), y: spec.groundClear + 0.34, z: -len * 0.40, w: 0.038, h: 0.048, d: 0.13, role: 'marker_red' });
     }
     if (kind === 'sedan' || kind === 'suv' || kind === 'muscle') {
       // Glossy panoramic sunroof recess & roof-mounted aerodynamic shark-fin antenna
       const roofMidZ = (spec.roofFrontZ + spec.roofRearZ) * 0.5 * len;
-      trim.push({ x: 0, y: spec.height + 0.008, z: roofMidZ + 0.12, w: w * 0.52, h: 0.025, d: 0.72, role: 'dark_trim' });
-      trim.push({ x: 0, y: spec.height + 0.035, z: spec.roofRearZ * len + 0.14, w: 0.055, h: 0.085, d: 0.18, role: 'body_paint' });
+      trim.push({ x: 0, y: spec.height + 0.008, z: roofMidZ + 0.12, w: w * 0.54, h: 0.028, d: 0.78, role: 'dark_trim' });
+      trim.push({ x: 0, y: spec.height + 0.04, z: spec.roofRearZ * len + 0.14, w: 0.06, h: 0.092, d: 0.20, role: 'body_paint' });
+    }
+    if (kind === 'suv') {
+      // Brushed-chrome longitudinal roof luggage rails + rear roof spoiler lip
+      for (const side of [-1, 1]) {
+        trim.push({ x: side * (w * 0.34), y: spec.height + 0.038, z: -len * 0.17, w: 0.05, h: 0.055, d: len * 0.42, role: 'chrome' });
+      }
+      trim.push({ x: 0, y: spec.height - 0.03, z: -len * 0.435, w: w * 0.74, h: 0.055, d: 0.18, role: 'body_paint' });
     }
   } else {
-    // Transit bus long side mirror booms & amber DOT side clearance lamps
+    // Transit bus long side mirror booms, double folding transit door frames & amber DOT side clearance lamps
     for (const side of [-1, 1]) {
-      trim.push({ x: side * (w * 0.53), y: 2.05, z: len * 0.47, w: 0.12, h: 0.28, d: 0.14, role: 'dark_trim' });
+      trim.push({ x: side * (w * 0.535), y: 2.18, z: len * 0.472, w: 0.14, h: 0.32, d: 0.16, role: 'dark_trim' });
       for (const lz of [-len * 0.36, 0, len * 0.36]) {
-        lights.push({ x: side * (w * 0.498), y: 0.65, z: lz, w: 0.04, h: 0.06, d: 0.14, role: 'amber' });
+        lights.push({ x: side * (w * 0.498), y: 0.68, z: lz, w: 0.042, h: 0.065, d: 0.15, role: 'amber' });
       }
     }
+    // Passenger curb-side folding transit doors & rear engine cooling louver grille
+    trim.push({ x: w * 0.498, y: 1.38, z: len * 0.34, w: 0.035, h: 2.15, d: 1.24, role: 'dark_trim' });
+    trim.push({ x: w * 0.498, y: 1.38, z: -len * 0.08, w: 0.035, h: 2.15, d: 1.28, role: 'dark_trim' });
+    trim.push({ x: 0, y: 1.36, z: -len * 0.498, w: w * 0.68, h: 0.62, d: 0.05, role: 'dark_trim' });
   }
 
   // 5. Vehicle-Class Specialized Exterior Details
   if (kind === 'muscle') {
-    // Black hood heat extractors + rear decklid ducktail lip spoiler
-    for (const vx of [-0.32, 0.32]) {
-      trim.push({ x: vx, y: spec.beltY - 0.01, z: len * 0.27, w: 0.26, h: 0.03, d: 0.34, role: 'dark_trim' });
+    // Black hood heat extractors + aggressive rear decklid ducktail spoiler + front chin splitter rods
+    for (const vx of [-0.34, 0.34]) {
+      trim.push({ x: vx, y: spec.beltY - 0.008, z: len * 0.27, w: 0.28, h: 0.034, d: 0.38, role: 'dark_trim' });
     }
-    trim.push({ x: 0, y: spec.beltY + 0.095, z: -len * 0.458, w: w * 0.80, h: 0.075, d: 0.14, role: 'dark_trim' });
+    trim.push({ x: 0, y: spec.beltY + 0.105, z: -len * 0.458, w: w * 0.82, h: 0.088, d: 0.16, role: 'dark_trim' });
   } else if (kind === 'police') {
-    // Heavy-duty black push-bar bumper + contrasting LCPD door wrap + roof shark-fin antenna + trunk spoiler
-    for (const ux of [-0.34, 0.34]) {
-      trim.push({ x: ux, y: spec.groundClear + 0.32, z: len * 0.515, w: 0.065, h: 0.48, d: 0.11, role: 'dark_trim' });
-      lights.push({ x: ux * 0.62, y: spec.groundClear + 0.36, z: len * 0.522, w: 0.12, h: 0.055, d: 0.04, role: ux < 0 ? 'strobe_red' : 'strobe_blue' });
+    // Heavy-duty black push-bar PIT bumper + A-pillar spotlight + contrasting LCPD door wrap + roof antenna + spoiler
+    for (const ux of [-0.36, 0.36]) {
+      trim.push({ x: ux, y: spec.groundClear + 0.34, z: len * 0.515, w: 0.07, h: 0.52, d: 0.12, role: 'dark_trim' });
+      lights.push({ x: ux * 0.62, y: spec.groundClear + 0.38, z: len * 0.522, w: 0.13, h: 0.06, d: 0.045, role: ux < 0 ? 'strobe_red' : 'strobe_blue' });
     }
-    trim.push({ x: 0, y: spec.groundClear + 0.46, z: len * 0.518, w: 0.78, h: 0.05, d: 0.07, role: 'dark_trim' });
-    trim.push({ x: 0, y: spec.groundClear + 0.26, z: len * 0.518, w: 0.76, h: 0.045, d: 0.07, role: 'dark_trim' });
-    trim.push({ x: 0, y: spec.beltY * 0.68, z: -0.06, w: w * 0.992, h: 0.44, d: 1.92, role: 'police_door' });
-    trim.push({ x: 0, y: spec.height + 0.04, z: -len * 0.22, w: 0.06, h: 0.10, d: 0.20, role: 'dark_trim' });
-    trim.push({ x: 0, y: spec.beltY + 0.07, z: -len * 0.455, w: w * 0.76, h: 0.055, d: 0.11, role: 'dark_trim' });
+    trim.push({ x: 0, y: spec.groundClear + 0.49, z: len * 0.518, w: 0.84, h: 0.055, d: 0.075, role: 'dark_trim' });
+    trim.push({ x: 0, y: spec.groundClear + 0.28, z: len * 0.518, w: 0.82, h: 0.05, d: 0.075, role: 'dark_trim' });
+    trim.push({ x: w * 0.46, y: spec.beltY + 0.16, z: spec.cowlZ * len - 0.04, w: 0.12, h: 0.12, d: 0.14, role: 'dark_trim' });
+    trim.push({ x: 0, y: spec.beltY * 0.68, z: -0.06, w: w * 0.992, h: 0.48, d: 2.08, role: 'police_door' });
+    trim.push({ x: 0, y: spec.height + 0.045, z: -len * 0.22, w: 0.065, h: 0.11, d: 0.22, role: 'dark_trim' });
+    trim.push({ x: 0, y: spec.beltY + 0.075, z: -len * 0.455, w: w * 0.78, h: 0.06, d: 0.12, role: 'dark_trim' });
   } else if (kind === 'pickup') {
-    // Open recessed pickup bedliner floor + side rails + tailgate trim + chrome side step running boards
-    trim.push({ x: 0, y: spec.beltY - 0.11, z: -len * 0.29, w: w * 0.84, h: 0.08, d: len * 0.36, role: 'dark_trim' });
-    trim.push({ x: 0, y: spec.beltY + 0.28, z: -len * 0.12, w: w * 0.82, h: 0.52, d: 0.10, role: 'dark_trim' });
+    // Open recessed pickup bedliner floor + side rails + cab headache rack + tailgate trim + chrome running boards
+    trim.push({ x: 0, y: spec.beltY - 0.11, z: -len * 0.29, w: w * 0.84, h: 0.09, d: len * 0.36, role: 'dark_trim' });
+    trim.push({ x: 0, y: spec.beltY + 0.30, z: -len * 0.115, w: w * 0.83, h: 0.56, d: 0.11, role: 'dark_trim' });
     for (const side of [-1, 1]) {
-      trim.push({ x: side * (w * 0.44), y: spec.beltY + 0.02, z: -len * 0.29, w: 0.11, h: 0.06, d: len * 0.38, role: 'dark_trim' });
-      trim.push({ x: side * (w * 0.50), y: spec.groundClear + 0.05, z: len * 0.03, w: 0.14, h: 0.045, d: len * 0.34, role: 'chrome' });
+      trim.push({ x: side * (w * 0.44), y: spec.beltY + 0.025, z: -len * 0.29, w: 0.12, h: 0.068, d: len * 0.38, role: 'dark_trim' });
+      trim.push({ x: side * (w * 0.50), y: spec.groundClear + 0.055, z: len * 0.03, w: 0.15, h: 0.05, d: len * 0.35, role: 'chrome' });
     }
-    trim.push({ x: 0, y: spec.beltY + 0.01, z: -len * 0.486, w: w * 0.86, h: 0.05, d: 0.07, role: 'dark_trim' });
+    trim.push({ x: 0, y: spec.beltY + 0.015, z: -len * 0.486, w: w * 0.86, h: 0.055, d: 0.075, role: 'dark_trim' });
   } else if (kind === 'boxtruck') {
-    // Sloped aero cab roof deflector + corrugated aluminum box cargo container + rear roll-up door slats + safety bars
-    trim.push({ x: 0, y: spec.height + 0.18, z: len * 0.19, w: w * 0.76, h: 0.36, d: 0.64, role: 'body_paint' });
-    trim.push({ x: 0, y: 2.12, z: -len * 0.18, w: w * 1.02, h: 2.38, d: len * 0.62, role: 'cargo_box' });
-    trim.push({ x: 0, y: 2.12, z: -len * 0.492, w: w * 0.88, h: 2.08, d: 0.06, role: 'chrome' });
-    trim.push({ x: 0, y: 0.94, z: -len * 0.50, w: w * 0.92, h: 0.14, d: 0.09, role: 'dark_trim' });
-    for (const bx of [-0.55, 0, 0.55]) {
-      lights.push({ x: bx, y: 3.27, z: len * 0.125, w: 0.14, h: 0.08, d: 0.07, role: 'amber' });
+    // Sloped aero cab roof deflector + large 2.64m tall corrugated aluminum cargo box + side underride guards + rear roll-up door
+    trim.push({ x: 0, y: spec.height + 0.22, z: len * 0.19, w: w * 0.78, h: 0.44, d: 0.72, role: 'body_paint' });
+    trim.push({ x: 0, y: 2.34, z: -len * 0.18, w: w * 1.03, h: 2.64, d: len * 0.625, role: 'cargo_box' });
+    trim.push({ x: 0, y: 2.34, z: -len * 0.494, w: w * 0.89, h: 2.32, d: 0.07, role: 'chrome' });
+    trim.push({ x: 0, y: 0.98, z: -len * 0.50, w: w * 0.94, h: 0.16, d: 0.10, role: 'dark_trim' });
+    for (const side of [-1, 1]) {
+      trim.push({ x: side * (w * 0.48), y: 0.68, z: -len * 0.06, w: 0.05, h: 0.22, d: len * 0.24, role: 'chrome' });
+    }
+    for (const bx of [-0.62, 0, 0.62]) {
+      lights.push({ x: bx, y: 3.60, z: len * 0.132, w: 0.15, h: 0.085, d: 0.075, role: 'amber' });
     }
   } else if (kind === 'van') {
     for (const rx of [-w * 0.34, w * 0.34]) {
-      trim.push({ x: rx, y: spec.height + 0.03, z: -len * 0.06, w: 0.06, h: 0.06, d: len * 0.56, role: 'dark_trim' });
+      trim.push({ x: rx, y: spec.height + 0.035, z: -len * 0.06, w: 0.065, h: 0.065, d: len * 0.58, role: 'dark_trim' });
     }
-    trim.push({ x: 0, y: spec.beltY * 0.72, z: -len * 0.495, w: 0.04, h: 0.88, d: 0.03, role: 'dark_trim' });
+    trim.push({ x: w * 0.492, y: spec.beltY - 0.18, z: -len * 0.06, w: 0.025, h: 0.032, d: len * 0.36, role: 'dark_trim' });
+    trim.push({ x: 0, y: spec.beltY * 0.74, z: -len * 0.495, w: 0.045, h: 0.98, d: 0.035, role: 'dark_trim' });
   } else if (kind === 'bus') {
-    trim.push({ x: 0, y: 1.18, z: 0, w: w * 0.996, h: 0.42, d: len * 0.94, role: 'bus_stripe' });
+    trim.push({ x: 0, y: 1.26, z: 0, w: w * 0.996, h: 0.46, d: len * 0.94, role: 'bus_stripe' });
     // Rooftop HVAC chiller pods & heavy black rubber transit bumpers
     for (const hz of [-len * 0.25, 0.2, len * 0.22]) {
-      trim.push({ x: 0, y: spec.height + 0.14, z: hz, w: w * 0.68, h: 0.24, d: 1.45, role: 'dark_trim' });
+      trim.push({ x: 0, y: spec.height + 0.16, z: hz, w: w * 0.70, h: 0.28, d: 1.60, role: 'dark_trim' });
     }
-    trim.push({ x: 0, y: spec.groundClear + 0.12, z: len * 0.498, w: w * 0.92, h: 0.20, d: 0.10, role: 'dark_trim' });
-    trim.push({ x: 0, y: spec.groundClear + 0.12, z: -len * 0.498, w: w * 0.92, h: 0.20, d: 0.10, role: 'dark_trim' });
+    trim.push({ x: 0, y: spec.groundClear + 0.13, z: len * 0.498, w: w * 0.93, h: 0.22, d: 0.11, role: 'dark_trim' });
+    trim.push({ x: 0, y: spec.groundClear + 0.13, z: -len * 0.498, w: w * 0.93, h: 0.22, d: 0.11, role: 'dark_trim' });
   }
 
   // 6. Multi-Element Projector Headlights (Black Housing Bezel + Bright Lamp + White DRL Brow)
   //    & Smoked Crimson LED Taillights (Black Bezel + Red LED Bar + Inner White Reverse + Corner Amber)
   const headY =
     kind === 'suv' || kind === 'van' || kind === 'pickup' || kind === 'boxtruck'
-      ? 0.90
+      ? 0.96
       : kind === 'bus'
-        ? 0.92
-        : 0.68;
+        ? 0.98
+        : 0.72;
   const tailY =
     kind === 'suv' || kind === 'van' || kind === 'pickup' || kind === 'boxtruck'
-      ? 1.02
+      ? 1.08
       : kind === 'bus'
-        ? 1.05
-        : 0.82;
+        ? 1.12
+        : 0.86;
 
   for (const side of [-1, 1]) {
-    const hx = side * (w * 0.275);
+    // Keep sedan lamp outer edge strictly inside < 0.864m while proportional on wider trucks/SUVs
+    const hx = side * (kind === 'sedan' ? 0.56 : w * 0.275);
     // Front black lamp housing bezel + crisp projector optic + sleek white DRL LED brow (recessed flush inside fender curve!)
-    trim.push({ x: hx, y: headY, z: len * 0.470, w: 0.32, h: 0.135, d: 0.06, role: 'dark_trim' });
-    lights.push({ x: hx, y: headY + 0.01, z: len * 0.477, w: 0.24, h: 0.075, d: 0.06, role: 'headlight' });
-    lights.push({ x: hx, y: headY - 0.045, z: len * 0.479, w: 0.28, h: 0.028, d: 0.05, role: 'drl' });
+    trim.push({ x: hx, y: headY, z: len * 0.470, w: 0.34, h: 0.145, d: 0.065, role: 'dark_trim' });
+    lights.push({ x: hx, y: headY + 0.01, z: len * 0.477, w: 0.26, h: 0.082, d: 0.065, role: 'headlight' });
+    lights.push({ x: hx, y: headY - 0.048, z: len * 0.479, w: 0.30, h: 0.03, d: 0.055, role: 'drl' });
 
     // Rear smoked tail housing bezel + LED light blade + white reverse lens (flush inside tapered trunk corners!)
-    trim.push({ x: hx, y: tailY, z: -len * 0.472, w: 0.36, h: 0.135, d: 0.06, role: 'dark_trim' });
-    lights.push({ x: hx, y: tailY, z: -len * 0.478, w: 0.30, h: 0.095, d: 0.06, role: 'taillight' });
-    lights.push({ x: side * (w * 0.19), y: tailY - 0.015, z: -len * 0.481, w: 0.095, h: 0.05, d: 0.04, role: 'reverse' });
+    trim.push({ x: hx, y: tailY, z: -len * 0.472, w: 0.38, h: 0.145, d: 0.065, role: 'dark_trim' });
+    lights.push({ x: hx, y: tailY, z: -len * 0.478, w: 0.30, h: 0.10, d: 0.065, role: 'taillight' });
+    lights.push({ x: side * (w * 0.19), y: tailY - 0.016, z: -len * 0.481, w: 0.10, h: 0.055, d: 0.045, role: 'reverse' });
   }
 
   // Police low-profile dual-deck LED lightbar (black center chassis + red/blue pods + center takedown)
   if (kind === 'police') {
     const barZ = (spec.roofFrontZ + spec.roofRearZ) * 0.5 * len;
-    trim.push({ x: 0, y: spec.height + 0.025, z: barZ, w: 1.08, h: 0.045, d: 0.26, role: 'dark_trim' });
-    lights.push({ x: -0.32, y: spec.height + 0.068, z: barZ, w: 0.42, h: 0.075, d: 0.20, role: 'strobe_red' });
-    lights.push({ x: 0.32, y: spec.height + 0.068, z: barZ, w: 0.42, h: 0.075, d: 0.20, role: 'strobe_blue' });
-    lights.push({ x: 0, y: spec.height + 0.068, z: barZ, w: 0.16, h: 0.068, d: 0.20, role: 'drl' });
+    trim.push({ x: 0, y: spec.height + 0.028, z: barZ, w: 1.16, h: 0.05, d: 0.28, role: 'dark_trim' });
+    lights.push({ x: -0.34, y: spec.height + 0.074, z: barZ, w: 0.45, h: 0.08, d: 0.22, role: 'strobe_red' });
+    lights.push({ x: 0.34, y: spec.height + 0.074, z: barZ, w: 0.45, h: 0.08, d: 0.22, role: 'strobe_blue' });
+    lights.push({ x: 0, y: spec.height + 0.074, z: barZ, w: 0.17, h: 0.072, d: 0.22, role: 'drl' });
   } else if (kind === 'bus') {
-    lights.push({ x: 0, y: spec.height - 0.28, z: len * 0.493, w: 1.55, h: 0.24, d: 0.06, role: 'bus_route' });
+    lights.push({ x: 0, y: spec.height - 0.30, z: len * 0.493, w: 1.68, h: 0.26, d: 0.065, role: 'bus_route' });
   }
 
   return { trim, lights };
+}
+
+const cachedMergedDetailGeos = new Map<ParkedVehicleKind, THREE.BufferGeometry>();
+let cachedMergedDetailMat: THREE.MeshStandardMaterial | null = null;
+
+function getDetailRoleVertexColor(role: VehicleDetailRole): [number, number, number] {
+  switch (role) {
+    case 'chrome':
+      return [0.86, 0.89, 0.93];
+    case 'police_door':
+      return [0.94, 0.95, 0.97];
+    case 'cargo_box':
+      return [0.91, 0.93, 0.95];
+    case 'bus_stripe':
+      return [0.09, 0.31, 0.48];
+    case 'plate':
+      return [0.95, 0.96, 0.98];
+    case 'body_paint':
+      return [0.16, 0.18, 0.22];
+    case 'headlight':
+    case 'drl':
+    case 'reverse':
+      return [1.0, 0.98, 0.94];
+    case 'taillight':
+    case 'marker_red':
+    case 'strobe_red':
+      return [0.92, 0.10, 0.18];
+    case 'strobe_blue':
+      return [0.06, 0.58, 1.0];
+    case 'amber':
+    case 'bus_route':
+      return [0.98, 0.66, 0.08];
+    case 'dark_trim':
+    default:
+      return [0.07, 0.08, 0.10];
+  }
+}
+
+/**
+ * Merges every 3D grille, chrome bar, bumper splitter, diffuser fin, wing mirror, wiper,
+ * door handle, exhaust pipe, cargo box, push-bar, lightbar, and lamp bezel from
+ * `buildVehicleDetailLayout(kind)` into ONE cached vertex-colored BufferGeometry so
+ * instanced street & highway fleets render 100% of automotive detail in 1 draw call per class!
+ */
+export function getSharedMergedVehicleDetailGeometry(kind: ParkedVehicleKind): THREE.BufferGeometry {
+  let geo = cachedMergedDetailGeos.get(kind);
+  if (geo) return geo;
+
+  const layout = buildVehicleDetailLayout(kind);
+  const allParts = [...layout.trim, ...layout.lights];
+  const boxTemplate = new THREE.BoxGeometry(1, 1, 1);
+  const srcPos = boxTemplate.attributes.position as THREE.BufferAttribute;
+  const srcNorm = boxTemplate.attributes.normal as THREE.BufferAttribute;
+  const srcIdx = boxTemplate.getIndex()!;
+  const vPer = srcPos.count;
+  const iPer = srcIdx.count;
+
+  const totalVerts = allParts.length * vPer;
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const colors = new Float32Array(totalVerts * 3);
+  const indices = new Uint32Array(allParts.length * iPer);
+
+  for (let p = 0; p < allParts.length; p++) {
+    const part = allParts[p];
+    const [cr, cg, cb] = getDetailRoleVertexColor(part.role);
+    const vBase = p * vPer;
+    for (let v = 0; v < vPer; v++) {
+      const dst = (vBase + v) * 3;
+      positions[dst] = srcPos.getX(v) * part.w + part.x;
+      positions[dst + 1] = srcPos.getY(v) * part.h + part.y;
+      positions[dst + 2] = srcPos.getZ(v) * part.d + part.z;
+      normals[dst] = srcNorm.getX(v);
+      normals[dst + 1] = srcNorm.getY(v);
+      normals[dst + 2] = srcNorm.getZ(v);
+      colors[dst] = cr;
+      colors[dst + 1] = cg;
+      colors[dst + 2] = cb;
+    }
+    const iBase = p * iPer;
+    for (let k = 0; k < iPer; k++) {
+      indices[iBase + k] = srcIdx.getX(k) + vBase;
+    }
+  }
+  boxTemplate.dispose();
+
+  geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  cachedMergedDetailGeos.set(kind, geo);
+  return geo;
+}
+
+export function getSharedMergedVehicleDetailMaterial(): THREE.MeshStandardMaterial {
+  if (!cachedMergedDetailMat) {
+    cachedMergedDetailMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.34,
+      metalness: 0.42,
+      envMapIntensity: 1.35,
+    });
+  }
+  return cachedMergedDetailMat;
 }
 
 export function pickTrafficVehicleKind(id: number): ParkedVehicleKind {
@@ -1602,7 +1763,7 @@ export function spawnSculptedDrivingVehicle(
   const bodyMaps = getVehicleBodyDetailMaps();
   const { bodyGeo, glassGeo, wheelGeo } = getSharedVehicleGeometries(kind);
   const spec = getVehicleMetricSpec(kind);
-  const totalH = kind === 'boxtruck' ? 3.32 : spec.height;
+  const totalH = kind === 'boxtruck' ? 3.68 : spec.height;
   const colorHex =
     kind === 'police'
       ? 0x222834

@@ -5,10 +5,21 @@ import { buildAmbientCityTraffic } from '../../../src/engine/world/ambientTraffi
 import { spawnSculptedDrivingVehicle } from '../../../src/engine/world/vehicleModels';
 import {
   createHighwayDeckMaterial,
+  createUltraHDGlassTowerMaterial,
   createWorldSpaceRoadMaterial,
   setWorldShaderTime,
   setWorldWindStrength,
 } from '../../../src/engine/world/worldMaterials';
+import { createRedBrickMasonryMaterial } from '../../../src/engine/world/neighborhoodsAndGates';
+import { buildLandmarksAndDistricts } from '../../../src/engine/world/landmarksAndDistricts';
+import { buildStreetPropsAndAtmosphere } from '../../../src/engine/world/streetPropsAndVehicles';
+import {
+  spawnFerrariVehicle,
+  spawnSwatBearcatVehicle,
+  type BuildingCollider,
+  type DestructibleProp,
+  type LiftableWorldAsset,
+} from '../../../src/engine/viceCityWorld';
 import * as CANNON from 'cannon-es';
 
 function createMock2dCtx(): CanvasRenderingContext2D {
@@ -278,5 +289,82 @@ describe('GTA 6 realism upgrades — traffic signals, car suspension/lights, spa
     setWorldWindStrength(1.9);
     expect(mat.roughness).toBeGreaterThan(0.5);
     expect(hwyMat.roughness).toBeGreaterThan(0.5);
+  });
+
+  it('compiles upgraded glass-tower & 3D brick-masonry shaders and builds enlarged skyscrapers, parked vehicles, Ferrari, and SWAT BearCat', () => {
+    const loader = new THREE.TextureLoader();
+    const glassMat = createUltraHDGlassTowerMaterial(loader);
+    const brickMat = createRedBrickMasonryMaterial(loader);
+
+    for (const mat of [glassMat, brickMat]) {
+      const shaderObj = {
+        uniforms: THREE.UniformsUtils.clone(THREE.ShaderLib.physical.uniforms),
+        vertexShader: THREE.ShaderLib.physical.vertexShader,
+        fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+      };
+      mat.onBeforeCompile(shaderObj as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
+      const countChar = (s: string, ch: string) => s.split(ch).length - 1;
+      expect(countChar(shaderObj.vertexShader, '{')).toBe(countChar(shaderObj.vertexShader, '}'));
+      expect(countChar(shaderObj.fragmentShader, '{')).toBe(countChar(shaderObj.fragmentShader, '}'));
+      expect(countChar(shaderObj.fragmentShader, '(')).toBe(countChar(shaderObj.fragmentShader, ')'));
+    }
+
+    const scene = new THREE.Scene();
+    const physicsWorld = new CANNON.World();
+    const colliders: BuildingCollider[] = [];
+    const destructibles: DestructibleProp[] = [];
+    const liftables: LiftableWorldAsset[] = [];
+    let seed = 1337;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+
+    const districtOut = buildLandmarksAndDistricts(
+      scene,
+      physicsWorld,
+      loader,
+      (c) => colliders.push(c),
+      destructibles,
+      liftables,
+      rand,
+    );
+    buildStreetPropsAndAtmosphere(scene, loader, districtOut, (c) => colliders.push(c), liftables, rand);
+
+    // Downtown supertalls exceed 320m height and broad skyscraper podiums exceed 43m width
+    const maxRoofY = colliders.reduce((acc, c) => Math.max(acc, c.roofY), 0);
+    expect(maxRoofY).toBeGreaterThan(320);
+    expect(districtOut.storefrontAnchorBlocks.some((b) => b.halfW * 2 >= 43)).toBe(true);
+
+    // Translucent low-E glass balcony railings exist in the scene
+    const hasTranslucentBalconyGlass = scene.children.some(
+      (obj) =>
+        obj instanceof THREE.InstancedMesh &&
+        obj.material instanceof THREE.MeshPhysicalMaterial &&
+        obj.material.transparent &&
+        obj.material.transmission > 0.3,
+    );
+    expect(hasTranslucentBalconyGlass).toBe(true);
+
+    // Enlarged Ferrari (5.24m length + quad exhausts) & enlarged SWAT BearCat APC (~6.55m length + roof turret/rails)
+    const ferrariMock = {
+      scene: new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.15, 4.4))),
+    } as unknown as GLTF;
+    const swatMock = {
+      scene: new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.459, 0.492))),
+    } as unknown as GLTF;
+    const rpmMock = { scene: new THREE.Group() } as unknown as GLTF;
+
+    const ferrari = spawnFerrariVehicle(1, ferrariMock, rpmMock, 0, 0, 'z', 3.4, 1, scene, physicsWorld, true);
+    ferrari.mesh.updateMatrixWorld(true);
+    const fBox = new THREE.Box3().setFromObject(ferrari.mesh);
+    expect(fBox.max.z - fBox.min.z).toBeGreaterThan(5.15);
+    expect(ferrari.mesh.children.length).toBeGreaterThanOrEqual(6);
+
+    const bearcat = spawnSwatBearcatVehicle(2, swatMock, rpmMock, 10, 0, 'z', 3.4, 1, scene, physicsWorld, true);
+    bearcat.mesh.updateMatrixWorld(true);
+    const sBox = new THREE.Box3().setFromObject(bearcat.mesh);
+    expect(sBox.max.z - sBox.min.z).toBeGreaterThan(6.4);
+    expect(sBox.max.y - sBox.min.y).toBeGreaterThan(2.75);
   });
 });

@@ -13,6 +13,8 @@ import {
   type ParkedVehicleKind,
   buildPairedAxleWheelGeometry,
   getSharedAutomotiveMaterials,
+  getSharedMergedVehicleDetailGeometry,
+  getSharedMergedVehicleDetailMaterial,
   getSharedVehicleGeometries,
   getVehicleMetricSpec,
 } from './vehicleModels';
@@ -177,13 +179,16 @@ export function buildAmbientCityTraffic(
   const sharedAutoMats = getSharedAutomotiveMaterials();
   const paintMat = sharedAutoMats.paintMat;
   const glassMat = sharedAutoMats.glassMat;
+  const detailMat = getSharedMergedVehicleDetailMaterial();
 
   const bodyInstByKind = {} as Record<ParkedVehicleKind, THREE.InstancedMesh | undefined>;
   const glassInstByKind = {} as Record<ParkedVehicleKind, THREE.InstancedMesh | undefined>;
+  const detailInstByKind = {} as Record<ParkedVehicleKind, THREE.InstancedMesh | undefined>;
   for (const kind of AMBIENT_KINDS) {
     const n = countsByKind[kind];
     if (n === 0) continue;
     const { bodyGeo, glassGeo } = getSharedVehicleGeometries(kind);
+    const detailGeo = getSharedMergedVehicleDetailGeometry(kind);
     const bodyInst = new THREE.InstancedMesh(bodyGeo, paintMat, n);
     bodyInst.frustumCulled = false;
     bodyInst.receiveShadow = true;
@@ -194,9 +199,14 @@ export function buildAmbientCityTraffic(
     glassInst.frustumCulled = false;
     glassInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
-    scene.add(bodyInst, glassInst);
+    const detailInst = new THREE.InstancedMesh(detailGeo, detailMat, n);
+    detailInst.frustumCulled = false;
+    detailInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+    scene.add(bodyInst, glassInst, detailInst);
     bodyInstByKind[kind] = bodyInst;
     glassInstByKind[kind] = glassInst;
+    detailInstByKind[kind] = detailInst;
   }
 
   // Color every instance
@@ -338,17 +348,17 @@ export function buildAmbientCityTraffic(
       const arterial = arterials[car.arterialIdx];
       const gap = leadGaps[i] || arterial.totalLen;
       let safeSpeed =
-        gap < 16 ? car.speed * THREE.MathUtils.clamp((gap - 7.5) / 8.5, 0, 1) : car.speed;
+        gap < 19 ? car.speed * THREE.MathUtils.clamp((gap - 9.5) / 9.5, 0, 1) : car.speed;
 
-      // Check 7m and 11.5m forward along travel direction across neighboring arterial cells
+      // Check 8m and 13.5m forward along travel direction across neighboring arterial cells
       if (safeSpeed > 0.1) {
         const px0 = carX[i];
         const py0 = carY[i];
         const pz0 = carZ[i];
         const fx = carFx[i];
         const fz = carFz[i];
-        const pgx = Math.round((px0 + fx * 8.5) / 8);
-        const pgz = Math.round((pz0 + fz * 8.5) / 8);
+        const pgx = Math.round((px0 + fx * 9.0) / 8);
+        const pgz = Math.round((pz0 + fz * 9.0) / 8);
         let blocked = false;
         for (let ox = -1; ox <= 1 && !blocked; ox++) {
           for (let oz = -1; oz <= 1 && !blocked; oz++) {
@@ -359,12 +369,12 @@ export function buildAmbientCityTraffic(
                 const dx = carX[j] - px0;
                 const dz = carZ[j] - pz0;
                 const fwdDist = dx * fx + dz * fz;
-                if (fwdDist >= 2.5 && fwdDist <= 12.5) {
+                if (fwdDist >= 2.5 && fwdDist <= 14.2) {
                   const latDist = Math.abs(-dx * fz + dz * fx);
-                  if (latDist < 3.4) {
+                  if (latDist < 3.5) {
                     const sameWay = carFx[j] * fx + carFz[j] * fz;
                     // Always brake for a car directly in front of our lane; yield by deterministic priority on cross intersections
-                    if (sameWay > 0.5 || fwdDist < 6.8 || j < i) {
+                    if (sameWay > 0.5 || fwdDist < 7.8 || j < i) {
                       blocked = true;
                       break;
                     }
@@ -404,10 +414,12 @@ export function buildAmbientCityTraffic(
       const hidden = dx * dx + dz * dz < hideRadiusSq;
       const bodyInst = bodyInstByKind[car.kind]!;
       const glassInst = glassInstByKind[car.kind]!;
+      const detailInst = detailInstByKind[car.kind]!;
 
       if (hidden) {
         bodyInst.setMatrixAt(car.slotInKind, zeroMat);
         glassInst.setMatrixAt(car.slotInKind, zeroMat);
+        detailInst.setMatrixAt(car.slotInKind, zeroMat);
         wheelInst.setMatrixAt(i * 2, zeroMat);
         wheelInst.setMatrixAt(i * 2 + 1, zeroMat);
         lightInst.setMatrixAt(i * 4, zeroMat);
@@ -427,6 +439,7 @@ export function buildAmbientCityTraffic(
       dummy.updateMatrix();
       bodyInst.setMatrixAt(car.slotInKind, dummy.matrix);
       glassInst.setMatrixAt(car.slotInKind, dummy.matrix);
+      detailInst.setMatrixAt(car.slotInKind, dummy.matrix);
 
       const spec = getVehicleMetricSpec(car.kind);
       const wheelBaseZ = spec.length * spec.wheelBaseFrac;
@@ -444,10 +457,20 @@ export function buildAmbientCityTraffic(
         wheelInst.setMatrixAt(i * 2 + wi, lightDummy.matrix);
       }
 
-      const headY = car.kind === 'suv' || car.kind === 'pickup' || car.kind === 'boxtruck' ? 0.90 : 0.70;
-      const tailY = car.kind === 'suv' || car.kind === 'pickup' || car.kind === 'boxtruck' ? 1.02 : 0.84;
-      const halfW = spec.width * 0.275;
-      const halfL = spec.length * 0.476;
+      const headY =
+        car.kind === 'suv' || car.kind === 'van' || car.kind === 'pickup' || car.kind === 'boxtruck'
+          ? 0.96
+          : car.kind === 'bus'
+            ? 0.98
+            : 0.72;
+      const tailY =
+        car.kind === 'suv' || car.kind === 'van' || car.kind === 'pickup' || car.kind === 'boxtruck'
+          ? 1.08
+          : car.kind === 'bus'
+            ? 1.12
+            : 0.86;
+      const halfW = car.kind === 'sedan' ? 0.56 : spec.width * 0.275;
+      const halfL = spec.length * 0.477;
 
       const lightSpecs: ReadonlyArray<readonly [number, number, number]> = [
         [-halfW, headY, halfL],
@@ -469,8 +492,10 @@ export function buildAmbientCityTraffic(
     for (const kind of AMBIENT_KINDS) {
       const b = bodyInstByKind[kind];
       const g = glassInstByKind[kind];
+      const d = detailInstByKind[kind];
       if (b) b.instanceMatrix.needsUpdate = true;
       if (g) g.instanceMatrix.needsUpdate = true;
+      if (d) d.instanceMatrix.needsUpdate = true;
     }
     lightInst.instanceMatrix.needsUpdate = true;
     wheelInst.instanceMatrix.needsUpdate = true;

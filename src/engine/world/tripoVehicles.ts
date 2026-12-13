@@ -37,120 +37,120 @@ export const TRIPO_VEHICLE_SPECS: Record<TripoVehiclePresetKey, TripoVehicleSpec
     key: 'swat_cruiser',
     name: 'VCPD SWAT Tactical Interceptor',
     vehicleKind: 'swat_cruiser',
-    // True 1:1 Y-to-Z aspect (rawH/rawL = 0.528 -> 2.49m / 4.72m) keeps tires & wheel arches 100% circular!
-    targetWidthM: 2.22,
-    targetHeightM: 2.49,
-    targetLengthM: 4.72,
+    // True 1:1 Y-to-Z aspect (rawH/rawL = 0.528 -> 2.86m / 5.42m) keeps tires & wheel arches 100% circular!
+    targetWidthM: 2.42,
+    targetHeightM: 2.86,
+    targetLengthM: 5.42,
     modelYawRad: THREE.MathUtils.degToRad(36),
     massKg: 2450,
     baseSpeed: 21.5,
-    sillOffsetY: 0.18,
-    tailLightY: 1.02,
+    sillOffsetY: 0.21,
+    tailLightY: 1.16,
     hasPoliceStrobe: true,
-    clearcoat: 0.62,
-    clearcoatRoughness: 0.22,
+    clearcoat: 0.68,
+    clearcoatRoughness: 0.18,
   },
   blue_city_bus: {
     key: 'blue_city_bus',
     name: 'Leonida Metro Transit Bus',
     vehicleKind: 'bus',
-    // True 1:1 Y-to-Z aspect (rawH/rawL = 0.393 -> 3.16m / 8.05m) keeps transit bus wheels 100% circular while fitting 3.5m lanes!
-    targetWidthM: 2.56,
-    targetHeightM: 3.16,
-    targetLengthM: 8.05,
+    // True 1:1 Y-to-Z aspect (rawH/rawL = 0.393 -> 3.79m / 9.65m) keeps transit bus wheels 100% circular while fitting 3.5m lanes!
+    targetWidthM: 2.58,
+    targetHeightM: 3.79,
+    targetLengthM: 9.65,
     modelYawRad: 0,
     massKg: 4350,
     baseSpeed: 16.8,
-    sillOffsetY: 0.22,
-    tailLightY: 1.06,
+    sillOffsetY: 0.25,
+    tailLightY: 1.24,
     hasPoliceStrobe: false,
-    clearcoat: 0.72,
-    clearcoatRoughness: 0.18,
+    clearcoat: 0.76,
+    clearcoatRoughness: 0.16,
   },
   rock_tour_bus: {
     key: 'rock_tour_bus',
     name: 'Vice Rock Band Tour Bus',
     vehicleKind: 'bus',
-    // True 1:1 Y-to-Z aspect (rawH/rawL = 0.408 -> 3.46m / 8.48m) keeps tour coach wheels 100% circular!
-    targetWidthM: 2.58,
-    targetHeightM: 3.46,
-    targetLengthM: 8.48,
+    // True 1:1 Y-to-Z aspect (rawH/rawL = 0.408 -> 4.16m / 10.20m) keeps tour coach wheels 100% circular!
+    targetWidthM: 2.60,
+    targetHeightM: 4.16,
+    targetLengthM: 10.20,
     modelYawRad: 0,
     massKg: 4650,
     baseSpeed: 17.8,
-    sillOffsetY: 0.22,
-    tailLightY: 1.10,
+    sillOffsetY: 0.26,
+    tailLightY: 1.28,
     hasPoliceStrobe: false,
-    clearcoat: 0.82,
-    clearcoatRoughness: 0.14,
+    clearcoat: 0.86,
+    clearcoatRoughness: 0.12,
   },
   mercedes_suv: {
     key: 'mercedes_suv',
     name: 'Mercedes GLE Luxury SUV',
     vehicleKind: 'suv',
-    // True 1:1 Y-to-Z aspect (rawH/rawL = 0.397 -> 1.88m / 4.74m)
-    targetWidthM: 2.06,
-    targetHeightM: 1.88,
-    targetLengthM: 4.74,
+    // True 1:1 Y-to-Z aspect (rawH/rawL = 0.397 -> 2.19m / 5.52m)
+    targetWidthM: 2.26,
+    targetHeightM: 2.19,
+    targetLengthM: 5.52,
     modelYawRad: 0,
     massKg: 1950,
     baseSpeed: 21.0,
-    sillOffsetY: 0.17,
-    tailLightY: 0.96,
+    sillOffsetY: 0.20,
+    tailLightY: 1.12,
     hasPoliceStrobe: false,
-    clearcoat: 0.92,
-    clearcoatRoughness: 0.09,
+    clearcoat: 0.94,
+    clearcoatRoughness: 0.07,
   },
   black_suv: {
     key: 'black_suv',
     name: 'Executive Tactical Black SUV',
     vehicleKind: 'suv',
-    // True 1:1 Y-to-Z aspect (rawH/rawL = 0.460 -> 2.12m / 4.61m)
-    targetWidthM: 2.10,
-    targetHeightM: 2.12,
-    targetLengthM: 4.61,
+    // True 1:1 Y-to-Z aspect (rawH/rawL = 0.460 -> 2.52m / 5.48m)
+    targetWidthM: 2.28,
+    targetHeightM: 2.52,
+    targetLengthM: 5.48,
     modelYawRad: 0,
     massKg: 2100,
     baseSpeed: 21.2,
-    sillOffsetY: 0.18,
-    tailLightY: 1.02,
+    sillOffsetY: 0.21,
+    tailLightY: 1.18,
     hasPoliceStrobe: false,
-    clearcoat: 0.95,
-    clearcoatRoughness: 0.08,
+    clearcoat: 0.96,
+    clearcoatRoughness: 0.06,
   },
   tofas_kartal: {
     key: 'tofas_kartal',
     name: 'Tofas Kartal Station Wagon',
     vehicleKind: 'sedan',
-    // True 1:1 Y-to-Z aspect (rawH/rawL = 0.391 -> 1.68m / 4.30m including roof rails)
-    targetWidthM: 1.78,
-    targetHeightM: 1.68,
-    targetLengthM: 4.30,
+    // True 1:1 Y-to-Z aspect (rawH/rawL = 0.391 -> 1.97m / 5.04m including roof rails)
+    targetWidthM: 2.02,
+    targetHeightM: 1.97,
+    targetLengthM: 5.04,
     modelYawRad: 0,
     massKg: 1360,
     baseSpeed: 19.2,
-    sillOffsetY: 0.14,
-    tailLightY: 0.76,
+    sillOffsetY: 0.16,
+    tailLightY: 0.88,
     hasPoliceStrobe: false,
-    clearcoat: 0.68,
-    clearcoatRoughness: 0.20,
+    clearcoat: 0.74,
+    clearcoatRoughness: 0.16,
   },
   hyundai_i10: {
     key: 'hyundai_i10',
     name: 'Hyundai i10 City Hatchback',
     vehicleKind: 'compact',
-    // True 1:1 Y-to-Z aspect (rawH/rawL = 0.423 -> 1.58m / 3.74m)
-    targetWidthM: 1.74,
-    targetHeightM: 1.58,
-    targetLengthM: 3.74,
+    // True 1:1 Y-to-Z aspect (rawH/rawL = 0.4225 -> 1.88m / 4.45m)
+    targetWidthM: 1.96,
+    targetHeightM: 1.88,
+    targetLengthM: 4.45,
     modelYawRad: -Math.PI / 2,
     massKg: 1120,
     baseSpeed: 19.8,
-    sillOffsetY: 0.13,
-    tailLightY: 0.76,
+    sillOffsetY: 0.15,
+    tailLightY: 0.88,
     hasPoliceStrobe: false,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.12,
+    clearcoat: 0.88,
+    clearcoatRoughness: 0.10,
   },
 };
 
@@ -166,14 +166,30 @@ let sharedStrobeLampGeo: THREE.BoxGeometry | null = null;
 let sharedStrobeBracketMat: THREE.MeshStandardMaterial | null = null;
 let sharedRedStrobeMat: THREE.MeshBasicMaterial | null = null;
 let sharedBlueStrobeMat: THREE.MeshBasicMaterial | null = null;
+let sharedTripoChromeMat: THREE.MeshStandardMaterial | null = null;
+let sharedTripoPlateMat: THREE.MeshStandardMaterial | null = null;
+let sharedTripoExhaustGeo: THREE.CylinderGeometry | null = null;
 
 function ensureSharedLightAssets(): void {
   if (sharedLightUnitBox) return;
   sharedLightUnitBox = new THREE.BoxGeometry(1, 1, 1);
   sharedTurnAmberMat = new THREE.MeshBasicMaterial({ color: 0xffa800 });
-  sharedHeadlightLensMat = new THREE.MeshBasicMaterial({ color: 0xfff8e7 });
-  sharedHeadlightBeamGeo = new THREE.PlaneGeometry(3.2, 8.6);
+  sharedHeadlightLensMat = new THREE.MeshBasicMaterial({ color: 0xf4f9ff });
+  sharedHeadlightBeamGeo = new THREE.PlaneGeometry(3.6, 9.6);
   sharedHeadlightBeamGeo.rotateX(-Math.PI / 2);
+  sharedTripoChromeMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.1,
+    metalness: 0.95,
+    envMapIntensity: 1.65,
+  });
+  sharedTripoPlateMat = new THREE.MeshStandardMaterial({
+    color: 0xf1f5f9,
+    roughness: 0.34,
+    metalness: 0.18,
+  });
+  sharedTripoExhaustGeo = new THREE.CylinderGeometry(0.044, 0.044, 0.16, 12);
+  sharedTripoExhaustGeo.rotateX(Math.PI / 2);
 
   const c = document.createElement('canvas');
   c.width = 128;
@@ -245,14 +261,17 @@ function enhanceBakedVehicleMaterial(
     normalMap: std?.normalMap ?? null,
     roughnessMap: std?.roughnessMap ?? null,
     metalnessMap: std?.metalnessMap ?? null,
-    roughness: std ? Math.min(0.68, Math.max(0.24, std.roughness)) : 0.36,
-    metalness: std ? Math.max(0.22, std.metalness) : 0.38,
+    roughness: std ? Math.min(0.60, Math.max(0.18, std.roughness * 0.88)) : 0.30,
+    metalness: std ? Math.max(0.28, std.metalness) : 0.42,
     clearcoat: spec.clearcoat,
     clearcoatRoughness: spec.clearcoatRoughness,
-    envMapIntensity: 1.48,
+    envMapIntensity: 1.62,
   });
+  for (const tex of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap]) {
+    if (tex) tex.anisotropy = 8;
+  }
   if (mat.normalMap) {
-    mat.normalScale = new THREE.Vector2(1.25, 1.25);
+    mat.normalScale = new THREE.Vector2(1.4, 1.4);
   }
   mat.userData.baseRoughness = mat.roughness;
   mat.userData.baseMetalness = mat.metalness;
@@ -400,10 +419,32 @@ export function spawnTripoWorldVehicle(
   for (const side of [-1, 1]) {
     const tailGlow = new THREE.Mesh(sharedLightUnitBox!, taillightMat);
     tailGlow.position.set(side * (widthM * 0.30), spec.tailLightY, -lengthM * 0.482);
-    tailGlow.scale.set(widthM * 0.14, 0.055, 0.02);
+    tailGlow.scale.set(widthM * 0.14, 0.06, 0.02);
     chassisGroup.add(tailGlow);
+
+    // Flush xenon DRL headlight lenses tucked strictly inside front bumper contour
+    const headY = spec.tailLightY * 0.86;
+    const headLens = new THREE.Mesh(sharedLightUnitBox!, sharedHeadlightLensMat!);
+    headLens.position.set(side * (widthM * 0.31), headY, lengthM * 0.478);
+    headLens.scale.set(widthM * 0.12, 0.048, 0.018);
+    chassisGroup.add(headLens);
+
+    // Dual brushed-chrome exhaust tailpipes tucked beneath rear valence (strictly inside ±lengthM * 0.48)
+    if (spec.vehicleKind !== 'bus' || side === -1) {
+      const exhaust = new THREE.Mesh(sharedTripoExhaustGeo!, sharedTripoChromeMat!);
+      exhaust.position.set(side * (widthM * 0.27), spec.sillOffsetY + 0.08, -lengthM * 0.472);
+      chassisGroup.add(exhaust);
+    }
   }
-  void sharedHeadlightLensMat;
+
+  // Recessed front & rear Leonida stamped license plates + chrome trim bar (strictly flush within ±lengthM * 0.484)
+  const frontPlate = new THREE.Mesh(sharedLightUnitBox!, sharedTripoPlateMat!);
+  frontPlate.position.set(0, spec.sillOffsetY + 0.20, lengthM * 0.482);
+  frontPlate.scale.set(0.34, 0.14, 0.016);
+  const rearPlate = new THREE.Mesh(sharedLightUnitBox!, sharedTripoPlateMat!);
+  rearPlate.position.set(0, spec.tailLightY * 0.72, -lengthM * 0.482);
+  rearPlate.scale.set(0.34, 0.14, 0.016);
+  chassisGroup.add(frontPlate, rearPlate);
 
   const leftSignalMesh = new THREE.Mesh(sharedLightUnitBox!, sharedTurnAmberMat!);
   leftSignalMesh.position.set(widthM * 0.36, spec.tailLightY, -lengthM * 0.482);
@@ -429,12 +470,25 @@ export function spawnTripoWorldVehicle(
       sharedBlueStrobeMat = new THREE.MeshBasicMaterial({ color: 0x00b0ff });
     }
     const bracket = new THREE.Mesh(sharedStrobeBracketGeo, sharedStrobeBracketMat!);
-    bracket.position.set(0, heightM + 0.015, 0.12);
+    bracket.position.set(0, heightM + 0.018, 0.14);
     const leftStrobe = new THREE.Mesh(sharedStrobeLampGeo!, sharedRedStrobeMat!);
-    leftStrobe.position.set(-0.29, heightM + 0.07, 0.12);
+    leftStrobe.position.set(-0.32, heightM + 0.075, 0.14);
     const rightStrobe = new THREE.Mesh(sharedStrobeLampGeo!, sharedBlueStrobeMat!);
-    rightStrobe.position.set(0.29, heightM + 0.07, 0.12);
-    chassisGroup.add(bracket, leftStrobe, rightStrobe);
+    rightStrobe.position.set(0.32, heightM + 0.075, 0.14);
+    // Tactical grille red/blue flashers & twin roof radio whip antennas (kept strictly inside ±lengthM * 0.482)
+    const grilleRed = new THREE.Mesh(sharedLightUnitBox!, sharedRedStrobeMat!);
+    grilleRed.position.set(-0.24, spec.sillOffsetY + 0.56, lengthM * 0.481);
+    grilleRed.scale.set(0.14, 0.055, 0.02);
+    const grilleBlue = new THREE.Mesh(sharedLightUnitBox!, sharedBlueStrobeMat!);
+    grilleBlue.position.set(0.24, spec.sillOffsetY + 0.56, lengthM * 0.481);
+    grilleBlue.scale.set(0.14, 0.055, 0.02);
+    for (const antX of [-0.42, 0.42]) {
+      const ant = new THREE.Mesh(sharedLightUnitBox!, sharedStrobeBracketMat!);
+      ant.position.set(antX, heightM + 0.22, -lengthM * 0.22);
+      ant.scale.set(0.025, 0.42, 0.025);
+      chassisGroup.add(ant);
+    }
+    chassisGroup.add(bracket, leftStrobe, rightStrobe, grilleRed, grilleBlue);
     policeStrobe = { left: leftStrobe, right: rightStrobe };
   }
 

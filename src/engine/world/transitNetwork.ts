@@ -3,8 +3,11 @@ import type { DeviceTier } from './importedDistricts';
 import type { BuildingCollider } from '../viceCityWorld';
 import { getCityDensityBudget } from '../cityDensity';
 import {
+  AUTOMOTIVE_PAINT_PALETTE,
   buildPairedAxleWheelGeometry,
   getSharedAutomotiveMaterials,
+  getSharedMergedVehicleDetailGeometry,
+  getSharedMergedVehicleDetailMaterial,
   getSharedVehicleGeometries,
   getVehicleMetricSpec,
 } from './vehicleModels';
@@ -919,6 +922,7 @@ function buildMetroStations(
 interface MovingVehicleBatch {
   mesh: THREE.InstancedMesh;
   glassMesh?: THREE.InstancedMesh;
+  trimMesh?: THREE.InstancedMesh;
   wheelMesh?: THREE.InstancedMesh;
   lightMesh?: THREE.InstancedMesh;
   vehicles: MovingTransitVehicle[];
@@ -955,6 +959,7 @@ function makeMovingVehicles(
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 
   let glassMesh: THREE.InstancedMesh | undefined;
+  let trimMesh: THREE.InstancedMesh | undefined;
   let wheelMesh: THREE.InstancedMesh | undefined;
   let lightMesh: THREE.InstancedMesh | undefined;
   if (!train && muscleGeos && sharedAuto) {
@@ -967,6 +972,16 @@ function makeMovingVehicles(
     glassMesh.frustumCulled = false;
     glassMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     scene.add(glassMesh);
+
+    trimMesh = new THREE.InstancedMesh(
+      getSharedMergedVehicleDetailGeometry('muscle'),
+      getSharedMergedVehicleDetailMaterial(),
+      count,
+    );
+    trimMesh.name = 'Greater Leonida Highway Trim';
+    trimMesh.frustumCulled = false;
+    trimMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    scene.add(trimMesh);
 
     const spec = getVehicleMetricSpec('muscle');
     const pairedWheelGeo = buildPairedAxleWheelGeometry(spec.width * 0.468, spec.wheelW, spec.wheelR);
@@ -1019,10 +1034,11 @@ function makeMovingVehicles(
       lane,
       direction,
     });
-    const highwayColors = [0xf1f5f9, 0x2563eb, 0xb91c1c, 0xf59e0b, 0x64748b, 0x0d9488, 0x334155];
     mesh.setColorAt(
       i,
-      new THREE.Color(train ? route.route.color : highwayColors[i % highwayColors.length]),
+      new THREE.Color(
+        train ? route.route.color : AUTOMOTIVE_PAINT_PALETTE[i % AUTOMOTIVE_PAINT_PALETTE.length],
+      ),
     );
   }
   if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -1044,7 +1060,7 @@ function makeMovingVehicles(
   const posX = new Float32Array(vehicles.length);
   const posZ = new Float32Array(vehicles.length);
 
-  return { mesh, glassMesh, wheelMesh, lightMesh, vehicles, laneQueues, leadGaps, posX, posZ };
+  return { mesh, glassMesh, trimMesh, wheelMesh, lightMesh, vehicles, laneQueues, leadGaps, posX, posZ };
 }
 
 const wheelDummy = new THREE.Object3D();
@@ -1059,7 +1075,7 @@ function updateMovingVehicles(
   playerZ?: number,
   frameParity = 0,
 ): void {
-  const { mesh, glassMesh, wheelMesh, lightMesh, vehicles, laneQueues, leadGaps, posX, posZ } = batch;
+  const { mesh, glassMesh, trimMesh, wheelMesh, lightMesh, vehicles, laneQueues, leadGaps, posX, posZ } = batch;
   const isInitPass = dt === 0;
   const hasPlayer = playerX !== undefined && playerZ !== undefined && !isInitPass;
   const nearRadiusSq = 560 * 560;
@@ -1117,6 +1133,7 @@ function updateMovingVehicles(
     dummy.updateMatrix();
     mesh.setMatrixAt(i, dummy.matrix);
     if (glassMesh) glassMesh.setMatrixAt(i, dummy.matrix);
+    if (trimMesh) trimMesh.setMatrixAt(i, dummy.matrix);
     if (wheelMesh) {
       const wheelSpin = (vehicle.distance / muscleSpec.wheelR) * vehicle.direction;
       for (let wi = 0; wi < 2; wi++) {
@@ -1146,6 +1163,7 @@ function updateMovingVehicles(
   }
   mesh.instanceMatrix.needsUpdate = true;
   if (glassMesh) glassMesh.instanceMatrix.needsUpdate = true;
+  if (trimMesh) trimMesh.instanceMatrix.needsUpdate = true;
   if (wheelMesh) wheelMesh.instanceMatrix.needsUpdate = true;
   if (lightMesh) lightMesh.instanceMatrix.needsUpdate = true;
 }

@@ -11,6 +11,9 @@ import {
   buildSculptedVehicleGeometry,
   buildVehicleDetailLayout,
   getSharedAutomotiveMaterials,
+  getSharedMergedVehicleDetailGeometry,
+  getSharedMergedVehicleDetailMaterial,
+  getVehicleMetricSpec,
   pickTrafficVehicleKind,
   spawnSculptedDrivingVehicle,
   type ParkedVehicleKind,
@@ -126,6 +129,7 @@ describe('Ambient traffic, crowds, and sculpted driving vehicles', () => {
     }
 
     expect(scene.getObjectByName('Greater Leonida Highway Lights')).toBeInstanceOf(THREE.InstancedMesh);
+    expect(scene.getObjectByName('Greater Leonida Highway Trim')).toBeInstanceOf(THREE.InstancedMesh);
     expect(scene.getObjectByName('Highway Roadway Light Pools')).toBeInstanceOf(THREE.InstancedMesh);
     expect(scene.getObjectByName('Highway Pier Plinths')).toBeInstanceOf(THREE.InstancedMesh);
     expect(scene.getObjectByName('Highway Barrier Delineators')).toBeInstanceOf(THREE.InstancedMesh);
@@ -206,5 +210,13 @@ describe('Ambient traffic, crowds, and sculpted driving vehicles', () => {
     expect(mats.policeDoorMat).toBeInstanceOf(THREE.MeshStandardMaterial);
     expect(mats.cargoBoxMat).toBeInstanceOf(THREE.MeshStandardMaterial);
     expect(mats.plateMat).toBeInstanceOf(THREE.MeshStandardMaterial);
+
+    const mergedBoxTruckDetail = getSharedMergedVehicleDetailGeometry('boxtruck');
+    const mergedDetailMat = getSharedMergedVehicleDetailMaterial();
+    expect(mergedBoxTruckDetail.getAttribute('position').count).toBeGreaterThan(200);
+    expect(mergedBoxTruckDetail.getAttribute('color')).toBeDefined();
+    expect(mergedDetailMat.vertexColors).toBe(true);
+    expect(getVehicleMetricSpec('sedan').length).toBeGreaterThan(5.1);
+    expect(getVehicleMetricSpec('bus').length).toBeGreaterThan(12.0);
   });
 });

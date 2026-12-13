@@ -1052,21 +1052,29 @@ export function createUltraHDGlassTowerMaterial(texLoader?: THREE.TextureLoader)
            gFacadeBevel.y = -smoothstep(3.85, 4.02, vWorldPosGlass.y) * 0.65;
            gFacadeCavityAO = mix(1.0, 0.72, smoothstep(3.6, 4.0, vWorldPosGlass.y) * gGlassPaneMask);
          } else {
-           // Upper 3.75m curtain-wall stories with projecting limestone floor slabs, dark bronze mullions & solar sky-glass!
-           vec2 cellUv = vec2(hCoordG / 2.5, vWorldPosGlass.y / 3.75);
+           // Upper 3.85m curtain-wall stories with anti-aliased aluminum mullions, transom sub-frames, mechanical louver floors & luminous low-E glass!
+           vec2 cellUv = vec2(hCoordG / 2.65, vWorldPosGlass.y / 3.85);
            vec2 cellId = floor(cellUv);
            vec2 fUv = fract(cellUv);
+           vec2 fw = clamp(fwidth(cellUv), 0.002, 0.35);
 
-           float mullionL = 1.0 - smoothstep(0.055, 0.075, fUv.x);
-           float mullionR = smoothstep(0.925, 0.945, fUv.x);
-           float isMullion = clamp(mullionL + mullionR, 0.0, 1.0);
+           // Every 14th floor renders recessed architectural mechanical HVAC intake louvers (authentic supertall detail!)
+           float isMechFloor = step(13.0, mod(cellId.y, 14.0)) * step(18.0, vWorldPosGlass.y);
 
-           float slabLedge = (1.0 - smoothstep(0.085, 0.11, fUv.y)) + smoothstep(0.935, 0.96, fUv.y);
-           float spandrelBand = smoothstep(0.09, 0.115, fUv.y) * (1.0 - smoothstep(0.185, 0.21, fUv.y));
-           float frameMask = clamp(isMullion + slabLedge + spandrelBand, 0.0, 1.0);
+           float mullionEdge = 1.0 - smoothstep(0.055, 0.055 + fw.x * 1.4, min(fUv.x, 1.0 - fUv.x));
+           float subMullion = (1.0 - smoothstep(0.016, 0.016 + fw.x * 1.2, abs(fUv.x - 0.5))) * 0.72;
+           float isMullion = clamp(mullionEdge + subMullion, 0.0, 1.0);
 
-           gGlassPaneMask = 1.0 - frameMask;
-           gStoneSpandrelMask = clamp(slabLedge, 0.0, 1.0);
+           float slabLedge = 1.0 - smoothstep(0.075, 0.075 + fw.y * 1.4, min(fUv.y, 1.0 - fUv.y));
+           float spandrelBand = smoothstep(0.07, 0.095, fUv.y) * (1.0 - smoothstep(0.21, 0.235, fUv.y));
+           float transomBar = (1.0 - smoothstep(0.014, 0.014 + fw.y * 1.2, abs(fUv.y - 0.76))) * 0.65;
+           float frameMask = clamp(max(isMullion, max(slabLedge, max(spandrelBand, transomBar))), 0.0, 1.0);
+           // Fade micro-mullions smoothly at far mip distances so distant towers never show harsh black/white zebra moiré
+           float distMipFade = 1.0 - smoothstep(0.14, 0.34, max(fw.x, fw.y));
+           frameMask = mix(0.24, frameMask, distMipFade);
+
+           gGlassPaneMask = (1.0 - frameMask) * (1.0 - isMechFloor);
+           gStoneSpandrelMask = clamp(slabLedge + isMechFloor * 0.65, 0.0, 1.0);
 
            vec3 viewRay = normalize(vWorldPosGlass - cameraPosition);
            vec3 wTangGlass = normalize(cross(vec3(0.0, 1.0, 0.0), vWorldNormGlass));
@@ -1084,27 +1092,27 @@ export function createUltraHDGlassTowerMaterial(texLoader?: THREE.TextureLoader)
            );
            float tRoom = min(min(tSide.x, tSide.y), 1.05 * invR.z);
            vec3 roomHit = vec3(cellO, 0.0) + rLocal * tRoom;
-           vec2 parallaxUv = clamp(vec2(roomHit.x, 1.0 - roomHit.y), 0.0, 1.0);
            float roomSeed = hash21G(cellId + floor(vWorldPosGlass.xz * 0.015));
            float blindSeed = hash21G(cellId * 1.73 + 9.1);
 
-           // Realistic daylight architectural solar-control low-E glass + 3D depth shading
-           vec3 solarGlass = baseTint * vec3(0.036, 0.064, 0.088);
-           float depthShade = mix(0.48, 1.0, clamp(1.0 + roomHit.z * 0.55, 0.0, 1.0));
+           // Luminous coastal sky-reflecting low-E architectural glass + 3D interior ceiling & partition depth
+           float skyHorizonGrad = clamp(0.35 + vWorldPosGlass.y * 0.0045, 0.25, 1.0);
+           vec3 solarGlass = baseTint * mix(vec3(0.095, 0.165, 0.235), vec3(0.19, 0.30, 0.40), skyHorizonGrad);
+           float depthShade = mix(0.54, 1.0, clamp(1.0 + roomHit.z * 0.55, 0.0, 1.0));
            float isCeilingFace = step(0.97, roomHit.y);
-           float ceilingGrid = (0.84 + 0.16 * sin(roomHit.x * 18.85)) * depthShade;
+           float ceilingGrid = (0.86 + 0.14 * sin(roomHit.x * 18.85)) * depthShade;
            vec3 roomCol = solarGlass * ceilingGrid;
 
-           // Subtle recessed office ceiling LED panel & mid-depth partition silhouette
-           if (roomSeed > 0.68 && isCeilingFace > 0.5) {
-             float stripX = smoothstep(0.22, 0.30, roomHit.x) * (1.0 - smoothstep(0.70, 0.78, roomHit.x));
-             roomCol += vec3(0.45, 0.42, 0.36) * stripX;
+           // Subtle recessed office ceiling LED panel & mid-depth desk/partition silhouette
+           if (roomSeed > 0.60 && isCeilingFace > 0.5) {
+             float stripX = smoothstep(0.20, 0.28, roomHit.x) * (1.0 - smoothstep(0.72, 0.80, roomHit.x));
+             roomCol += vec3(0.48, 0.45, 0.39) * stripX;
            }
            float midDeskZ = -0.45 / max(0.15, -rLocal.z);
            if (midDeskZ < tRoom && midDeskZ > 0.0) {
              vec2 deskPos = cellO + rLocal.xy * midDeskZ;
              if (deskPos.y < 0.36 && abs(deskPos.x - 0.5) < 0.36) {
-               roomCol *= 0.62;
+               roomCol *= 0.66;
              }
            }
 
@@ -1112,27 +1120,33 @@ export function createUltraHDGlassTowerMaterial(texLoader?: THREE.TextureLoader)
            if (blindSeed > 0.55) {
              float blindBottom = 0.38 + 0.44 * fract(blindSeed * 7.3);
              float inBlind = smoothstep(blindBottom - 0.02, blindBottom + 0.02, fUv.y);
-             vec3 blindCol = baseTint * vec3(0.18, 0.175, 0.165) * (0.92 + 0.08 * sin(fUv.y * 90.0));
-             roomCol = mix(roomCol, blindCol, inBlind * 0.74);
+             vec3 blindCol = baseTint * vec3(0.24, 0.235, 0.22) * (0.92 + 0.08 * sin(fUv.y * 90.0));
+             roomCol = mix(roomCol, blindCol, inBlind * 0.72 * distMipFade);
            }
 
            // Realistic warm evening/night lit offices & condos with recessed 3D depth falloff
-           if (roomSeed > 0.76) {
-             vec3 warmArchLight = mix(vec3(0.90, 0.74, 0.50), vec3(0.22, 0.16, 0.10), clamp(-roomHit.z, 0.0, 1.0) * 0.65);
-             vec3 daylightOffice = mix(vec3(0.60, 0.72, 0.80), vec3(0.14, 0.19, 0.24), clamp(-roomHit.z, 0.0, 1.0) * 0.65);
-             vec3 litInterior = roomSeed > 0.90 ? daylightOffice : warmArchLight;
+           if (roomSeed > 0.72) {
+             vec3 warmArchLight = mix(vec3(0.92, 0.76, 0.52), vec3(0.26, 0.19, 0.12), clamp(-roomHit.z, 0.0, 1.0) * 0.62);
+             vec3 daylightOffice = mix(vec3(0.64, 0.76, 0.85), vec3(0.18, 0.24, 0.30), clamp(-roomHit.z, 0.0, 1.0) * 0.62);
+             vec3 litInterior = roomSeed > 0.88 ? daylightOffice : warmArchLight;
              roomCol = mix(roomCol, litInterior * ceilingGrid, 0.78);
            }
 
-           // Anodized architectural charcoal-bronze mullions & bleached precast limestone slab bands
-           vec3 bronzeMullion = vec3(0.09, 0.095, 0.105) * stoneGrainG;
-           vec3 limestoneSlab = vec3(0.62, 0.60, 0.56) * stoneGrainG;
-           // Vertical rain-wash weathering streak beneath slab edges
-           float rainStreak = mix(0.84, 1.0, smoothstep(0.0, 0.22, 1.0 - fUv.y));
+           // Anodized architectural gunmetal-aluminum mullions, spandrel back-pans & honed limestone slab bands
+           vec3 bronzeMullion = vec3(0.17, 0.19, 0.22) * stoneGrainG;
+           vec3 spandrelBackpan = baseTint * vec3(0.12, 0.17, 0.22) * stoneGrainG;
+           vec3 limestoneSlab = vec3(0.50, 0.49, 0.47) * stoneGrainG;
+           float rainStreak = mix(0.86, 1.0, smoothstep(0.0, 0.22, 1.0 - fUv.y));
            limestoneSlab *= rainStreak;
 
-           vec3 frameCol = mix(bronzeMullion, limestoneSlab, gStoneSpandrelMask);
-           diffuseColor.rgb = mix(roomCol, frameCol, frameMask);
+           vec3 frameCol = mix(mix(bronzeMullion, spandrelBackpan, spandrelBand * (1.0 - isMullion)), limestoneSlab, clamp(slabLedge, 0.0, 1.0));
+           vec3 surfaceCol = mix(roomCol, frameCol, frameMask);
+           if (isMechFloor > 0.5) {
+             float louverSlat = 0.68 + 0.32 * sin(fUv.y * 78.0);
+             vec3 mechLouverCol = vec3(0.20, 0.22, 0.25) * louverSlat * stoneGrainG;
+             surfaceCol = mix(mechLouverCol, bronzeMullion, clamp(mullionEdge + slabLedge, 0.0, 1.0));
+           }
+           diffuseColor.rgb = surfaceCol;
 
            // Analytical 3D bevels + subtle per-pane thermal glass waviness for realistic skyscraper reflections!
            float paneWaveX = sin(cellId.x * 4.1 + cellId.y * 2.3 + fUv.x * 3.14159) * 0.032;

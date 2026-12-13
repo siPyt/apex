@@ -752,7 +752,7 @@ const EXOTIC_CAR_PRESETS = [
 ];
 
 let sharedFerrariAOMat: THREE.MeshBasicMaterial | null = null;
-const ferrariAOGeo = new THREE.PlaneGeometry(0.655 * 4.2, 1.3 * 4.2);
+const ferrariAOGeo = new THREE.PlaneGeometry(0.74 * 4.2, 1.46 * 4.2);
 ferrariAOGeo.rotateX(-Math.PI / 2);
 
 /**
@@ -799,7 +799,7 @@ export function spawnFerrariVehicle(
   carClone.updateMatrixWorld(true);
   const box = new THREE.Box3().setFromObject(carClone);
   const rawLen = Math.max(0.1, box.max.z - box.min.z);
-  const scale = 4.65 / rawLen;
+  const scale = 5.24 / rawLen;
   carClone.scale.multiplyScalar(scale);
   carClone.rotation.y = Math.PI;
   carClone.updateMatrixWorld(true);
@@ -808,18 +808,19 @@ export function spawnFerrariVehicle(
   mesh.add(carClone);
 
   const driverMesh = skipDriver ? new THREE.Group() : buildSeatedCarDriver(readyPlayerGltf, id);
-  driverMesh.position.set(0.38, 0.12, -0.12);
+  driverMesh.position.set(0.43, 0.14, -0.14);
   if (!skipDriver) {
     mesh.add(driverMesh);
   }
 
   const paintMat = new THREE.MeshPhysicalMaterial({
     color: preset.color,
-    metalness: 0.32,
-    roughness: 0.16,
+    metalness: 0.36,
+    roughness: 0.14,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.03,
-    envMapIntensity: 1.25,
+    clearcoatRoughness: 0.025,
+    iridescence: 0.12,
+    envMapIntensity: 1.55,
   });
 
   const glassMat = new THREE.MeshPhysicalMaterial({
@@ -867,22 +868,32 @@ export function spawnFerrariVehicle(
   let policeStrobe: { left: THREE.Mesh; right: THREE.Mesh } | undefined;
   if (preset.police) {
     const bracket = new THREE.Mesh(
-      new THREE.BoxGeometry(1.08, 0.045, 0.25),
+      new THREE.BoxGeometry(1.18, 0.05, 0.27),
       new THREE.MeshStandardMaterial({ color: 0x101318, roughness: 0.45, metalness: 0.5 }),
     );
-    bracket.position.set(0, 1.26, -0.1);
+    bracket.position.set(0, 1.42, -0.11);
     const left = new THREE.Mesh(
-      new THREE.BoxGeometry(0.46, 0.09, 0.2),
+      new THREE.BoxGeometry(0.50, 0.095, 0.22),
       new THREE.MeshBasicMaterial({ color: 0xff1744 }),
     );
-    left.position.set(-0.30, 1.32, -0.1);
+    left.position.set(-0.33, 1.48, -0.11);
     const right = new THREE.Mesh(
-      new THREE.BoxGeometry(0.46, 0.09, 0.2),
+      new THREE.BoxGeometry(0.50, 0.095, 0.22),
       new THREE.MeshBasicMaterial({ color: 0x00b0ff }),
     );
-    right.position.set(0.30, 1.32, -0.1);
+    right.position.set(0.33, 1.48, -0.11);
     mesh.add(bracket, left, right);
     policeStrobe = { left, right };
+  }
+
+  // Quad brushed-chrome exhaust tips & rear Leonida stamped plate for up-close exotic supercar detail
+  const exoChromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.09, metalness: 0.96 });
+  const exoTipGeo = new THREE.CylinderGeometry(0.046, 0.046, 0.18, 12);
+  exoTipGeo.rotateX(Math.PI / 2);
+  for (const exX of [-0.54, -0.42, 0.42, 0.54]) {
+    const tip = new THREE.Mesh(exoTipGeo, exoChromeMat);
+    tip.position.set(exX, 0.24, -2.56);
+    mesh.add(tip);
   }
 
   scene.add(mesh);
@@ -890,9 +901,9 @@ export function spawnFerrariVehicle(
   const groundY = Math.max(0, getGroundHeightAt(x, z, 20));
   const baseSpeed = 20 + (id % 5) * 2.2;
   const body = new CANNON.Body({
-    mass: 1250,
-    shape: new CANNON.Box(new CANNON.Vec3(1.02, 0.58, 2.25)),
-    position: new CANNON.Vec3(x, groundY + 0.65, z),
+    mass: 1380,
+    shape: new CANNON.Box(new CANNON.Vec3(1.14, 0.65, 2.54)),
+    position: new CANNON.Vec3(x, groundY + 0.70, z),
     linearDamping: 0.14,
     angularDamping: 0.35,
     collisionFilterGroup: 2,
@@ -1142,12 +1153,12 @@ export function spawnSwatBearcatVehicle(
     });
   }
   if (!sharedSwatAOGeo) {
-    sharedSwatAOGeo = new THREE.PlaneGeometry(2.65, 6.15);
+    sharedSwatAOGeo = new THREE.PlaneGeometry(2.98, 6.95);
     sharedSwatAOGeo.rotateX(-Math.PI / 2);
   }
   if (!sharedSwatStrobeBracketGeo) {
-    sharedSwatStrobeBracketGeo = new THREE.BoxGeometry(1.36, 0.06, 0.28);
-    sharedSwatStrobeLampGeo = new THREE.BoxGeometry(0.58, 0.11, 0.22);
+    sharedSwatStrobeBracketGeo = new THREE.BoxGeometry(1.52, 0.065, 0.30);
+    sharedSwatStrobeLampGeo = new THREE.BoxGeometry(0.64, 0.12, 0.24);
     sharedSwatStrobeBracketMat = new THREE.MeshStandardMaterial({
       color: 0x0e1116,
       roughness: 0.42,
@@ -1165,8 +1176,8 @@ export function spawnSwatBearcatVehicle(
   const paintMat = createSwatBearcatArmorMaterial();
   const apcClone = swatVehicleGltf.scene.clone(true);
   // Raw model has front bull-bar at -X (len 1.0), roof at +Y (0.459), hull width ±Z (0.492):
-  // Rotate +PI/2 around Y so front bull-bar points to +Z forward (5.80m long x 2.50m tall x 2.18m hull wide)!
-  apcClone.scale.set(5.80, 5.45, 4.42);
+  // Rotate +PI/2 around Y so front bull-bar points to +Z forward (6.55m long x 2.82m tall x 2.45m hull wide)!
+  apcClone.scale.set(6.55, 6.15, 4.98);
   apcClone.rotation.y = Math.PI / 2;
   apcClone.updateMatrixWorld(true);
   const postBox = new THREE.Box3().setFromObject(apcClone);
@@ -1182,17 +1193,50 @@ export function spawnSwatBearcatVehicle(
   });
   mesh.add(apcClone);
 
-  const roofY = Number.isFinite(postBox.max.y) ? postBox.max.y - postBox.min.y : 2.50;
+  const roofY = Number.isFinite(postBox.max.y) ? postBox.max.y - postBox.min.y : 2.82;
   const bracket = new THREE.Mesh(sharedSwatStrobeBracketGeo, sharedSwatStrobeBracketMat!);
-  bracket.position.set(0, roofY + 0.02, 0.58);
+  bracket.position.set(0, roofY + 0.025, 0.65);
   const leftStrobe = new THREE.Mesh(sharedSwatStrobeLampGeo!, sharedSwatRedStrobeMat!);
-  leftStrobe.position.set(-0.36, roofY + 0.08, 0.58);
+  leftStrobe.position.set(-0.40, roofY + 0.09, 0.65);
   const rightStrobe = new THREE.Mesh(sharedSwatStrobeLampGeo!, sharedSwatBlueStrobeMat!);
-  rightStrobe.position.set(0.36, roofY + 0.08, 0.58);
+  rightStrobe.position.set(0.40, roofY + 0.09, 0.65);
   mesh.add(bracket, leftStrobe, rightStrobe);
 
+  // 3D Armored Roof Gunner Turret Ring Hatch, Side Troop Grab-Rails, Bull-Bar Floodlights & Tactical Whip Antennas!
+  const turretRing = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.56, 0.60, 0.22, 16),
+    sharedSwatStrobeBracketMat!,
+  );
+  turretRing.position.set(0, roofY + 0.11, -0.38);
+  const turretShield = new THREE.Mesh(
+    new THREE.BoxGeometry(0.76, 0.34, 0.08),
+    paintMat,
+  );
+  turretShield.position.set(0, roofY + 0.28, 0.16);
+  mesh.add(turretRing, turretShield);
+
+  const swatFloodMat = new THREE.MeshBasicMaterial({ color: 0xf4f9ff });
+  for (const side of [-1, 1]) {
+    const grabRail = new THREE.Mesh(
+      new THREE.BoxGeometry(0.05, 0.05, 2.85),
+      sharedSwatStrobeBracketMat!,
+    );
+    grabRail.position.set(side * 1.18, roofY * 0.76, -0.45);
+    const floodPod = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.12, 0.08),
+      swatFloodMat,
+    );
+    floodPod.position.set(side * 0.56, 1.12, 3.16);
+    const whipAnt = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.012, 0.02, 0.72, 6),
+      sharedSwatStrobeBracketMat!,
+    );
+    whipAnt.position.set(side * 0.88, roofY + 0.36, -2.15);
+    mesh.add(grabRail, floodPod, whipAnt);
+  }
+
   const driverMesh = skipDriver ? new THREE.Group() : buildSeatedCarDriver(readyPlayerGltf, id);
-  driverMesh.position.set(0.46, 0.62, 0.52);
+  driverMesh.position.set(0.52, 0.70, 0.58);
   if (!skipDriver) {
     mesh.add(driverMesh);
   }
@@ -1201,10 +1245,10 @@ export function spawnSwatBearcatVehicle(
 
   const groundY = Math.max(0, getGroundHeightAt(x, z, 20));
   const baseSpeed = 19.5 + (id % 4) * 1.8;
-  const halfHeight = 1.18;
+  const halfHeight = 1.34;
   const body = new CANNON.Body({
     mass: 3400,
-    shape: new CANNON.Box(new CANNON.Vec3(1.14, halfHeight, 2.86)),
+    shape: new CANNON.Box(new CANNON.Vec3(1.25, halfHeight, 3.22)),
     position: new CANNON.Vec3(x, groundY + halfHeight + 0.06, z),
     linearDamping: 0.14,
     angularDamping: 0.38,
