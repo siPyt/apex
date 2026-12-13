@@ -226,10 +226,19 @@ function getCurtainWallGlassMaterial(): THREE.MeshPhysicalMaterial {
 }
 
 function resolvePlotGltf(glbs: LoadedGameGLBs, asset: TripoBuildingAssetKind): GLTF | null {
-  if (asset.type === 'glass') return glbs.glassBuildings[asset.index] ?? null;
-  if (asset.type === 'pizza') return glbs.pizzaRestaurantTripo;
-  if (asset.type === 'lodge1') return glbs.lodgeRestaurant1Tripo;
-  return glbs.lodgeRestaurant2Tripo;
+  if (asset.type === 'glass') {
+    const exact = glbs.glassBuildings[asset.index];
+    if (exact) return exact;
+    const loadedGlass = glbs.glassBuildings.filter((g): g is GLTF => g !== null);
+    return loadedGlass.length > 0 ? loadedGlass[asset.index % loadedGlass.length] : null;
+  }
+  if (asset.type === 'pizza') {
+    return glbs.pizzaRestaurantTripo ?? glbs.lodgeRestaurant1Tripo ?? glbs.lodgeRestaurant2Tripo;
+  }
+  if (asset.type === 'lodge1') {
+    return glbs.lodgeRestaurant1Tripo ?? glbs.pizzaRestaurantTripo ?? glbs.lodgeRestaurant2Tripo;
+  }
+  return glbs.lodgeRestaurant2Tripo ?? glbs.pizzaRestaurantTripo ?? glbs.lodgeRestaurant1Tripo;
 }
 
 const enhancedMatCache = new WeakMap<THREE.Material, THREE.Material>();
@@ -321,7 +330,7 @@ export function spawnSingleTripoBuildingPlot(
     if (!enhanced) {
       const m = std.clone();
       for (const tex of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap]) {
-        if (tex) tex.anisotropy = 8;
+        if (tex) tex.anisotropy = 4;
       }
       m.envMapIntensity = !isRestaurant ? 1.68 : 1.36;
       m.roughness = !isRestaurant

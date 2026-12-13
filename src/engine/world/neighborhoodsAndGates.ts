@@ -10,6 +10,7 @@ import {
   createUltraHDGlassTowerMaterial,
   createWeatheredConcreteMaterial,
   getSharedDetailMaps,
+  isMobileTouchGpu,
   sharedCityNightGlowUniform,
 } from './worldMaterials';
 import {
@@ -238,7 +239,7 @@ export function createRedBrickMasonryMaterial(texLoader?: THREE.TextureLoader): 
     color: 0xffffff,
     roughness: 0.84,
     metalness: 0.04,
-    clearcoat: 0.08,
+    clearcoat: isMobileTouchGpu() ? 0 : 0.08,
     clearcoatRoughness: 0.42,
     envMapIntensity: 0.88,
   });

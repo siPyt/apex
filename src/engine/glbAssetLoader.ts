@@ -105,12 +105,19 @@ function loadOptionalGlb(
   });
 }
 
-async function runBoundedQueue(tasks: ReadonlyArray<() => Promise<void>>, concurrency = 4): Promise<void> {
+async function runBoundedQueue(
+  tasks: ReadonlyArray<() => Promise<void>>,
+  concurrency = 4,
+  interTaskDelayMs = 0,
+): Promise<void> {
   let cursor = 0;
   const workers = Array.from({ length: Math.min(concurrency, tasks.length) }, async () => {
     while (cursor < tasks.length) {
       const idx = cursor++;
       await tasks[idx]();
+      if (interTaskDelayMs > 0) {
+        await new Promise<void>((resolve) => setTimeout(resolve, interTaskDelayMs));
+      }
     }
   });
   await Promise.all(workers);
@@ -277,39 +284,60 @@ export function loadCoreGLBAssets(
 export function streamExtendedGLBAssets(
   glbs: LoadedGameGLBs,
   callbacks: ProgressiveGLBCallbacks = {},
+  deviceTier: 'phone' | 'tablet' | 'desktop' = 'desktop',
 ): Promise<void> {
+  const isPhone = deviceTier === 'phone';
+  const workerConcurrency = isPhone ? 1 : deviceTier === 'tablet' ? 2 : 4;
+  const delayMs = isPhone ? 75 : 0;
+
   if (!extendedStreamPromise) {
     extendedStreamPromise = (async () => {
-      // Wave A: Immediate street characters & vehicles (enriches ongoing traffic & horde spawns within ~1s)
-      const waveATasks: Array<() => Promise<void>> = [
-        async () => { glbs.swatPoliceVehicleTripo = await loadOptionalGlb('/assets/models/swat_police_vehicle_tripo.glb'); },
-        async () => { glbs.rockTourBusTripo = await loadOptionalGlb('/assets/models/rock_tour_bus_tripo.glb'); },
-        async () => { glbs.mercedesSuvTripo = await loadOptionalGlb('/assets/models/mercedes_suv_tripo.glb'); },
-        async () => { glbs.blackSuvTripo = await loadOptionalGlb('/assets/models/black_suv_tripo.glb'); },
-        async () => { glbs.tofasKartalTripo = await loadOptionalGlb('/assets/models/tofas_kartal_tripo.glb'); },
-        async () => { glbs.hyundaiI10Tripo = await loadOptionalGlb('/assets/models/hyundai_i10_tripo.glb'); },
-        async () => { glbs.swatOfficerCarbineTripo = await loadOptionalGlb('/assets/models/swat_officer_carbine_tripo.glb'); },
-        async () => { glbs.swatAgentTripo = await loadOptionalGlb('/assets/models/swat_agent_tripo.glb'); },
-        async () => { glbs.scifiSoldierTripo = await loadOptionalGlb('/assets/models/scifi_soldier_tripo.glb'); },
-        async () => { glbs.zombieShamblerTripo = await loadOptionalGlb('/assets/models/zombie_shambler_tripo.glb'); },
-        async () => { glbs.zombieStalkerTripo = await loadOptionalGlb('/assets/models/zombie_stalker_tripo.glb'); },
-        async () => { glbs.zombieRiggedTripo = await loadOptionalGlb('/assets/models/zombie_rigged_tripo.glb'); },
-        async () => { glbs.zombieBruteTripo = await loadOptionalGlb('/assets/models/zombie_brute_tripo.glb'); },
-        async () => { glbs.michelleGltf = await loadOptionalGlb('/assets/models/Michelle.glb'); },
-        async () => { glbs.soldierGltf = await loadOptionalGlb('/assets/models/Soldier.glb'); },
-      ];
-      await runBoundedQueue(waveATasks, 4);
+      // Wave A: Immediate street characters & vehicles (phone skips heavyweight redundant duplicates to protect RAM/VRAM & main-thread FPS)
+      const waveATasks: Array<() => Promise<void>> = isPhone
+        ? [
+            async () => { glbs.swatPoliceVehicleTripo = await loadOptionalGlb('/assets/models/swat_police_vehicle_tripo.glb'); },
+            async () => { glbs.rockTourBusTripo = await loadOptionalGlb('/assets/models/rock_tour_bus_tripo.glb'); },
+            async () => { glbs.mercedesSuvTripo = await loadOptionalGlb('/assets/models/mercedes_suv_tripo.glb'); },
+            async () => { glbs.hyundaiI10Tripo = await loadOptionalGlb('/assets/models/hyundai_i10_tripo.glb'); },
+            async () => { glbs.swatAgentTripo = await loadOptionalGlb('/assets/models/swat_agent_tripo.glb'); },
+            async () => { glbs.zombieShamblerTripo = await loadOptionalGlb('/assets/models/zombie_shambler_tripo.glb'); },
+            async () => { glbs.zombieStalkerTripo = await loadOptionalGlb('/assets/models/zombie_stalker_tripo.glb'); },
+            async () => { glbs.zombieBruteTripo = await loadOptionalGlb('/assets/models/zombie_brute_tripo.glb'); },
+          ]
+        : [
+            async () => { glbs.swatPoliceVehicleTripo = await loadOptionalGlb('/assets/models/swat_police_vehicle_tripo.glb'); },
+            async () => { glbs.rockTourBusTripo = await loadOptionalGlb('/assets/models/rock_tour_bus_tripo.glb'); },
+            async () => { glbs.mercedesSuvTripo = await loadOptionalGlb('/assets/models/mercedes_suv_tripo.glb'); },
+            async () => { glbs.blackSuvTripo = await loadOptionalGlb('/assets/models/black_suv_tripo.glb'); },
+            async () => { glbs.tofasKartalTripo = await loadOptionalGlb('/assets/models/tofas_kartal_tripo.glb'); },
+            async () => { glbs.hyundaiI10Tripo = await loadOptionalGlb('/assets/models/hyundai_i10_tripo.glb'); },
+            async () => { glbs.swatOfficerCarbineTripo = await loadOptionalGlb('/assets/models/swat_officer_carbine_tripo.glb'); },
+            async () => { glbs.swatAgentTripo = await loadOptionalGlb('/assets/models/swat_agent_tripo.glb'); },
+            async () => { glbs.scifiSoldierTripo = await loadOptionalGlb('/assets/models/scifi_soldier_tripo.glb'); },
+            async () => { glbs.zombieShamblerTripo = await loadOptionalGlb('/assets/models/zombie_shambler_tripo.glb'); },
+            async () => { glbs.zombieStalkerTripo = await loadOptionalGlb('/assets/models/zombie_stalker_tripo.glb'); },
+            async () => { glbs.zombieRiggedTripo = await loadOptionalGlb('/assets/models/zombie_rigged_tripo.glb'); },
+            async () => { glbs.zombieBruteTripo = await loadOptionalGlb('/assets/models/zombie_brute_tripo.glb'); },
+            async () => { glbs.michelleGltf = await loadOptionalGlb('/assets/models/Michelle.glb'); },
+            async () => { glbs.soldierGltf = await loadOptionalGlb('/assets/models/Soldier.glb'); },
+          ];
+      await runBoundedQueue(waveATasks, workerConcurrency, delayMs);
 
-      // Wave B: 9 Modern Glass Skyscrapers + 3 Realistic Restaurants
+      // Wave B: Modern Glass Skyscrapers + Restaurants (phone loads the 3 sleekest low-VRAM tower variants + flagship pizzeria and reuses across all 15 plots)
+      const glassIndices = isPhone ? [0, 2, 3] : [0, 1, 2, 3, 4, 5, 6, 7, 8];
       const waveBTasks: Array<() => Promise<void>> = [
-        ...Array.from({ length: 9 }, (_, idx) => async () => {
+        ...glassIndices.map((idx) => async () => {
           glbs.glassBuildings[idx] = await loadOptionalGlb(`/assets/models/glass_building_${idx}.glb`);
         }),
         async () => { glbs.pizzaRestaurantTripo = await loadOptionalGlb('/assets/models/pizza_restaurant_tripo.glb'); },
-        async () => { glbs.lodgeRestaurant1Tripo = await loadOptionalGlb('/assets/models/lodge_restaurant_1_tripo.glb'); },
-        async () => { glbs.lodgeRestaurant2Tripo = await loadOptionalGlb('/assets/models/lodge_restaurant_2_tripo.glb'); },
+        ...(isPhone
+          ? []
+          : [
+              async () => { glbs.lodgeRestaurant1Tripo = await loadOptionalGlb('/assets/models/lodge_restaurant_1_tripo.glb'); },
+              async () => { glbs.lodgeRestaurant2Tripo = await loadOptionalGlb('/assets/models/lodge_restaurant_2_tripo.glb'); },
+            ]),
       ];
-      await runBoundedQueue(waveBTasks, 4);
+      await runBoundedQueue(waveBTasks, workerConcurrency, delayMs);
 
       // Wave C: Far horizon skyline districts
       const waveCTasks: Array<() => Promise<void>> = [
@@ -319,9 +347,11 @@ export function streamExtendedGLBAssets(
         async () => { glbs.districtMelbourne = await loadOptionalGlb('/assets/models/district_melbourne.glb'); },
         async () => { glbs.districtSkyline = await loadOptionalGlb('/assets/models/district_skyline.glb'); },
         async () => { glbs.districtEnergyPlant = await loadOptionalGlb('/assets/models/district_energy_plant.glb'); },
-        async () => { glbs.npcLineupTripo = await loadOptionalGlb('/assets/models/npc_lineup_tripo.glb'); },
+        ...(isPhone
+          ? []
+          : [async () => { glbs.npcLineupTripo = await loadOptionalGlb('/assets/models/npc_lineup_tripo.glb'); }]),
       ];
-      await runBoundedQueue(waveCTasks, 3);
+      await runBoundedQueue(waveCTasks, isPhone ? 1 : 3, delayMs);
     })();
   }
 

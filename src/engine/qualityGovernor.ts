@@ -106,17 +106,17 @@ export function getQualityProfile(
   if (tier === 'high') {
     return {
       tier: 'high',
-      dprScale: 1.0,
+      dprScale: isPhone ? 0.92 : 1.0,
       bloomEnabled: !isPhone,
       sharpenEnabled: !isPhone,
       fxaaEnabled: isDesktop,
-      shadowUpdateStride: 1,
-      shadowFrustumRadius: isPhone ? 60 : formFactor === 'tablet' ? 76 : 102,
-      animFullDist: 24,
-      animHalfDist: 48,
-      animQuarterDist: 86,
-      charShadowDist: 46,
-      ambientStepStride: 1,
+      shadowUpdateStride: isPhone ? 2 : 1,
+      shadowFrustumRadius: isPhone ? 46 : formFactor === 'tablet' ? 76 : 102,
+      animFullDist: isPhone ? 16 : 24,
+      animHalfDist: isPhone ? 32 : 48,
+      animQuarterDist: isPhone ? 56 : 86,
+      charShadowDist: isPhone ? 22 : 46,
+      ambientStepStride: isPhone ? 2 : 1,
       capeNormalStride: isPhone ? 2 : 1,
     };
   }
@@ -124,34 +124,34 @@ export function getQualityProfile(
   if (tier === 'medium') {
     return {
       tier: 'medium',
-      dprScale: 0.88,
+      dprScale: isPhone ? 0.80 : 0.88,
       bloomEnabled: false,
       sharpenEnabled: !isPhone,
       fxaaEnabled: isDesktop,
-      shadowUpdateStride: 2,
-      shadowFrustumRadius: isPhone ? 50 : formFactor === 'tablet' ? 64 : 76,
-      animFullDist: 18,
-      animHalfDist: 38,
-      animQuarterDist: 68,
-      charShadowDist: 30,
-      ambientStepStride: 1,
-      capeNormalStride: 2,
+      shadowUpdateStride: isPhone ? 3 : 2,
+      shadowFrustumRadius: isPhone ? 40 : formFactor === 'tablet' ? 64 : 76,
+      animFullDist: isPhone ? 12 : 18,
+      animHalfDist: isPhone ? 24 : 38,
+      animQuarterDist: isPhone ? 44 : 68,
+      charShadowDist: isPhone ? 14 : 30,
+      ambientStepStride: isPhone ? 2 : 1,
+      capeNormalStride: isPhone ? 3 : 2,
     };
   }
 
   return {
     tier: 'low',
-    dprScale: 0.74,
+    dprScale: isPhone ? 0.68 : 0.74,
     bloomEnabled: false,
     sharpenEnabled: false,
     fxaaEnabled: false,
     shadowUpdateStride: 3,
-    shadowFrustumRadius: isPhone ? 42 : formFactor === 'tablet' ? 48 : 56,
-    animFullDist: 13,
-    animHalfDist: 28,
-    animQuarterDist: 50,
-    charShadowDist: 18,
-    ambientStepStride: 2,
+    shadowFrustumRadius: isPhone ? 34 : formFactor === 'tablet' ? 48 : 56,
+    animFullDist: isPhone ? 9 : 13,
+    animHalfDist: isPhone ? 18 : 28,
+    animQuarterDist: isPhone ? 34 : 50,
+    charShadowDist: isPhone ? 0 : 18,
+    ambientStepStride: isPhone ? 3 : 2,
     capeNormalStride: 4,
   };
 }
@@ -451,8 +451,9 @@ export class QualityGovernor {
       return false;
     }
 
+    const isPhone = this.formFactor === 'phone';
     const isMobile = this.formFactor !== 'desktop';
-    const warmupReq = isMobile ? 8 : 6;
+    const warmupReq = isPhone ? 3 : isMobile ? 8 : 6;
     if (this.warmupSamples < warmupReq) {
       this.warmupSamples++;
       return false;
@@ -463,9 +464,9 @@ export class QualityGovernor {
       return false;
     }
 
-    const lowThresh = isMobile ? 32 : 36;
+    const lowThresh = isPhone ? 44 : isMobile ? 32 : 36;
     const highThresh = isMobile ? 57 : 55;
-    const lowStreakReq = isMobile ? 5 : 4;
+    const lowStreakReq = isPhone ? 2 : isMobile ? 5 : 4;
     const highStreakReq = isMobile ? 14 : 10;
 
     if (fps < lowThresh) {
@@ -473,18 +474,25 @@ export class QualityGovernor {
       this.highFpsStreak = 0;
       if (this.lowFpsStreak >= lowStreakReq) {
         this.lowFpsStreak = 0;
+        // Severe lag (< 28 FPS) on phone jumps straight down a quality tier to rescue playability immediately
+        if (isPhone && fps < 28 && this.autoTier !== 'low') {
+          this.autoTier = this.autoTier === 'high' ? 'medium' : 'low';
+          this.fineDprMultiplier = 0.88;
+          this.cooldownSamples = 2;
+          return true;
+        }
         if (this.fineDprMultiplier > 0.81) {
           this.fineDprMultiplier = Math.max(
             0.8,
             Number((this.fineDprMultiplier - 0.1).toFixed(2)),
           );
-          this.cooldownSamples = 3;
+          this.cooldownSamples = isPhone ? 2 : 3;
           return true;
         }
         if (this.autoTier !== 'low') {
           this.autoTier = this.autoTier === 'high' ? 'medium' : 'low';
           this.fineDprMultiplier = 0.95;
-          this.cooldownSamples = 4;
+          this.cooldownSamples = isPhone ? 2 : 4;
           return true;
         }
       }

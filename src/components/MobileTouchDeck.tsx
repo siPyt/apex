@@ -20,7 +20,7 @@ interface MobileTouchDeckProps {
   paused?: boolean;
 }
 
-export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({
+export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
   engine,
   telemetry,
   onPause,
@@ -29,16 +29,22 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({
   onToggleAudio,
   paused = false,
 }) => {
-  const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
   const [stickActive, setStickActive] = useState(false);
   const [localAudioMuted, setLocalAudioMuted] = useState(() => soundFX.muted);
   const audioMuted = controlledMuted ?? localAudioMuted;
+  const knobRef = useRef<HTMLDivElement | null>(null);
   const stickOrigin = useRef<{ x: number; y: number } | null>(null);
   const stickPointerId = useRef<number | null>(null);
   const stickRadius = useRef(46);
   const heldPointers = useRef(new Map<string, number>());
   const lookPointers = useRef(new Map<number, { x: number; y: number }>());
   const pinchLastDist = useRef<number | null>(null);
+
+  const setKnobDomOffset = (x: number, y: number) => {
+    if (knobRef.current) {
+      knobRef.current.style.transform = `translate(calc(-50% + ${x}px), calc(-50% + ${y}px))`;
+    }
+  };
 
   const pulseHaptic = (heavy = false) => {
     Haptics.impact({ style: heavy ? ImpactStyle.Heavy : ImpactStyle.Light }).catch(() => {});
@@ -120,7 +126,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({
       normX = (dx / clampedLen) * rescaled;
       normY = (dy / clampedLen) * rescaled;
     }
-    setKnobOffset({ x: dx, y: dy });
+    setKnobDomOffset(dx, dy);
     engine?.setMobileMove(normX, normY);
   };
 
@@ -156,7 +162,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({
     stickPointerId.current = null;
     stickOrigin.current = null;
     setStickActive(false);
-    setKnobOffset({ x: 0, y: 0 });
+    setKnobDomOffset(0, 0);
     engine?.setMobileMove(0, 0);
   };
 
@@ -209,7 +215,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({
     lookPointers.current.clear();
     pinchLastDist.current = null;
     setStickActive(false);
-    setKnobOffset({ x: 0, y: 0 });
+    setKnobDomOffset(0, 0);
     engine?.setMobileMove(0, 0);
     engine?.setMobileFiring(false);
     engine?.setMobileAscend(0);
@@ -250,9 +256,10 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({
         onLostPointerCapture={handleStickEnd}
       >
         <div
+          ref={knobRef}
           className="mobile-joystick-knob"
           style={{
-            transform: `translate(calc(-50% + ${knobOffset.x}px), calc(-50% + ${knobOffset.y}px))`,
+            transform: 'translate(-50%, -50%)',
           }}
         />
       </div>
@@ -461,4 +468,4 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({
       </div>
     </>
   );
-};
+});

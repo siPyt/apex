@@ -222,7 +222,7 @@ describe('Vercel-safe Android & Apple store config checks', () => {
     expect(capConfig).toContain("insetsHandling: 'disable'");
   });
 
-  it('keeps phone, tablet, and desktop matched on Leonida color grading, soft shadows, 15km skyline, and desktop world density', () => {
+  it('keeps phone, tablet, and desktop matched on Leonida color grading, soft shadows, 15km skyline, and device-scaled mobile budgets', () => {
     const desktopGrade = createLeonidaColorGradePass(1920, 1080, 1.5, false);
     const phoneGrade = createLeonidaColorGradePass(844, 390, 1.25, true);
     expect(desktopGrade.uniforms.uDither.value).toBe(0.0);
@@ -231,8 +231,10 @@ describe('Vercel-safe Android & Apple store config checks', () => {
     const engineSrc = fs.readFileSync(path.join(repoRoot, 'src/engine/openWorldEngine.ts'), 'utf8');
     expect(engineSrc).toContain('this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;');
     expect(engineSrc).toContain('this.colorGradePass = createLeonidaColorGradePass(width, height, dpr, isPhone);');
-    expect(engineSrc).toContain("getImportedDistrictsForTier('desktop')");
-    expect(engineSrc).toContain("getCityDensityBudget('desktop')");
+    expect(engineSrc).toContain('buildViceCityWorld(this.scene, this.physicsWorld, this.formFactor)');
+    expect(engineSrc).toContain('getImportedDistrictsForTier(this.formFactor)');
+    expect(engineSrc).toContain('getCityDensityBudget(this.formFactor)');
+    expect(engineSrc).toContain('const targetSamples = isPhone ? 0 :');
     expect(engineSrc).toContain('const baseRange = 15000;');
     expect(engineSrc).toContain('const shadowRes = isPhone ? 1024 : isTouchDevice ? 2048 : 4096;');
     expect(engineSrc).toContain('const shadowMapW = Math.max(512, this.sunLight.shadow.mapSize.width);');

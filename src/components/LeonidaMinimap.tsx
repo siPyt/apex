@@ -15,7 +15,7 @@ const RADAR_LOGICAL_SIZE = 132;
 const RADAR_RADIUS_PX = 64;
 const RADAR_RANGE_M = 165;
 
-export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = ({
+export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = React.memo(({
   playerX,
   playerZ,
   playerHeading,
@@ -32,8 +32,13 @@ export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
+    const isCoarseTouch =
+      typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+    const maxRadarDpr = isCoarseTouch ? 1.25 : 2;
     const dpr =
-      typeof window !== 'undefined' ? Math.min(2, Math.max(1, window.devicePixelRatio || 1)) : 1;
+      typeof window !== 'undefined'
+        ? Math.min(maxRadarDpr, Math.max(1, window.devicePixelRatio || 1))
+        : 1;
     const backingSize = Math.round(RADAR_LOGICAL_SIZE * dpr);
     if (canvas.width !== backingSize || canvas.height !== backingSize) {
       canvas.width = backingSize;
@@ -85,37 +90,43 @@ export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = ({
     const minGZ = Math.floor((playerZ - 240) / 80) * 80;
     const maxGZ = Math.ceil((playerZ + 240) / 80) * 80;
 
+    // Batch all sidewalk aprons, building footprints, and avenue lines into 3 composite paths instead of 100+ draw calls
+    const swSpan = 53.6 * pxPerM;
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.11)';
+    ctx.beginPath();
     for (let bx = minGX; bx <= maxGX; bx += 80) {
+      const swX = (bx + 13.2 - playerX) * pxPerM;
       for (let bz = minGZ; bz <= maxGZ; bz += 80) {
-        // Outer 360-degree walkable sidewalk perimeter apron (53.6m x 53.6m)
-        const swX = (bx + 13.2 - playerX) * pxPerM;
-        const swZ = (bz + 13.2 - playerZ) * pxPerM;
-        ctx.fillStyle = 'rgba(148, 163, 184, 0.11)';
-        ctx.fillRect(swX, swZ, 53.6 * pxPerM, 53.6 * pxPerM);
-        // Inner monumental building footprint (~41.4m x 41.4m)
-        const bldgX = (bx + 19.3 - playerX) * pxPerM;
-        const bldgZ = (bz + 19.3 - playerZ) * pxPerM;
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
-        ctx.fillRect(bldgX, bldgZ, 41.4 * pxPerM, 41.4 * pxPerM);
+        ctx.rect(swX, (bz + 13.2 - playerZ) * pxPerM, swSpan, swSpan);
       }
     }
+    ctx.fill();
+
+    const bldgSpan = 41.4 * pxPerM;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
+    ctx.beginPath();
+    for (let bx = minGX; bx <= maxGX; bx += 80) {
+      const bldgX = (bx + 19.3 - playerX) * pxPerM;
+      for (let bz = minGZ; bz <= maxGZ; bz += 80) {
+        ctx.rect(bldgX, (bz + 19.3 - playerZ) * pxPerM, bldgSpan, bldgSpan);
+      }
+    }
+    ctx.fill();
 
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.52)';
     ctx.lineWidth = Math.max(2, 18 * pxPerM);
+    ctx.beginPath();
     for (let gx = minGX; gx <= maxGX; gx += 80) {
       const sx = (gx - playerX) * pxPerM;
-      ctx.beginPath();
       ctx.moveTo(sx, -240);
       ctx.lineTo(sx, 240);
-      ctx.stroke();
     }
     for (let gz = minGZ; gz <= maxGZ; gz += 80) {
       const sz = (gz - playerZ) * pxPerM;
-      ctx.beginPath();
       ctx.moveTo(-240, sz);
       ctx.lineTo(240, sz);
-      ctx.stroke();
     }
+    ctx.stroke();
 
     // World blips: interiors, police & nearby zombies
     for (let i = 0; i < blips.length; i++) {
@@ -230,4 +241,4 @@ export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = ({
       <div className="leonida-street-pill">{streetName}</div>
     </div>
   );
-};
+});

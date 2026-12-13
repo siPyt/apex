@@ -1198,62 +1198,165 @@ export function buildTransitNetwork(
   updateMovingVehicles(highwayTraffic, highwayRoutes, 0, 0.68);
   updateMovingVehicles(metroTrains, subwayRoutes, 0, 1.9);
 
-  let transitParity = 0;
+  let transitStepTick = 0;
+  const CELL_SIZE = 64;
+  const cellKey = (cx: number, cz: number): number => ((cx + 2048) << 12) ^ (cz + 2048);
+
+  interface IndexedRouteSeg {
+    ax: number;
+    ay: number;
+    az: number;
+    dx: number;
+    dz: number;
+    dy: number;
+    invLenSq: number;
+  }
+
+  const highwayGrid = new Map<number, IndexedRouteSeg[]>();
+  for (const route of highwayRoutes) {
+    for (let i = 1; i < route.samples.length; i++) {
+      const a = route.samples[i - 1];
+      const b = route.samples[i];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const lenSq = dx * dx + dz * dz;
+      if (lenSq < 0.01) continue;
+      const seg: IndexedRouteSeg = {
+        ax: a.x,
+        ay: a.y,
+        az: a.z,
+        dx,
+        dz,
+        dy: b.y - a.y,
+        invLenSq: 1 / lenSq,
+      };
+      const minCX = Math.floor((Math.min(a.x, b.x) - 17.5) / CELL_SIZE);
+      const maxCX = Math.floor((Math.max(a.x, b.x) + 17.5) / CELL_SIZE);
+      const minCZ = Math.floor((Math.min(a.z, b.z) - 17.5) / CELL_SIZE);
+      const maxCZ = Math.floor((Math.max(a.z, b.z) + 17.5) / CELL_SIZE);
+      for (let cx = minCX; cx <= maxCX; cx++) {
+        for (let cz = minCZ; cz <= maxCZ; cz++) {
+          const k = cellKey(cx, cz);
+          let list = highwayGrid.get(k);
+          if (!list) {
+            list = [];
+            highwayGrid.set(k, list);
+          }
+          list.push(seg);
+        }
+      }
+    }
+  }
+
+  const entranceGrid = new Map<number, MetroEntrance[]>();
+  for (const ent of metroEntrances) {
+    const endX = ent.startX + ent.directionX * ent.length;
+    const endZ = ent.startZ + ent.directionZ * ent.length;
+    const minCX = Math.floor((Math.min(ent.startX, endX, ent.stationX) - 14) / CELL_SIZE);
+    const maxCX = Math.floor((Math.max(ent.startX, endX, ent.stationX) + 14) / CELL_SIZE);
+    const minCZ = Math.floor((Math.min(ent.startZ, endZ, ent.stationZ) - 14) / CELL_SIZE);
+    const maxCZ = Math.floor((Math.max(ent.startZ, endZ, ent.stationZ) + 14) / CELL_SIZE);
+    for (let cx = minCX; cx <= maxCX; cx++) {
+      for (let cz = minCZ; cz <= maxCZ; cz++) {
+        const k = cellKey(cx, cz);
+        let list = entranceGrid.get(k);
+        if (!list) {
+          list = [];
+          entranceGrid.set(k, list);
+        }
+        list.push(ent);
+      }
+    }
+  }
+
+  const subwayGrid = new Map<number, IndexedRouteSeg[]>();
+  for (const route of subwayRoutes) {
+    for (let i = 1; i < route.samples.length; i++) {
+      const a = route.samples[i - 1];
+      const b = route.samples[i];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const lenSq = dx * dx + dz * dz;
+      if (lenSq < 0.01) continue;
+      const seg: IndexedRouteSeg = {
+        ax: a.x,
+        ay: a.y,
+        az: a.z,
+        dx,
+        dz,
+        dy: b.y - a.y,
+        invLenSq: 1 / lenSq,
+      };
+      const minCX = Math.floor((Math.min(a.x, b.x) - 5.2) / CELL_SIZE);
+      const maxCX = Math.floor((Math.max(a.x, b.x) + 5.2) / CELL_SIZE);
+      const minCZ = Math.floor((Math.min(a.z, b.z) - 5.2) / CELL_SIZE);
+      const maxCZ = Math.floor((Math.max(a.z, b.z) + 5.2) / CELL_SIZE);
+      for (let cx = minCX; cx <= maxCX; cx++) {
+        for (let cz = minCZ; cz <= maxCZ; cz++) {
+          const k = cellKey(cx, cz);
+          let list = subwayGrid.get(k);
+          if (!list) {
+            list = [];
+            subwayGrid.set(k, list);
+          }
+          list.push(seg);
+        }
+      }
+    }
+  }
+
   return {
     update: (dt: number, playerX?: number, playerZ?: number) => {
-      if (dt > 0) transitParity ^= 1;
+      if (dt > 0) transitStepTick++;
+      const transitParity = transitStepTick & 1;
       updateMovingVehicles(highwayTraffic, highwayRoutes, dt, 0.68, playerX, playerZ, transitParity);
       updateMovingVehicles(metroTrains, subwayRoutes, dt, 1.9, playerX, playerZ, transitParity);
     },
     getHighwayHeightAt: (x, z, currentY) => {
-      for (const route of highwayRoutes) {
-        for (let i = 1; i < route.samples.length; i++) {
-          const a = route.samples[i - 1];
-          const b = route.samples[i];
-          const dx = b.x - a.x;
-          const dz = b.z - a.z;
-          const lengthSq = dx * dx + dz * dz;
-          if (lengthSq < 0.01) continue;
-          const t = THREE.MathUtils.clamp(
-            ((x - a.x) * dx + (z - a.z) * dz) / lengthSq,
-            0,
-            1,
-          );
-          const px = a.x + dx * t;
-          const pz = a.z + dz * t;
-          if ((x - px) ** 2 + (z - pz) ** 2 > 17 ** 2) continue;
-          const deckY = THREE.MathUtils.lerp(a.y, b.y, t) + 0.65;
-          if (currentY === undefined || currentY >= deckY - 5.5) return deckY;
-        }
+      const bucket = highwayGrid.get(cellKey(Math.floor(x / CELL_SIZE), Math.floor(z / CELL_SIZE)));
+      if (!bucket) return null;
+      for (let i = 0; i < bucket.length; i++) {
+        const seg = bucket[i];
+        const t = THREE.MathUtils.clamp(
+          ((x - seg.ax) * seg.dx + (z - seg.az) * seg.dz) * seg.invLenSq,
+          0,
+          1,
+        );
+        const px = seg.ax + seg.dx * t;
+        const pz = seg.az + seg.dz * t;
+        const ox = x - px;
+        const oz = z - pz;
+        if (ox * ox + oz * oz > 17 * 17) continue;
+        const deckY = seg.ay + seg.dy * t + 0.65;
+        if (currentY === undefined || currentY >= deckY - 5.5) return deckY;
       }
       return null;
     },
     getSubwayHeightAt: (x, z, currentY) => {
-      for (const entrance of metroEntrances) {
-        const floor = projectMetroRampHeight(x, z, currentY, entrance);
-        if (floor !== null) return floor;
+      const k = cellKey(Math.floor(x / CELL_SIZE), Math.floor(z / CELL_SIZE));
+      const entrances = entranceGrid.get(k);
+      if (entrances) {
+        for (let i = 0; i < entrances.length; i++) {
+          const floor = projectMetroRampHeight(x, z, currentY, entrances[i]);
+          if (floor !== null) return floor;
+        }
       }
 
-      if (currentY === undefined) return null;
-      for (const route of subwayRoutes) {
-        for (let index = 1; index < route.samples.length; index++) {
-          const a = route.samples[index - 1];
-          const b = route.samples[index];
-          const dx = b.x - a.x;
-          const dz = b.z - a.z;
-          const lengthSq = dx * dx + dz * dz;
-          if (lengthSq < 0.01) continue;
-          const t = THREE.MathUtils.clamp(
-            ((x - a.x) * dx + (z - a.z) * dz) / lengthSq,
-            0,
-            1,
-          );
-          const floorX = a.x + dx * t;
-          const floorZ = a.z + dz * t;
-          if (Math.hypot(x - floorX, z - floorZ) > 4.75) continue;
-          const floor = THREE.MathUtils.lerp(a.y, b.y, t) + 0.18;
-          if (Math.abs(currentY - floor) <= 2.25) return floor;
-        }
+      if (currentY === undefined || currentY > 1.5) return null;
+      const tunnels = subwayGrid.get(k);
+      if (!tunnels) return null;
+      for (let i = 0; i < tunnels.length; i++) {
+        const seg = tunnels[i];
+        const t = THREE.MathUtils.clamp(
+          ((x - seg.ax) * seg.dx + (z - seg.az) * seg.dz) * seg.invLenSq,
+          0,
+          1,
+        );
+        const ox = x - (seg.ax + seg.dx * t);
+        const oz = z - (seg.az + seg.dz * t);
+        if (ox * ox + oz * oz > 4.75 * 4.75) continue;
+        const floor = seg.ay + seg.dy * t + 0.18;
+        if (Math.abs(currentY - floor) <= 2.25) return floor;
       }
       return null;
     },

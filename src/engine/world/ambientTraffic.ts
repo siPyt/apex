@@ -263,7 +263,9 @@ export function buildAmbientCityTraffic(
   const dirVec = new THREE.Vector3();
   const sideVec = new THREE.Vector3();
   const lightOffset = new THREE.Vector3();
-  const hideRadius = 234;
+  const hideRadius = deviceTier === 'phone' ? 132 : deviceTier === 'tablet' ? 194 : 234;
+  const nearUpdateRadius = deviceTier === 'phone' ? 280 : deviceTier === 'tablet' ? 400 : 520;
+  const farStride = deviceTier === 'phone' ? 4 : 2;
   const carCount = cars.length;
   const carX = new Float32Array(carCount);
   const carY = new Float32Array(carCount);
@@ -303,11 +305,11 @@ export function buildAmbientCityTraffic(
   const CELL_HASH_MASK = CELL_HASH_SIZE - 1;
   const cellHead = new Int32Array(CELL_HASH_SIZE);
   const cellNext = new Int32Array(carCount);
-  let frameParity = 0;
+  let stepTick = 0;
 
   const stepAndRender = (dt: number, playerX: number, playerY: number, playerZ: number) => {
     const isInitPass = dt === 0;
-    if (!isInitPass) frameParity ^= 1;
+    if (!isInitPass) stepTick++;
 
     for (let qi = 0; qi < laneQueues.length; qi++) {
       const q = laneQueues[qi];
@@ -323,9 +325,9 @@ export function buildAmbientCityTraffic(
       }
     }
 
-    // Match active physics car culling bubble (185 / 205 / 228m) with headroom so ambient & physics cars NEVER overlap
+    // Match active physics car culling bubble (126 / 188 / 228m) with headroom so ambient & physics cars NEVER overlap
     const hideRadiusSq = playerY < 360 ? hideRadius * hideRadius : 0;
-    const nearUpdateRadiusSq = 520 * 520;
+    const nearUpdateRadiusSq = nearUpdateRadius * nearUpdateRadius;
 
     // Spatial grid across ALL overlapping & crossing arterial loops so ambient cars never ghost through each other
     cellHead.fill(-1);
@@ -341,9 +343,9 @@ export function buildAmbientCityTraffic(
       const pdx = carX[i] - playerX;
       const pdz = carZ[i] - playerZ;
       const isFar = !isInitPass && pdx * pdx + pdz * pdz > nearUpdateRadiusSq;
-      if (isFar && (i & 1) !== frameParity) continue;
+      if (isFar && (i % farStride) !== (stepTick % farStride)) continue;
 
-      const stepDt = isFar ? dt * 2 : dt;
+      const stepDt = isFar ? dt * farStride : dt;
       const car = cars[i];
       const arterial = arterials[car.arterialIdx];
       const gap = leadGaps[i] || arterial.totalLen;

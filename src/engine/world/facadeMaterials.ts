@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getSharedDetailMaps, sharedCityNightGlowUniform } from './worldMaterials';
+import { getSharedDetailMaps, isMobileTouchGpu, sharedCityNightGlowUniform } from './worldMaterials';
 
 export interface BoxFacadeOptions {
   /** Bay width in meters (window spacing along each face). */
@@ -43,7 +43,7 @@ export function createBoxFacadeMaterial(
     color: 0xffffff,
     roughness: opts.roughness ?? 0.82,
     metalness: 0.03,
-    clearcoat: 1.0,
+    clearcoat: isMobileTouchGpu() ? 0 : 1.0,
     clearcoatRoughness: 0.04,
     envMapIntensity: 1.22,
   });

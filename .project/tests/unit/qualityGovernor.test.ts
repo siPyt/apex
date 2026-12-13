@@ -221,4 +221,25 @@ describe('Stepped Waterfall QualityGovernor & manual Auto/Low/Med/High persisten
     expect(nextQualityMode('medium')).toBe('high');
     expect(nextQualityMode('high')).toBe('auto');
   });
+
+  it('fast-tracks phone QualityGovernor down to zero-character-shadow low tier under severe mobile frame drops', () => {
+    const phoneGov = new QualityGovernor({
+      formFactor: 'phone',
+      initialMode: 'auto',
+      initialHardwareTier: 'medium',
+    });
+
+    // 3 warmup samples + 2 severe (<28 FPS) samples immediately drops phone tier from medium -> low
+    for (let i = 0; i < 3; i++) {
+      expect(phoneGov.ingestFpsSample(20)).toBe(false);
+    }
+    let dropped = false;
+    for (let i = 0; i < 2; i++) {
+      if (phoneGov.ingestFpsSample(20)) dropped = true;
+    }
+    expect(dropped).toBe(true);
+    expect(phoneGov.getEffectiveTier()).toBe('low');
+    expect(phoneGov.getProfile().charShadowDist).toBe(0);
+    expect(phoneGov.getProfile().ambientStepStride).toBe(3);
+  });
 });

@@ -3,6 +3,8 @@ import * as CANNON from 'cannon-es';
 import { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { buildSeatedCarDriver } from './imageCharacterForge';
 import {
+  isMobileTouchGpu,
+  PREFERRED_TEXTURE_ANISOTROPY,
   sharedSunDirectionUniform,
   sharedWorldTimeUniform,
 } from './world/worldMaterials';
@@ -564,7 +566,7 @@ export function buildViceCityWorld(
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(512, 512);
-    tex.anisotropy = 16;
+    tex.anisotropy = PREFERRED_TEXTURE_ANISOTROPY;
   });
 
   const oceanMat = new THREE.MeshPhysicalMaterial({
@@ -575,7 +577,7 @@ export function buildViceCityWorld(
     metalness: 0.04,
     ior: 1.333,
     reflectivity: 0.92,
-    clearcoat: 0.92,
+    clearcoat: isMobileTouchGpu() ? 0 : 0.92,
     clearcoatRoughness: 0.07,
     envMapIntensity: 1.18,
   });
@@ -709,10 +711,28 @@ export function buildViceCityWorld(
     return highwayY === null ? terrainY : Math.max(terrainY, highwayY);
   };
 
-  // CRITICAL ANTI-GLITCH FIX: Three.js InstancedMesh defaults its frustum-culling sphere to unit geometry
-  // at (0,0,0), causing whole city batches to blink out when looking away from origin unless disabled/computed!
+  // Compute exact world bounding spheres on static InstancedMesh batches so Three.js frustum-culls
+  // islands/districts behind the camera without blinking, while keeping moving DynamicDrawUsage batches unculled!
+  // On phones, also skip sun shadow-map projection on huge distant foliage/parked-prop batches (> 160 instances).
+  const isPhoneWorld = deviceTier === 'phone';
   scene.traverse((obj) => {
-    if (obj instanceof THREE.InstancedMesh) {
+    if (!(obj instanceof THREE.InstancedMesh)) return;
+    if (isPhoneWorld && obj.count > 160) {
+      obj.castShadow = false;
+    }
+    if (obj.instanceMatrix.usage === THREE.DynamicDrawUsage) {
+      obj.frustumCulled = false;
+      return;
+    }
+    try {
+      obj.computeBoundingSphere();
+      if (obj.boundingSphere && Number.isFinite(obj.boundingSphere.radius) && obj.boundingSphere.radius > 1) {
+        obj.boundingSphere.radius += 32;
+        obj.frustumCulled = true;
+      } else {
+        obj.frustumCulled = false;
+      }
+    } catch {
       obj.frustumCulled = false;
     }
   });

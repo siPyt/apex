@@ -1,5 +1,16 @@
 import * as THREE from 'three';
 
+export function isMobileTouchGpu(): boolean {
+  if (typeof window === 'undefined') return false;
+  const coarse = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+  const mobileUa =
+    typeof navigator !== 'undefined' &&
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent ?? '');
+  return coarse || mobileUa;
+}
+
+export const PREFERRED_TEXTURE_ANISOTROPY = isMobileTouchGpu() ? 2 : 16;
+
 interface SharedDetailTextures {
   diff: THREE.Texture;
   nor: THREE.Texture;
@@ -20,7 +31,7 @@ export function getSharedDetailMaps(texLoader?: THREE.TextureLoader): SharedDeta
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
     t.colorSpace = THREE.SRGBColorSpace;
-    t.anisotropy = 16;
+    t.anisotropy = PREFERRED_TEXTURE_ANISOTROPY;
   });
   diff.wrapS = THREE.RepeatWrapping;
   diff.wrapT = THREE.RepeatWrapping;
@@ -29,7 +40,7 @@ export function getSharedDetailMaps(texLoader?: THREE.TextureLoader): SharedDeta
   const nor = loader.load('/assets/textures/asphalt_nor_2k.jpg', (t) => {
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = 16;
+    t.anisotropy = PREFERRED_TEXTURE_ANISOTROPY;
   });
   nor.wrapS = THREE.RepeatWrapping;
   nor.wrapT = THREE.RepeatWrapping;
@@ -37,7 +48,7 @@ export function getSharedDetailMaps(texLoader?: THREE.TextureLoader): SharedDeta
   const rough = loader.load('/assets/textures/asphalt_rough_2k.jpg', (t) => {
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = 16;
+    t.anisotropy = PREFERRED_TEXTURE_ANISOTROPY;
   });
   rough.wrapS = THREE.RepeatWrapping;
   rough.wrapT = THREE.RepeatWrapping;
@@ -341,12 +352,12 @@ export function createUltraHDCityGridPBR(): {
   albedo.colorSpace = THREE.SRGBColorSpace;
   albedo.wrapS = THREE.RepeatWrapping;
   albedo.wrapT = THREE.RepeatWrapping;
-  albedo.anisotropy = 16;
+  albedo.anisotropy = PREFERRED_TEXTURE_ANISOTROPY;
 
   const roughness = new THREE.CanvasTexture(cRough);
   roughness.wrapS = THREE.RepeatWrapping;
   roughness.wrapT = THREE.RepeatWrapping;
-  roughness.anisotropy = 16;
+  roughness.anisotropy = PREFERRED_TEXTURE_ANISOTROPY;
 
   return { albedo, roughness };
 }
@@ -402,7 +413,7 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
     roughnessMap: asphaltRough,
     roughness: 0.88,
     metalness: 0.0,
-    clearcoat: 0.06,
+    clearcoat: isMobileTouchGpu() ? 0 : 0.06,
     clearcoatRoughness: 0.42,
     envMapIntensity: 1.08,
   });
@@ -965,7 +976,7 @@ export function createUltraHDGlassTowerMaterial(texLoader?: THREE.TextureLoader)
     color: 0xffffff,
     roughness: 0.05,
     metalness: 0.18,
-    clearcoat: 1.0,
+    clearcoat: isMobileTouchGpu() ? 0 : 1.0,
     clearcoatRoughness: 0.03,
     envMapIntensity: 1.22,
   });
@@ -2466,11 +2477,11 @@ export function createNeonSignMaterial(
 
   const tex = new THREE.CanvasTexture(cCol);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 16;
+  tex.anisotropy = PREFERRED_TEXTURE_ANISOTROPY;
 
   const emTex = new THREE.CanvasTexture(cEmissive);
   emTex.colorSpace = THREE.SRGBColorSpace;
-  emTex.anisotropy = 16;
+  emTex.anisotropy = PREFERRED_TEXTURE_ANISOTROPY;
 
   return new THREE.MeshStandardMaterial({
     map: tex,

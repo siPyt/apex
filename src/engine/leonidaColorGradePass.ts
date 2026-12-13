@@ -64,28 +64,30 @@ export function createLeonidaColorGradePass(
         vec4 tex = texture2D(tDiffuse, vUv);
         vec3 col = tex.rgb;
 
-        // 1. Dual-scale Cavity / Micro-Ambient-Occlusion (5-tap base + 4 wider diagonal taps on High)
-        vec2 stepUv = uTexel * 2.0;
+        // 1. Dual-scale Cavity / Micro-Ambient-Occlusion (single-tap fast path on Low/Phone, 5-tap Med, 9-tap High)
         float lC = getLuma(col);
-        float lN = getLuma(texture2D(tDiffuse, vUv + vec2(0.0, stepUv.y)).rgb);
-        float lS = getLuma(texture2D(tDiffuse, vUv - vec2(0.0, stepUv.y)).rgb);
-        float lE = getLuma(texture2D(tDiffuse, vUv + vec2(stepUv.x, 0.0)).rgb);
-        float lW = getLuma(texture2D(tDiffuse, vUv - vec2(stepUv.x, 0.0)).rgb);
-        float localAvg = (lN + lS + lE + lW) * 0.25;
+        if (uQualityLevel > 0.5) {
+          vec2 stepUv = uTexel * 2.0;
+          float lN = getLuma(texture2D(tDiffuse, vUv + vec2(0.0, stepUv.y)).rgb);
+          float lS = getLuma(texture2D(tDiffuse, vUv - vec2(0.0, stepUv.y)).rgb);
+          float lE = getLuma(texture2D(tDiffuse, vUv + vec2(stepUv.x, 0.0)).rgb);
+          float lW = getLuma(texture2D(tDiffuse, vUv - vec2(stepUv.x, 0.0)).rgb);
+          float localAvg = (lN + lS + lE + lW) * 0.25;
 
-        if (uQualityLevel > 1.5) {
-          vec2 diagUv = uTexel * 3.6;
-          float lNE = getLuma(texture2D(tDiffuse, vUv + diagUv).rgb);
-          float lNW = getLuma(texture2D(tDiffuse, vUv + vec2(-diagUv.x, diagUv.y)).rgb);
-          float lSE = getLuma(texture2D(tDiffuse, vUv + vec2(diagUv.x, -diagUv.y)).rgb);
-          float lSW = getLuma(texture2D(tDiffuse, vUv - diagUv).rgb);
-          float diagAvg = (lNE + lNW + lSE + lSW) * 0.25;
-          localAvg = localAvg * 0.62 + diagAvg * 0.38;
+          if (uQualityLevel > 1.5) {
+            vec2 diagUv = uTexel * 3.6;
+            float lNE = getLuma(texture2D(tDiffuse, vUv + diagUv).rgb);
+            float lNW = getLuma(texture2D(tDiffuse, vUv + vec2(-diagUv.x, diagUv.y)).rgb);
+            float lSE = getLuma(texture2D(tDiffuse, vUv + vec2(diagUv.x, -diagUv.y)).rgb);
+            float lSW = getLuma(texture2D(tDiffuse, vUv - diagUv).rgb);
+            float diagAvg = (lNE + lNW + lSE + lSW) * 0.25;
+            localAvg = localAvg * 0.62 + diagAvg * 0.38;
+          }
+
+          float shadowProtect = smoothstep(0.16, 0.46, lC);
+          float cavity = clamp(localAvg - lC, 0.0, 0.24);
+          col *= 1.0 - cavity * 0.46 * shadowProtect;
         }
-
-        float shadowProtect = smoothstep(0.16, 0.46, lC);
-        float cavity = clamp(localAvg - lC, 0.0, 0.24);
-        col *= 1.0 - cavity * 0.46 * shadowProtect;
 
         // 1b. Natural eye-adapted skylight shadow fill so shaded building alleys, curbs & facades stay readable
         float shadowWeight = 1.0 - smoothstep(0.02, 0.44, lC);
