@@ -702,6 +702,108 @@ export function createLandmarkAndInteriorBuilder(
       });
     };
 
+    // Helper to populate 3D exterior showcase storefront / architectural window bays along non-door walls & wide piers
+    // so walking 360 degrees around any enterable building shows crisp windows, stone sills & lintels on all 4 sides!
+    const addExteriorWindowRunX = (
+      spanCenterX: number,
+      spanW: number,
+      outerFaceZ: number,
+      outNormalZ: number,
+      wY: number,
+      wH: number,
+      isCommercial: boolean,
+    ) => {
+      if (spanW < 3.4) return;
+      const bayPitch = isCommercial ? 6.8 : 5.4;
+      const count = Math.max(1, Math.min(5, Math.floor((spanW - 1.2) / bayPitch)));
+      const bayW = Math.min(isCommercial ? 4.8 : 2.8, (spanW - 1.4) / count - 0.9);
+      if (bayW < 1.3) return;
+      const stepX = spanW / count;
+      const startX = spanCenterX - spanW * 0.5 + stepX * 0.5;
+      for (let bi = 0; bi < count; bi++) {
+        const bxPos = startX + bi * stepX;
+        shellGlassBoxes.push({
+          x: bxPos,
+          y: wY,
+          z: outerFaceZ + outNormalZ * 0.05,
+          w: bayW,
+          h: wH,
+          d: 0.09,
+          color: new THREE.Color(0x9fb8c8),
+        });
+        shellStoneBoxes.push(
+          {
+            x: bxPos,
+            y: wY - wH * 0.5 - 0.1,
+            z: outerFaceZ + outNormalZ * 0.1,
+            w: bayW + 0.36,
+            h: 0.2,
+            d: 0.22,
+            color: trimColor,
+          },
+          {
+            x: bxPos,
+            y: wY + wH * 0.5 + 0.14,
+            z: outerFaceZ + outNormalZ * 0.11,
+            w: bayW + 0.44,
+            h: 0.28,
+            d: 0.24,
+            color: trimColor,
+          },
+        );
+      }
+    };
+
+    const addExteriorWindowRunZ = (
+      spanCenterZ: number,
+      spanD: number,
+      outerFaceX: number,
+      outNormalX: number,
+      wY: number,
+      wH: number,
+      isCommercial: boolean,
+    ) => {
+      if (spanD < 3.4) return;
+      const bayPitch = isCommercial ? 6.8 : 5.4;
+      const count = Math.max(1, Math.min(5, Math.floor((spanD - 1.2) / bayPitch)));
+      const bayD = Math.min(isCommercial ? 4.8 : 2.8, (spanD - 1.4) / count - 0.9);
+      if (bayD < 1.3) return;
+      const stepZ = spanD / count;
+      const startZ = spanCenterZ - spanD * 0.5 + stepZ * 0.5;
+      for (let bi = 0; bi < count; bi++) {
+        const bzPos = startZ + bi * stepZ;
+        shellGlassBoxes.push({
+          x: outerFaceX + outNormalX * 0.05,
+          y: wY,
+          z: bzPos,
+          w: 0.09,
+          h: wH,
+          d: bayD,
+          color: new THREE.Color(0x9fb8c8),
+        });
+        shellStoneBoxes.push(
+          {
+            x: outerFaceX + outNormalX * 0.1,
+            y: wY - wH * 0.5 - 0.1,
+            z: bzPos,
+            w: 0.22,
+            h: 0.2,
+            d: bayD + 0.36,
+            color: trimColor,
+          },
+          {
+            x: outerFaceX + outNormalX * 0.11,
+            y: wY + wH * 0.5 + 0.14,
+            z: bzPos,
+            w: 0.24,
+            h: 0.28,
+            d: bayD + 0.44,
+            color: trimColor,
+          },
+        );
+      }
+    };
+
     if (alongZ) {
       const frontZ = z + sign * (d * 0.5 - wallT * 0.5);
       const backZ = z - sign * (d * 0.5 - wallT * 0.5);
@@ -717,42 +819,25 @@ export function createLandmarkAndInteriorBuilder(
       const rightMaxX = x + w * 0.5;
 
       const isGrandPortal = totalH >= 9.5 || Boolean(opts.skipOuterRoofVisual);
-      const portalTopY = isGrandPortal ? Math.min(totalH - 0.5, 6.8) : doorH + 0.2;
+      const portalTopY = isGrandPortal ? (opts.skipOuterRoofVisual ? 6.8 : Math.min(totalH - 0.5, 6.8)) : doorH + 0.2;
       const canopyY = isGrandPortal ? portalTopY + 0.18 : doorH + 0.48;
       const winY = isGrandPortal ? 2.45 : 2.05;
-      const winH = isGrandPortal ? 3.25 : 2.05;
-      const winMaxW = isGrandPortal ? 6.4 : 4.8;
+      const winH = isGrandPortal ? 3.15 : 2.05;
+
+      // 360-degree exterior showcase windows on Back, Left (-X) & Right (+X) street facades!
+      addExteriorWindowRunX(x, w - 1.6, z - sign * (d * 0.5), -sign, winY, winH, isGrandPortal);
+      addExteriorWindowRunZ(z, d - 1.6, x - w * 0.5, -1, winY, winH, isGrandPortal);
+      addExteriorWindowRunZ(z, d - 1.6, x + w * 0.5, 1, winY, winH, isGrandPortal);
 
       if (doorMinX - leftMinX > 0.4) {
         const lw = doorMinX - leftMinX;
         addWallBoxAndCollider(leftMinX + lw * 0.5, ceilY * 0.5, frontZ, lw, ceilY, wallT, wallColor);
-        // Framed showcase storefront/house window on left pier
-        if (lw > 3.2) {
-          shellGlassBoxes.push({
-            x: leftMinX + lw * 0.5,
-            y: winY,
-            z: frontZ + sign * 0.06,
-            w: Math.min(lw - 1.4, winMaxW),
-            h: winH,
-            d: wallT + 0.08,
-            color: new THREE.Color(0x9fb8c8),
-          });
-        }
+        addExteriorWindowRunX(leftMinX + lw * 0.5, lw - 0.6, z + sign * (d * 0.5), sign, winY, winH, isGrandPortal);
       }
       if (rightMaxX - doorMaxX > 0.4) {
         const rw = rightMaxX - doorMaxX;
         addWallBoxAndCollider(doorMaxX + rw * 0.5, ceilY * 0.5, frontZ, rw, ceilY, wallT, wallColor);
-        if (rw > 3.2) {
-          shellGlassBoxes.push({
-            x: doorMaxX + rw * 0.5,
-            y: winY,
-            z: frontZ + sign * 0.06,
-            w: Math.min(rw - 1.4, winMaxW),
-            h: winH,
-            d: wallT + 0.08,
-            color: new THREE.Color(0x9fb8c8),
-          });
-        }
+        addExteriorWindowRunX(doorMaxX + rw * 0.5, rw - 0.6, z + sign * (d * 0.5), sign, winY, winH, isGrandPortal);
       }
 
       // Header transom wall above doorway (`doorH .. ceilY`)
@@ -859,41 +944,25 @@ export function createLandmarkAndInteriorBuilder(
       const rightMaxZ = z + d * 0.5;
 
       const isGrandPortal = totalH >= 9.5 || Boolean(opts.skipOuterRoofVisual);
-      const portalTopY = isGrandPortal ? Math.min(totalH - 0.5, 6.8) : doorH + 0.2;
+      const portalTopY = isGrandPortal ? (opts.skipOuterRoofVisual ? 6.8 : Math.min(totalH - 0.5, 6.8)) : doorH + 0.2;
       const canopyY = isGrandPortal ? portalTopY + 0.18 : doorH + 0.48;
       const winY = isGrandPortal ? 2.45 : 2.05;
-      const winH = isGrandPortal ? 3.25 : 2.05;
-      const winMaxD = isGrandPortal ? 6.4 : 4.8;
+      const winH = isGrandPortal ? 3.15 : 2.05;
+
+      // 360-degree exterior showcase windows on Back, North (-Z) & South (+Z) street facades!
+      addExteriorWindowRunZ(z, d - 1.6, x - sign * (w * 0.5), -sign, winY, winH, isGrandPortal);
+      addExteriorWindowRunX(x, w - 1.6, z - d * 0.5, -1, winY, winH, isGrandPortal);
+      addExteriorWindowRunX(x, w - 1.6, z + d * 0.5, 1, winY, winH, isGrandPortal);
 
       if (doorMinZ - leftMinZ > 0.4) {
         const ld = doorMinZ - leftMinZ;
         addWallBoxAndCollider(frontX, ceilY * 0.5, leftMinZ + ld * 0.5, wallT, ceilY, ld, wallColor);
-        if (ld > 3.2) {
-          shellGlassBoxes.push({
-            x: frontX + sign * 0.06,
-            y: winY,
-            z: leftMinZ + ld * 0.5,
-            w: wallT + 0.08,
-            h: winH,
-            d: Math.min(ld - 1.4, winMaxD),
-            color: new THREE.Color(0x9fb8c8),
-          });
-        }
+        addExteriorWindowRunZ(leftMinZ + ld * 0.5, ld - 0.6, x + sign * (w * 0.5), sign, winY, winH, isGrandPortal);
       }
       if (rightMaxZ - doorMaxZ > 0.4) {
         const rd = rightMaxZ - doorMaxZ;
         addWallBoxAndCollider(frontX, ceilY * 0.5, doorMaxZ + rd * 0.5, wallT, ceilY, rd, wallColor);
-        if (rd > 3.2) {
-          shellGlassBoxes.push({
-            x: frontX + sign * 0.06,
-            y: winY,
-            z: doorMaxZ + rd * 0.5,
-            w: wallT + 0.08,
-            h: winH,
-            d: Math.min(rd - 1.4, winMaxD),
-            color: new THREE.Color(0x9fb8c8),
-          });
-        }
+        addExteriorWindowRunZ(doorMaxZ + rd * 0.5, rd - 0.6, x + sign * (w * 0.5), sign, winY, winH, isGrandPortal);
       }
 
       if (ceilY > doorH + 0.05) {

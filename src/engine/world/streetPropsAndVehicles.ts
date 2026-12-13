@@ -23,6 +23,8 @@ import {
   getVehicleMetricSpec,
   getSharedVehicleGeometries,
   getSharedAutomotiveMaterials,
+  getSharedMergedVehicleDetailGeometry,
+  getSharedMergedVehicleDetailMaterial,
   getVehicleBodyDetailMaps,
   buildVehicleDetailLayout,
 } from './vehicleModels';
@@ -424,20 +426,25 @@ export function buildStreetPropsAndAtmosphere(
   const sharedAutoMats = getSharedAutomotiveMaterials();
   const automotivePaintMat = sharedAutoMats.paintMat;
   const automotiveGlassMat = sharedAutoMats.glassMat;
+  const automotiveDetailMat = getSharedMergedVehicleDetailMaterial();
 
   const bodyGeoByKind = {} as Record<ParkedVehicleKind, THREE.BufferGeometry>;
   const glassGeoByKind = {} as Record<ParkedVehicleKind, THREE.BufferGeometry>;
+  const detailGeoByKind = {} as Record<ParkedVehicleKind, THREE.BufferGeometry>;
   const bodyInstByKind = {} as Record<ParkedVehicleKind, THREE.InstancedMesh | undefined>;
   const glassInstByKind = {} as Record<ParkedVehicleKind, THREE.InstancedMesh | undefined>;
+  const detailInstByKind = {} as Record<ParkedVehicleKind, THREE.InstancedMesh | undefined>;
 
-  // Spawn 1 sculpted body InstancedMesh + 1 flush raked glass InstancedMesh per vehicle class
+  // Spawn 1 sculpted body + 1 flush raked glass + 1 merged 3D detail (hood domes, grilles, diffusers, B-pillars, dashboards) InstancedMesh per class
   for (const kind of allKinds) {
     const list = byKind[kind];
     if (list.length === 0) continue;
 
     const { bodyGeo, glassGeo } = getSharedVehicleGeometries(kind);
+    const detailGeo = getSharedMergedVehicleDetailGeometry(kind);
     bodyGeoByKind[kind] = bodyGeo;
     glassGeoByKind[kind] = glassGeo;
+    detailGeoByKind[kind] = detailGeo;
 
     const bodyInst = new THREE.InstancedMesh(bodyGeo, automotivePaintMat, list.length);
     bodyInst.castShadow = true;
@@ -447,6 +454,10 @@ export function buildStreetPropsAndAtmosphere(
     glassInst.castShadow = false;
     glassInst.receiveShadow = true;
 
+    const detailInst = new THREE.InstancedMesh(detailGeo, automotiveDetailMat, list.length);
+    detailInst.castShadow = true;
+    detailInst.receiveShadow = true;
+
     list.forEach((vp, idx) => {
       dummy.position.set(vp.x, vp.y, vp.z);
       dummy.rotation.set(0, vp.rotY, 0);
@@ -455,11 +466,13 @@ export function buildStreetPropsAndAtmosphere(
       bodyInst.setMatrixAt(idx, dummy.matrix);
       bodyInst.setColorAt(idx, vp.color);
       glassInst.setMatrixAt(idx, dummy.matrix);
+      detailInst.setMatrixAt(idx, dummy.matrix);
     });
     if (bodyInst.instanceColor) bodyInst.instanceColor.needsUpdate = true;
-    scene.add(bodyInst, glassInst);
+    scene.add(bodyInst, glassInst, detailInst);
     bodyInstByKind[kind] = bodyInst;
     glassInstByKind[kind] = glassInst;
+    detailInstByKind[kind] = detailInst;
   }
 
   const wheelEntries: Array<{
@@ -802,28 +815,62 @@ export function buildStreetPropsAndAtmosphere(
     }
   }
 
+  const portalTrimStone = new THREE.Color(0xd8d2c6);
+  const portalDoorBronze = new THREE.Color(0x222730);
   for (const sb of districtOut.storefrontAnchorBlocks) {
-    const awCol = awningPalette[Math.floor(rand() * awningPalette.length)];
-    solidProps.push({
-      x: sb.x - sb.halfW - 0.9,
-      y: 3.1,
-      z: sb.z,
-      w: 1.85,
-      h: 0.38,
-      d: sb.halfD * 1.45,
-      rotY: 0,
-      color: awCol,
-    });
-    solidProps.push({
-      x: sb.x + sb.halfW + 0.9,
-      y: 3.1,
-      z: sb.z,
-      w: 1.85,
-      h: 0.38,
-      d: sb.halfD * 1.45,
-      rotY: 0,
-      color: awningPalette[Math.floor(rand() * awningPalette.length)],
-    });
+    const awColA = awningPalette[Math.floor(rand() * awningPalette.length)];
+    const awColB = awningPalette[Math.floor(rand() * awningPalette.length)];
+    const wingLenZ = Math.max(5.5, sb.halfD - 5.2);
+    const wingOffZ = 4.2 + wingLenZ * 0.5;
+    const wingLenX = Math.max(5.5, sb.halfW - 5.2);
+    const wingOffX = 4.2 + wingLenX * 0.5;
+    // 360-degree high-clearance (y = 5.45m, 3x human height!) paired storefront wing awnings + central 3D entrance portals on ALL 4 SIDES!
+    for (const side of [-1, 1]) {
+      const fx = sb.x + side * (sb.halfW + 0.82);
+      for (const wSign of [-1, 1]) {
+        solidProps.push({
+          x: fx,
+          y: 5.45,
+          z: sb.z + wSign * wingOffZ,
+          w: 1.72,
+          h: 0.36,
+          d: wingLenZ,
+          rotY: 0,
+          color: side < 0 ? awColA : awColB,
+        });
+      }
+      const fz = sb.z + side * (sb.halfD + 0.82);
+      for (const wSign of [-1, 1]) {
+        solidProps.push({
+          x: sb.x + wSign * wingOffX,
+          y: 5.45,
+          z: fz,
+          w: wingLenX,
+          h: 0.36,
+          d: 1.72,
+          rotY: 0,
+          color: side < 0 ? awColB : awColA,
+        });
+      }
+
+      // 3D Stone/Bronze Street-Level Entrance Portals on Art-Deco Ocean Drive & Little Havana blocks (`sb.x >= 220 || sb.x <= -200`)
+      if (sb.x >= 220 || sb.x <= -200) {
+        const px = sb.x + side * (sb.halfW + 0.2);
+        solidProps.push(
+          { x: px, y: 2.9, z: sb.z - 2.1, w: 0.44, h: 5.8, d: 0.48, rotY: 0, color: portalTrimStone },
+          { x: px, y: 2.9, z: sb.z + 2.1, w: 0.44, h: 5.8, d: 0.48, rotY: 0, color: portalTrimStone },
+          { x: px + side * 0.06, y: 5.95, z: sb.z, w: 0.56, h: 0.44, d: 4.9, rotY: 0, color: portalTrimStone },
+          { x: px - side * 0.06, y: 2.05, z: sb.z, w: 0.16, h: 4.1, d: 0.18, rotY: 0, color: portalDoorBronze },
+        );
+        const pz = sb.z + side * (sb.halfD + 0.2);
+        solidProps.push(
+          { x: sb.x - 2.1, y: 2.9, z: pz, w: 0.48, h: 5.8, d: 0.44, rotY: 0, color: portalTrimStone },
+          { x: sb.x + 2.1, y: 2.9, z: pz, w: 0.48, h: 5.8, d: 0.44, rotY: 0, color: portalTrimStone },
+          { x: sb.x, y: 5.95, z: pz + side * 0.06, w: 4.9, h: 0.44, d: 0.56, rotY: 0, color: portalTrimStone },
+          { x: sb.x, y: 2.05, z: pz - side * 0.06, w: 0.18, h: 4.1, d: 0.16, rotY: 0, color: portalDoorBronze },
+        );
+      }
+    }
   }
 
   for (const ax of [-800, -480, -240, -160, -80, 0, 80, 160, 240, 320]) {
@@ -1084,11 +1131,16 @@ export function buildStreetPropsAndAtmosphere(
         const kSlot = vpKindSlot.get(vp);
         const bInst = bodyInstByKind[vp.kind];
         const gInst = glassInstByKind[vp.kind];
+        const dInst = detailInstByKind[vp.kind];
         if (kSlot !== undefined && bInst && gInst) {
           bInst.setMatrixAt(kSlot, zeroMat);
           bInst.instanceMatrix.needsUpdate = true;
           gInst.setMatrixAt(kSlot, zeroMat);
           gInst.instanceMatrix.needsUpdate = true;
+          if (dInst) {
+            dInst.setMatrixAt(kSlot, zeroMat);
+            dInst.instanceMatrix.needsUpdate = true;
+          }
         }
         contactAOInst.setMatrixAt(rec.aoIdx, zeroMat);
         contactAOInst.instanceMatrix.needsUpdate = true;
@@ -1142,7 +1194,9 @@ export function buildStreetPropsAndAtmosphere(
         bodyMesh.castShadow = true;
         bodyMesh.receiveShadow = true;
         const glassMesh = new THREE.Mesh(glassGeoByKind[vp.kind], automotiveGlassMat);
-        group.add(bodyMesh, glassMesh);
+        const detailMesh = new THREE.Mesh(detailGeoByKind[vp.kind], automotiveDetailMat);
+        detailMesh.castShadow = true;
+        group.add(bodyMesh, glassMesh, detailMesh);
 
         const wheels: THREE.Object3D[] = [];
         for (let w = rec.wheelStart; w < rec.wheelStart + rec.wheelCount; w++) {
@@ -1390,9 +1444,9 @@ export function buildStreetPropsAndAtmosphere(
   }
   for (let cz = -960; cz <= 480; cz += 28) {
     if (Math.abs(cz % 80) < 16) continue;
-    umbrellaSpots.push([299.5, 2.35, cz, umbColors[Math.abs(cz) % umbColors.length]]);
+    umbrellaSpots.push([302.3, 2.35, cz, umbColors[Math.abs(cz) % umbColors.length]]);
     if (Math.abs(cz) <= 360) {
-      umbrellaSpots.push([18.2, 2.35, cz, umbColors[(Math.abs(cz) + 2) % umbColors.length]]);
+      umbrellaSpots.push([15.4, 2.35, cz, umbColors[(Math.abs(cz) + 2) % umbColors.length]]);
     }
   }
 
@@ -1983,17 +2037,31 @@ export function buildStreetPropsAndAtmosphere(
   const signBuckets: Array<Array<[number, number, number, number]>> = signDefs.map(() => []);
   let sCounter = 0;
   for (const sb of districtOut.storefrontAnchorBlocks) {
+    // Seat backlit bronze channel-letter signs along the architectural spandrel frieze above ground showcase windows on ALL 4 SIDES!
+    const signY = sb.x >= 220 ? 6.75 : 8.45;
     signBuckets[sCounter % signDefs.length].push([
       sb.x - sb.halfW - 0.14,
-      4.15,
+      signY,
       sb.z,
       -Math.PI / 2,
     ]);
     signBuckets[(sCounter + 1) % signDefs.length].push([
       sb.x,
-      4.15,
+      signY,
       sb.z - sb.halfD - 0.14,
       Math.PI,
+    ]);
+    signBuckets[(sCounter + 2) % signDefs.length].push([
+      sb.x + sb.halfW + 0.14,
+      signY,
+      sb.z,
+      Math.PI / 2,
+    ]);
+    signBuckets[(sCounter + 3) % signDefs.length].push([
+      sb.x,
+      signY,
+      sb.z + sb.halfD + 0.14,
+      0,
     ]);
     sCounter++;
   }
@@ -2204,8 +2272,9 @@ export function buildStreetPropsAndAtmosphere(
     for (let bz = -320; bz <= 320; bz += 80) {
       if ((Math.abs(bx + bz) / 80) % 2 !== 0) continue;
       const isCart = throwPropIdx % 2 === 1;
-      const px = bx + (isCart ? 16.4 : -17.2);
-      const pz = bz + (isCart ? 22.0 : -24.5);
+      // Place throwable taco carts & dumpsters along the outer curb strip (`roadCenter ± 14.55m` = `blockCenter ∓ 25.45m`) so 360-deg sidewalks stay wide open!
+      const px = bx + (isCart ? 14.55 : -14.55);
+      const pz = bz + (isCart ? 22.0 : -22.0);
       const groundY = Math.max(0, getGroundHeightAt(px, pz, 0));
       const colorHex = isCart ? (throwPropIdx % 4 === 1 ? 0xf59e0b : 0x0ea5e9) : (throwPropIdx % 4 === 0 ? 0x166534 : 0x1e3a8a);
       const makePaint = () =>

@@ -62,6 +62,7 @@ export function isTripoReservedBuildingBlock(bx: number, bz: number): boolean {
 
 let sharedUntexturedCurtainGlassMat: THREE.MeshPhysicalMaterial | null = null;
 let sharedPlazaGeos: {
+  unitBox: THREE.BoxGeometry;
   graniteApron: THREE.BoxGeometry;
   terraceApron: THREE.BoxGeometry;
   bollard: THREE.CylinderGeometry;
@@ -105,6 +106,7 @@ let sharedPlazaMats: {
 function ensurePlazaAssets(): void {
   if (sharedPlazaGeos && sharedPlazaMats) return;
   sharedPlazaGeos = {
+    unitBox: new THREE.BoxGeometry(1, 1, 1),
     graniteApron: new THREE.BoxGeometry(41.6, 0.22, 41.6),
     terraceApron: new THREE.BoxGeometry(41.2, 0.16, 41.2),
     bollard: new THREE.CylinderGeometry(0.12, 0.13, 0.96, 10),
@@ -435,32 +437,77 @@ export function spawnSingleTripoBuildingPlot(
       }
     }
   } else {
-    // 2B. Colossal Corporate Glass Skyscraper Street-Level Architecture:
-    // Monumental 9.2m-tall double-height granite & dark-bronze colonnade podium (`5x` human height!) + 6.8m illuminated lobby glass bays + 7.1m porte-cochere canopy!
-    const podiumBody = new THREE.Mesh(
-      new THREE.BoxGeometry(podiumSpanW, podiumH, podiumSpanD),
-      sharedPlazaMats!.granite,
-    );
+    // 2B. Colossal Corporate Glass Skyscraper 360-Degree Street-Level Architecture:
+    // Monumental 9.2m-tall double-height granite & dark-bronze colonnade podium (`5x` human height!) + 4-sided corner/bay piers + 4-sided entrances + 7.15m porte-cochere!
+    const podiumBody = new THREE.Mesh(sharedPlazaGeos!.unitBox, sharedPlazaMats!.granite);
+    podiumBody.scale.set(podiumSpanW, podiumH, podiumSpanD);
     podiumBody.position.set(0, apronTopY + podiumH * 0.5, 0);
     podiumBody.castShadow = true;
     podiumBody.receiveShadow = true;
-    const podiumCornice = new THREE.Mesh(
-      new THREE.BoxGeometry(podiumSpanW + 0.9, 0.72, podiumSpanD + 0.9),
-      sharedPlazaMats!.bronzeMetal,
-    );
-    podiumCornice.position.set(0, apronTopY + podiumH + 0.16, 0);
-    root.add(podiumBody, podiumCornice);
+    const podiumPlinth = new THREE.Mesh(sharedPlazaGeos!.unitBox, sharedPlazaMats!.bronzeMetal);
+    podiumPlinth.scale.set(podiumSpanW + 0.44, 1.35, podiumSpanD + 0.44);
+    podiumPlinth.position.set(0, apronTopY + 0.675, 0);
+    const podiumCornice = new THREE.Mesh(sharedPlazaGeos!.unitBox, sharedPlazaMats!.bronzeMetal);
+    podiumCornice.scale.set(podiumSpanW + 1.05, 0.78, podiumSpanD + 1.05);
+    podiumCornice.position.set(0, apronTopY + podiumH + 0.18, 0);
+    root.add(podiumBody, podiumPlinth, podiumCornice);
 
-    // Tall 6.8m double-height recessed illuminated lobby curtain-wall bays around all 4 sides of the 9.2m granite podium!
+    // 3D Corner Granite Piers & Intermediate Colonnade Pilasters + 6.8m Illuminated Glass Bays + 4-Sided Bronze Double-Door Vestibules!
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const cornerPier = new THREE.Mesh(sharedPlazaGeos!.unitBox, sharedPlazaMats!.granite);
+        cornerPier.scale.set(1.55, podiumH + 0.25, 1.55);
+        cornerPier.position.set(sx * (podiumSpanW * 0.5 + 0.16), apronTopY + podiumH * 0.5, sz * (podiumSpanD * 0.5 + 0.16));
+        root.add(cornerPier);
+      }
+    }
+
     for (const side of [-1, 1]) {
+      // Projecting intermediate granite colonnade pilasters between glass bays on all 4 facades
+      for (const pilOff of [-5.3, 5.3]) {
+        const pilZ = new THREE.Mesh(sharedPlazaGeos!.unitBox, sharedPlazaMats!.granite);
+        pilZ.scale.set(0.92, podiumH, 0.52);
+        pilZ.position.set(pilOff, apronTopY + podiumH * 0.5, side * (podiumSpanD * 0.5 + 0.18));
+        const pilX = new THREE.Mesh(sharedPlazaGeos!.unitBox, sharedPlazaMats!.granite);
+        pilX.scale.set(0.52, podiumH, 0.92);
+        pilX.position.set(side * (podiumSpanW * 0.5 + 0.18), apronTopY + podiumH * 0.5, pilOff);
+        root.add(pilZ, pilX);
+      }
+
+      // 6.8m recessed illuminated lobby curtain-wall bays + center bronze double-door mullions & secondary street canopies on all 4 sides!
       for (const bayOff of [-10.6, 0, 10.6]) {
         const glassZ = new THREE.Mesh(sharedPlazaGeos!.podiumGlassBay, sharedPlazaMats!.lobbyGlass);
-        glassZ.position.set(bayOff, apronTopY + 3.9, side * (podiumSpanD * 0.5 + 0.03));
+        glassZ.position.set(bayOff, apronTopY + 3.9, side * (podiumSpanD * 0.5 + 0.04));
         const glassX = new THREE.Mesh(sharedPlazaGeos!.podiumGlassBay, sharedPlazaMats!.lobbyGlass);
-        glassX.position.set(side * (podiumSpanW * 0.5 + 0.03), apronTopY + 3.9, bayOff);
+        glassX.position.set(side * (podiumSpanW * 0.5 + 0.04), apronTopY + 3.9, bayOff);
         glassX.rotation.y = Math.PI / 2;
         root.add(glassZ, glassX);
       }
+
+      // Bronze entrance door stiles & high-clearance 6.2m secondary entrance marquees on all 4 sides
+      const stileZ = new THREE.Mesh(sharedPlazaGeos!.unitBox, sharedPlazaMats!.bronzeMetal);
+      stileZ.scale.set(0.22, 4.4, 0.26);
+      stileZ.position.set(0, apronTopY + 2.2, side * (podiumSpanD * 0.5 + 0.14));
+      const marqueeZ = new THREE.Mesh(sharedPlazaGeos!.unitBox, sharedPlazaMats!.bronzeMetal);
+      marqueeZ.scale.set(7.2, 0.34, 1.55);
+      marqueeZ.position.set(0, apronTopY + 6.35, side * (podiumSpanD * 0.5 + 0.78));
+
+      const stileX = new THREE.Mesh(sharedPlazaGeos!.unitBox, sharedPlazaMats!.bronzeMetal);
+      stileX.scale.set(0.26, 4.4, 0.22);
+      stileX.position.set(side * (podiumSpanW * 0.5 + 0.14), apronTopY + 2.2, 0);
+      const marqueeX = new THREE.Mesh(sharedPlazaGeos!.unitBox, sharedPlazaMats!.bronzeMetal);
+      marqueeX.scale.set(1.55, 0.34, 7.2);
+      marqueeX.position.set(side * (podiumSpanW * 0.5 + 0.78), apronTopY + 6.35, 0);
+
+      // Warm architectural LED uplight bar washing the tower base above the 9.2m podium cornice
+      const upZ = new THREE.Mesh(sharedPlazaGeos!.unitBox, sharedPlazaMats!.warmLantern);
+      upZ.scale.set(podiumSpanW * 0.72, 0.08, 0.18);
+      upZ.position.set(0, apronTopY + podiumH + 0.58, side * (podiumSpanD * 0.5 - 0.35));
+      const upX = new THREE.Mesh(sharedPlazaGeos!.unitBox, sharedPlazaMats!.warmLantern);
+      upX.scale.set(0.18, 0.08, podiumSpanD * 0.72);
+      upX.position.set(side * (podiumSpanW * 0.5 - 0.35), apronTopY + podiumH + 0.58, 0);
+
+      root.add(stileZ, marqueeZ, stileX, marqueeX, upZ, upX);
     }
 
     const frontDirX = Math.sin(plot.yawRad);

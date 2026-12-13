@@ -362,8 +362,12 @@ describe('GTA 6 realism upgrades — traffic signals, car suspension/lights, spa
       [40, 40],
       [40, -40],
       [-40, 40],
+      [-40, -40],
+      [40, -120],
+      [-120, 40],
       [120, 40],
       [-120, -40],
+      [280, 40],
     ] as const) {
       const ring = 23.2;
       const samples: Array<[number, number]> = [];
@@ -394,7 +398,11 @@ describe('GTA 6 realism upgrades — traffic signals, car suspension/lights, spa
     );
     expect(hasTranslucentBalconyGlass).toBe(true);
 
-    // Enlarged Ferrari (5.24m length + quad exhausts) & enlarged SWAT BearCat APC (~6.55m length + roof turret/rails)
+    // Parked street vehicles include the merged 3D detail mesh (hood domes, grille slats, diffusers, B-pillars, interior dashboards) when lifted
+    const firstParkedCar = liftables.find((a) => a.category === 'car');
+    expect(firstParkedCar).toBeDefined();
+    const liftedCar = firstParkedCar!.materializeMesh();
+    expect(liftedCar.group.children.length).toBeGreaterThanOrEqual(10);
     const ferrariMock = {
       scene: new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.15, 4.4))),
     } as unknown as GLTF;

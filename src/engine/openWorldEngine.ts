@@ -458,7 +458,8 @@ export class ApexOpenWorldEngine {
   private playerVel = new THREE.Vector3();
   private playerYaw: number = DOWNTOWN_LEONIDA_SPAWN.playerYaw;
   private camYaw: number = DOWNTOWN_LEONIDA_SPAWN.cameraYaw;
-  private camPitch = 0.12;
+  // Slight upward street-canyon horizon gaze at spawn so colossal Downtown skyscrapers tower dramatically overhead
+  private camPitch = -0.055;
   private camZoom = 1.0;
   private cameraShake = 0;
 
@@ -8118,13 +8119,17 @@ export class ApexOpenWorldEngine {
     const boosting =
       this.isBoosting || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     const driveRatio = this.drivingVehicle ? THREE.MathUtils.clamp(Math.abs(this.drivingSpeed) / 36, 0, 1) : 0;
+    const lookUpBlend =
+      !this.isFlying && !this.drivingVehicle
+        ? THREE.MathUtils.clamp((-this.camPitch - 0.06) / 1.15, 0, 1)
+        : 0;
     const baseFov = this.drivingVehicle
       ? 62 + driveRatio * 14
       : boosting && this.isFlying
         ? 82
         : boosting && !this.isFlying
           ? 67
-          : 60;
+          : 60 + lookUpBlend * 6.5;
     const targetFov = baseFov + this.punchFovKick;
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
       this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, dt * 6);
@@ -8184,12 +8189,13 @@ export class ApexOpenWorldEngine {
       this.getGroundSupportHeight(this.playerPos.x, this.playerPos.z),
       camFloorSupport ?? -Infinity,
     );
-    const rawCamX = anchorX + Math.sin(this.camYaw) * Math.cos(this.camPitch) * followDist;
+    const horizDist = followDist * (Math.cos(this.camPitch) + lookUpBlend * 0.44);
+    const rawCamX = anchorX + Math.sin(this.camYaw) * horizDist;
     const rawCamY = Math.max(
-      camMinGround + 0.55,
+      camMinGround + 0.44,
       anchorY + Math.sin(this.camPitch) * followDist,
     );
-    const rawCamZ = anchorZ + Math.cos(this.camYaw) * Math.cos(this.camPitch) * followDist;
+    const rawCamZ = anchorZ + Math.cos(this.camYaw) * horizDist;
 
     // Spring-arm camera obstruction check so walking through narrow alleys & interiors never clips inside walls!
     const safeFrac = this.worldEnv.queryCameraSafeFraction(

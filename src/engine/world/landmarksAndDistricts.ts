@@ -1879,7 +1879,57 @@ export function buildLandmarksAndDistricts(
       }
     }
 
-    // 2. Intermediate 3D vertical structural facade mullion fins rising up all 4 shaft faces!
+    // 360-degree 3D Street-Level Grand Lobby Entrance Portals on all 4 street sides of non-walk-in skyscraper podiums!
+    const hasWalkInShell = Math.hypot(t.x, t.z) < 260 && t.podiumH >= 9.0;
+    if (!hasWalkInShell && Math.hypot(t.x, t.z) < 1650) {
+      for (const side of [-1, 1]) {
+        const faceZ = t.z + side * (t.podiumD * 0.5 + 0.22);
+        exoBoxes.push(
+          { x: t.x - 2.3, y: 3.1, z: faceZ, w: 0.62, h: 6.2, d: 0.58, color: exoWarmLimestone },
+          { x: t.x + 2.3, y: 3.1, z: faceZ, w: 0.62, h: 6.2, d: 0.58, color: exoWarmLimestone },
+          { x: t.x, y: 6.32, z: faceZ + side * 0.06, w: 5.6, h: 0.52, d: 0.72, color: exoWarmLimestone },
+          { x: t.x, y: 2.1, z: faceZ - side * 0.08, w: 0.22, h: 4.2, d: 0.24, color: exoDarkMullion },
+          { x: t.x, y: 6.62, z: faceZ + side * 0.88, w: 7.4, h: 0.36, d: 2.05, color: exoDarkMullion },
+        );
+        glassBalconyBoxes.push({ x: t.x, y: 3.05, z: faceZ - side * 0.12, w: 4.1, h: 5.9, d: 0.12 });
+
+        const faceX = t.x + side * (t.podiumW * 0.5 + 0.22);
+        exoBoxes.push(
+          { x: faceX, y: 3.1, z: t.z - 2.3, w: 0.58, h: 6.2, d: 0.62, color: exoWarmLimestone },
+          { x: faceX, y: 3.1, z: t.z + 2.3, w: 0.58, h: 6.2, d: 0.62, color: exoWarmLimestone },
+          { x: faceX + side * 0.06, y: 6.32, z: t.z, w: 0.72, h: 0.52, d: 5.6, color: exoWarmLimestone },
+          { x: faceX - side * 0.08, y: 2.1, z: t.z, w: 0.24, h: 4.2, d: 0.22, color: exoDarkMullion },
+          { x: faceX + side * 0.88, y: 6.62, z: t.z, w: 2.05, h: 0.36, d: 7.4, color: exoDarkMullion },
+        );
+        glassBalconyBoxes.push({ x: faceX - side * 0.12, y: 3.05, z: t.z, w: 0.12, h: 5.9, d: 4.1 });
+      }
+    }
+
+    // Mid-tower engineering mechanical louver & structural outrigger sky-lobby bands every ~95m on tall skyscrapers!
+    if (midH > 110 && t.archetype !== 'twin_wing') {
+      for (let mechY = t.podiumH + 88; mechY < t.podiumH + midH - 32; mechY += 94) {
+        exoBoxes.push({
+          x: cxT,
+          y: mechY,
+          z: czT,
+          w: sw + 0.95,
+          h: 3.8,
+          d: sd + 0.95,
+          rotY: rot,
+          color: exoDarkMullion,
+        });
+        exoBoxes.push({
+          x: cxT,
+          y: mechY + 2.15,
+          z: czT,
+          w: sw + 1.35,
+          h: 0.55,
+          d: sd + 1.35,
+          rotY: rot,
+          color: exoSteelCol,
+        });
+      }
+    }
     if (t.archetype !== 'twin_wing' && !isRot45 && Math.hypot(t.x, t.z) < 1550) {
       for (const side of [-1, 1]) {
         for (const frac of [-0.26, 0, 0.26]) {
