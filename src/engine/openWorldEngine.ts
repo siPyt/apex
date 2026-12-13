@@ -1945,13 +1945,19 @@ export class ApexOpenWorldEngine {
 
     for (let i = 0; i < this.worldEnv.interiorZones.length; i++) {
       const z = this.worldEnv.interiorZones[i];
+      const rx = z.roofX ?? z.cx;
+      const rz = z.roofZ ?? z.cz;
+      const onRoofFootprint =
+        (this.playerPos.x > z.minX - 2 &&
+          this.playerPos.x < z.maxX + 2 &&
+          this.playerPos.z > z.minZ - 2 &&
+          this.playerPos.z < z.maxZ + 2) ||
+        Math.hypot(this.playerPos.x - rx, this.playerPos.z - rz) < 12;
       if (
         z.roofY > 10.5 &&
         this.playerPos.y >= z.roofY - 1.5 &&
-        this.playerPos.x > z.minX - 2 &&
-        this.playerPos.x < z.maxX + 2 &&
-        this.playerPos.z > z.minZ - 2 &&
-        this.playerPos.z < z.maxZ + 2
+        this.playerPos.y <= z.roofY + 4.5 &&
+        onRoofFootprint
       ) {
         return {
           prompt: '[Q] Ride Roof Elevator Down to Lobby',
@@ -1970,7 +1976,11 @@ export class ApexOpenWorldEngine {
 
     if (action.kind === 'elevator_up') {
       soundFX.playElevatorDing();
-      this.playerPos.set(action.zone.cx, action.zone.roofY + 0.15, action.zone.cz);
+      this.playerPos.set(
+        action.zone.roofX ?? action.zone.cx,
+        action.zone.roofY + 0.15,
+        action.zone.roofZ ?? action.zone.cz,
+      );
       this.playerVel.set(0, 0, 0);
       this.cameraShake = 0.08;
     } else if (action.kind === 'elevator_down') {
@@ -6780,19 +6790,19 @@ export class ApexOpenWorldEngine {
               : Math.random() < 0.12
                 ? 3.1 + Math.random() * 0.75
                 : 1.35 + Math.random() * 0.9;
-            // Keep calm pedestrians along concrete sidewalks (~15.4m offset) rather than wandering into traffic
+            // Keep calm pedestrians centered inside the 360° concrete sidewalk promenade (~16.85m offset, clear of curb furniture & building podiums)
             const modX = ((civ.x % 80) + 80) % 80;
             const modZ = ((civ.z % 80) + 80) % 80;
             const distX = Math.min(modX, 80 - modX);
             const distZ = Math.min(modZ, 80 - modZ);
-            if (distX >= 12.6 && distX <= 19.6 && distZ > 14) {
-              const steerX = (15.4 - distX) * (modX < 40 ? 0.12 : -0.12);
+            if (distX >= 13.2 && distX <= 19.2 && distZ > 15) {
+              const steerX = (16.85 - distX) * (modX < 40 ? 0.14 : -0.14);
               const baseZ = civ.dirZ >= 0 ? 1 : -1;
               const len = Math.hypot(steerX, baseZ) || 1;
               civ.targetDirX = steerX / len;
               civ.targetDirZ = baseZ / len;
-            } else if (distZ >= 12.6 && distZ <= 19.6 && distX > 14) {
-              const steerZ = (15.4 - distZ) * (modZ < 40 ? 0.12 : -0.12);
+            } else if (distZ >= 13.2 && distZ <= 19.2 && distX > 15) {
+              const steerZ = (16.85 - distZ) * (modZ < 40 ? 0.14 : -0.14);
               const baseX = civ.dirX >= 0 ? 1 : -1;
               const len = Math.hypot(baseX, steerZ) || 1;
               civ.targetDirX = baseX / len;
@@ -6867,8 +6877,8 @@ export class ApexOpenWorldEngine {
           const distX = Math.min(modX, 80 - modX);
           const distZ = Math.min(modZ, 80 - modZ);
           if (distX < 24 && distZ < 24) {
-            const nearCurbX = distX >= 12.4 && distX <= 18.2;
-            const nearCurbZ = distZ >= 12.4 && distZ <= 18.2;
+            const nearCurbX = distX >= 12.4 && distX <= 18.6;
+            const nearCurbZ = distZ >= 12.4 && distZ <= 18.6;
             const crossingX = nearCurbX && distX - Math.abs(desiredX) * 0.8 < 13.3;
             const crossingZ = nearCurbZ && distZ - Math.abs(desiredZ) * 0.8 < 13.3;
             for (const candAxis of ['x', 'z'] as const) {

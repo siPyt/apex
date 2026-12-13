@@ -1119,6 +1119,8 @@ let cachedReverseMat: THREE.MeshBasicMaterial | null = null;
 let cachedBusAmberMat: THREE.MeshBasicMaterial | null = null;
 let cachedHeadlightBeamGeo: THREE.PlaneGeometry | null = null;
 let cachedHeadlightBeamMat: THREE.MeshBasicMaterial | null = null;
+let cachedTrafficAOMat: THREE.MeshBasicMaterial | null = null;
+const cachedTrafficAOGeoMap = new Map<ParkedVehicleKind, THREE.PlaneGeometry>();
 let cachedTurnAmberMat: THREE.MeshBasicMaterial | null = null;
 let cachedUnitBox: THREE.BoxGeometry | null = null;
 let cachedExhaustCylGeo: THREE.CylinderGeometry | null = null;
@@ -1785,6 +1787,45 @@ export function spawnSculptedDrivingVehicle(
   });
 
   const mesh = new THREE.Group();
+  let aoGeo = cachedTrafficAOGeoMap.get(kind);
+  if (!aoGeo) {
+    aoGeo = new THREE.PlaneGeometry(spec.width * 1.12, spec.length * 1.04);
+    aoGeo.rotateX(-Math.PI / 2);
+    cachedTrafficAOGeoMap.set(kind, aoGeo);
+  }
+  if (!cachedTrafficAOMat) {
+    const c = document.createElement('canvas');
+    c.width = 128;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, 128, 256);
+      const g = ctx.createRadialGradient(64, 128, 12, 64, 128, 64);
+      g.addColorStop(0, 'rgba(0,0,0,0.60)');
+      g.addColorStop(0.7, 'rgba(0,0,0,0.26)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 2, 0, -128);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 64, 128, 128);
+      ctx.restore();
+    }
+    cachedTrafficAOMat = new THREE.MeshBasicMaterial({
+      map: new THREE.CanvasTexture(c),
+      blending: THREE.MultiplyBlending,
+      premultipliedAlpha: true,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+  }
+  const aoMesh = new THREE.Mesh(aoGeo, cachedTrafficAOMat);
+  aoMesh.position.y = 0.032;
+  mesh.add(aoMesh);
+
   const chassisGroup = new THREE.Group();
   mesh.add(chassisGroup);
 
@@ -1908,7 +1949,17 @@ export function spawnSculptedDrivingVehicle(
 
   const driverMesh = skipDriver ? new THREE.Group() : buildSeatedCarDriver(readyPlayerGltf, id);
   if (!skipDriver) {
-    driverMesh.position.set(0.36, spec.groundClear + 0.08, spec.cowlZ * spec.length * 0.4);
+    const driverX = kind === 'bus' ? spec.width * 0.28 : spec.width * 0.195;
+    const driverY = Math.max(spec.groundClear + 0.14, spec.beltY - 0.62);
+    const driverZ =
+      kind === 'bus'
+        ? spec.length * 0.39
+        : kind === 'boxtruck'
+          ? spec.length * 0.23
+          : kind === 'van'
+            ? spec.length * 0.19
+            : spec.cowlZ * spec.length * 0.42;
+    driverMesh.position.set(driverX, driverY, driverZ);
     chassisGroup.add(driverMesh);
   }
 

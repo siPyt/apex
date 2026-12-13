@@ -10,11 +10,28 @@ interface MobileTouchDeckProps {
   telemetry: TelemetrySnapshot;
   /** Opens the pause menu (desktop uses [P] / [Esc]). */
   onPause?: () => void;
+  /** Opens the interactive UI controls walkthrough. */
+  onGuide?: () => void;
+  /** Controlled audio mute flag kept in sync with the Pause menu. */
+  audioMuted?: boolean;
+  /** Controlled audio mute handler kept in sync with the Pause menu. */
+  onToggleAudio?: () => void;
+  /** True while Pause, Walkthrough, or Portrait Guard is open so active thumbsticks/holds reset cleanly. */
+  paused?: boolean;
 }
 
-export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, telemetry, onPause }) => {
+export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({
+  engine,
+  telemetry,
+  onPause,
+  onGuide,
+  audioMuted: controlledMuted,
+  onToggleAudio,
+  paused = false,
+}) => {
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
-  const [audioMuted, setAudioMuted] = useState(() => soundFX.muted);
+  const [localAudioMuted, setLocalAudioMuted] = useState(() => soundFX.muted);
+  const audioMuted = controlledMuted ?? localAudioMuted;
   const stickOrigin = useRef<{ x: number; y: number } | null>(null);
   const stickPointerId = useRef<number | null>(null);
   const stickRadius = useRef(46);
@@ -157,28 +174,35 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
     }
   };
 
+  const resetActiveTouches = () => {
+    stickPointerId.current = null;
+    stickOrigin.current = null;
+    lookPointers.current.clear();
+    pinchLastDist.current = null;
+    setKnobOffset({ x: 0, y: 0 });
+    engine?.setMobileMove(0, 0);
+    engine?.setMobileFiring(false);
+    engine?.setMobileAscend(0);
+    engine?.setMobileBrake?.(false);
+    engine?.setBoost(false);
+  };
+
   useEffect(() => {
-    const reset = () => {
-      stickPointerId.current = null;
-      stickOrigin.current = null;
-      lookPointers.current.clear();
-      pinchLastDist.current = null;
-      setKnobOffset({ x: 0, y: 0 });
-      engine?.setMobileMove(0, 0);
-      engine?.setMobileFiring(false);
-      engine?.setMobileAscend(0);
-      engine?.setMobileBrake?.(false);
-      engine?.setBoost(false);
-    };
+    if (paused) {
+      resetActiveTouches();
+    }
+  }, [paused]);
+
+  useEffect(() => {
     const handleVisibility = () => {
-      if (document.hidden) reset();
+      if (document.hidden) resetActiveTouches();
     };
-    window.addEventListener('blur', reset);
+    window.addEventListener('blur', resetActiveTouches);
     document.addEventListener('visibilitychange', handleVisibility);
     return () => {
-      window.removeEventListener('blur', reset);
+      window.removeEventListener('blur', resetActiveTouches);
       document.removeEventListener('visibilitychange', handleVisibility);
-      reset();
+      resetActiveTouches();
     };
   }, [engine]);
 
@@ -233,12 +257,26 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({ engine, teleme
           type="button"
           className={`mobile-util-btn ${audioMuted ? 'muted' : ''}`}
           {...press(() => {
+            if (onToggleAudio) {
+              onToggleAudio();
+              return;
+            }
             const next = engine?.toggleAudioMute?.();
-            if (typeof next === 'boolean') setAudioMuted(next);
+            if (typeof next === 'boolean') setLocalAudioMuted(next);
           })}
         >
           {audioMuted ? 'MUTED' : 'SFX'}
         </button>
+        {onGuide && (
+          <button
+            type="button"
+            className="mobile-util-btn"
+            aria-label="Open controls walkthrough"
+            {...press(onGuide)}
+          >
+            GUIDE
+          </button>
+        )}
         {onPause && (
           <button type="button" className="mobile-util-btn" aria-label="Pause" {...press(onPause)}>
             PAUSE

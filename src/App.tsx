@@ -20,12 +20,29 @@ import { MobileTouchDeck } from './components/MobileTouchDeck';
 import { LeonidaMinimap } from './components/LeonidaMinimap';
 import { GameLoadingScreen } from './components/GameLoadingScreen';
 import {
+  hasCompletedWalkthrough,
+  markWalkthroughCompleted,
+  UiWalkthroughOverlay,
+  type WalkthroughDeviceMode,
+  type WalkthroughSpotlightZone,
+} from './components/UiWalkthroughOverlay';
+import {
   clearWebAuthSession,
   hasAuthenticatedWebSession,
   VercelLoginGate,
 } from './components/VercelLoginGate';
 
 setupIonicReact({ mode: 'md' });
+
+function resolveDeviceMode(touchUi: boolean): WalkthroughDeviceMode {
+  if (!touchUi) return 'desktop';
+  if (typeof window === 'undefined') return 'phone';
+  const w = window.innerWidth || 0;
+  const h = window.innerHeight || 0;
+  const maxDim = Math.max(w, h);
+  const minDim = Math.min(w, h);
+  return maxDim >= 768 && minDim >= 540 ? 'tablet' : 'phone';
+}
 
 export const App: React.FC = () => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -39,17 +56,29 @@ export const App: React.FC = () => {
   const [showLoadingOverlay, setShowLoadingOverlay] = useState<boolean>(true);
   const [telemetry, setTelemetry] = useState<TelemetrySnapshot>(createInitialTelemetry);
   const [pauseMenuOpen, setPauseMenuOpen] = useState(false);
+  const [walkthroughOpen, setWalkthroughOpen] = useState(false);
+  const [walkthroughSpotlight, setWalkthroughSpotlight] = useState<WalkthroughSpotlightZone | null>(null);
+  const [audioMuted, setAudioMuted] = useState<boolean>(() => soundFX.muted);
+  const autoWalkthroughCheckedRef = useRef(false);
   const telemetryRef = useRef(telemetry);
   const controlsRef = useRef<GameControls | null>(controls);
   const pauseMenuOpenRef = useRef(pauseMenuOpen);
+  const walkthroughOpenRef = useRef(walkthroughOpen);
   const loadReadyRef = useRef(loadState.ready);
   telemetryRef.current = telemetry;
   controlsRef.current = controls;
   pauseMenuOpenRef.current = pauseMenuOpen;
+  walkthroughOpenRef.current = walkthroughOpen;
   loadReadyRef.current = loadState.ready;
   const [isTouchUi, setIsTouchUi] = useState(() =>
     Capacitor.isNativePlatform() ||
-    (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)')?.matches),
+    Boolean(typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)')?.matches),
+  );
+  const [deviceMode, setDeviceMode] = useState<WalkthroughDeviceMode>(() =>
+    resolveDeviceMode(
+      Capacitor.isNativePlatform() ||
+        Boolean(typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)')?.matches),
+    ),
   );
   const [isPortraitTouch, setIsPortraitTouch] = useState(() => {
     if (typeof window === 'undefined' || Capacitor.isNativePlatform()) return false;
@@ -57,9 +86,39 @@ export const App: React.FC = () => {
     return coarse && window.innerWidth > 0 && window.innerHeight > window.innerWidth;
   });
 
+  const handleToggleAudio = () => {
+    if (controlsRef.current?.toggleAudioMute) {
+      const next = controlsRef.current.toggleAudioMute();
+      setAudioMuted(next);
+    } else {
+      const next = soundFX.setMuted(!soundFX.muted);
+      setAudioMuted(next);
+    }
+  };
+
   useEffect(() => {
-    controls?.setPaused?.(pauseMenuOpen || isPortraitTouch);
-  }, [controls, pauseMenuOpen, isPortraitTouch]);
+    controls?.setPaused?.(pauseMenuOpen || walkthroughOpen || isPortraitTouch);
+  }, [controls, pauseMenuOpen, walkthroughOpen, isPortraitTouch]);
+
+  useEffect(() => {
+    if (!walkthroughOpen) {
+      setWalkthroughSpotlight(null);
+    }
+  }, [walkthroughOpen]);
+
+  useEffect(() => {
+    if (
+      loadState.ready &&
+      !showLoadingOverlay &&
+      !isPortraitTouch &&
+      !autoWalkthroughCheckedRef.current
+    ) {
+      autoWalkthroughCheckedRef.current = true;
+      if (!hasCompletedWalkthrough()) {
+        setWalkthroughOpen(true);
+      }
+    }
+  }, [loadState.ready, showLoadingOverlay, isPortraitTouch]);
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
@@ -73,9 +132,31 @@ export const App: React.FC = () => {
       if (e.repeat) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
-      if (e.code === 'KeyP' || (e.code === 'Escape' && pauseMenuOpenRef.current)) {
+      if (e.code === 'F1' || (e.code === 'Slash' && e.shiftKey)) {
+        if (!loadReadyRef.current) return;
         e.preventDefault();
+        setPauseMenuOpen(false);
+        setWalkthroughOpen((prev) => !prev);
+        return;
+      }
+      if (e.code === 'KeyP') {
+        if (!loadReadyRef.current) return;
+        e.preventDefault();
+        if (walkthroughOpenRef.current) {
+          markWalkthroughCompleted();
+          setWalkthroughOpen(false);
+        }
         setPauseMenuOpen((prev) => !prev);
+        return;
+      }
+      if (e.code === 'Escape' && !walkthroughOpenRef.current) {
+        if (pauseMenuOpenRef.current) {
+          e.preventDefault();
+          setPauseMenuOpen(false);
+        } else if (loadReadyRef.current && typeof document !== 'undefined' && !document.pointerLockElement) {
+          e.preventDefault();
+          setPauseMenuOpen(true);
+        }
       }
     };
     window.addEventListener('keydown', onPauseKey);
@@ -97,6 +178,11 @@ export const App: React.FC = () => {
         }
       });
       const backSub = CapacitorApp.addListener('backButton', () => {
+        if (walkthroughOpenRef.current) {
+          markWalkthroughCompleted();
+          setWalkthroughOpen(false);
+          return;
+        }
         if (telemetryRef.current.drivingVehicleName) {
           controlsRef.current?.toggleEnterExitVehicle?.();
           return;
@@ -112,7 +198,9 @@ export const App: React.FC = () => {
     const syncOrientation = () => {
       if (typeof window === 'undefined') return;
       const coarse = Boolean(mq?.matches);
-      setIsTouchUi(Capacitor.isNativePlatform() || coarse);
+      const nextTouch = Capacitor.isNativePlatform() || coarse;
+      setIsTouchUi(nextTouch);
+      setDeviceMode(resolveDeviceMode(nextTouch));
       if (Capacitor.isNativePlatform()) {
         setIsPortraitTouch(false);
       } else {
@@ -219,7 +307,10 @@ export const App: React.FC = () => {
   const dmgOpacity = damageRatio > 0.04 ? Math.min(0.85, damageRatio * 1.15) : 0;
 
   return (
-    <IonApp className={isTouchUi ? 'is-touch-ui' : undefined}>
+    <IonApp
+      className={isTouchUi ? 'is-touch-ui' : undefined}
+      data-walkthrough-spotlight={walkthroughSpotlight ?? undefined}
+    >
       <IonPage>
         <IonContent fullscreen scrollY={false}>
           {/* Unified 64-bit HDR & Real-Time Shadow Pipeline across Desktop & Mobile */}
@@ -286,6 +377,34 @@ export const App: React.FC = () => {
           </div>
           )}
 
+          {/* Desktop Top-Right Quick Actions (Guide & Pause for Mouse Users) */}
+          {loadState.ready && !isTouchUi && (
+            <div className="desktop-quick-strip" onContextMenu={(e) => e.preventDefault()}>
+              <button
+                type="button"
+                className="desktop-quick-btn"
+                aria-label="Open controls walkthrough"
+                onClick={() => {
+                  setPauseMenuOpen(false);
+                  setWalkthroughOpen(true);
+                }}
+              >
+                GUIDE [?]
+              </button>
+              <button
+                type="button"
+                className="desktop-quick-btn"
+                aria-label="Pause game"
+                onClick={() => {
+                  setWalkthroughOpen(false);
+                  setPauseMenuOpen(true);
+                }}
+              >
+                PAUSE [P]
+              </button>
+            </div>
+          )}
+
           {loadState.ready && (
             <LeonidaMinimap
               playerX={telemetry.playerX}
@@ -303,7 +422,25 @@ export const App: React.FC = () => {
             <MobileTouchDeck
               engine={controls}
               telemetry={telemetry}
-              onPause={() => setPauseMenuOpen(true)}
+              paused={pauseMenuOpen || walkthroughOpen || isPortraitTouch}
+              audioMuted={audioMuted}
+              onToggleAudio={handleToggleAudio}
+              onGuide={() => {
+                setPauseMenuOpen(false);
+                setWalkthroughOpen(true);
+              }}
+              onPause={() => {
+                setWalkthroughOpen(false);
+                setPauseMenuOpen(true);
+              }}
+            />
+          )}
+
+          {walkthroughOpen && !isPortraitTouch && (
+            <UiWalkthroughOverlay
+              deviceMode={deviceMode}
+              onStepChange={setWalkthroughSpotlight}
+              onClose={() => setWalkthroughOpen(false)}
             />
           )}
 
@@ -372,9 +509,19 @@ export const App: React.FC = () => {
                   <button
                     type="button"
                     className="pause-secondary-btn"
-                    onClick={() => controls?.toggleAudioMute?.()}
+                    onClick={() => {
+                      setPauseMenuOpen(false);
+                      setWalkthroughOpen(true);
+                    }}
                   >
-                    TOGGLE AUDIO
+                    CONTROLS WALKTHROUGH
+                  </button>
+                  <button
+                    type="button"
+                    className="pause-secondary-btn"
+                    onClick={handleToggleAudio}
+                  >
+                    {audioMuted ? 'AUDIO: MUTED' : 'AUDIO: ON'}
                   </button>
                   {Capacitor.isNativePlatform() ? (
                     <button

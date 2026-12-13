@@ -1,0 +1,437 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+
+export type WalkthroughDeviceMode = 'phone' | 'tablet' | 'desktop';
+export type WalkthroughSpotlightZone = 'movement' | 'powers' | 'flight' | 'vehicles' | 'hud';
+
+export const WALKTHROUGH_STORAGE_KEY = 'apex_ui_walkthrough_seen_v1';
+
+export function hasCompletedWalkthrough(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(WALKTHROUGH_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function markWalkthroughCompleted(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(WALKTHROUGH_STORAGE_KEY, '1');
+  } catch {
+    // Ignore storage write errors in private / restricted WebViews
+  }
+}
+
+export interface WalkthroughControlChip {
+  badge: string;
+  action: string;
+}
+
+export interface WalkthroughStepSpec {
+  id: string;
+  kicker: string;
+  title: string;
+  summary: string;
+  spotlight: WalkthroughSpotlightZone;
+  zoneLabel: string;
+  chips: readonly WalkthroughControlChip[];
+  tip: string;
+}
+
+export function getWalkthroughSteps(deviceMode: WalkthroughDeviceMode): readonly WalkthroughStepSpec[] {
+  const isTouch = deviceMode !== 'desktop';
+  const deviceLabel =
+    deviceMode === 'phone' ? 'MOBILE TOUCH' : deviceMode === 'tablet' ? 'TABLET TOUCH' : 'DESKTOP MOUSE & KEYBOARD';
+
+  if (isTouch) {
+    return [
+      {
+        id: 'move-look',
+        kicker: `${deviceLabel} · STEP 1 OF 5`,
+        title: '360° STREET MOVEMENT & CAMERA LOOK',
+        summary:
+          'Walk freely around massive skyscrapers, landmarks, and waterfront blocks using independent dual-thumb controls.',
+        spotlight: 'movement',
+        zoneLabel: 'LOWER-LEFT THUMBSTICK + SCREEN SWIPE',
+        chips: [
+          { badge: 'LEFT STICK', action: 'Walk, Strafe & Steer' },
+          { badge: 'SWIPE SCREEN', action: '360° Camera & Skyscraper Look-Up' },
+          { badge: 'PINCH 2 FINGERS', action: 'Zoom Camera In / Out' },
+          { badge: 'JUMP', action: 'Jump & Vault Low Walls' },
+        ],
+        tip: 'Every city block has unobstructed 360° sidewalks—swipe upward to crane the wide-angle camera up supertall towers.',
+      },
+      {
+        id: 'combat-powers',
+        kicker: `${deviceLabel} · STEP 2 OF 5`,
+        title: 'SUPERHUMAN COMBAT & CAR HURLING',
+        summary:
+          'Hold off fast zombie hordes and breach locked alley or estate gates with lightning, kinetic punches, and thrown vehicles.',
+        spotlight: 'powers',
+        zoneLabel: 'BOTTOM-RIGHT ACTION DOCK',
+        chips: [
+          { badge: 'HOLD BOLT', action: 'Forked Chain Lightning & Breach Gates' },
+          { badge: 'PUNCH', action: 'Rear-Cross Knockback Punch' },
+          { badge: 'LIFT CAR -> HURL', action: 'Hoist & Launch Cars, Buses or Carts' },
+          { badge: 'SLAM', action: 'Shockwave Meteor Strike' },
+        ],
+        tip: 'APEX cannot walk through cars—walk around them, sprint/punch to knock them aside, or tap LIFT CAR to hurl them.',
+      },
+      {
+        id: 'supersonic-flight',
+        kicker: `${deviceLabel} · STEP 3 OF 5`,
+        title: 'SUPERSONIC FLIGHT ACROSS 35 KM²',
+        summary:
+          'Launch from street canyons into unrestricted flight over Downtown, Ocean Drive, Star Island, and 18 skyline districts.',
+        spotlight: 'flight',
+        zoneLabel: 'FLIGHT & ALTITUDE CONTROLS',
+        chips: [
+          { badge: 'FLY / LAND', action: 'Toggle Takeoff or Street/Roof Landing' },
+          { badge: 'HOLD UP', action: 'Climb Above Supertall Spires' },
+          { badge: 'HOLD DOWN', action: 'Dive Back Toward Street Level' },
+          { badge: 'HOLD MACH', action: 'Supersonic Flight & Sprint Boost' },
+        ],
+        tip: 'You can also double-tap JUMP while airborne for instant takeoff and land atop any skyscraper helipad.',
+      },
+      {
+        id: 'vehicles-interiors',
+        kicker: `${deviceLabel} · STEP 4 OF 5`,
+        title: 'DRIVING VEHICLES & WALK-IN BUILDINGS',
+        summary:
+          'Context buttons appear automatically when you approach driveable vehicles or walk-in building interiors.',
+        spotlight: 'vehicles',
+        zoneLabel: 'CONTEXTUAL DRIVE & USE ACTIONS',
+        chips: [
+          { badge: 'DRIVE', action: 'Board Cars, Ferraris, Buses & SWAT APCs' },
+          { badge: 'DRIFT / TURBO', action: 'Handbrake Drift, Horn & Boost in Cars' },
+          { badge: 'EXIT', action: 'Step Out Onto the Nearest Clear Curb' },
+          { badge: 'USE', action: 'Ride Building Elevators & Clear Heat' },
+        ],
+        tip: 'Enter the Bank, City Hall, or Trauma Hospital and tap USE at the counter to restore HP and clear police Wanted stars.',
+      },
+      {
+        id: 'radar-settings',
+        kicker: `${deviceLabel} · STEP 5 OF 5`,
+        title: 'GPS RADAR, WEATHER & QUALITY GOVERNOR',
+        summary:
+          'Track threats on the top-right radar and customize time of day, tropical rainstorms, audio, and GPU quality anytime.',
+        spotlight: 'hud',
+        zoneLabel: 'TOP-RIGHT RADAR & UTILITY STRIP',
+        chips: [
+          { badge: 'SUNSET / NIGHT / NOON', action: 'Cycle Dynamic Time of Day' },
+          { badge: 'RAIN', action: 'Toggle Tropical Storm & Wet Roads' },
+          { badge: 'PAUSE', action: 'Auto / Low / Med / High Graphics' },
+          { badge: 'GUIDE', action: 'Replay This Walkthrough Anytime' },
+        ],
+        tip: 'AUTO graphics self-tunes resolution and effects for your phone or tablet to keep frame rates smooth.',
+      },
+    ];
+  }
+
+  return [
+    {
+      id: 'move-look',
+      kicker: `${deviceLabel} · STEP 1 OF 5`,
+      title: '360° STREET MOVEMENT & MOUSE AIM',
+      summary:
+        'Explore full-scale urban canyons, wraparound sidewalks, bridges, and interiors with responsive third-person controls.',
+      spotlight: 'movement',
+      zoneLabel: 'KEYBOARD MOVEMENT + POINTER LOCK',
+      chips: [
+        { badge: 'W / A / S / D', action: 'Walk, Strafe & Steer Vehicles' },
+        { badge: 'CLICK VIEWPORT', action: 'Lock Mouse Aim & Look Up Skyscrapers' },
+        { badge: 'SCROLL WHEEL', action: 'Zoom Camera In / Out' },
+        { badge: 'SPACE / SHIFT', action: 'Jump / Vault Obstacles & Sprint' },
+      ],
+      tip: 'Press [Esc] once to release the mouse cursor, or press [P] / [Esc] to open the Pause & Graphics menu.',
+    },
+    {
+      id: 'combat-powers',
+      kicker: `${deviceLabel} · STEP 2 OF 5`,
+      title: 'SUPERHUMAN COMBAT & CAR HURLING',
+      summary:
+        'Unleash forked chain lightning, clean kinetic punches, car-throwing strength, and meteor shockwaves.',
+      spotlight: 'powers',
+      zoneLabel: 'MOUSE & POWER HOTKEYS',
+      chips: [
+        { badge: 'LEFT CLICK [LMB]', action: 'Chain Lightning & Blast Locked Gates' },
+        { badge: 'RIGHT CLICK [RMB]', action: 'Rear-Cross Knockback Punch' },
+        { badge: '[E] LIFT / HURL', action: 'Hoist Cars, Trucks, Buses & Left-Click Throw' },
+        { badge: '[G] METEOR SLAM', action: 'Ground-Shattering Shockwave Strike' },
+      ],
+      tip: 'Locked iron alley gates, estate gates, and building doors shatter open when struck with lightning or punches.',
+    },
+    {
+      id: 'supersonic-flight',
+      kicker: `${deviceLabel} · STEP 3 OF 5`,
+      title: 'SUPERSONIC FLIGHT ACROSS 35 KM²',
+      summary:
+        'Soar from street-level arcades to 500m supertall spires and across 18 skyline districts without boundaries.',
+      spotlight: 'flight',
+      zoneLabel: 'FLIGHT & MACH BOOST KEYS',
+      chips: [
+        { badge: '[F] FLY / LAND', action: 'Toggle Flight or Touch Down Cleanly' },
+        { badge: 'HOLD [SPACE]', action: 'Ascend Vertically' },
+        { badge: 'HOLD [C]', action: 'Descend Toward Streets or Helipads' },
+        { badge: 'HOLD [SHIFT]', action: 'Engage Mach Supersonic Flight' },
+      ],
+      tip: 'Double-tapping [Space] while already in mid-air also engages flight without interrupting normal street jumps.',
+    },
+    {
+      id: 'vehicles-interiors',
+      kicker: `${deviceLabel} · STEP 4 OF 5`,
+      title: 'DRIVING VEHICLES & WALK-IN BUILDINGS',
+      summary:
+        'Commandeer street vehicles or step inside multi-story landmarks, skyscraper lobbies, bodegas, and clubs.',
+      spotlight: 'vehicles',
+      zoneLabel: 'VEHICLE & INTERIOR INTERACTION',
+      chips: [
+        { badge: '[V] ENTER / EXIT', action: 'Drive Cars, Ferraris, Buses & SWAT APCs' },
+        { badge: '[SPACE] / [H]', action: 'Handbrake Drift & Horn While Driving' },
+        { badge: '[Q] INTERACT', action: 'Ride Lobby Elevators to Supertall Roofs' },
+        { badge: 'SAFE HARBORS', action: 'Clear Wanted Stars at Bank, City Hall & Hospital' },
+      ],
+      tip: 'Walk around parked cars on sidewalks, or sprint/punch into stalled traffic to shove vehicles out of your path.',
+    },
+    {
+      id: 'radar-settings',
+      kicker: `${deviceLabel} · STEP 5 OF 5`,
+      title: 'GPS RADAR, WEATHER & QUALITY GOVERNOR',
+      summary:
+        'Monitor nearby landmarks, police, and infected on the GPS radar while controlling atmosphere and GPU quality.',
+      spotlight: 'hud',
+      zoneLabel: 'WORLD ATMOSPHERE & HUD CONTROLS',
+      chips: [
+        { badge: '[T] TIME OF DAY', action: 'Cycle Vice Sunset, Neon Night & Noon' },
+        { badge: '[R] RAINSTORM', action: 'Toggle Tropical Rain & Wet Asphalt' },
+        { badge: '[P] PAUSE MENU', action: 'Auto / Low / Med / High Quality & Audio' },
+        { badge: 'GUIDE [?]', action: 'Reopen This Walkthrough Anytime' },
+      ],
+      tip: 'Click GUIDE [?] in the top-right corner or inside the Pause menu whenever you want a quick controls refresher.',
+    },
+  ];
+}
+
+export interface UiWalkthroughOverlayProps {
+  deviceMode: WalkthroughDeviceMode;
+  onClose: () => void;
+  onStepChange?: (zone: WalkthroughSpotlightZone) => void;
+}
+
+export const UiWalkthroughOverlay: React.FC<UiWalkthroughOverlayProps> = ({
+  deviceMode,
+  onClose,
+  onStepChange,
+}) => {
+  const [previewMode, setPreviewMode] = useState<WalkthroughDeviceMode>(deviceMode);
+  useEffect(() => {
+    setPreviewMode(deviceMode);
+  }, [deviceMode]);
+
+  const steps = getWalkthroughSteps(previewMode);
+  const [stepIndex, setStepIndex] = useState(0);
+  const primaryBtnRef = useRef<HTMLButtonElement | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const safeIndex = Math.min(steps.length - 1, Math.max(0, stepIndex));
+  const current = steps[safeIndex];
+  const isLastStep = safeIndex === steps.length - 1;
+
+  useEffect(() => {
+    onStepChange?.(current.spotlight);
+  }, [current.spotlight, onStepChange]);
+
+  useEffect(() => {
+    if (previewMode === 'desktop') {
+      primaryBtnRef.current?.focus();
+    }
+  }, [previewMode]);
+
+  const finishAndClose = useCallback(() => {
+    markWalkthroughCompleted();
+    onClose();
+  }, [onClose]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        finishAndClose();
+      } else if (e.code === 'ArrowRight' || e.code === 'Enter') {
+        e.preventDefault();
+        e.stopPropagation();
+        if (safeIndex < steps.length - 1) {
+          setStepIndex((i) => Math.min(steps.length - 1, i + 1));
+        } else {
+          finishAndClose();
+        }
+      } else if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        e.stopPropagation();
+        setStepIndex((i) => Math.max(0, i - 1));
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [finishAndClose, safeIndex, steps.length]);
+
+  const applySwipeDelta = (dx: number, dy: number) => {
+    if (Math.abs(dx) >= 44 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+      if (dx < 0 && safeIndex < steps.length - 1) {
+        setStepIndex((i) => Math.min(steps.length - 1, i + 1));
+      } else if (dx > 0 && safeIndex > 0) {
+        setStepIndex((i) => Math.max(0, i - 1));
+      }
+    }
+  };
+
+  const handleCardPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    if (e.pointerType === 'mouse') return;
+    swipeStartRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handleCardPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    if (!start || e.pointerType === 'mouse') return;
+    applySwipeDelta(e.clientX - start.x, e.clientY - start.y);
+  };
+
+  const handleCardTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    const t = e.touches[0];
+    if (t) swipeStartRef.current = { x: t.clientX, y: t.clientY };
+  };
+
+  const handleCardTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = swipeStartRef.current;
+    swipeStartRef.current = null;
+    const t = e.changedTouches[0];
+    if (!start || !t) return;
+    applySwipeDelta(t.clientX - start.x, t.clientY - start.y);
+  };
+
+  const showingTouch = previewMode !== 'desktop';
+
+  return (
+    <div
+      className="walkthrough-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="walkthrough-step-title"
+      data-testid="ui-walkthrough-dialog"
+      data-device-mode={previewMode}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <div
+        className="walkthrough-card"
+        onPointerDown={handleCardPointerDown}
+        onPointerUp={handleCardPointerUp}
+        onTouchStart={handleCardTouchStart}
+        onTouchEnd={handleCardTouchEnd}
+      >
+        <div className="walkthrough-header">
+          <div className="walkthrough-header-badges">
+            <span className="walkthrough-kicker">{current.kicker}</span>
+            <span className="walkthrough-zone-pill">{current.zoneLabel}</span>
+          </div>
+          <div className="walkthrough-header-actions">
+            <div className="walkthrough-mode-switch" role="group" aria-label="Control scheme preview">
+              <button
+                type="button"
+                className={`walkthrough-mode-btn ${showingTouch ? 'active' : ''}`}
+                aria-pressed={showingTouch}
+                onClick={() => setPreviewMode(deviceMode === 'tablet' ? 'tablet' : 'phone')}
+              >
+                TOUCH
+              </button>
+              <button
+                type="button"
+                className={`walkthrough-mode-btn ${!showingTouch ? 'active' : ''}`}
+                aria-pressed={!showingTouch}
+                onClick={() => setPreviewMode('desktop')}
+              >
+                KEYS
+              </button>
+            </div>
+            <button
+              type="button"
+              className="walkthrough-skip-btn"
+              aria-label="Skip walkthrough"
+              onClick={finishAndClose}
+            >
+              SKIP
+            </button>
+          </div>
+        </div>
+
+        <div className="walkthrough-body">
+          <div className="walkthrough-copy">
+            <h2 id="walkthrough-step-title">{current.title}</h2>
+            <p className="walkthrough-summary">{current.summary}</p>
+            <div className="walkthrough-tip-box">
+              <span className="walkthrough-tip-tag">TIP</span>
+              <span>{current.tip}</span>
+            </div>
+          </div>
+
+          <div className="walkthrough-chips-grid" role="list" aria-label="Step controls">
+            {current.chips.map((chip) => (
+              <div key={chip.badge} className="walkthrough-chip" role="listitem">
+                <span className="walkthrough-chip-badge">{chip.badge}</span>
+                <span className="walkthrough-chip-action">{chip.action}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="walkthrough-footer">
+          <div className="walkthrough-dots" role="tablist" aria-label="Walkthrough steps">
+            {steps.map((s, idx) => {
+              const active = idx === safeIndex;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  aria-label={`Step ${idx + 1}: ${s.title}`}
+                  className={`walkthrough-dot ${active ? 'active' : ''}`}
+                  onClick={() => setStepIndex(idx)}
+                />
+              );
+            })}
+          </div>
+
+          <div className="walkthrough-nav-btns">
+            {safeIndex > 0 && (
+              <button
+                type="button"
+                className="walkthrough-nav-secondary"
+                onClick={() => setStepIndex((i) => Math.max(0, i - 1))}
+              >
+                BACK
+              </button>
+            )}
+            <button
+              ref={primaryBtnRef}
+              type="button"
+              className="walkthrough-nav-primary"
+              onClick={() => {
+                if (!isLastStep) {
+                  setStepIndex((i) => Math.min(steps.length - 1, i + 1));
+                } else {
+                  finishAndClose();
+                }
+              }}
+            >
+              {isLastStep ? 'START PLAYING' : 'NEXT'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

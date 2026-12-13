@@ -144,11 +144,15 @@ function buildWalkSegments(): CrowdSegment[] {
   for (const c of ROAD_CORRIDORS) {
     const isCore = Math.abs(c.coord) <= 640 && c.minAlong >= -2080 && c.maxAlong <= 1840;
     const w = isCore ? 3.8 : 1.1;
-    // Keep calm sidewalk walkers inside concrete block sidewalk stretches (between 80m intersections)
-    for (let blockStart = c.minAlong + 17; blockStart <= c.maxAlong - 63; blockStart += 80) {
-      const blockEnd = Math.min(c.maxAlong - 17, blockStart + 46);
+    // Keep calm sidewalk walkers inside the 360° concrete promenade corridor (clear of 14.65m bus shelters & 19.2m building walls)
+    for (let blockStart = c.minAlong + 18; blockStart <= c.maxAlong - 62; blockStart += 80) {
+      const blockEnd = Math.min(c.maxAlong - 18, blockStart + 44);
       if (blockEnd - blockStart < 14) continue;
-      for (const side of [-15.4, 15.4]) {
+      for (const baseSide of [-16.9, 16.9]) {
+        const side =
+          c.axis === 'z' && c.coord === 0 && baseSide < 0 && Math.abs(blockStart) <= 380
+            ? -17.35
+            : baseSide;
         if (c.axis === 'z') {
           segs.push({
             x0: c.coord + side,
@@ -262,7 +266,7 @@ export function buildAmbientCityCrowds(
   for (let i = 0; i < count; i++) {
     const seg = pickSegment();
     const t = rand();
-    const lateral = (rand() - 0.5) * (seg.isBeach ? 14 : 2.1);
+    const lateral = (rand() - 0.5) * (seg.isBeach ? 14 : 1.75);
     const sx = seg.x1 - seg.x0;
     const sz = seg.z1 - seg.z0;
     const slen = Math.hypot(sx, sz) || 1;

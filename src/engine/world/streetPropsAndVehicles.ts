@@ -315,14 +315,18 @@ export function buildStreetPropsAndAtmosphere(
 
     for (let z = zMin; z <= zMax; z += step) {
       if (Math.abs(z % 80) < 20) continue;
-      if (ax === 0 && Math.abs(z) < 34) continue;
+      if (ax === 0 && Math.abs(z) < 64) continue;
       if (isReservedCorridorBlock(ax, z)) continue;
       if (rand() < 0.38) continue;
 
       const side = rand() > 0.5 ? 1 : -1;
+      const candX = ax + side * 11.35;
+      if (vehiclePlacements.some((p) => Math.abs(p.x - candX) < 3.4 && Math.abs(p.z - z) < 12.5)) {
+        continue;
+      }
       const kind = pickKind(rand(), isOceanDr);
       vehiclePlacements.push({
-        x: ax + side * 11.35,
+        x: candX,
         y: 0,
         z,
         rotY: side > 0 ? 0 : Math.PI,

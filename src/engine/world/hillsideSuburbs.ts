@@ -982,11 +982,11 @@ export function buildHillsideSuburbs(
   flush(
     modernWalls,
     createBoxFacadeMaterial(texLoader, {
-      bayW: 3.2,
-      winFrac: 0.78,
-      storyH: 3.4,
-      winBottom: 0.3,
-      winTop: 3.0,
+      bayW: 4.4,
+      winFrac: 0.80,
+      storyH: 4.85,
+      winBottom: 0.38,
+      winTop: 4.35,
       litChance: 0.16,
       roofColor: new THREE.Color(0x55524d),
       glassTint: new THREE.Color(0x0e1a22),
@@ -997,11 +997,11 @@ export function buildHillsideSuburbs(
   flush(
     villaWalls,
     createBoxFacadeMaterial(texLoader, {
-      bayW: 3.4,
-      winFrac: 0.4,
-      storyH: 3.2,
-      winBottom: 0.95,
-      winTop: 2.55,
+      bayW: 4.2,
+      winFrac: 0.44,
+      storyH: 4.45,
+      winBottom: 1.05,
+      winTop: 3.45,
       arched: false,
       litChance: 0.2,
       roofColor: new THREE.Color(0x6b5546),

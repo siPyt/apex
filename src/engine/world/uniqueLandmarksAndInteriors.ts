@@ -50,6 +50,9 @@ export interface EnterableShellOptions {
   awningColor?: THREE.Color;
   theme: InteriorTheme;
   skipOuterRoofVisual?: boolean;
+  elevatorRoofY?: number;
+  elevatorRoofX?: number;
+  elevatorRoofZ?: number;
 }
 
 interface BoxEntry {
@@ -1151,7 +1154,9 @@ export function createLandmarkAndInteriorBuilder(
       maxZ: z + d * 0.5 - wallT * 0.75,
       floorY: 0,
       ceilY,
-      roofY: totalH,
+      roofY: opts.elevatorRoofY ?? totalH,
+      ...(opts.elevatorRoofX !== undefined ? { roofX: opts.elevatorRoofX } : {}),
+      ...(opts.elevatorRoofZ !== undefined ? { roofZ: opts.elevatorRoofZ } : {}),
       cx: x,
       cz: z,
       rotY,
@@ -1241,6 +1246,9 @@ export function createLandmarkAndInteriorBuilder(
         trimColor: new THREE.Color(0xf2ede4),
         awningColor: new THREE.Color(0x85683a),
         theme: 'bank',
+        elevatorRoofY: 228.5,
+        elevatorRoofX: bx + 1.5,
+        elevatorRoofZ: bz + 10.2,
       });
       // Grand West Portico Steps & 6 Colossal 18.6m Fluted Limestone Columns facing Avenue x = 0!
       shellStoneBoxes.push({ x: bx - 17.8, y: 0.18, z: bz, w: 4.6, h: 0.36, d: 31, color: new THREE.Color(0xded8cc) });
@@ -1300,6 +1308,9 @@ export function createLandmarkAndInteriorBuilder(
     {
       const bx = 40;
       const bz = -40;
+      const floors = 48;
+      const floorH = 4.85;
+      const roofY = 14.7 + floors * floorH;
       addEnterableBuilding({
         x: bx,
         z: bz,
@@ -1314,9 +1325,9 @@ export function createLandmarkAndInteriorBuilder(
         trimColor: new THREE.Color(0xf4f1ea),
         awningColor: new THREE.Color(0x0f172a),
         theme: 'lobby',
+        elevatorRoofY: roofY,
+        elevatorRoofZ: bz - 11.8,
       });
-      const floors = 48;
-      const floorH = 4.85;
       for (let f = 0; f < floors; f++) {
         const y = 14.7 + f * floorH;
         const twist = f * 0.042;
@@ -1342,7 +1353,6 @@ export function createLandmarkAndInteriorBuilder(
           color: new THREE.Color(0xf1efe9),
         });
       }
-      const roofY = 14.7 + floors * floorH;
       const crownRing = new THREE.Mesh(
         new THREE.TorusGeometry(13.2, 0.65, 10, 32),
         new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.24, metalness: 0.78 }),
@@ -1379,6 +1389,7 @@ export function createLandmarkAndInteriorBuilder(
         wallColor: new THREE.Color(0xd5d9de),
         awningColor: new THREE.Color(0x0284c7),
         theme: 'lobby',
+        elevatorRoofY: 236.5,
       });
       // Lower glass shaft (`y = 15.5 .. 94`)
       shellGlassBoxes.push({ x: bx, y: 54.75, z: bz, w: 39.6, h: 78.5, d: 26, color: new THREE.Color(0x9ac4d8) });
@@ -1429,6 +1440,7 @@ export function createLandmarkAndInteriorBuilder(
         trimColor: new THREE.Color(0x1e3a8a),
         awningColor: new THREE.Color(0x172554),
         theme: 'precinct',
+        elevatorRoofY: 123.0,
       });
       // 22-Story VCPD Metro Headquarters Tower rising above the Precinct Podium (`y = 24 .. 122m`)
       shellGlassBoxes.push({ x: bx - 3, y: 73.0, z: bz - 4, w: 25, h: 98, d: 20, color: new THREE.Color(0x93b8d4) });
@@ -1484,6 +1496,8 @@ export function createLandmarkAndInteriorBuilder(
         trimColor: new THREE.Color(0x5eead4),
         awningColor: new THREE.Color(0xbe185d),
         theme: 'club',
+        elevatorRoofY: 104.0,
+        elevatorRoofX: bx + 2,
       });
       // Stepped Streamline-Moderne Resort Hotel Tower (`y = 28 .. 104m`) + 124m Vertical Neon Blade Spire!
       shellStuccoBoxes.push(
@@ -1618,6 +1632,8 @@ export function createLandmarkAndInteriorBuilder(
         trimColor: new THREE.Color(0xcbd5e1),
         awningColor: new THREE.Color(0xdc2626),
         theme: 'hospital',
+        elevatorRoofY: 157.0,
+        elevatorRoofX: bx + 2,
       });
       // 30-Story Regional Medical Hospital Glass/Stone Tower (`y = 25 .. 156m`) + Glowing Red Medical Cross!
       shellGlassBoxes.push({ x: bx + 2, y: 90.5, z: bz, w: 30, h: 131, d: 28, color: new THREE.Color(0xb8d8e8) });
@@ -1651,6 +1667,8 @@ export function createLandmarkAndInteriorBuilder(
         trimColor: new THREE.Color(0x0f172a),
         awningColor: new THREE.Color(0xe11d48),
         theme: 'chop_shop',
+        elevatorRoofY: 137.0,
+        elevatorRoofZ: bz - 3,
       });
       // Corporate Glass Luxury Tower rising above the Exotic Motors Atrium (`y = 18.5 .. 136m`)
       shellGlassBoxes.push({ x: bx, y: 77.25, z: bz - 3, w: 28, h: 117.5, d: 22, color: new THREE.Color(0xa6c8dc) });

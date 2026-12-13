@@ -58,6 +58,8 @@ export interface InteriorZone {
   floorY: number;
   ceilY: number;
   roofY: number;
+  roofX?: number;
+  roofZ?: number;
   cx: number;
   cz: number;
   rotY: number;
@@ -752,7 +754,7 @@ const EXOTIC_CAR_PRESETS = [
 ];
 
 let sharedFerrariAOMat: THREE.MeshBasicMaterial | null = null;
-const ferrariAOGeo = new THREE.PlaneGeometry(0.74 * 4.2, 1.46 * 4.2);
+const ferrariAOGeo = new THREE.PlaneGeometry(2.56, 5.82);
 ferrariAOGeo.rotateX(-Math.PI / 2);
 
 /**

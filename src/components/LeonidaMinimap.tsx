@@ -11,6 +11,7 @@ interface LeonidaMinimapProps {
   streetName: string;
 }
 
+const RADAR_LOGICAL_SIZE = 132;
 const RADAR_RADIUS_PX = 64;
 const RADAR_RANGE_M = 165;
 
@@ -31,12 +32,24 @@ export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const w = canvas.width;
-    const h = canvas.height;
+    const dpr =
+      typeof window !== 'undefined' ? Math.min(2, Math.max(1, window.devicePixelRatio || 1)) : 1;
+    const backingSize = Math.round(RADAR_LOGICAL_SIZE * dpr);
+    if (canvas.width !== backingSize || canvas.height !== backingSize) {
+      canvas.width = backingSize;
+      canvas.height = backingSize;
+    }
+
+    const w = RADAR_LOGICAL_SIZE;
+    const h = RADAR_LOGICAL_SIZE;
     const cx = w * 0.5;
     const cy = h * 0.5;
     const pxPerM = RADAR_RADIUS_PX / RADAR_RANGE_M;
 
+    ctx.save();
+    if (typeof ctx.setTransform === 'function') {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
     ctx.clearRect(0, 0, w, h);
 
     ctx.save();
@@ -66,18 +79,24 @@ export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = ({
       ctx.fillRect(oceanScreenX - 65 * pxPerM, -220, 65 * pxPerM, 440);
     }
 
-    // Major 80m grid roads & blocks around player
+    // Major 80m grid roads, 360-degree walkable sidewalk aprons, & inner building footprints around player
     const minGX = Math.floor((playerX - 240) / 80) * 80;
     const maxGX = Math.ceil((playerX + 240) / 80) * 80;
     const minGZ = Math.floor((playerZ - 240) / 80) * 80;
     const maxGZ = Math.ceil((playerZ + 240) / 80) * 80;
 
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
     for (let bx = minGX; bx <= maxGX; bx += 80) {
       for (let bz = minGZ; bz <= maxGZ; bz += 80) {
-        const sx = (bx + 14 - playerX) * pxPerM;
-        const sz = (bz + 14 - playerZ) * pxPerM;
-        ctx.fillRect(sx, sz, 52 * pxPerM, 52 * pxPerM);
+        // Outer 360-degree walkable sidewalk perimeter apron (53.6m x 53.6m)
+        const swX = (bx + 13.2 - playerX) * pxPerM;
+        const swZ = (bz + 13.2 - playerZ) * pxPerM;
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.11)';
+        ctx.fillRect(swX, swZ, 53.6 * pxPerM, 53.6 * pxPerM);
+        // Inner monumental building footprint (~41.4m x 41.4m)
+        const bldgX = (bx + 19.3 - playerX) * pxPerM;
+        const bldgZ = (bz + 19.3 - playerZ) * pxPerM;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
+        ctx.fillRect(bldgX, bldgZ, 41.4 * pxPerM, 41.4 * pxPerM);
       }
     }
 
@@ -173,6 +192,7 @@ export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = ({
     ctx.textBaseline = 'middle';
     ctx.fillText('N', nx, ny + 0.5);
 
+    ctx.restore();
     ctx.restore();
   }, [playerX, playerZ, playerHeading, wantedLevel, wantedEvading, blips]);
 

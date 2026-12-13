@@ -1,67 +1,72 @@
 ================================================================================
 APEX SOVEREIGN: LEONIDA OUTBREAK — PROJECT STATUS & NEXT STEPS
-Saved: December 12, 2026
+Saved: December 13, 2026
 Project Folder: c:\Users\cfree\OneDrive\Desktop\apex
 ================================================================================
 
 1. CURRENT STATUS SUMMARY
 --------------------------------------------------------------------------------
-- All running tools/processes (Android Studio 2026.2.3, Android Emulator, ADB,
-  and Gradle daemons) have been cleanly shut down.
-- All 19 unit test suites (109 / 109 tests) are passing.
-- Both the Web/Vercel build (dist/) and the signed Google Play Store Android
-  App Bundle (.aab) are built, verified, and ready for launch at $2.99 USD.
+- All 20 unit test suites (115 / 115 tests) are passing.
+- Both the Web/Vercel production build (dist/) and the Android Studio debug APK
+  + signed Google Play Store Android App Bundle (.aab) are freshly synced,
+  built, verified, and ready for launch at $2.99 USD.
 
-2. COMPLETED FEATURES & FIXES IN THIS SESSION
+2. COMPLETED FEATURES & REALISM UPGRADES
 --------------------------------------------------------------------------------
-- APEX Cape & Realism:
-  * APEX's black cape extends flush all the way up his back to the nape of his
-    neck and tucks cleanly during supersonic flight.
-  * Every civilian turned into a zombie transforms into one of your custom
-    Tripo3D zombie models (sprinter, leaper, brute, shambler, stalker).
+- Massive Real-World Building Proportions & 360-Degree Walkable Sidewalks:
+  * Rescaled all city buildings to authentic person-to-building proportions:
+    Downtown supertalls (225m–519m), spawn landmarks (Federal Reserve Bank
+    228.5m, Solaris Helical Tower 247.5m, Atlantis Sky-Court Arch 236.5m,
+    Leonida City Hall 78m dome, VCPD HQ 123m, Regional Medical Center 157m,
+    Vice Exotic Motors 137m), 11 Tripo3D glass skyscrapers (174m–264m atop
+    9.2m granite/bronze colonnade podiums), outer resort islands, 340m Airport
+    Concourse + 96m Control Tower + 48m jetliners, and 18 outer skyline
+    districts (1,460m–2,450m footprints).
+  * Rescaled all facade shaders & 3D architectural trim to true human story
+    heights (6.5m–8.4m double-height ground arcades, 4.35m–4.85m upper stories,
+    4-sided showcase windows, awnings, spandrel friezes, and balconies).
+  * Every city block is ringed by unobstructed 360-degree walkable concrete
+    sidewalks (`±16.85m` pedestrian promenade clear of curb furniture & walls),
+    and every walk-in skyscraper/landmark elevator delivers APEX cleanly onto
+    its true upper rooftop or observation terrace.
+  * Upgraded 2x Retina GPS Radar (`LeonidaMinimap.tsx`) renders both the outer
+    360-degree sidewalk ring and inner building footprint on every city block,
+    and wide-angle third-person street camera frames towering facades upward.
+
+- Enlarged Hyper-Detailed Vehicles, Seated Drivers & OBB Collisions:
+  * Scaled all street, traffic, parked, Ferrari (`5.24m`), SWAT BearCat APC
+    (`6.55m`), Tripo3D, pickup (`6.36m`), box truck (`9.08m`), and transit bus
+    (`12.25m`) fleets to full real-world person-to-vehicle proportions with
+    merged 3D hood power-domes, grilles, splitters, diffusers, B/C-pillars,
+    dashboards, steering wheels, seated drivers, and ground-contact AO shadows.
   * Impenetrable swept wall collisions + rounded-OBB car collisions for APEX,
-    civilians, police/SWAT, and zombies. APEX glides around cars at glancing
-    angles, shoves stalled cars when walking into them, and knocks cars out of
-    the way when sprinting, flying low, or punching them.
+    civilians, police/SWAT, and zombies (gliding around fenders, shoving stalled
+    cars, or knocking/hurling cars out of the way).
 
-- Web (Vercel) Login Gate & Live Loading Screen:
-  * Vercel Routing Middleware (middleware.ts) + React fallback gate enforcing
-    username: admin123 / password: admin123 on web deployments.
-  * Public /assets/privacy.html and /manifest.webmanifest stay open without
-    login so Google Play's compliance crawler can verify your privacy policy.
-  * Native Android/iOS Capacitor builds bypass the web login gate automatically.
-  * Full-screen live progress loading screen (GameLoadingScreen.tsx) tracks HDR
-    init, city generation, 3D GLB model streaming, and shader compilation.
+- Glitch-Free Responsive UI Walkthrough (Mobile, Tablet, Desktop & Android):
+  * 5-step interactive `UiWalkthroughOverlay.tsx` tailored automatically to
+    Mobile Phone Touch, Tablet Touch, and Desktop Mouse/Keyboard, with live
+    `TOUCH` / `KEYS` preview switching, horizontal touch-swipe navigation,
+    keyboard arrow/Enter/Esc support, Android hardware Back-button completion,
+    HUD zone spotlighting, automatic touch-latch release when modals open, and
+    replayable `GUIDE` / `GUIDE [?]` buttons on both HUD and Pause Menu.
 
-- Always-Horizontal (Edge-to-Edge Widescreen Landscape):
-  * Native Android locked to horizontal widescreen (sensorLandscape +
-    resizeableActivity="false" + shortEdges camera-cutout full-bleed + hidden
-    system bars in MainActivity.java and values-v28/styles.xml).
-  * Native Capacitor platform detection wired into touch controls & mobile GPU
-    DPR governor so Android phones, tablets, Chromebooks, emulators, and Google
-    Play Robo-testers always get the thumb joystick and touch power buttons
-    (never desktop LMB/RMB labels).
-  * Android Studio AVDs (Pixel_7_API_33 & Nexus_6_API_33A) configured with
-    4 GB RAM (hw.ramSize=4096) and horizontal boot (hw.initialOrientation=landscape).
-  * Web/PWA manifest locked to landscape + mobile portrait rotate guard overlay.
-
-- Android Studio 2026.2.3 + Google Play Store ($2.99 USD) Readiness:
-  * Upgraded Android Studio to 2026.2.3 and pinned Gradle 8.14.3 / AGP 8.13.0
-    (compileSdk = 36, targetSdk = 36) to Eclipse Adoptium JDK 21 in both
-    Android Studio and VS Code (fixing Java 25 class version 69 & Gradle 9.8
-    node_modules conflicts).
-  * Linked root Antigravity and Android Studio's embedded Antigravity via
-    shared AGENTS.md and android/AGENTS.md.
-  * Remastered all 5 mipmap density buckets of ic_launcher_foreground.png inside
-    Android's 66dp/108dp safe zone over a seamless neon-storm background layer,
-    plus smooth anti-aliased ic_launcher_round.png icons.
-  * Hardened R8/ProGuard keep rules (android/app/proguard-rules.pro) and
-    verified automatic R8 proguard.map embedding inside app-release.aab.
+- Web (Vercel) Login Gate, Loading Screen & Always-Horizontal Android Studio:
+  * Vercel Routing Middleware (`middleware.ts`) + React fallback gate enforcing
+    `admin123` / `admin123` on web deployments while keeping `/assets/privacy.html`
+    public for Google Play compliance crawlers (bypassed automatically on native
+    Android/iOS Capacitor builds).
+  * Native Android locked to horizontal widescreen (`sensorLandscape`,
+    `resizeableActivity="false"`, edge-to-edge camera-cutout full-bleed) and
+    pinned to Eclipse Adoptium JDK 21 + Gradle 8.14.3 / AGP 8.13.0 (`targetSdk 36`).
 
 3. GOOGLE PLAY STORE UPLOAD FILES (READY ON DISK)
 --------------------------------------------------------------------------------
 - Signed App Bundle (.aab) to upload in Play Console:
   c:\Users\cfree\OneDrive\Desktop\apex\android\app\build\outputs\bundle\release\app-release.aab
+
+- Debug APK for direct device/emulator testing in Android Studio:
+  c:\Users\cfree\OneDrive\Desktop\apex\android\app\build\outputs\apk\debug\app-debug.apk
 
 - Store Graphics, Screenshots & Copy-Paste Guide:
   c:\Users\cfree\OneDrive\Desktop\apex\play-store\
@@ -70,31 +75,16 @@ Project Folder: c:\Users\cfree\OneDrive\Desktop\apex
     * icon-512x512.png                  (512x512 Play Store App Icon)
     * feature-graphic-1024x500.png      (1024x500 24-bit Feature Graphic)
     * mapping.txt                       (Standalone backup of embedded R8 map)
-    * screenshots\phone-landscape-1.png         (1920x1080 16:9 24-bit RGB)
-    * screenshots\phone-landscape-2.png         (1920x1080 16:9 24-bit RGB)
-    * screenshots\tablet-7inch-landscape-1.png  (1920x1080 16:9 24-bit RGB)
-    * screenshots\tablet-7inch-landscape-2.png  (1920x1080 16:9 24-bit RGB)
-    * screenshots\tablet-10inch-landscape-1.png (2560x1440 16:9 24-bit RGB)
-    * screenshots\tablet-10inch-landscape-2.png (2560x1440 16:9 24-bit RGB)
+    * screenshots\phone-landscape-1..2.png
+    * screenshots\tablet-7inch-landscape-1..2.png
+    * screenshots\tablet-10inch-landscape-1..2.png
 
-- IMPORTANT BACKUP REMINDER:
-  Keep a safe off-PC backup of the release keystore file referenced in:
-  c:\Users\cfree\OneDrive\Desktop\apex\android\keystore.properties
-  (It is intentionally gitignored for security; Google Play requires the same
-  upload key for future updates.)
-
-4. WHERE TO PICK UP NEXT TIME
+4. QUICK COMMANDS
 --------------------------------------------------------------------------------
-1) Push latest commits to GitHub/Vercel (`git push`) so your Vercel login gate
-   (`admin123` / `admin123`) and public privacy policy URL
-   (`https://<your-vercel-domain>/assets/privacy.html`) are live online.
-2) Open https://play.google.com/console -> Create app (Game, Paid: $2.99 USD) ->
-   follow play-store\PLAY_STORE_SUBMISSION.md to upload your graphics and
-   `app-release.aab`.
-3) Quick Commands Whenever You Make Future Game Edits:
-   - Run local web dev server:          npm run dev
-   - Run unit tests:                    npm test
-   - Sync web changes to Android:       npm run cap:sync
-   - Rebuild signed Play Store .aab:    npm run android:bundle
-   - Open Android Studio project:       npx cap open android
+- Run local web dev server:          npm run dev
+- Run unit tests:                    npm test
+- Build web production bundle:       npm run build
+- Sync web changes to Android:       npx cap sync android
+- Rebuild signed Play Store .aab:    npm run android:bundle
+- Open Android Studio project:       npx cap open android
 ================================================================================

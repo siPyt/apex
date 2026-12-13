@@ -494,8 +494,12 @@ export function pickSidewalkWalkSpots(
     if (maxSeg <= minSeg) continue;
 
     for (let along = Math.ceil(minSeg / 26) * 26; along <= maxSeg; along += 26) {
-      if (Math.abs(((along % 80) + 80) % 80) < 16) continue;
-      for (const side of [-15.6, 15.6]) {
+      if (Math.abs(((along % 80) + 80) % 80) < 18) continue;
+      for (const baseSide of [-16.85, 16.85]) {
+        const side =
+          c.axis === 'z' && c.coord === 0 && baseSide < 0 && Math.abs(along) <= 360
+            ? -17.35
+            : baseSide;
         const sx = c.axis === 'z' ? c.coord + side : along;
         const sz = c.axis === 'z' ? along : c.coord + side;
         const d = Math.hypot(sx - px, sz - pz);

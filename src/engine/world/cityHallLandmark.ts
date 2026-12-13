@@ -1133,7 +1133,7 @@ export function buildCityHallLandmark(
   }
   emissiveBoxes.push({ x: cx, y: 6.85, z: cz + 16.75, w: 1.6, h: 1.6, d: 0.12, color: goldCol });
 
-  // Register Full City Hall Multi-Story Interior Zone (both ground & 2nd floor stay indoor ambient & trigger Elevator to Clock Tower Dome!)
+  // Register Full City Hall Multi-Story Interior Zone (both ground & 2nd floor stay indoor ambient & trigger Elevator to North Balustrade Roof Terrace!)
   registerInterior?.({
     minX: cx - 21.4,
     maxX: cx + 21.4,
@@ -1141,7 +1141,9 @@ export function buildCityHallLandmark(
     maxZ: cz + 17.4,
     floorY: 0,
     ceilY: 11.4,
-    roofY: 39.5,
+    roofY: 14.1,
+    roofX: cx,
+    roofZ: cz - 13.5,
     cx,
     cz: cz - 6.0,
     rotY: 0,

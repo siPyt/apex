@@ -1358,9 +1358,9 @@ export function buildLandmarksAndDistricts(
         decoBlocks.push({
           x: fx,
           z: fz,
-          w: 36,
-          h: 16 + rand() * 18,
-          d: 42,
+          w: 39.2,
+          h: 28 + rand() * 32,
+          d: 40.8,
           color: pastelDecoPalette[Math.floor(rand() * pastelDecoPalette.length)],
           neonColor: neonPalette[Math.floor(rand() * neonPalette.length)],
           hasRoofPool: rand() > 0.35,
@@ -1368,34 +1368,34 @@ export function buildLandmarksAndDistricts(
           addPhysics: false,
         });
       } else if (fx === 2120) {
-        const shaftH = 52 + rand() * 88;
+        const shaftH = 115 + rand() * 145;
         glassTowers.push({
           x: fx,
           z: fz,
-          podiumW: 36,
-          podiumD: 36,
-          podiumH: 10,
-          shaftW: 25,
-          shaftD: 25,
+          podiumW: 40.4,
+          podiumD: 40.4,
+          podiumH: 18,
+          shaftW: 28,
+          shaftD: 28,
           shaftH,
-          topW: 17,
-          topD: 17,
-          topH: shaftH + 12,
+          topW: 20,
+          topD: 20,
+          topH: shaftH + 24,
           archetype: towerArchetypes[Math.floor(rand() * 3)],
           tint: glassTints[Math.floor(rand() * glassTints.length)],
           crownColor: neonPalette[Math.floor(rand() * neonPalette.length)],
-          hasSpire: shaftH > 115,
+          hasSpire: shaftH > 185,
           hasHelipad: false,
           addPhysics: false,
         });
       } else {
-        lawnPads.push([fx, fz, 48, 48]);
+        lawnPads.push([fx, fz, 46, 46]);
         suburbanHouses.push({
           x: fx,
           z: fz,
-          w: 22 + rand() * 5,
-          h: 6.5 + rand() * 2.5,
-          d: 18 + rand() * 4,
+          w: 25 + rand() * 6,
+          h: 9.2 + rand() * 3.8,
+          d: 21 + rand() * 4.5,
           wallColor: pastelDecoPalette[Math.floor(rand() * pastelDecoPalette.length)],
           roofColor: roofTilePalette[Math.floor(rand() * roofTilePalette.length)],
         });
@@ -1411,9 +1411,9 @@ export function buildLandmarksAndDistricts(
         decoBlocks.push({
           x: px,
           z: pz,
-          w: 32,
-          h: 12 + rand() * 16,
-          d: 36,
+          w: 37.6,
+          h: 24 + rand() * 28,
+          d: 39.8,
           color: pastelDecoPalette[Math.floor(rand() * pastelDecoPalette.length)],
           neonColor: neonPalette[Math.floor(rand() * neonPalette.length)],
           hasRoofPool: rand() > 0.5,
@@ -1421,13 +1421,13 @@ export function buildLandmarksAndDistricts(
           addPhysics: false,
         });
       } else {
-        lawnPads.push([px, pz, 46, 46]);
+        lawnPads.push([px, pz, 45, 45]);
         suburbanHouses.push({
           x: px,
           z: pz,
-          w: 20 + rand() * 5,
-          h: 5.5 + rand() * 2.5,
-          d: 16 + rand() * 4,
+          w: 24 + rand() * 6,
+          h: 8.8 + rand() * 3.6,
+          d: 20 + rand() * 4,
           wallColor: pastelDecoPalette[Math.floor(rand() * pastelDecoPalette.length)],
           roofColor: roofTilePalette[Math.floor(rand() * roofTilePalette.length)],
         });
@@ -1435,31 +1435,31 @@ export function buildLandmarksAndDistricts(
     }
   }
 
-  // --- H) Vice City International Airport Runways, Terminal & Control Tower (x = -2520..-1140, z = 2040..2840) ---
+  // --- H) Vice City International Airport Runways, Colossal Terminal & 96m Control Tower (x = -2520..-1140, z = 2040..2840) ---
   {
     const runwayMat = new THREE.MeshStandardMaterial({ color: 0x1e2228, roughness: 0.88, metalness: 0.04 });
     const stripeMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9 });
     for (const rz of [2480, 2690]) {
-      const rwy = new THREE.Mesh(new THREE.PlaneGeometry(1220, 44), runwayMat);
+      const rwy = new THREE.Mesh(new THREE.PlaneGeometry(1220, 46), runwayMat);
       rwy.rotation.x = -Math.PI / 2;
       rwy.position.set(-1840, 0.06, rz);
       rwy.receiveShadow = true;
       scene.add(rwy);
 
       for (let rx = -2410; rx <= -1270; rx += 56) {
-        const dash = new THREE.Mesh(new THREE.PlaneGeometry(24, 1.4), stripeMat);
+        const dash = new THREE.Mesh(new THREE.PlaneGeometry(24, 1.5), stripeMat);
         dash.rotation.x = -Math.PI / 2;
         dash.position.set(rx, 0.08, rz);
         scene.add(dash);
       }
     }
-    // Concourse Terminal & Air Traffic Control Tower
+    // Monumental International Airport Concourse Terminal & 96m FAA Air Traffic Control Tower
     decoBlocks.push({
       x: -1840,
-      z: 2160,
-      w: 260,
-      h: 16,
-      d: 46,
+      z: 2155,
+      w: 340,
+      h: 26.5,
+      d: 58,
       color: new THREE.Color(0xe2e8f0),
       neonColor: new THREE.Color(0x38bdf8),
       hasRoofPool: false,
@@ -1469,15 +1469,15 @@ export function buildLandmarksAndDistricts(
     glassTowers.push({
       x: -1420,
       z: 2140,
-      podiumW: 22,
-      podiumD: 22,
-      podiumH: 10,
-      shaftW: 9,
-      shaftD: 9,
-      shaftH: 48,
-      topW: 16,
-      topD: 16,
-      topH: 58,
+      podiumW: 28,
+      podiumD: 28,
+      podiumH: 16,
+      shaftW: 11.5,
+      shaftD: 11.5,
+      shaftH: 82,
+      topW: 21,
+      topD: 21,
+      topH: 96,
       archetype: 'stepped',
       tint: glassTints[0],
       crownColor: new THREE.Color(0x38bdf8),
@@ -1485,23 +1485,39 @@ export function buildLandmarksAndDistricts(
       hasHelipad: false,
       addPhysics: true,
     });
-    // Parked Commercial Airliners on Terminal Apron (`z = 2310`)
+    // Full-Scale Parked Commercial Jetliners on Terminal Apron (`z = 2310`, 48m fuselage x 44m wingspan + twin turbofan nacelles)
     const jetWhiteMat = new THREE.MeshPhysicalMaterial({ color: 0xf8fafc, roughness: 0.22, metalness: 0.35, clearcoat: 0.9 });
     const jetTailMat = new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.35, metalness: 0.3 });
+    const jetGearMat = new THREE.MeshStandardMaterial({ color: 0x1e242c, roughness: 0.65, metalness: 0.55 });
     for (const jx of [-2120, -1900, -1680, -1460]) {
       const jg = new THREE.Group();
-      const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.0, 38, 12), jetWhiteMat);
+      const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(2.65, 2.5, 48, 14), jetWhiteMat);
       fuselage.rotation.x = Math.PI / 2;
-      fuselage.position.y = 3.2;
-      const wings = new THREE.Mesh(new THREE.BoxGeometry(36, 0.45, 5.2), jetWhiteMat);
-      wings.position.set(0, 2.8, 1.5);
-      const tail = new THREE.Mesh(new THREE.BoxGeometry(0.45, 7.2, 5.5), jetTailMat);
-      tail.position.set(0, 7.2, -16);
-      jg.add(fuselage, wings, tail);
+      fuselage.position.y = 4.2;
+      const nose = new THREE.Mesh(new THREE.SphereGeometry(2.62, 12, 10), jetWhiteMat);
+      nose.scale.set(1, 0.92, 1.55);
+      nose.position.set(0, 4.1, 24);
+      const wings = new THREE.Mesh(new THREE.BoxGeometry(44, 0.52, 6.4), jetWhiteMat);
+      wings.position.set(0, 3.65, 1.8);
+      const hStab = new THREE.Mesh(new THREE.BoxGeometry(15.5, 0.34, 3.6), jetWhiteMat);
+      hStab.position.set(0, 4.4, -21.5);
+      const tail = new THREE.Mesh(new THREE.BoxGeometry(0.55, 9.4, 7.2), jetTailMat);
+      tail.position.set(0, 9.1, -20.5);
+      for (const side of [-1, 1]) {
+        const engine = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.08, 4.6, 12), jetTailMat);
+        engine.rotation.x = Math.PI / 2;
+        engine.position.set(side * 8.4, 2.45, 3.2);
+        const gear = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 2.4, 8), jetGearMat);
+        gear.position.set(side * 3.4, 1.2, 1.2);
+        jg.add(engine, gear);
+      }
+      const noseGear = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 2.3, 8), jetGearMat);
+      noseGear.position.set(0, 1.15, 18.5);
+      jg.add(fuselage, nose, wings, hStab, tail, noseGear);
       jg.position.set(jx, 0, 2310);
       jg.rotation.y = Math.PI;
       scene.add(jg);
-      registerCollider({ minX: jx - 18, maxX: jx + 18, minZ: 2292, maxZ: 2328, roofY: 11 });
+      registerCollider({ minX: jx - 22, maxX: jx + 22, minZ: 2286, maxZ: 2336, roofY: 13.8 });
     }
   }
 
@@ -1597,6 +1613,11 @@ export function buildLandmarksAndDistricts(
   const coreThemes: InteriorTheme[] = ['lobby', 'bodega', 'club', 'bank'];
 
   glassTowers.forEach((t, i) => {
+    const midH = Math.max(6, t.shaftH - t.podiumH);
+    const shaftTopY = t.podiumH + midH;
+    const upperH = Math.max(4, t.topH - shaftTopY);
+    const actualRoofY = shaftTopY + upperH;
+
     const hasWalkInLobby = Math.hypot(t.x, t.z) < 260 && t.podiumH >= 9.0;
     const podBaseY = hasWalkInLobby ? 4.55 : 0.04;
     const podH = Math.max(2.0, t.podiumH - podBaseY);
@@ -1607,6 +1628,18 @@ export function buildLandmarksAndDistricts(
     podiumInst.setMatrixAt(i, dummy.matrix);
     if (hasWalkInLobby) {
       const theme = coreThemes[Math.abs(Math.round((t.x + t.z) / 80) + i) % coreThemes.length];
+      const elevX =
+        t.archetype === 'twin_wing'
+          ? t.x - t.podiumW * 0.16
+          : t.archetype === 'slab_ew'
+            ? t.x + t.podiumW * 0.08
+            : t.x;
+      const elevZ =
+        t.archetype === 'twin_wing'
+          ? t.z - t.podiumD * 0.1
+          : t.archetype === 'slab_ns'
+            ? t.z - t.podiumD * 0.08
+            : t.z;
       coreEnterableShells.push({
         x: t.x,
         z: t.z,
@@ -1622,6 +1655,9 @@ export function buildLandmarksAndDistricts(
         awningColor: new THREE.Color(theme === 'club' ? 0x9f1239 : 0x0f172a),
         theme,
         skipOuterRoofVisual: true,
+        elevatorRoofY: actualRoofY,
+        elevatorRoofX: elevX,
+        elevatorRoofZ: elevZ,
       });
     }
 
@@ -1631,11 +1667,6 @@ export function buildLandmarksAndDistricts(
     dummy.scale.set(t.podiumW + 4.4, 1, t.podiumD + 4.4);
     dummy.updateMatrix();
     buildingAOInst.setMatrixAt(bAoIdx++, dummy.matrix);
-
-    const midH = Math.max(6, t.shaftH - t.podiumH);
-    const shaftTopY = t.podiumH + midH;
-    const upperH = Math.max(4, t.topH - shaftTopY);
-    const actualRoofY = shaftTopY + upperH;
 
     let spireX = t.x;
     let spireZ = t.z;
@@ -1958,14 +1989,15 @@ export function buildLandmarksAndDistricts(
     // 3. Horizontal 3D extruded floor-slab spandrel bands + Cantilevered Glass Sky-Balconies + Detailed Rooftop Engineering!
     if (t.archetype !== 'twin_wing') {
       const hasBalconies = (t.archetype === 'slab_ns' || t.archetype === 'slab_ew' || ti % 3 === 0) && Math.hypot(t.x, t.z) < 1600;
-      const slabStep = hasBalconies ? 7.7 : 11.55;
-      for (let fy = t.podiumH + 7.7; fy < t.shaftH - 3; fy += slabStep) {
+      const slabStep = hasBalconies ? 9.5 : 14.25; // Exact 2x / 3x multiples of 4.75m curtain-wall story height!
+      const startFy = Math.ceil((t.podiumH + 4.75) / 4.75) * 4.75;
+      for (let fy = startFy; fy < t.shaftH - 3.5; fy += slabStep) {
         exoBoxes.push({
           x: cxT,
           y: fy,
           z: czT,
           w: sw + (hasBalconies ? 2.1 : 0.92),
-          h: 0.46,
+          h: 0.48,
           d: sd + (hasBalconies ? 2.1 : 0.92),
           rotY: rot,
           color: hasBalconies ? exoWarmLimestone : exoStoneCol,
@@ -1974,11 +2006,19 @@ export function buildLandmarksAndDistricts(
           for (const bSide of [-1, 1]) {
             glassBalconyBoxes.push({
               x: cxT,
-              y: fy + 0.72,
+              y: fy + 0.74,
               z: czT + bSide * (sd * 0.5 + 0.96),
               w: sw * 0.88,
-              h: 1.02,
+              h: 1.08,
               d: 0.10,
+            });
+            glassBalconyBoxes.push({
+              x: cxT + bSide * (sw * 0.5 + 0.96),
+              y: fy + 0.74,
+              z: czT,
+              w: 0.10,
+              h: 1.08,
+              d: sd * 0.88,
             });
           }
         }
@@ -1987,37 +2027,40 @@ export function buildLandmarksAndDistricts(
       const td = isRot45 ? sd * 0.68 : t.archetype === 'slab_ns' ? sd * 0.9 : t.archetype === 'slab_ew' ? sd * 0.58 : t.topD * 0.86;
       const topCx = t.archetype === 'slab_ns' ? cxT + sw * 0.16 : cxT;
       const topCz = t.archetype === 'slab_ew' ? czT - sd * 0.16 : czT;
-      for (let uy = t.shaftH + 7.7; uy < t.topH - 2; uy += 9.5) {
-        exoBoxes.push({ x: topCx, y: uy, z: topCz, w: tw + 0.84, h: 0.42, d: td + 0.84, rotY: rot, color: exoStoneCol });
+      const startUy = Math.ceil((t.shaftH + 4.75) / 4.75) * 4.75;
+      for (let uy = startUy; uy < t.topH - 2.5; uy += 9.5) {
+        exoBoxes.push({ x: topCx, y: uy, z: topCz, w: tw + 0.84, h: 0.44, d: td + 0.84, rotY: rot, color: exoStoneCol });
       }
       // Multi-unit Rooftop Mechanical Penthouse, Twin Cooling-Tower Shrouds & Perimeter Screen Parapet
-      exoBoxes.push({ x: topCx, y: t.topH + 2.2, z: topCz, w: tw * 0.52, h: 4.4, d: td * 0.50, rotY: rot, color: exoSteelCol });
-      exoBoxes.push({ x: topCx - tw * 0.24, y: t.topH + 1.35, z: topCz + td * 0.22, w: tw * 0.24, h: 2.7, d: td * 0.24, rotY: rot, color: exoDarkMullion });
-      exoBoxes.push({ x: topCx + tw * 0.24, y: t.topH + 1.35, z: topCz - td * 0.22, w: tw * 0.24, h: 2.7, d: td * 0.24, rotY: rot, color: exoDarkMullion });
+      exoBoxes.push({ x: topCx, y: t.topH + 2.4, z: topCz, w: tw * 0.52, h: 4.8, d: td * 0.50, rotY: rot, color: exoSteelCol });
+      exoBoxes.push({ x: topCx - tw * 0.24, y: t.topH + 1.5, z: topCz + td * 0.22, w: tw * 0.24, h: 3.0, d: td * 0.24, rotY: rot, color: exoDarkMullion });
+      exoBoxes.push({ x: topCx + tw * 0.24, y: t.topH + 1.5, z: topCz - td * 0.22, w: tw * 0.24, h: 3.0, d: td * 0.24, rotY: rot, color: exoDarkMullion });
       if (t.topH > 105) {
-        crownHalos.push({ x: topCx, y: t.topH + 5.2, z: topCz, r: Math.min(tw, td) * 0.46 });
+        crownHalos.push({ x: topCx, y: t.topH + 5.6, z: topCz, r: Math.min(tw, td) * 0.46 });
       }
     } else {
-      // Twin-Wing Rooftop Mechanical Bulkheads & Podium Terraces
+      // Twin-Wing Rooftop Mechanical Bulkheads & Podium Terraces (aligned to 4.75m floors)
       const hA = t.topH - t.podiumH;
       const xA = t.x - t.podiumW * 0.16;
       const zA = t.z - t.podiumD * 0.10;
-      exoBoxes.push({ x: xA, y: t.podiumH + hA + 1.9, z: zA, w: t.podiumW * 0.26, h: 3.8, d: t.podiumD * 0.28, color: exoSteelCol });
-      for (let fy = t.podiumH + 7.7; fy < t.podiumH + hA - 3; fy += 11.55) {
-        exoBoxes.push({ x: xA, y: fy, z: zA, w: t.podiumW * 0.50, h: 0.42, d: t.podiumD * 0.60, color: exoWarmLimestone });
+      exoBoxes.push({ x: xA, y: t.podiumH + hA + 2.1, z: zA, w: t.podiumW * 0.26, h: 4.2, d: t.podiumD * 0.28, color: exoSteelCol });
+      const startTwinY = Math.ceil((t.podiumH + 4.75) / 4.75) * 4.75;
+      for (let fy = startTwinY; fy < t.podiumH + hA - 3.5; fy += 14.25) {
+        exoBoxes.push({ x: xA, y: fy, z: zA, w: t.podiumW * 0.50, h: 0.44, d: t.podiumD * 0.60, color: exoWarmLimestone });
       }
     }
   }
 
-  // 4. Add 3D Vertical Fluted Deco Pilasters, Eyebrow Sun-Ledges, Balconies & Stepped Ziggurat Crowns onto Art-Deco / Havana Mid-Rises!
+  // 4. Add 3D Vertical Fluted Deco Pilasters, Eyebrow Sun-Ledges (aligned to 6.5m ground + 4.45m upper stories!), Balconies & Stepped Ziggurat Crowns!
   for (let di = 0; di < decoBlocks.length; di++) {
     const d = decoBlocks[di];
-    // Street-level boutique awning ledge
-    exoBoxes.push({ x: d.x, y: 3.72, z: d.z, w: d.w + 1.6, h: 0.36, d: d.d + 1.6, color: exoWarmLimestone });
-    for (let ey = 7.2; ey < d.h - 1.2; ey += 3.6) {
-      exoBoxes.push({ x: d.x, y: ey, z: d.z, w: d.w + 0.72, h: 0.28, d: d.d + 0.72, color: exoWarmLimestone });
-      if (di % 2 === 0 && Math.hypot(d.x, d.z) < 1800 && ey > 8) {
-        glassBalconyBoxes.push({ x: d.x, y: ey + 0.56, z: d.z + d.d * 0.5 + 0.42, w: d.w * 0.62, h: 0.92, d: 0.09 });
+    // Street-level double-height boutique arcade cornice ledge (`y = 6.52m`)
+    exoBoxes.push({ x: d.x, y: 6.52, z: d.z, w: d.w + 1.5, h: 0.42, d: d.d + 1.5, color: exoWarmLimestone });
+    for (let ey = 10.95; ey < d.h - 1.5; ey += 4.45) {
+      exoBoxes.push({ x: d.x, y: ey, z: d.z, w: d.w + 0.72, h: 0.3, d: d.d + 0.72, color: exoWarmLimestone });
+      if (di % 2 === 0 && Math.hypot(d.x, d.z) < 1800 && ey > 10) {
+        glassBalconyBoxes.push({ x: d.x, y: ey + 0.58, z: d.z + d.d * 0.5 + 0.42, w: d.w * 0.62, h: 0.98, d: 0.09 });
+        glassBalconyBoxes.push({ x: d.x - d.w * 0.5 - 0.42, y: ey + 0.58, z: d.z, w: 0.09, h: 0.98, d: d.d * 0.62 });
       }
     }
     // 4 Corner pilasters + central Art-Deco vertical ziggurat pier
@@ -2027,45 +2070,45 @@ export function buildLandmarksAndDistricts(
           x: d.x + sx * (d.w * 0.5 + 0.14),
           y: d.h * 0.5,
           z: d.z + sz * (d.d * 0.5 + 0.14),
-          w: 1.05,
-          h: d.h + 0.45,
-          d: 1.05,
+          w: 1.08,
+          h: d.h + 0.48,
+          d: 1.08,
           color: exoWarmLimestone,
         });
       }
       exoBoxes.push({
         x: d.x + sx * (d.w * 0.5 + 0.18),
-        y: (d.h + 1.8) * 0.5,
+        y: (d.h + 2.1) * 0.5,
         z: d.z,
-        w: 0.55,
-        h: d.h + 1.8,
-        d: 5.4,
+        w: 0.58,
+        h: d.h + 2.1,
+        d: 5.8,
         color: exoWarmLimestone,
       });
     }
     // Rooftop elevator bulkhead & twin HVAC units
-    exoBoxes.push({ x: d.x - d.w * 0.22, y: d.h + 1.45, z: d.z - d.d * 0.18, w: 4.8, h: 2.9, d: 4.2, color: exoWarmLimestone });
-    exoBoxes.push({ x: d.x + d.w * 0.20, y: d.h + 0.95, z: d.z + d.d * 0.18, w: 3.6, h: 1.9, d: 3.0, color: exoSteelCol });
+    exoBoxes.push({ x: d.x - d.w * 0.22, y: d.h + 1.65, z: d.z - d.d * 0.18, w: 5.2, h: 3.3, d: 4.6, color: exoWarmLimestone });
+    exoBoxes.push({ x: d.x + d.w * 0.20, y: d.h + 1.1, z: d.z + d.d * 0.18, w: 3.9, h: 2.2, d: 3.3, color: exoSteelCol });
   }
 
-  // 5. Add 3D Covered Front Porches, Pillars & Brick Chimneys onto Suburban Homes!
+  // 5. Add Full-Scale 3D Covered Front Porches (`y = 4.28m`), Pillars & Tall Masonry Chimneys onto Suburban Homes!
   for (let hi = 0; hi < suburbanHouses.length; hi++) {
     const sh = suburbanHouses[hi];
     const faceSign = sh.z >= 0 ? 1 : -1;
-    const porchZ = sh.z + faceSign * (sh.d * 0.5 + 1.15);
-    exoBoxes.push({ x: sh.x, y: 0.18, z: porchZ, w: 6.4, h: 0.36, d: 2.4, color: exoStoneCol });
-    exoBoxes.push({ x: sh.x, y: 3.15, z: porchZ, w: 6.8, h: 0.24, d: 2.6, color: exoWarmLimestone });
-    for (const pxOff of [-2.8, 2.8]) {
-      exoBoxes.push({ x: sh.x + pxOff, y: 1.65, z: porchZ + faceSign * 0.95, w: 0.32, h: 2.95, d: 0.32, color: exoWarmLimestone });
+    const porchZ = sh.z + faceSign * (sh.d * 0.5 + 1.3);
+    exoBoxes.push({ x: sh.x, y: 0.2, z: porchZ, w: 7.8, h: 0.4, d: 2.7, color: exoStoneCol });
+    exoBoxes.push({ x: sh.x, y: 4.28, z: porchZ, w: 8.2, h: 0.3, d: 2.9, color: exoWarmLimestone });
+    for (const pxOff of [-3.4, 3.4]) {
+      exoBoxes.push({ x: sh.x + pxOff, y: 2.24, z: porchZ + faceSign * 1.1, w: 0.38, h: 4.08, d: 0.38, color: exoWarmLimestone });
     }
     if (hi % 2 === 0) {
       exoBoxes.push({
         x: sh.x + sh.w * 0.38,
-        y: (sh.h + 3.1) * 0.5,
+        y: (sh.h + 3.8) * 0.5,
         z: sh.z - faceSign * 1.8,
-        w: 1.05,
-        h: sh.h + 3.1,
-        d: 1.05,
+        w: 1.25,
+        h: sh.h + 3.8,
+        d: 1.25,
         color: exoStoneCol,
       });
     }
