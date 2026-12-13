@@ -332,7 +332,7 @@ export function createMarbleFloorMaterial(
   darkHex = '#3b3a38',
   tileM = 1.2,
 ): THREE.MeshPhysicalMaterial {
-  const s = 1024;
+  const s = isMobileTouchGpu() ? 512 : 1024;
   const c = document.createElement('canvas');
   c.width = s;
   c.height = s;

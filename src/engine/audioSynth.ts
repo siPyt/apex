@@ -39,7 +39,34 @@ class ProceduralSoundEngine {
   private vehicleEngineFilter: BiquadFilterNode | null = null;
   private lastZapTime = -10;
   private lastCarPassAt = -10;
+  private lastGunshotAt = -10;
+  private lastGroanAt = -10;
+  private lastSnarlAt = -10;
+  private lastDeathAt = -10;
+  private lastClawAt = -10;
+  private lastFootstepAt = -10;
+  private sharedWhiteNoiseBuf: AudioBuffer | null = null;
   public muted = false;
+
+  private isSuspendedOrInterrupted(ctx: AudioContext): boolean {
+    const st = ctx.state as string;
+    return st === 'suspended' || st === 'interrupted';
+  }
+
+  /** Cached 1.6s white-noise AudioBuffer so rapid combat SFX never run 60k-sample JS loops on the main render thread. */
+  private getSharedWhiteNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.sharedWhiteNoiseBuf && this.sharedWhiteNoiseBuf.sampleRate === ctx.sampleRate) {
+      return this.sharedWhiteNoiseBuf;
+    }
+    const len = Math.floor(ctx.sampleRate * 1.6);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.sharedWhiteNoiseBuf = buf;
+    return buf;
+  }
 
   private ensureContext(): AudioContext | null {
     if (this.muted || typeof window === 'undefined') return null;
@@ -60,20 +87,27 @@ class ProceduralSoundEngine {
       this.vehicleEngineOsc = null;
       this.vehicleEngineGain = null;
       this.vehicleEngineFilter = null;
+      this.sharedWhiteNoiseBuf = null;
       this.lastZapTime = -10;
       this.lastCarPassAt = -10;
+      this.lastGunshotAt = -10;
+      this.lastGroanAt = -10;
+      this.lastSnarlAt = -10;
+      this.lastDeathAt = -10;
+      this.lastClawAt = -10;
+      this.lastFootstepAt = -10;
     }
-    if (this.ctx.state === 'suspended') {
+    if (this.isSuspendedOrInterrupted(this.ctx)) {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
   }
 
-  /** Synchronously unlocks WebAudio inside direct touch/pointer handlers (required by iOS WKWebView). */
+  /** Synchronously unlocks WebAudio inside direct touch/pointer handlers (required by iOS WKWebView & Safari). */
   public unlock(): void {
     if (this.muted) return;
     const ctx = this.ensureContext();
-    if (ctx && ctx.state === 'suspended') {
+    if (ctx && this.isSuspendedOrInterrupted(ctx)) {
       ctx.resume().catch(() => {});
     }
   }
@@ -86,7 +120,7 @@ class ProceduralSoundEngine {
   }
 
   public resumeIfUnmuted(): void {
-    if (!this.muted && this.ctx && this.ctx.state === 'suspended') {
+    if (!this.muted && this.ctx && this.isSuspendedOrInterrupted(this.ctx)) {
       this.ctx.resume().catch(() => {});
     }
   }
@@ -513,20 +547,12 @@ class ProceduralSoundEngine {
     const ctx = this.ensureContext();
     if (!ctx || distanceMeters > 120) return;
     const now = ctx.currentTime;
+    if (now - this.lastGunshotAt < 0.065) return;
+    this.lastGunshotAt = now;
     const volume = POLICE_SHOT_VOLUME / (1 + distanceMeters / 18);
     const duration = 0.16;
-    const length = Math.floor(ctx.sampleRate * duration);
-    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < length; i++) {
-      const t = i / length;
-      data[i] =
-        (Math.random() * 2 - 1) *
-        Math.exp(-t * 16) *
-        (0.65 + Math.sin(t * Math.PI * 18) * 0.35);
-    }
     const source = ctx.createBufferSource();
-    source.buffer = buffer;
+    source.buffer = this.getSharedWhiteNoiseBuffer(ctx);
     const filter = ctx.createBiquadFilter();
     filter.type = 'highpass';
     filter.frequency.value = 320;
@@ -535,8 +561,8 @@ class ProceduralSoundEngine {
     gain.gain.exponentialRampToValueAtTime(0.002, now + duration);
     source.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
-    source.start(now);
+    gain.connect(this.getOutputNode(ctx));
+    source.start(now, Math.random() * 0.8, duration);
 
     const crack = ctx.createOscillator();
     crack.type = 'square';
@@ -635,6 +661,8 @@ class ProceduralSoundEngine {
     if (vol < 0.012) return;
 
     const now = ctx.currentTime;
+    if (now - this.lastGroanAt < 0.28) return;
+    this.lastGroanAt = now;
     const dur = (isBrute ? 1.15 : 0.85) + Math.random() * 0.45;
     const baseFreq = isBrute ? 38 + Math.random() * 11 : 56 + Math.random() * 20;
 
@@ -684,20 +712,16 @@ class ProceduralSoundEngine {
     const f2Mix = ctx.createGain();
     f2Mix.gain.value = 0.45;
 
-    // Wet raspy breath turbulence modulated with glottal envelope
-    const raspLen = Math.floor(ctx.sampleRate * dur);
-    const raspBuf = ctx.createBuffer(1, raspLen, ctx.sampleRate);
-    const rData = raspBuf.getChannelData(0);
-    for (let i = 0; i < raspLen; i++) {
-      const pulse = 0.45 + 0.55 * Math.sin((i / ctx.sampleRate) * baseFreq * Math.PI * 2);
-      rData[i] = (Math.random() * 2 - 1) * pulse * 0.38;
-    }
+    // Wet raspy breath turbulence sourced from shared white-noise buffer (zero main-thread Float32Array allocation!)
     const rasp = ctx.createBufferSource();
-    rasp.buffer = raspBuf;
+    rasp.buffer = this.getSharedWhiteNoiseBuffer(ctx);
+    rasp.loop = true;
     const raspFilter = ctx.createBiquadFilter();
     raspFilter.type = 'bandpass';
     raspFilter.frequency.setValueAtTime(420, now);
     raspFilter.Q.value = 1.6;
+    const raspGain = ctx.createGain();
+    raspGain.gain.value = 0.26;
 
     glottal.connect(shaper);
     shaper.connect(f1);
@@ -712,15 +736,17 @@ class ProceduralSoundEngine {
     subGain.connect(master);
 
     rasp.connect(raspFilter);
-    raspFilter.connect(master);
+    raspFilter.connect(raspGain);
+    raspGain.connect(master);
 
     glottal.start(now);
     sub.start(now);
     fryLfo.start(now);
-    rasp.start(now);
+    rasp.start(now, Math.random() * 0.5);
     glottal.stop(now + dur);
     sub.stop(now + dur);
     fryLfo.stop(now + dur);
+    rasp.stop(now + dur);
   }
 
   /** Short guttural chest snarl when an infected lunges or winds up to claw. */
@@ -733,6 +759,8 @@ class ProceduralSoundEngine {
     if (vol < 0.015) return;
 
     const now = ctx.currentTime;
+    if (now - this.lastSnarlAt < 0.14) return;
+    this.lastSnarlAt = now;
     const dur = 0.38;
 
     const osc = ctx.createOscillator();
@@ -767,6 +795,8 @@ class ProceduralSoundEngine {
     if (!ctx || distanceMeters > 55) return;
     const attenuation = 1 / (1 + (distanceMeters / 14) ** 2);
     const now = ctx.currentTime;
+    if (now - this.lastDeathAt < 0.08) return;
+    this.lastDeathAt = now;
     const duration = isBrute ? 0.95 : 0.7;
     const master = ctx.createGain();
     master.gain.setValueAtTime(0.25 * attenuation, now);
@@ -790,21 +820,14 @@ class ProceduralSoundEngine {
     vocal.stop(now + duration);
 
     const breath = ctx.createBufferSource();
-    const length = Math.floor(ctx.sampleRate * duration);
-    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < length; i++) {
-      const pulse = 0.4 + Math.max(0, Math.sin((i / ctx.sampleRate) * 23)) * 0.6;
-      data[i] = (Math.random() * 2 - 1) * pulse * Math.pow(1 - i / length, 0.7);
-    }
-    breath.buffer = buffer;
+    breath.buffer = this.getSharedWhiteNoiseBuffer(ctx);
     const breathFilter = ctx.createBiquadFilter();
     breathFilter.type = 'bandpass';
     breathFilter.frequency.value = isBrute ? 430 : 720;
     breathFilter.Q.value = 1.8;
     breath.connect(breathFilter);
     breathFilter.connect(master);
-    breath.start(now);
+    breath.start(now, Math.random() * 0.4, duration);
   }
 
   /** Visceral claw slash + gritty kevlar/titanium armor scrape & dull body thud. */
@@ -817,22 +840,13 @@ class ProceduralSoundEngine {
     if (vol < 0.015) return;
 
     const now = ctx.currentTime;
+    if (now - this.lastClawAt < 0.09) return;
+    this.lastClawAt = now;
     const dur = 0.22;
 
-    // 1. Tearing claw-swipe + metallic armor scrape noise
-    const len = Math.floor(ctx.sampleRate * dur);
-    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) {
-      const t = i / len;
-      const env = Math.sin(Math.min(1, t * 3.2) * Math.PI * 0.5) * Math.pow(1 - t, 1.4);
-      // Multi-claw rake ridges (3 rapid micro-peaks like 3 fingernails scraping across kevlar!)
-      const rake = 0.65 + 0.35 * Math.sin(t * Math.PI * 7.0);
-      data[i] = (Math.random() * 2 - 1) * env * rake;
-    }
-
+    // 1. Tearing claw-swipe + metallic armor scrape noise (shared buffer, zero main-thread buffer allocation)
     const src = ctx.createBufferSource();
-    src.buffer = buf;
+    src.buffer = this.getSharedWhiteNoiseBuffer(ctx);
 
     const scrapeFilter = ctx.createBiquadFilter();
     scrapeFilter.type = 'bandpass';
@@ -846,8 +860,8 @@ class ProceduralSoundEngine {
 
     src.connect(scrapeFilter);
     scrapeFilter.connect(g);
-    g.connect(ctx.destination);
-    src.start(now);
+    g.connect(this.getOutputNode(ctx));
+    src.start(now, Math.random() * 0.8, dur);
 
     // 2. Heavy physical claw-impact thud against APEX's chest armor
     const thud = ctx.createOscillator();
@@ -934,25 +948,16 @@ class ProceduralSoundEngine {
     if (!ctx) return;
 
     const now = ctx.currentTime;
+    if (!isLanding && now - this.lastFootstepAt < 0.065) return;
+    this.lastFootstepAt = now;
     const out = this.getOutputNode(ctx);
     const reverb = this.getRoomReverbSend(ctx);
     const intensity = (sprinting ? 1.15 : 0.78) * (isLanding ? 1.45 : 1.0);
 
-    // 1. Sole/grit contact noise burst shaped per ground surface
+    // 1. Sole/grit contact noise burst shaped per ground surface (shared buffer, zero per-step allocation)
     const dur = surface === 'sand' ? 0.095 : surface === 'puddle' ? 0.12 : 0.055;
-    const len = Math.max(64, Math.floor(ctx.sampleRate * dur));
-    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
-    const data = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) {
-      const t = i / len;
-      const env =
-        surface === 'sand'
-          ? Math.sin(Math.min(1, t * 2.5) * Math.PI * 0.5) * Math.pow(1 - t, 1.3)
-          : Math.exp(-t * (surface === 'puddle' ? 7.5 : 11));
-      data[i] = (Math.random() * 2 - 1) * env;
-    }
     const src = ctx.createBufferSource();
-    src.buffer = buf;
+    src.buffer = this.getSharedWhiteNoiseBuffer(ctx);
 
     const filter = ctx.createBiquadFilter();
     filter.type = surface === 'puddle' ? 'highpass' : 'bandpass';
@@ -977,7 +982,7 @@ class ProceduralSoundEngine {
     filter.connect(gain);
     gain.connect(out);
     if (reverb) gain.connect(reverb);
-    src.start(now);
+    src.start(now, Math.random() * 0.8, dur);
 
     // 2. Heel weight body thud (deeper on hollow wood boardwalks & heavy landings)
     if (surface !== 'sand') {

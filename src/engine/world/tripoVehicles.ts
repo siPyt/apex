@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { getGroundHeightAt } from './worldLayout';
+import { isMobileTouchGpu, PREFERRED_TEXTURE_ANISOTROPY } from './worldMaterials';
 import type { WorldVehicle } from '../viceCityWorld';
 
 export type TripoVehiclePresetKey =
@@ -255,20 +256,25 @@ function enhanceBakedVehicleMaterial(
   spec: TripoVehicleSpec,
 ): THREE.MeshPhysicalMaterial {
   const std = src instanceof THREE.MeshStandardMaterial ? src : null;
+  const mobileGpu = isMobileTouchGpu();
   const mat = new THREE.MeshPhysicalMaterial({
     color: std ? std.color.clone() : new THREE.Color(0xd8dde6),
     map: std?.map ?? null,
     normalMap: std?.normalMap ?? null,
     roughnessMap: std?.roughnessMap ?? null,
     metalnessMap: std?.metalnessMap ?? null,
-    roughness: std ? Math.min(0.60, Math.max(0.18, std.roughness * 0.88)) : 0.30,
+    roughness: std
+      ? Math.min(0.60, Math.max(mobileGpu ? 0.15 : 0.18, std.roughness * 0.88))
+      : mobileGpu
+        ? 0.24
+        : 0.30,
     metalness: std ? Math.max(0.28, std.metalness) : 0.42,
-    clearcoat: spec.clearcoat,
+    clearcoat: mobileGpu ? 0 : spec.clearcoat,
     clearcoatRoughness: spec.clearcoatRoughness,
     envMapIntensity: 1.62,
   });
   for (const tex of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap]) {
-    if (tex) tex.anisotropy = 8;
+    if (tex) tex.anisotropy = PREFERRED_TEXTURE_ANISOTROPY;
   }
   if (mat.normalMap) {
     mat.normalScale = new THREE.Vector2(1.4, 1.4);
@@ -276,7 +282,8 @@ function enhanceBakedVehicleMaterial(
   mat.userData.baseRoughness = mat.roughness;
   mat.userData.baseMetalness = mat.metalness;
   mat.userData.baseClearcoat = mat.clearcoat;
-  mat.customProgramCacheKey = () => 'apex-tripo-vehicle-pbr-v1';
+  mat.customProgramCacheKey = () =>
+    mobileGpu ? 'apex-tripo-vehicle-pbr-mobile-v2' : 'apex-tripo-vehicle-pbr-v1';
   mat.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <lights_fragment_end>',
@@ -376,11 +383,15 @@ export function spawnTripoWorldVehicle(
   const heightM = spec.targetHeightM;
   const lengthM = spec.targetLengthM;
 
+  const mobileGpu = isMobileTouchGpu();
   let primaryPaintMat: THREE.MeshPhysicalMaterial | null = null;
+  let primaryShadowSet = false;
   modelClone.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
-      obj.castShadow = true;
-      obj.receiveShadow = true;
+      // On mobile/tablet GPUs, cast sun shadows from the primary hull mesh (+ ground contact AO) while skipping secondary sub-meshes
+      obj.castShadow = !mobileGpu || !primaryShadowSet;
+      primaryShadowSet = true;
+      obj.receiveShadow = !mobileGpu;
       const baseMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
       const enhanced = enhanceBakedVehicleMaterial(baseMat, spec);
       obj.material = enhanced;
@@ -391,7 +402,7 @@ export function spawnTripoWorldVehicle(
     color: 0x202630,
     roughness: 0.36,
     metalness: 0.42,
-    clearcoat: spec.clearcoat,
+    clearcoat: mobileGpu ? 0 : spec.clearcoat,
   });
 
   const aoKey = `${widthM.toFixed(2)}x${lengthM.toFixed(2)}`;

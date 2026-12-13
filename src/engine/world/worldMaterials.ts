@@ -99,12 +99,13 @@ export function createMicroAsphaltNormalMap(): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(320, 480);
-  tex.anisotropy = 16;
+  tex.anisotropy = PREFERRED_TEXTURE_ANISOTROPY;
   return tex;
 }
 
 /**
- * Generates a 2048x2048 aligned 80m x 80m South-Florida city block texture with:
+ * Generates an aligned 80m x 80m South-Florida city block texture (2048x2048 on desktop, 1024x1024 on mobile/tablet
+ * to save 24 MB of RGBA canvas/mipmap VRAM while keeping identical coordinate proportions):
  * - Natural weathered warm Florida concrete/limestone sidewalks (#8a8780 / #7d7a74) with per-slab variation
  * - Dark ambient-occlusion grime along storm gutters, curbs, and building foundation perimeters
  * - Weathered thermoplastic FDOT lane lines, continental crosswalks with tire-wear tracks, manholes & storm grates
@@ -114,14 +115,19 @@ export function createUltraHDCityGridPBR(): {
   roughness: THREE.CanvasTexture;
 } {
   const size = 2048;
+  const backingScale = isMobileTouchGpu() ? 0.5 : 1.0;
+  const backingSize = Math.round(size * backingScale);
   const halfRoadPx = 332; // Exact ~12.97m half-road out of 80m world block
   const sidewalkPx = 148; // ~5.78m pedestrian concrete promenade sidewalk
   const padStart = halfRoadPx + sidewalkPx; // 480px (~18.75m)
 
   const cAlbedo = document.createElement('canvas');
-  cAlbedo.width = size;
-  cAlbedo.height = size;
+  cAlbedo.width = backingSize;
+  cAlbedo.height = backingSize;
   const ctx = cAlbedo.getContext('2d')!;
+  if (backingScale !== 1.0 && typeof ctx.scale === 'function') {
+    ctx.scale(backingScale, backingScale);
+  }
 
   let rSeed = 99;
   const rand = () => {
@@ -314,11 +320,14 @@ export function createUltraHDCityGridPBR(): {
     ctx.stroke();
   }
 
-  // 2048x2048 Dielectric Asphalt & Concrete Roughness Map
+  // Dielectric Asphalt & Concrete Roughness Map (scaled cleanly on mobile/tablet to save VRAM)
   const cRough = document.createElement('canvas');
-  cRough.width = size;
-  cRough.height = size;
+  cRough.width = backingSize;
+  cRough.height = backingSize;
   const rctx = cRough.getContext('2d')!;
+  if (backingScale !== 1.0 && typeof rctx.scale === 'function') {
+    rctx.scale(backingScale, backingScale);
+  }
   rctx.fillStyle = '#d6d6d6';
   rctx.fillRect(0, 0, size, size);
   // Matte weathered concrete sidewalk (#e4e4e4 => ~0.89 roughness)

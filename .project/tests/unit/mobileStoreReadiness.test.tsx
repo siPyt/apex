@@ -132,7 +132,44 @@ describe('Mobile touch deck & contextual driving/interior controls', () => {
     expect(engine.toggleEnterExitVehicle).toHaveBeenCalledTimes(1);
   });
 
-  it('suspends and resumes WebAudio cleanly for mobile backgrounding', async () => {
+  it('clamps single-frame touch-look spikes and suppresses camera snap jumps when lifting one finger out of a two-finger pinch', () => {
+    const engine = makeControlsMock();
+    const { container } = render(<MobileTouchDeck engine={engine} telemetry={createInitialTelemetry()} />);
+    const lookPad = container.querySelector('.mobile-look-pad')!;
+    const dispatchTouchPointer = (
+      type: 'pointerdown' | 'pointermove' | 'pointerup',
+      pointerId: number,
+      clientX: number,
+      clientY: number,
+    ) => {
+      const ev = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY });
+      Object.defineProperty(ev, 'pointerId', { value: pointerId });
+      Object.defineProperty(ev, 'pointerType', { value: 'touch' });
+      lookPad.dispatchEvent(ev);
+    };
+
+    // Single-finger large swipe spike (e.g. 240px) is clamped to +-72px
+    dispatchTouchPointer('pointerdown', 21, 200, 150);
+    dispatchTouchPointer('pointermove', 21, 440, -90);
+    expect(engine.rotateCameraByTouch).toHaveBeenLastCalledWith(72, -72);
+
+    // Second finger joins for pinch-zoom
+    dispatchTouchPointer('pointerdown', 22, 300, 150);
+    dispatchTouchPointer('pointermove', 22, 340, 150);
+    expect(engine.zoomCameraByDelta).toHaveBeenCalled();
+
+    // Lift second finger; very next move of first finger refreshes anchor without snapping camera
+    const rotateCallsBeforeLift = (engine.rotateCameraByTouch as ReturnType<typeof vi.fn>).mock.calls.length;
+    dispatchTouchPointer('pointerup', 22, 340, 150);
+    dispatchTouchPointer('pointermove', 21, 460, 160);
+    expect((engine.rotateCameraByTouch as ReturnType<typeof vi.fn>).mock.calls.length).toBe(rotateCallsBeforeLift);
+
+    // Subsequent single-finger drag resumes smooth camera rotation
+    dispatchTouchPointer('pointermove', 21, 478, 152);
+    expect(engine.rotateCameraByTouch).toHaveBeenLastCalledWith(18, -8);
+  });
+
+  it('suspends and resumes WebAudio cleanly for mobile backgrounding and iOS interrupted state', async () => {
     let fakeState = 'running';
     const suspendSpy = vi.fn(async () => {
       fakeState = 'suspended';
@@ -161,9 +198,14 @@ describe('Mobile touch deck & contextual driving/interior controls', () => {
     soundFX.resumeIfUnmuted();
     expect(resumeSpy).toHaveBeenCalledTimes(1);
 
+    // Simulate iOS/iPadOS WKWebView / Safari 'interrupted' state after Siri or lockscreen wake
+    fakeState = 'interrupted';
+    soundFX.resumeIfUnmuted();
+    expect(resumeSpy).toHaveBeenCalledTimes(2);
+
     expect(soundFX.setMuted(true)).toBe(true);
     soundFX.resumeIfUnmuted();
-    expect(resumeSpy).toHaveBeenCalledTimes(1);
+    expect(resumeSpy).toHaveBeenCalledTimes(2);
     vi.unstubAllGlobals();
   });
 });
@@ -220,6 +262,15 @@ describe('Vercel-safe Android & Apple store config checks', () => {
     const capConfig = fs.readFileSync(path.join(repoRoot, 'capacitor.config.ts'), 'utf8');
     expect(capConfig).toContain('SystemBars:');
     expect(capConfig).toContain("insetsHandling: 'disable'");
+
+    const mainAct = fs.readFileSync(
+      path.join(repoRoot, 'android/app/src/main/java/com/graven/apexsovereign/MainActivity.java'),
+      'utf8',
+    );
+    expect(mainAct).toContain('WebView.RENDERER_PRIORITY_IMPORTANT');
+
+    const appSrc = fs.readFileSync(path.join(repoRoot, 'src/App.tsx'), 'utf8');
+    expect(appSrc).toContain('(isPortraitTouch && loadState.ready)');
   });
 
   it('keeps phone, tablet, and desktop matched on Leonida color grading, soft shadows, 15km skyline, and device-scaled mobile budgets', () => {

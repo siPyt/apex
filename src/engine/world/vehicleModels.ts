@@ -4,6 +4,7 @@ import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { buildSeatedCarDriver } from '../imageCharacterForge';
 import type { WorldVehicle } from '../viceCityWorld';
 import { getGroundHeightAt } from './worldLayout';
+import { isMobileTouchGpu, PREFERRED_TEXTURE_ANISOTROPY } from './worldMaterials';
 
 export type ParkedVehicleKind =
   | 'sedan'
@@ -1184,7 +1185,7 @@ export function ensureSharedDrivingMaterials(): void {
       roughness: 0.03,
       ior: 1.52,
       reflectivity: 0.95,
-      clearcoat: 1.0,
+      clearcoat: isMobileTouchGpu() ? 0 : 1.0,
       clearcoatRoughness: 0.015,
       envMapIntensity: 1.62,
     });
@@ -1204,7 +1205,7 @@ export function ensureSharedDrivingMaterials(): void {
       map: getPoliceLiveryTexture(),
       roughness: 0.22,
       metalness: 0.22,
-      clearcoat: 0.92,
+      clearcoat: isMobileTouchGpu() ? 0 : 0.92,
       clearcoatRoughness: 0.04,
       envMapIntensity: 1.42,
     });
@@ -1238,6 +1239,7 @@ export function ensureSharedDrivingMaterials(): void {
   }
   if (!cachedTurnAmberMat) cachedTurnAmberMat = new THREE.MeshBasicMaterial({ color: 0xffaa00 });
   if (!cachedSharedFleetPaintMat) {
+    const mobileGpu = isMobileTouchGpu();
     cachedSharedFleetPaintMat = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
       vertexColors: true,
@@ -1245,16 +1247,17 @@ export function ensureSharedDrivingMaterials(): void {
       normalScale: new THREE.Vector2(1.18, 1.18),
       roughnessMap: bodyMaps.roughnessMap,
       metalness: 0.42,
-      roughness: 0.18,
-      clearcoat: 1.0,
+      roughness: mobileGpu ? 0.14 : 0.18,
+      clearcoat: mobileGpu ? 0 : 1.0,
       clearcoatRoughness: 0.025,
-      iridescence: 0.14,
+      iridescence: mobileGpu ? 0 : 0.14,
       iridescenceIOR: 1.34,
-      sheen: 0.20,
+      sheen: mobileGpu ? 0 : 0.20,
       sheenRoughness: 0.34,
       envMapIntensity: 1.52,
     });
-    cachedSharedFleetPaintMat.customProgramCacheKey = () => 'apex-fleet-metallic-clearcoat-v2';
+    cachedSharedFleetPaintMat.customProgramCacheKey = () =>
+      mobileGpu ? 'apex-fleet-metallic-mobile-v3' : 'apex-fleet-metallic-clearcoat-v2';
     cachedSharedFleetPaintMat.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vCarPaintPos;')
@@ -1773,6 +1776,7 @@ export function spawnSculptedDrivingVehicle(
         ? 0xe2e8f0
         : AUTOMOTIVE_PAINT_PALETTE[id % AUTOMOTIVE_PAINT_PALETTE.length];
 
+  const mobileGpu = isMobileTouchGpu();
   const paintMat = new THREE.MeshPhysicalMaterial({
     color: colorHex,
     vertexColors: true,
@@ -1780,11 +1784,14 @@ export function spawnSculptedDrivingVehicle(
     normalScale: new THREE.Vector2(1.15, 1.15),
     roughnessMap: bodyMaps.roughnessMap,
     metalness: 0.34,
-    roughness: 0.21,
-    clearcoat: 1.0,
+    roughness: mobileGpu ? 0.16 : 0.21,
+    clearcoat: mobileGpu ? 0 : 1.0,
     clearcoatRoughness: 0.035,
     envMapIntensity: 1.25,
   });
+  paintMat.userData.baseClearcoat = paintMat.clearcoat;
+  paintMat.userData.baseRoughness = paintMat.roughness;
+  paintMat.userData.baseMetalness = paintMat.metalness;
 
   const mesh = new THREE.Group();
   let aoGeo = cachedTrafficAOGeoMap.get(kind);
@@ -1932,7 +1939,7 @@ export function spawnSculptedDrivingVehicle(
     for (const sz of [-wheelBaseZ, wheelBaseZ]) {
       const wm = new THREE.Mesh(wheelGeo, cachedWheelMat!);
       wm.scale.set(spec.wheelW, spec.wheelR, spec.wheelR);
-      wm.castShadow = true;
+      wm.castShadow = !mobileGpu;
       if (sz > 0) {
         const pivot = new THREE.Group();
         pivot.position.set(sx, spec.wheelR, sz);

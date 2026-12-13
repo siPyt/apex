@@ -6,8 +6,14 @@ Project Folder: c:\Users\cfree\OneDrive\Desktop\apex
 
 1. CURRENT STATUS SUMMARY
 --------------------------------------------------------------------------------
-- All 20 unit test suites (117 / 117 tests) are passing after a full 15-pass
-  architecture, UI, vehicle, character, lighting, and Android Studio audit.
+- All 20 unit test suites (119 / 119 tests) are passing after:
+  * Full 15-pass architecture, UI, vehicle, character, lighting & Android audit
+  * Full mobile lag elimination + 15-pass Mobile & Tablet Readiness overhaul
+    across CPU spatial hashing, 0-MSAA 8-bit render targets, 50% VRAM procedural
+    canvas scaling, single-lobe mobile vehicle shaders, yielded background GLB
+    streaming, zero-GC 60 FPS math pooling, WebAudio polyphony & iOS recovery,
+    pinch-to-look multi-touch smoothing, portrait-boot safety, compact landscape
+    HUD/Pause ergonomics, and elevated Android WebView renderer priority.
 - Both the Web/Vercel production build (dist/) and the Android Studio debug APK
   + signed Google Play Store Android App Bundle (.aab) are freshly synced,
   built, verified, and ready for launch at $2.99 USD.

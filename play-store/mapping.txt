@@ -3,8 +3,8 @@
 # min_api: 24
 # common_typos_disable
 # {"id":"com.android.tools.r8.mapping","version":"2.2"}
-# pg_map_id: d6dfda007660b5bf78479ac05a85ee021a1ca1b8a55dac3c7e1b7861dcd72c0a
-# pg_map_hash: SHA-256 d6dfda007660b5bf78479ac05a85ee021a1ca1b8a55dac3c7e1b7861dcd72c0a
+# pg_map_id: b59a85c7846f02b7cefaad7b16f6297d49c094f4a7d1cc7a9f3652c8ce16b68e
+# pg_map_hash: SHA-256 b59a85c7846f02b7cefaad7b16f6297d49c094f4a7d1cc7a9f3652c8ce16b68e
 android.app.AppComponentFactory -> android.app.AppComponentFactory:
 # {"id":"com.android.tools.r8.synthesized"}
     void <clinit>() -> <clinit>
@@ -31189,7 +31189,9 @@ androidx.core.view.accessibility.AccessibilityNodeInfoCompat$AccessibilityAction
       # {"id":"com.android.tools.r8.synthesized"}
     1:1:void AccessibilityNodeInfoCompat$AccessibilityActionCompat$$ExternalSyntheticApiModelOutline7.m(android.os.Vibrator,android.os.VibrationEffect):0:0 -> i
       # {"id":"com.android.tools.r8.synthesized"}
-    1:1:byte[] AccessibilityNodeInfoCompat$AccessibilityActionCompat$$ExternalSyntheticApiModelOutline7.m(java.util.Base64$Decoder,java.lang.String):0:0 -> j
+    1:1:void AccessibilityNodeInfoCompat$AccessibilityActionCompat$$ExternalSyntheticApiModelOutline7.m(android.webkit.WebView):0:0 -> j
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:byte[] AccessibilityNodeInfoCompat$AccessibilityActionCompat$$ExternalSyntheticApiModelOutline7.m(java.util.Base64$Decoder,java.lang.String):0:0 -> k
       # {"id":"com.android.tools.r8.synthesized"}
 androidx.core.view.accessibility.AccessibilityNodeInfoCompat$Api30Impl -> w:
 # {"id":"sourceFile","fileName":"AccessibilityNodeInfoCompat.java"}
@@ -47602,75 +47604,81 @@ com.getcapacitor.util.WebColor -> com.getcapacitor.util.WebColor:
     72:76:int parseColor(java.lang.String):25:25 -> parseColor
 com.graven.apexsovereign.MainActivity -> com.graven.apexsovereign.MainActivity:
 # {"id":"sourceFile","fileName":"MainActivity.java"}
-    1:4:void <init>():13:13 -> <init>
-    1:4:void applyImmersiveLandscape():51:51 -> applyImmersiveLandscape
+    1:4:void <init>():14:14 -> <init>
+    1:4:void applyImmersiveLandscape():76:76 -> applyImmersiveLandscape
     5:12:void androidx.core.view.WindowCompat.setDecorFitsSystemWindows(android.view.Window,boolean):123:123 -> applyImmersiveLandscape
-    5:12:void applyImmersiveLandscape():52 -> applyImmersiveLandscape
+    5:12:void applyImmersiveLandscape():77 -> applyImmersiveLandscape
     13:18:void androidx.core.view.WindowCompat.setDecorFitsSystemWindows(android.view.Window,boolean):124:124 -> applyImmersiveLandscape
-    13:18:void applyImmersiveLandscape():52 -> applyImmersiveLandscape
+    13:18:void applyImmersiveLandscape():77 -> applyImmersiveLandscape
     19:22:void androidx.core.view.WindowCompat.setDecorFitsSystemWindows(android.view.Window,boolean):126:126 -> applyImmersiveLandscape
-    19:22:void applyImmersiveLandscape():52 -> applyImmersiveLandscape
+    19:22:void applyImmersiveLandscape():77 -> applyImmersiveLandscape
     23:26:void androidx.core.view.WindowCompat$Api16Impl.setDecorFitsSystemWindows(android.view.Window,boolean):188:188 -> applyImmersiveLandscape
     23:26:void androidx.core.view.WindowCompat.setDecorFitsSystemWindows(android.view.Window,boolean):128 -> applyImmersiveLandscape
-    23:26:void applyImmersiveLandscape():52 -> applyImmersiveLandscape
+    23:26:void applyImmersiveLandscape():77 -> applyImmersiveLandscape
     27:32:void androidx.core.view.WindowCompat$Api16Impl.setDecorFitsSystemWindows(android.view.Window,boolean):189:189 -> applyImmersiveLandscape
     27:32:void androidx.core.view.WindowCompat.setDecorFitsSystemWindows(android.view.Window,boolean):128 -> applyImmersiveLandscape
-    27:32:void applyImmersiveLandscape():52 -> applyImmersiveLandscape
+    27:32:void applyImmersiveLandscape():77 -> applyImmersiveLandscape
     33:35:void androidx.core.view.WindowCompat$Api16Impl.setDecorFitsSystemWindows(android.view.Window,boolean):190:190 -> applyImmersiveLandscape
     33:35:void androidx.core.view.WindowCompat.setDecorFitsSystemWindows(android.view.Window,boolean):128 -> applyImmersiveLandscape
-    33:35:void applyImmersiveLandscape():52 -> applyImmersiveLandscape
-    36:39:void applyImmersiveLandscape():54:54 -> applyImmersiveLandscape
+    33:35:void applyImmersiveLandscape():77 -> applyImmersiveLandscape
+    36:39:void applyImmersiveLandscape():79:79 -> applyImmersiveLandscape
     40:44:void androidx.core.view.WindowInsetsControllerCompat.<init>(android.view.Window,android.view.View):129:129 -> applyImmersiveLandscape
     40:44:androidx.core.view.WindowInsetsControllerCompat androidx.core.view.WindowCompat.getInsetsController(android.view.Window,android.view.View):141 -> applyImmersiveLandscape
-    40:44:void applyImmersiveLandscape():54 -> applyImmersiveLandscape
+    40:44:void applyImmersiveLandscape():79 -> applyImmersiveLandscape
     45:48:void androidx.core.view.WindowInsetsControllerCompat.<init>(android.view.Window,android.view.View):131:131 -> applyImmersiveLandscape
     45:48:androidx.core.view.WindowInsetsControllerCompat androidx.core.view.WindowCompat.getInsetsController(android.view.Window,android.view.View):141 -> applyImmersiveLandscape
-    45:48:void applyImmersiveLandscape():54 -> applyImmersiveLandscape
+    45:48:void applyImmersiveLandscape():79 -> applyImmersiveLandscape
     49:50:void androidx.core.view.WindowInsetsControllerCompat.<init>(android.view.Window,android.view.View):132:132 -> applyImmersiveLandscape
     49:50:androidx.core.view.WindowInsetsControllerCompat androidx.core.view.WindowCompat.getInsetsController(android.view.Window,android.view.View):141 -> applyImmersiveLandscape
-    49:50:void applyImmersiveLandscape():54 -> applyImmersiveLandscape
+    49:50:void applyImmersiveLandscape():79 -> applyImmersiveLandscape
     51:56:void androidx.core.view.WindowInsetsControllerCompat$Impl31.<init>(android.view.Window,androidx.core.view.WindowInsetsControllerCompat,androidx.core.view.SoftwareKeyboardControllerCompat):876:876 -> applyImmersiveLandscape
     51:56:void androidx.core.view.WindowInsetsControllerCompat$Impl35.<init>(android.view.Window,androidx.core.view.WindowInsetsControllerCompat,androidx.core.view.SoftwareKeyboardControllerCompat):916 -> applyImmersiveLandscape
     51:56:void androidx.core.view.WindowInsetsControllerCompat.<init>(android.view.Window,android.view.View):132 -> applyImmersiveLandscape
     51:56:androidx.core.view.WindowInsetsControllerCompat androidx.core.view.WindowCompat.getInsetsController(android.view.Window,android.view.View):141 -> applyImmersiveLandscape
-    51:56:void applyImmersiveLandscape():54 -> applyImmersiveLandscape
+    51:56:void applyImmersiveLandscape():79 -> applyImmersiveLandscape
     57:66:void androidx.core.view.WindowInsetsControllerCompat.<init>(android.view.Window,android.view.View):134:134 -> applyImmersiveLandscape
     57:66:androidx.core.view.WindowInsetsControllerCompat androidx.core.view.WindowCompat.getInsetsController(android.view.Window,android.view.View):141 -> applyImmersiveLandscape
-    57:66:void applyImmersiveLandscape():54 -> applyImmersiveLandscape
+    57:66:void applyImmersiveLandscape():79 -> applyImmersiveLandscape
     67:68:void androidx.core.view.WindowInsetsControllerCompat.<init>(android.view.Window,android.view.View):136:136 -> applyImmersiveLandscape
     67:68:androidx.core.view.WindowInsetsControllerCompat androidx.core.view.WindowCompat.getInsetsController(android.view.Window,android.view.View):141 -> applyImmersiveLandscape
-    67:68:void applyImmersiveLandscape():54 -> applyImmersiveLandscape
+    67:68:void applyImmersiveLandscape():79 -> applyImmersiveLandscape
     69:72:void androidx.core.view.WindowInsetsControllerCompat$Impl23.<init>(android.view.Window,androidx.core.view.SoftwareKeyboardControllerCompat):576:576 -> applyImmersiveLandscape
     69:72:void androidx.core.view.WindowInsetsControllerCompat$Impl26.<init>(android.view.Window,androidx.core.view.SoftwareKeyboardControllerCompat):602 -> applyImmersiveLandscape
     69:72:void androidx.core.view.WindowInsetsControllerCompat.<init>(android.view.Window,android.view.View):136 -> applyImmersiveLandscape
     69:72:androidx.core.view.WindowInsetsControllerCompat androidx.core.view.WindowCompat.getInsetsController(android.view.Window,android.view.View):141 -> applyImmersiveLandscape
-    69:72:void applyImmersiveLandscape():54 -> applyImmersiveLandscape
+    69:72:void applyImmersiveLandscape():79 -> applyImmersiveLandscape
     73:74:void androidx.core.view.WindowInsetsControllerCompat.<init>(android.view.Window,android.view.View):138:138 -> applyImmersiveLandscape
     73:74:androidx.core.view.WindowInsetsControllerCompat androidx.core.view.WindowCompat.getInsetsController(android.view.Window,android.view.View):141 -> applyImmersiveLandscape
-    73:74:void applyImmersiveLandscape():54 -> applyImmersiveLandscape
+    73:74:void applyImmersiveLandscape():79 -> applyImmersiveLandscape
     75:77:void androidx.core.view.WindowInsetsControllerCompat$Impl23.<init>(android.view.Window,androidx.core.view.SoftwareKeyboardControllerCompat):576:576 -> applyImmersiveLandscape
     75:77:void androidx.core.view.WindowInsetsControllerCompat.<init>(android.view.Window,android.view.View):138 -> applyImmersiveLandscape
     75:77:androidx.core.view.WindowInsetsControllerCompat androidx.core.view.WindowCompat.getInsetsController(android.view.Window,android.view.View):141 -> applyImmersiveLandscape
-    75:77:void applyImmersiveLandscape():54 -> applyImmersiveLandscape
+    75:77:void applyImmersiveLandscape():79 -> applyImmersiveLandscape
     78:82:void androidx.core.view.WindowInsetsControllerCompat.setSystemBarsBehavior(int):318:318 -> applyImmersiveLandscape
-    78:82:void applyImmersiveLandscape():56 -> applyImmersiveLandscape
+    78:82:void applyImmersiveLandscape():81 -> applyImmersiveLandscape
     83:86:void androidx.core.view.WindowInsetsControllerCompat.hide(int):197:197 -> applyImmersiveLandscape
-    83:86:void applyImmersiveLandscape():59 -> applyImmersiveLandscape
-    2:4:void onCreate(android.os.Bundle):16:16 -> onCreate
-    5:7:void onCreate(android.os.Bundle):17:17 -> onCreate
-    8:13:void onCreate(android.os.Bundle):19:19 -> onCreate
-    14:16:void onCreate(android.os.Bundle):21:21 -> onCreate
-    17:22:void onCreate(android.os.Bundle):24:24 -> onCreate
-    23:26:void onCreate(android.os.Bundle):25:25 -> onCreate
-    27:29:void onCreate(android.os.Bundle):26:26 -> onCreate
-    30:32:void onCreate(android.os.Bundle):28:28 -> onCreate
-    33:36:void onCreate(android.os.Bundle):31:31 -> onCreate
-    1:4:void onResume():36:36 -> onResume
-    5:7:void onResume():37:37 -> onResume
-    8:11:void onResume():38:38 -> onResume
-    1:6:void onWindowFocusChanged(boolean):43:43 -> onWindowFocusChanged
-    7:9:void onWindowFocusChanged(boolean):45:45 -> onWindowFocusChanged
-    10:13:void onWindowFocusChanged(boolean):46:46 -> onWindowFocusChanged
+    83:86:void applyImmersiveLandscape():84 -> applyImmersiveLandscape
+    2:4:void onCreate(android.os.Bundle):17:17 -> onCreate
+    5:7:void onCreate(android.os.Bundle):18:18 -> onCreate
+    8:13:void onCreate(android.os.Bundle):20:20 -> onCreate
+    14:16:void onCreate(android.os.Bundle):22:22 -> onCreate
+    17:22:void onCreate(android.os.Bundle):25:25 -> onCreate
+    23:26:void onCreate(android.os.Bundle):26:26 -> onCreate
+    27:29:void onCreate(android.os.Bundle):27:27 -> onCreate
+    30:36:void onCreate(android.os.Bundle):29:29 -> onCreate
+    37:52:void onCreate(android.os.Bundle):33:33 -> onCreate
+    53:63:void onCreate(android.os.Bundle):34:34 -> onCreate
+    64:67:void onCreate(android.os.Bundle):40:40 -> onCreate
+    1:4:void onResume():45:45 -> onResume
+    5:7:void onResume():46:46 -> onResume
+    8:29:void onResume():48:48 -> onResume
+    30:40:void onResume():49:49 -> onResume
+    41:44:void onResume():55:55 -> onResume
+    1:6:void onWindowFocusChanged(boolean):60:60 -> onWindowFocusChanged
+    7:9:void onWindowFocusChanged(boolean):62:62 -> onWindowFocusChanged
+    10:31:void onWindowFocusChanged(boolean):64:64 -> onWindowFocusChanged
+    32:42:void onWindowFocusChanged(boolean):65:65 -> onWindowFocusChanged
+    43:46:void onWindowFocusChanged(boolean):71:71 -> onWindowFocusChanged
 kotlin.Lazy -> eg:
 # {"id":"sourceFile","fileName":"Lazy.kt"}
 kotlin.LazyKt__LazyJVMKt -> R8$$REMOVED$$CLASS$$125:

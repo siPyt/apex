@@ -1,6 +1,8 @@
+import * as THREE from 'three';
 import { GLTFLoader, GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { ZOMBIE_TRIPO_URL } from './zombieForge';
+import { PREFERRED_TEXTURE_ANISOTROPY } from './world/worldMaterials';
 
 export interface LoadedGameGLBs {
   readyPlayer: GLTF;
@@ -80,6 +82,23 @@ function getSharedGLTFLoader(): GLTFLoader {
   return loader;
 }
 
+function sanitizeLoadedGltfForDevice(gltf: GLTF): GLTF {
+  gltf.scene?.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.material) return;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const mat of mats) {
+      const std = mat as THREE.MeshStandardMaterial;
+      for (const tex of [std.map, std.normalMap, std.roughnessMap, std.metalnessMap, std.emissiveMap, std.aoMap]) {
+        if (tex && tex.anisotropy > PREFERRED_TEXTURE_ANISOTROPY) {
+          tex.anisotropy = PREFERRED_TEXTURE_ANISOTROPY;
+        }
+      }
+    }
+  });
+  return gltf;
+}
+
 function loadOptionalGlb(
   url: string,
   onByteProgress?: (fraction: number) => void,
@@ -90,7 +109,7 @@ function loadOptionalGlb(
       url,
       (gltf) => {
         onByteProgress?.(1);
-        resolve(gltf);
+        resolve(sanitizeLoadedGltfForDevice(gltf));
       },
       (evt) => {
         if (onByteProgress && evt.lengthComputable && evt.total > 0) {
@@ -190,7 +209,7 @@ export function loadCoreGLBAssets(
         url,
         (gltf) => {
           update(1);
-          resolve(gltf);
+          resolve(sanitizeLoadedGltfForDevice(gltf));
         },
         (evt) => {
           if (evt.lengthComputable && evt.total > 0) {
@@ -287,12 +306,14 @@ export function streamExtendedGLBAssets(
   deviceTier: 'phone' | 'tablet' | 'desktop' = 'desktop',
 ): Promise<void> {
   const isPhone = deviceTier === 'phone';
-  const workerConcurrency = isPhone ? 1 : deviceTier === 'tablet' ? 2 : 4;
-  const delayMs = isPhone ? 75 : 0;
+  const isTablet = deviceTier === 'tablet';
+  const isMobile = isPhone || isTablet;
+  const workerConcurrency = isPhone ? 1 : isTablet ? 2 : 4;
+  const delayMs = isPhone ? 75 : isTablet ? 35 : 0;
 
   if (!extendedStreamPromise) {
     extendedStreamPromise = (async () => {
-      // Wave A: Immediate street characters & vehicles (phone skips heavyweight redundant duplicates to protect RAM/VRAM & main-thread FPS)
+      // Wave A: Immediate street characters & vehicles (phone & tablet skip unused heavyweight Michelle/Soldier duplicates)
       const waveATasks: Array<() => Promise<void>> = isPhone
         ? [
             async () => { glbs.swatPoliceVehicleTripo = await loadOptionalGlb('/assets/models/swat_police_vehicle_tripo.glb'); },
@@ -318,13 +339,17 @@ export function streamExtendedGLBAssets(
             async () => { glbs.zombieStalkerTripo = await loadOptionalGlb('/assets/models/zombie_stalker_tripo.glb'); },
             async () => { glbs.zombieRiggedTripo = await loadOptionalGlb('/assets/models/zombie_rigged_tripo.glb'); },
             async () => { glbs.zombieBruteTripo = await loadOptionalGlb('/assets/models/zombie_brute_tripo.glb'); },
-            async () => { glbs.michelleGltf = await loadOptionalGlb('/assets/models/Michelle.glb'); },
-            async () => { glbs.soldierGltf = await loadOptionalGlb('/assets/models/Soldier.glb'); },
+            ...(isMobile
+              ? []
+              : [
+                  async () => { glbs.michelleGltf = await loadOptionalGlb('/assets/models/Michelle.glb'); },
+                  async () => { glbs.soldierGltf = await loadOptionalGlb('/assets/models/Soldier.glb'); },
+                ]),
           ];
       await runBoundedQueue(waveATasks, workerConcurrency, delayMs);
 
-      // Wave B: Modern Glass Skyscrapers + Restaurants (phone loads the 3 sleekest low-VRAM tower variants + flagship pizzeria and reuses across all 15 plots)
-      const glassIndices = isPhone ? [0, 2, 3] : [0, 1, 2, 3, 4, 5, 6, 7, 8];
+      // Wave B: Modern Glass Skyscrapers + Restaurants (phone loads 3, tablet loads 5 low-VRAM variants, desktop loads all 9)
+      const glassIndices = isPhone ? [0, 2, 3] : isTablet ? [0, 1, 2, 3, 4] : [0, 1, 2, 3, 4, 5, 6, 7, 8];
       const waveBTasks: Array<() => Promise<void>> = [
         ...glassIndices.map((idx) => async () => {
           glbs.glassBuildings[idx] = await loadOptionalGlb(`/assets/models/glass_building_${idx}.glb`);
@@ -332,10 +357,14 @@ export function streamExtendedGLBAssets(
         async () => { glbs.pizzaRestaurantTripo = await loadOptionalGlb('/assets/models/pizza_restaurant_tripo.glb'); },
         ...(isPhone
           ? []
-          : [
-              async () => { glbs.lodgeRestaurant1Tripo = await loadOptionalGlb('/assets/models/lodge_restaurant_1_tripo.glb'); },
-              async () => { glbs.lodgeRestaurant2Tripo = await loadOptionalGlb('/assets/models/lodge_restaurant_2_tripo.glb'); },
-            ]),
+          : isTablet
+            ? [
+                async () => { glbs.lodgeRestaurant2Tripo = await loadOptionalGlb('/assets/models/lodge_restaurant_2_tripo.glb'); },
+              ]
+            : [
+                async () => { glbs.lodgeRestaurant1Tripo = await loadOptionalGlb('/assets/models/lodge_restaurant_1_tripo.glb'); },
+                async () => { glbs.lodgeRestaurant2Tripo = await loadOptionalGlb('/assets/models/lodge_restaurant_2_tripo.glb'); },
+              ]),
       ];
       await runBoundedQueue(waveBTasks, workerConcurrency, delayMs);
 
@@ -347,11 +376,11 @@ export function streamExtendedGLBAssets(
         async () => { glbs.districtMelbourne = await loadOptionalGlb('/assets/models/district_melbourne.glb'); },
         async () => { glbs.districtSkyline = await loadOptionalGlb('/assets/models/district_skyline.glb'); },
         async () => { glbs.districtEnergyPlant = await loadOptionalGlb('/assets/models/district_energy_plant.glb'); },
-        ...(isPhone
+        ...(isMobile
           ? []
           : [async () => { glbs.npcLineupTripo = await loadOptionalGlb('/assets/models/npc_lineup_tripo.glb'); }]),
       ];
-      await runBoundedQueue(waveCTasks, isPhone ? 1 : 3, delayMs);
+      await runBoundedQueue(waveCTasks, isPhone ? 1 : isTablet ? 2 : 3, delayMs);
     })();
   }
 

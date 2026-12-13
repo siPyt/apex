@@ -443,6 +443,19 @@ export class ApexOpenWorldEngine {
   private readonly tmpRagdollVec = new THREE.Vector3();
   private readonly tmpSunProjVec = new THREE.Vector3();
   private readonly tmpCamFwdVec = new THREE.Vector3();
+  private readonly tmpAxisX = new THREE.Vector3(1, 0, 0);
+  private readonly tmpAxisZ = new THREE.Vector3(0, 0, 1);
+  private readonly tmpPitchQuat = new THREE.Quaternion();
+  private readonly tmpBankQuat = new THREE.Quaternion();
+  private readonly tmpVehQuat = new THREE.Quaternion();
+  private readonly tmpVehQuat2 = new THREE.Quaternion();
+  private readonly tmpVehEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly tmpDriveEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly tmpDriveQuat = new THREE.Quaternion();
+  private readonly tmpComVec = new THREE.Vector3();
+  private readonly tmpDesiredCamPos = new THREE.Vector3();
+  private readonly tmpLookTarget = new THREE.Vector3();
+  private readonly tmpFireVec = new THREE.Vector3();
   private machPoseBlend = 0;
   private prevPlayerYaw = Math.PI;
   private bankRoll = 0;
@@ -571,23 +584,25 @@ export class ApexOpenWorldEngine {
             !window.matchMedia('(any-pointer: fine)').matches)));
     this.isMobileDevice = isTouchDevice;
     const minViewportDim = Math.min(width, height);
+    const maxViewportDim = Math.max(width, height);
     const isPhoneUa =
       typeof navigator !== 'undefined' &&
       /Android.*Mobile|iPhone|iPod/i.test(navigator.userAgent ?? '');
-    const isPhone = isTouchDevice && (minViewportDim < 700 || isPhoneUa);
+    const isTabletViewport = maxViewportDim >= 768 && minViewportDim >= 540;
+    const isPhone = isTouchDevice && (isPhoneUa || !isTabletViewport);
     this.isPhoneDevice = isPhone;
     const formFactor: DeviceFormFactor = isPhone ? 'phone' : isTouchDevice ? 'tablet' : 'desktop';
     this.formFactor = formFactor;
     this.qualityGovernor = new QualityGovernor({ formFactor });
     this.qualityProfile = this.qualityGovernor.getProfile();
     this.adaptiveDprScale = this.qualityGovernor.getEffectiveDprScale();
-    this.maxDeviceDpr = isPhone ? 1.0 : isTouchDevice ? 1.35 : 1.85;
+    this.maxDeviceDpr = isPhone ? 1.0 : isTouchDevice ? 1.25 : 1.85;
     const dpr = Math.max(
       0.62,
       Math.min(window.devicePixelRatio || 1, this.maxDeviceDpr) * this.adaptiveDprScale,
     );
-    // Cap 120Hz phones to a steady 60 FPS ceiling to prevent mobile SoC thermal throttling after 20s of play.
-    this.frameCapMs = isPhone ? 1000 / 60 : 0;
+    // Cap 120Hz phones & ProMotion/high-refresh tablets to a steady 60 FPS ceiling to prevent mobile SoC thermal throttling.
+    this.frameCapMs = isTouchDevice ? 1000 / 60 : 0;
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(RECOMMENDED_FOG_HEX, RECOMMENDED_FOG_DENSITY);
@@ -595,7 +610,7 @@ export class ApexOpenWorldEngine {
     this.camera = new THREE.PerspectiveCamera(60, width / height, 0.55, 24000);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !isPhone,
+      antialias: !isTouchDevice,
       precision: 'highp',
       logarithmicDepthBuffer: false,
       powerPreference: 'high-performance',
@@ -614,13 +629,11 @@ export class ApexOpenWorldEngine {
     this.atmoController = createLeonidaAtmosphereController(this.renderer, this.scene);
 
     // Unified ACESFilmic + LeonidaColorGradePass (5-tap Cavity AO, highlight knee, S-curve grit & vignette)
-    // across Phone, Tablet & Desktop so visuals match 1:1! Phones use a 2x MSAA 8-bit render target (skipping
-    // the 11-pass HalfFloat bloom resolve) so mobile GPUs stay fast while rendering the exact desktop color grade.
-    // Avoid offscreen WebGL2 MSAA renderbuffers on phones (`samples: 0`) so tile-based Adreno/Mali/Apple GPUs
-    // never stall flushing GMEM to system RAM for offscreen MSAA resolve passes!
-    const targetSamples = isPhone ? 0 : Math.min(2, this.renderer.capabilities.maxSamples || 0);
+    // across Phone, Tablet & Desktop so visuals match 1:1! Phones & tablets use a 0-MSAA 8-bit render target (skipping
+    // the 11-pass HalfFloat bloom resolve) so mobile tile-based Adreno/Mali/Apple GPUs never stall on GMEM MSAA resolves.
+    const targetSamples = isPhone ? 0 : isTouchDevice ? 0 : Math.min(2, this.renderer.capabilities.maxSamples || 0);
     const hdrRenderTarget = new THREE.WebGLRenderTarget(width, height, {
-      type: isPhone ? THREE.UnsignedByteType : THREE.HalfFloatType,
+      type: isTouchDevice ? THREE.UnsignedByteType : THREE.HalfFloatType,
       format: THREE.RGBAFormat,
       colorSpace: THREE.LinearSRGBColorSpace,
       samples: targetSamples,
@@ -631,7 +644,7 @@ export class ApexOpenWorldEngine {
     this.composer.setSize(width, height);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
 
-    if (!isPhone) {
+    if (!isTouchDevice) {
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(Math.floor(width * dpr), Math.floor(height * dpr)),
         0.26,
@@ -642,6 +655,9 @@ export class ApexOpenWorldEngine {
     }
     this.composer.addPass(new OutputPass());
     this.colorGradePass = createLeonidaColorGradePass(width, height, dpr, isPhone);
+    if (isTouchDevice && this.colorGradePass.uniforms?.['uDither']) {
+      this.colorGradePass.uniforms['uDither'].value = 1.0;
+    }
     this.composer.addPass(this.colorGradePass);
     if (!isTouchDevice) {
       this.fxaaPass = new ShaderPass(FXAAShader);
@@ -1327,7 +1343,20 @@ export class ApexOpenWorldEngine {
 
   private handleContextRestored = (): void => {
     this.webglContextLost = false;
+    this.lastFrameAt = 0;
     this.clock.getDelta();
+    this.atmoController.apply(
+      this.atmoMode,
+      this.isRaining,
+      this.sunLight,
+      this.hemiLight,
+      this.scene,
+      this.renderer,
+      this.ambientFillLight,
+      this.skyBounceLight,
+    );
+    this.applyQualityProfile();
+    this.renderer.shadowMap.needsUpdate = true;
     this.handleResize();
     if (!this.paused) soundFX.resumeIfUnmuted();
   };
@@ -1354,8 +1383,8 @@ export class ApexOpenWorldEngine {
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
-    // On Low-tier phones, bypass EffectComposer offscreen blits and render directly to the hardware canvas backbuffer!
-    const useComposer = Boolean(this.composer) && !(this.isPhoneDevice && this.qualityProfile.tier === 'low');
+    // On Low-tier phones & tablets, bypass EffectComposer offscreen blits and render directly to the hardware canvas backbuffer!
+    const useComposer = Boolean(this.composer) && !(this.isMobileDevice && this.qualityProfile.tier === 'low');
     if (useComposer && this.composer) {
       this.composer.setPixelRatio(dpr);
       this.composer.setSize(w, h);
@@ -1526,9 +1555,12 @@ export class ApexOpenWorldEngine {
   }
 
   public rotateCameraByTouch(dx: number, dy: number): void {
-    if (this.paused) return;
-    this.camYaw -= dx * 0.0054;
-    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0046, -1.46, 1.46);
+    if (this.paused || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
+    const clampedDx = THREE.MathUtils.clamp(dx, -72, 72);
+    const clampedDy = THREE.MathUtils.clamp(dy, -72, 72);
+    const sensScale = this.formFactor === 'tablet' ? 0.88 : 1.0;
+    this.camYaw -= clampedDx * 0.0054 * sensScale;
+    this.camPitch = THREE.MathUtils.clamp(this.camPitch + clampedDy * 0.0046 * sensScale, -1.46, 1.46);
   }
 
   public zoomCameraByPinch(pinchRatio: number): void {
@@ -2147,7 +2179,7 @@ export class ApexOpenWorldEngine {
       return;
     }
     if (this.heldVehicle) return;
-    const { veh, asset } = this.findClosestDriveableVehicle(4.8);
+    const { veh, asset } = this.findClosestDriveableVehicle(this.isMobileDevice ? 5.5 : 4.8);
     const chosen = asset ? this.promoteLiftableAsset(asset) : veh;
     if (!chosen) return;
 
@@ -2207,15 +2239,21 @@ export class ApexOpenWorldEngine {
       this.drivingSpeed = THREE.MathUtils.lerp(this.drivingSpeed, 0, Math.min(1, dt * 3.8));
     }
 
-    const steerTarget = -moveRight * (handbrake ? 1.15 : 0.78);
+    const shapedRight = this.isMobileDevice
+      ? Math.sign(moveRight) * Math.pow(Math.abs(moveRight), 1.18)
+      : moveRight;
+    const steerTarget = -shapedRight * (handbrake ? 1.15 : 0.78);
     this.drivingSteer = THREE.MathUtils.lerp(this.drivingSteer, steerTarget, Math.min(1, dt * 8.5));
     const speedFactor = THREE.MathUtils.clamp(Math.abs(this.drivingSpeed) / 7, 0, 1);
     const revSign = this.drivingSpeed >= -0.4 ? 1 : -1;
 
-    const e = new THREE.Euler().setFromQuaternion(
-      new THREE.Quaternion(v.body.quaternion.x, v.body.quaternion.y, v.body.quaternion.z, v.body.quaternion.w),
-      'YXZ',
+    this.tmpDriveQuat.set(
+      v.body.quaternion.x,
+      v.body.quaternion.y,
+      v.body.quaternion.z,
+      v.body.quaternion.w,
     );
+    const e = this.tmpDriveEuler.setFromQuaternion(this.tmpDriveQuat, 'YXZ');
     const newYaw = e.y + this.drivingSteer * 2.1 * speedFactor * revSign * dt;
     const fwdX = Math.sin(newYaw);
     const fwdZ = Math.cos(newYaw);
@@ -2365,15 +2403,22 @@ export class ApexOpenWorldEngine {
     let firstTargetCamDist = Infinity;
 
     // Score targets along the camera's crosshair ray so 3rd-person bolts converge on what is under the reticle.
+    const minAlign = this.isMobileDevice ? 0.82 : 0.88;
     for (const z of this.zombies) {
       if (z.hp <= 0) continue;
-      const zPos = new THREE.Vector3(z.x, z.y + 1.1, z.z);
-      const fromCam = zPos.clone().sub(this.camera.position);
-      const camDist = fromCam.length();
+      const zx = z.x;
+      const zy = z.y + 1.1;
+      const zz = z.z;
+      this.tmpFireVec.set(
+        zx - this.camera.position.x,
+        zy - this.camera.position.y,
+        zz - this.camera.position.z,
+      );
+      const camDist = this.tmpFireVec.length();
       if (camDist < 1.2 || camDist > 52 + camOffset) continue;
-      const align = aimDir.dot(fromCam.divideScalar(camDist));
-      const worldDist = zPos.distanceTo(origin);
-      if (align > 0.88 || (align > 0.4 && worldDist < 8.5)) {
+      const align = aimDir.dot(this.tmpFireVec.divideScalar(camDist));
+      const worldDist = Math.hypot(zx - origin.x, zy - origin.y, zz - origin.z);
+      if (align > minAlign || (align > 0.38 && worldDist < 9.0)) {
         const score = camDist * (1.25 - align);
         if (score < bestScore) {
           bestScore = score;
@@ -4277,20 +4322,20 @@ export class ApexOpenWorldEngine {
   private animate = (): void => {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.animate);
-    if (document.hidden || this.webglContextLost || this.paused) {
+    if (document.hidden || this.webglContextLost || (this.paused && !this.awaitingReadyRender)) {
       this.clock.getDelta();
       return;
     }
     if (this.frameCapMs > 0) {
-      // 60 fps cap on high-refresh phones: skip this vsync, keep the loop alive.
+      // 60 fps cap on high-refresh phones & tablets: skip this vsync, keep the loop alive.
       const now = performance.now();
       if (now - this.lastFrameAt < this.frameCapMs - 1.5) return;
       this.lastFrameAt = now;
     }
     this.animTick++;
 
-    // Frame-sliced progressive spawn queue (gentle 2-entity per-frame cap on phones so gameplay stays locked smooth)
-    const spawnBatchCap = this.isPhoneDevice ? 2 : 14;
+    // Frame-sliced progressive spawn queue (gentle per-frame cap on phones & tablets so gameplay stays locked smooth)
+    const spawnBatchCap = this.isPhoneDevice ? 2 : this.isMobileDevice ? 5 : 14;
     for (let s = 0; s < spawnBatchCap && this.pendingSpawnQueue.length > 0; s++) {
       const task = this.pendingSpawnQueue.shift();
       if (task) task();
@@ -4303,7 +4348,7 @@ export class ApexOpenWorldEngine {
     setWorldWindStrength(this.isRaining ? 1.85 : 0.72);
 
     this.updatePlayerAndFlight(dt);
-    this.physicsWorld.step(1 / 60, dt, this.isPhoneDevice ? 2 : 3);
+    this.physicsWorld.step(1 / 60, dt, this.isMobileDevice ? 2 : 3);
     this.updateVehicles(dt);
     this.worldEnv.trafficSignals.update(dt);
     const bgStride = this.qualityProfile.ambientStepStride;
@@ -4440,8 +4485,8 @@ export class ApexOpenWorldEngine {
       }
     }
 
-    // On Low-tier phones, bypass EffectComposer offscreen blits and render directly to the hardware canvas backbuffer!
-    const useComposer = Boolean(this.composer) && !(this.isPhoneDevice && this.qualityProfile.tier === 'low');
+    // On Low-tier phones & tablets, bypass EffectComposer offscreen blits and render directly to the hardware canvas backbuffer!
+    const useComposer = Boolean(this.composer) && !(this.isMobileDevice && this.qualityProfile.tier === 'low');
     if (useComposer && this.composer) {
       if (this.colorGradePass?.uniforms?.['uSunScreen']) {
         const sunDir = this.atmoController.sunDirection;
@@ -5278,11 +5323,11 @@ export class ApexOpenWorldEngine {
 
     const applyPivotPitchAndBank = (pitchRad: number, bankRad: number): void => {
       this.heroPivotPitch = pitchRad;
-      // Compose R_z(bank) * R_x(pitch) via quaternions so banking at 90° horizontal Mach flight
-      // rolls APEX's shoulders cleanly around his forward flight vector (zero Euler 'XYZ' compass yaw!)
-      const qPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), pitchRad);
-      const qBank = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), bankRad);
-      this.hero!.modelPivot.quaternion.copy(qBank).multiply(qPitch);
+      // Compose R_z(bank) * R_x(pitch) via pooled quaternions so banking at 90° horizontal Mach flight
+      // rolls APEX's shoulders cleanly around his forward flight vector (zero Euler 'XYZ' compass yaw, zero GC!)
+      this.tmpPitchQuat.setFromAxisAngle(this.tmpAxisX, pitchRad);
+      this.tmpBankQuat.setFromAxisAngle(this.tmpAxisZ, bankRad);
+      this.hero!.modelPivot.quaternion.copy(this.tmpBankQuat).multiply(this.tmpPitchQuat);
     };
     const prevPivotPitch = this.heroPivotPitch;
 
@@ -5338,12 +5383,11 @@ export class ApexOpenWorldEngine {
       // Rotate smoothly around APEX's chest center-of-mass (y = 1.1m) instead of his ankles!
       const hoverBob = (breath * 0.06 + drift * 0.024) * (1 - m * 0.82);
       const turb = m * Math.sin(t * 34) * 0.006;
-      const comLocal = new THREE.Vector3(0, 1.1, 0);
-      const comRotated = comLocal.clone().applyQuaternion(this.hero.modelPivot.quaternion);
+      this.tmpComVec.set(0, 1.1, 0).applyQuaternion(this.hero.modelPivot.quaternion);
       this.hero.modelPivot.position.set(
-        comLocal.x - comRotated.x,
-        comLocal.y - comRotated.y + hoverBob + turb,
-        comLocal.z - comRotated.z,
+        -this.tmpComVec.x,
+        1.1 - this.tmpComVec.y + hoverBob + turb,
+        -this.tmpComVec.z,
       );
 
       // Reset hips & toes so stale ground-sprint/punch twists never freeze onto APEX mid-flight!
@@ -5634,25 +5678,49 @@ export class ApexOpenWorldEngine {
     this.contrailRight.visible = showContrails;
     if (showContrails) {
       this.hero.root.updateMatrixWorld(true);
-      const lAnchor = this.hero.leftHand
-        ? this.hero.leftHand.getWorldPosition(new THREE.Vector3())
-        : this.playerPos.clone().add(new THREE.Vector3(-Math.cos(this.playerYaw) * 0.38, 1.02, Math.sin(this.playerYaw) * 0.38));
-      const rAnchor = this.hero.rightHand
-        ? this.hero.rightHand.getWorldPosition(new THREE.Vector3())
-        : this.playerPos.clone().add(new THREE.Vector3(Math.cos(this.playerYaw) * 0.38, 1.02, -Math.sin(this.playerYaw) * 0.38));
-      if (!wasShowingContrails) {
-        for (let i = 0; i < this.contrailHistoryL.length; i++) {
-          this.contrailHistoryL[i].copy(lAnchor);
-          this.contrailHistoryR[i].copy(rAnchor);
-        }
+      const recL = this.contrailHistoryL.pop() ?? new THREE.Vector3();
+      const recR = this.contrailHistoryR.pop() ?? new THREE.Vector3();
+      if (this.hero.leftHand) {
+        this.hero.leftHand.getWorldPosition(recL);
       } else {
-        this.contrailHistoryL.pop();
-        this.contrailHistoryL.unshift(lAnchor);
-        this.contrailHistoryR.pop();
-        this.contrailHistoryR.unshift(rAnchor);
+        recL.set(
+          this.playerPos.x - Math.cos(this.playerYaw) * 0.38,
+          this.playerPos.y + 1.02,
+          this.playerPos.z + Math.sin(this.playerYaw) * 0.38,
+        );
       }
-      this.contrailLeft.geometry.setFromPoints(this.contrailHistoryL);
-      this.contrailRight.geometry.setFromPoints(this.contrailHistoryR);
+      if (this.hero.rightHand) {
+        this.hero.rightHand.getWorldPosition(recR);
+      } else {
+        recR.set(
+          this.playerPos.x + Math.cos(this.playerYaw) * 0.38,
+          this.playerPos.y + 1.02,
+          this.playerPos.z - Math.sin(this.playerYaw) * 0.38,
+        );
+      }
+      this.contrailHistoryL.unshift(recL);
+      this.contrailHistoryR.unshift(recR);
+      if (!wasShowingContrails) {
+        for (let i = 1; i < this.contrailHistoryL.length; i++) {
+          this.contrailHistoryL[i].copy(recL);
+          this.contrailHistoryR[i].copy(recR);
+        }
+      }
+      const lAttr = this.contrailLeft.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+      const rAttr = this.contrailRight.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+      if (lAttr && rAttr && lAttr.count === this.contrailHistoryL.length) {
+        for (let i = 0; i < this.contrailHistoryL.length; i++) {
+          const pl = this.contrailHistoryL[i];
+          const pr = this.contrailHistoryR[i];
+          lAttr.setXYZ(i, pl.x, pl.y, pl.z);
+          rAttr.setXYZ(i, pr.x, pr.y, pr.z);
+        }
+        lAttr.needsUpdate = true;
+        rAttr.needsUpdate = true;
+      } else {
+        this.contrailLeft.geometry.setFromPoints(this.contrailHistoryL);
+        this.contrailRight.geometry.setFromPoints(this.contrailHistoryR);
+      }
     }
 
     // Dynamic anatomical hand & fist discipline (tight combat fist in punches/sprint/Mach, poised half-curl at rest, open palm in car lift)
@@ -5949,8 +6017,8 @@ export class ApexOpenWorldEngine {
   private updateVehicles(dt: number): void {
     const strobeOn = Math.floor(this.elapsedTotal * 10) % 2 === 0;
     const maxCarRadius = this.isPhoneDevice ? 126 : this.formFactor === 'tablet' ? 188 : 228;
-    const targetQuat = new THREE.Quaternion();
-    const targetEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+    const targetQuat = this.tmpVehQuat;
+    const targetEuler = this.tmpVehEuler;
 
     for (let vi = this.vehicles.length - 1; vi >= 0; vi--) {
       const v = this.vehicles[vi];
@@ -6013,15 +6081,13 @@ export class ApexOpenWorldEngine {
             v.body.angularVelocity.z *= Math.exp(-6.5 * dt);
             v.body.angularVelocity.y *= Math.exp(-3.8 * dt);
             // Settle body roll/pitch back onto tires while preserving knocked compass yaw
-            const eSettle = new THREE.Euler().setFromQuaternion(
-              new THREE.Quaternion(
-                v.body.quaternion.x,
-                v.body.quaternion.y,
-                v.body.quaternion.z,
-                v.body.quaternion.w,
-              ),
-              'YXZ',
+            this.tmpVehQuat2.set(
+              v.body.quaternion.x,
+              v.body.quaternion.y,
+              v.body.quaternion.z,
+              v.body.quaternion.w,
             );
+            const eSettle = targetEuler.setFromQuaternion(this.tmpVehQuat2, 'YXZ');
             eSettle.x = THREE.MathUtils.lerp(eSettle.x, 0, Math.min(1, dt * 7.5));
             eSettle.z = THREE.MathUtils.lerp(eSettle.z, 0, Math.min(1, dt * 7.5));
             targetQuat.setFromEuler(eSettle);
@@ -6125,7 +6191,7 @@ export class ApexOpenWorldEngine {
               const yaw = Math.atan2(pt.tangentX, pt.tangentZ);
               targetEuler.set(pitch, yaw, 0, 'YXZ');
               targetQuat.setFromEuler(targetEuler);
-              const cq = new THREE.Quaternion(
+              const cq = this.tmpVehQuat2.set(
                 v.body.quaternion.x,
                 v.body.quaternion.y,
                 v.body.quaternion.z,
@@ -6309,7 +6375,7 @@ export class ApexOpenWorldEngine {
           }
 
           targetQuat.setFromEuler(targetEuler);
-          const curQuat = new THREE.Quaternion(
+          const curQuat = this.tmpVehQuat2.set(
             v.body.quaternion.x,
             v.body.quaternion.y,
             v.body.quaternion.z,
@@ -6520,7 +6586,8 @@ export class ApexOpenWorldEngine {
     v.paintMat.color.setHex(v.originalColor);
     v.paintMat.roughness = (v.paintMat.userData.baseRoughness as number | undefined) ?? 0.20;
     v.paintMat.metalness = (v.paintMat.userData.baseMetalness as number | undefined) ?? 0.34;
-    v.paintMat.clearcoat = (v.paintMat.userData.baseClearcoat as number | undefined) ?? 1.0;
+    v.paintMat.clearcoat =
+      (v.paintMat.userData.baseClearcoat as number | undefined) ?? (this.isMobileDevice ? 0 : 1.0);
     v.body.collisionResponse = true;
     v.body.collisionFilterGroup = 2;
     v.body.collisionFilterMask = 1;
@@ -8340,7 +8407,7 @@ export class ApexOpenWorldEngine {
         ? THREE.MathUtils.lerp(this.camOcclusionFrac, safeFrac, Math.min(1, dt * 28))
         : THREE.MathUtils.lerp(this.camOcclusionFrac, safeFrac, Math.min(1, dt * 8));
 
-    const desiredCamPos = new THREE.Vector3(
+    const desiredCamPos = this.tmpDesiredCamPos.set(
       anchorX + (rawCamX - anchorX) * this.camOcclusionFrac,
       anchorY + (rawCamY - anchorY) * this.camOcclusionFrac,
       anchorZ + (rawCamZ - anchorZ) * this.camOcclusionFrac,
@@ -8365,7 +8432,7 @@ export class ApexOpenWorldEngine {
       this.camera.near = near;
       this.camera.updateProjectionMatrix();
     }
-    const lookTarget = new THREE.Vector3(
+    const lookTarget = this.tmpLookTarget.set(
       anchorX - Math.sin(this.camYaw) * Math.cos(this.camPitch) * 12,
       this.playerPos.y + lookAnchorY - Math.sin(this.camPitch) * 12,
       anchorZ - Math.cos(this.camYaw) * Math.cos(this.camPitch) * 12,
@@ -8482,7 +8549,7 @@ export class ApexOpenWorldEngine {
 
     const driveCand =
       !this.drivingVehicle && !this.heldVehicle
-        ? this.findClosestDriveableVehicle(4.6)
+        ? this.findClosestDriveableVehicle(this.isMobileDevice ? 5.3 : 4.6)
         : { veh: null, asset: null };
     const nearbyDriveVehicleName = driveCand.veh?.name ?? driveCand.asset?.name ?? null;
     const interiorAction = !this.drivingVehicle ? this.findInteriorAction() : null;

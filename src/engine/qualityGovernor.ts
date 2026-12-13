@@ -101,40 +101,41 @@ export function getQualityProfile(
   formFactor: DeviceFormFactor,
 ): QualityProfile {
   const isPhone = formFactor === 'phone';
+  const isTablet = formFactor === 'tablet';
   const isDesktop = formFactor === 'desktop';
 
   if (tier === 'high') {
     return {
       tier: 'high',
-      dprScale: isPhone ? 0.92 : 1.0,
-      bloomEnabled: !isPhone,
+      dprScale: isPhone ? 0.92 : isTablet ? 0.96 : 1.0,
+      bloomEnabled: isDesktop,
       sharpenEnabled: !isPhone,
       fxaaEnabled: isDesktop,
-      shadowUpdateStride: isPhone ? 2 : 1,
-      shadowFrustumRadius: isPhone ? 46 : formFactor === 'tablet' ? 76 : 102,
-      animFullDist: isPhone ? 16 : 24,
-      animHalfDist: isPhone ? 32 : 48,
-      animQuarterDist: isPhone ? 56 : 86,
-      charShadowDist: isPhone ? 22 : 46,
+      shadowUpdateStride: isDesktop ? 1 : 2,
+      shadowFrustumRadius: isPhone ? 46 : isTablet ? 72 : 102,
+      animFullDist: isPhone ? 16 : isTablet ? 20 : 24,
+      animHalfDist: isPhone ? 32 : isTablet ? 42 : 48,
+      animQuarterDist: isPhone ? 56 : isTablet ? 72 : 86,
+      charShadowDist: isPhone ? 22 : isTablet ? 34 : 46,
       ambientStepStride: isPhone ? 2 : 1,
-      capeNormalStride: isPhone ? 2 : 1,
+      capeNormalStride: isDesktop ? 1 : 2,
     };
   }
 
   if (tier === 'medium') {
     return {
       tier: 'medium',
-      dprScale: isPhone ? 0.80 : 0.88,
+      dprScale: isPhone ? 0.80 : isTablet ? 0.85 : 0.88,
       bloomEnabled: false,
-      sharpenEnabled: !isPhone,
+      sharpenEnabled: isDesktop,
       fxaaEnabled: isDesktop,
       shadowUpdateStride: isPhone ? 3 : 2,
-      shadowFrustumRadius: isPhone ? 40 : formFactor === 'tablet' ? 64 : 76,
-      animFullDist: isPhone ? 12 : 18,
-      animHalfDist: isPhone ? 24 : 38,
-      animQuarterDist: isPhone ? 44 : 68,
-      charShadowDist: isPhone ? 14 : 30,
-      ambientStepStride: isPhone ? 2 : 1,
+      shadowFrustumRadius: isPhone ? 40 : isTablet ? 60 : 76,
+      animFullDist: isPhone ? 12 : isTablet ? 16 : 18,
+      animHalfDist: isPhone ? 24 : isTablet ? 32 : 38,
+      animQuarterDist: isPhone ? 44 : isTablet ? 58 : 68,
+      charShadowDist: isPhone ? 14 : isTablet ? 24 : 30,
+      ambientStepStride: isDesktop ? 1 : 2,
       capeNormalStride: isPhone ? 3 : 2,
     };
   }
@@ -146,11 +147,11 @@ export function getQualityProfile(
     sharpenEnabled: false,
     fxaaEnabled: false,
     shadowUpdateStride: 3,
-    shadowFrustumRadius: isPhone ? 34 : formFactor === 'tablet' ? 48 : 56,
+    shadowFrustumRadius: isPhone ? 34 : isTablet ? 46 : 56,
     animFullDist: isPhone ? 9 : 13,
     animHalfDist: isPhone ? 18 : 28,
     animQuarterDist: isPhone ? 34 : 50,
-    charShadowDist: isPhone ? 0 : 18,
+    charShadowDist: isDesktop ? 18 : 0,
     ambientStepStride: isPhone ? 3 : 2,
     capeNormalStride: 4,
   };
@@ -453,7 +454,7 @@ export class QualityGovernor {
 
     const isPhone = this.formFactor === 'phone';
     const isMobile = this.formFactor !== 'desktop';
-    const warmupReq = isPhone ? 3 : isMobile ? 8 : 6;
+    const warmupReq = isPhone ? 3 : isMobile ? 4 : 6;
     if (this.warmupSamples < warmupReq) {
       this.warmupSamples++;
       return false;
@@ -464,9 +465,9 @@ export class QualityGovernor {
       return false;
     }
 
-    const lowThresh = isPhone ? 44 : isMobile ? 32 : 36;
+    const lowThresh = isPhone ? 44 : isMobile ? 40 : 36;
     const highThresh = isMobile ? 57 : 55;
-    const lowStreakReq = isPhone ? 2 : isMobile ? 5 : 4;
+    const lowStreakReq = isPhone ? 2 : isMobile ? 3 : 4;
     const highStreakReq = isMobile ? 14 : 10;
 
     if (fps < lowThresh) {
@@ -474,8 +475,8 @@ export class QualityGovernor {
       this.highFpsStreak = 0;
       if (this.lowFpsStreak >= lowStreakReq) {
         this.lowFpsStreak = 0;
-        // Severe lag (< 28 FPS) on phone jumps straight down a quality tier to rescue playability immediately
-        if (isPhone && fps < 28 && this.autoTier !== 'low') {
+        // Severe lag (< 28 FPS) on phone or tablet jumps straight down a quality tier to rescue playability immediately
+        if (isMobile && fps < 28 && this.autoTier !== 'low') {
           this.autoTier = this.autoTier === 'high' ? 'medium' : 'low';
           this.fineDprMultiplier = 0.88;
           this.cooldownSamples = 2;
@@ -486,13 +487,13 @@ export class QualityGovernor {
             0.8,
             Number((this.fineDprMultiplier - 0.1).toFixed(2)),
           );
-          this.cooldownSamples = isPhone ? 2 : 3;
+          this.cooldownSamples = isMobile ? 2 : 3;
           return true;
         }
         if (this.autoTier !== 'low') {
           this.autoTier = this.autoTier === 'high' ? 'medium' : 'low';
           this.fineDprMultiplier = 0.95;
-          this.cooldownSamples = isPhone ? 2 : 4;
+          this.cooldownSamples = isMobile ? 2 : 4;
           return true;
         }
       }

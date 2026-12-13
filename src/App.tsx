@@ -97,12 +97,12 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
-    const modalOpen = pauseMenuOpen || walkthroughOpen || isPortraitTouch;
+    const modalOpen = pauseMenuOpen || walkthroughOpen || (isPortraitTouch && loadState.ready);
     controls?.setPaused?.(modalOpen);
     if (modalOpen && typeof document !== 'undefined' && document.pointerLockElement) {
       document.exitPointerLock?.();
     }
-  }, [controls, pauseMenuOpen, walkthroughOpen, isPortraitTouch]);
+  }, [controls, pauseMenuOpen, walkthroughOpen, isPortraitTouch, loadState.ready]);
 
   useEffect(() => {
     if (!walkthroughOpen) {
@@ -227,10 +227,12 @@ export const App: React.FC = () => {
     }
     window.addEventListener('resize', syncOrientation);
     window.addEventListener('orientationchange', syncOrientation);
+    window.visualViewport?.addEventListener?.('resize', syncOrientation);
     window.addEventListener('pointerdown', tryLockLandscape, { passive: true });
     cleanups.push(() => {
       window.removeEventListener('resize', syncOrientation);
       window.removeEventListener('orientationchange', syncOrientation);
+      window.visualViewport?.removeEventListener?.('resize', syncOrientation);
       window.removeEventListener('pointerdown', tryLockLandscape);
     });
     return () => {

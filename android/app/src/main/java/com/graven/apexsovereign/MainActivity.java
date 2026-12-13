@@ -5,6 +5,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.Window;
 import android.view.WindowManager;
+import android.webkit.WebView;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -28,6 +29,14 @@ public class MainActivity extends BridgeActivity {
             window.setAttributes(lp);
         }
 
+        // Elevate the WebGL2 renderer process priority on Android phones & tablets so OS background pressure never throttles frame pacing
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().setRendererPriorityPolicy(
+                WebView.RENDERER_PRIORITY_IMPORTANT,
+                false
+            );
+        }
+
         applyImmersiveLandscape();
     }
 
@@ -35,6 +44,14 @@ public class MainActivity extends BridgeActivity {
     public void onResume() {
         super.onResume();
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        // Elevate the WebGL2 renderer process priority on Android phones & tablets so OS background pressure never throttles frame pacing
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().setRendererPriorityPolicy(
+                WebView.RENDERER_PRIORITY_IMPORTANT,
+                false
+            );
+        }
+
         applyImmersiveLandscape();
     }
 
@@ -43,7 +60,15 @@ public class MainActivity extends BridgeActivity {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-            applyImmersiveLandscape();
+            // Elevate the WebGL2 renderer process priority on Android phones & tablets so OS background pressure never throttles frame pacing
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && getBridge() != null && getBridge().getWebView() != null) {
+            getBridge().getWebView().setRendererPriorityPolicy(
+                WebView.RENDERER_PRIORITY_IMPORTANT,
+                false
+            );
+        }
+
+        applyImmersiveLandscape();
         }
     }
 

@@ -713,11 +713,12 @@ export function buildViceCityWorld(
 
   // Compute exact world bounding spheres on static InstancedMesh batches so Three.js frustum-culls
   // islands/districts behind the camera without blinking, while keeping moving DynamicDrawUsage batches unculled!
-  // On phones, also skip sun shadow-map projection on huge distant foliage/parked-prop batches (> 160 instances).
-  const isPhoneWorld = deviceTier === 'phone';
+  // On phones & tablets, also skip sun shadow-map projection on huge distant foliage/parked-prop batches.
+  const instancedShadowCap =
+    deviceTier === 'phone' ? 160 : deviceTier === 'tablet' ? 260 : Number.POSITIVE_INFINITY;
   scene.traverse((obj) => {
     if (!(obj instanceof THREE.InstancedMesh)) return;
-    if (isPhoneWorld && obj.count > 160) {
+    if (obj.count > instancedShadowCap) {
       obj.castShadow = false;
     }
     if (obj.instanceMatrix.usage === THREE.DynamicDrawUsage) {
@@ -835,15 +836,19 @@ export function spawnFerrariVehicle(
     mesh.add(driverMesh);
   }
 
+  const mobileGpu = isMobileTouchGpu();
   const paintMat = new THREE.MeshPhysicalMaterial({
     color: preset.color,
     metalness: 0.36,
-    roughness: 0.14,
-    clearcoat: 1.0,
+    roughness: mobileGpu ? 0.12 : 0.14,
+    clearcoat: mobileGpu ? 0 : 1.0,
     clearcoatRoughness: 0.025,
-    iridescence: 0.12,
+    iridescence: mobileGpu ? 0 : 0.12,
     envMapIntensity: 1.55,
   });
+  paintMat.userData.baseClearcoat = paintMat.clearcoat;
+  paintMat.userData.baseRoughness = paintMat.roughness;
+  paintMat.userData.baseMetalness = paintMat.metalness;
 
   const glassMat = new THREE.MeshPhysicalMaterial({
     color: 0x091018,
@@ -851,7 +856,7 @@ export function spawnFerrariVehicle(
     roughness: 0.035,
     transparent: true,
     opacity: 0.68,
-    clearcoat: 1.0,
+    clearcoat: mobileGpu ? 0 : 1.0,
     clearcoatRoughness: 0.02,
     envMapIntensity: 1.35,
   });
@@ -861,17 +866,18 @@ export function spawnFerrariVehicle(
 
   const wheels: THREE.Object3D[] = [];
   carClone.traverse((obj) => {
-    if (
+    const isWheel =
       obj.name === 'wheel_fl' ||
       obj.name === 'wheel_fr' ||
       obj.name === 'wheel_rl' ||
-      obj.name === 'wheel_rr'
-    ) {
+      obj.name === 'wheel_rr';
+    if (isWheel) {
       wheels.push(obj);
     }
     if (obj instanceof THREE.Mesh) {
-      obj.castShadow = true;
-      obj.receiveShadow = true;
+      const isWheelMesh = isWheel || obj.name.toLowerCase().includes('wheel');
+      obj.castShadow = !mobileGpu || !isWheelMesh;
+      obj.receiveShadow = !mobileGpu;
       const matName = Array.isArray(obj.material)
         ? ''
         : (obj.material?.name || '').toLowerCase();
@@ -985,18 +991,20 @@ let sharedSwatBlueStrobeMat: THREE.MeshBasicMaterial | null = null;
  * and blazing xenon bull-bar LED headlights & crimson LED brake lamps (100% GLSL ES 3.00 NaN-safe).
  */
 export function createSwatBearcatArmorMaterial(): THREE.MeshPhysicalMaterial {
+  const mobileGpu = isMobileTouchGpu();
   const mat = new THREE.MeshPhysicalMaterial({
     color: 0xffffff,
-    roughness: 0.44,
+    roughness: mobileGpu ? 0.38 : 0.44,
     metalness: 0.42,
-    clearcoat: 0.36,
+    clearcoat: mobileGpu ? 0 : 0.36,
     clearcoatRoughness: 0.24,
     envMapIntensity: 1.38,
   });
   mat.userData.baseRoughness = mat.roughness;
   mat.userData.baseMetalness = mat.metalness;
   mat.userData.baseClearcoat = mat.clearcoat;
-  mat.customProgramCacheKey = () => 'apex-swat-bearcat-armor-v1';
+  mat.customProgramCacheKey = () =>
+    mobileGpu ? 'apex-swat-bearcat-armor-mobile-v2' : 'apex-swat-bearcat-armor-v1';
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace(

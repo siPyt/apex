@@ -39,6 +39,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
   const heldPointers = useRef(new Map<string, number>());
   const lookPointers = useRef(new Map<number, { x: number; y: number }>());
   const pinchLastDist = useRef<number | null>(null);
+  const skipNextSingleLookDelta = useRef(false);
 
   const setKnobDomOffset = (x: number, y: number) => {
     if (knobRef.current) {
@@ -173,38 +174,56 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
 
   const handleLookStart = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
     e.preventDefault();
     soundFX.unlock();
     tryCapturePointer(e.currentTarget, e.pointerId);
     lookPointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (lookPointers.current.size >= 2) {
       pinchLastDist.current = pinchDistance();
+      skipNextSingleLookDelta.current = true;
     }
   };
 
   const handleLookMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
     const previous = lookPointers.current.get(e.pointerId);
     if (!previous) return;
     e.preventDefault();
     lookPointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
     if (lookPointers.current.size >= 2) {
+      skipNextSingleLookDelta.current = true;
       const dist = pinchDistance();
-      if (pinchLastDist.current !== null) {
-        engine?.zoomCameraByDelta((pinchLastDist.current - dist) * 0.0038);
+      if (pinchLastDist.current !== null && dist > 0) {
+        const clampedPinchDelta = Math.max(-90, Math.min(90, pinchLastDist.current - dist));
+        engine?.zoomCameraByDelta(clampedPinchDelta * 0.0038);
       }
       pinchLastDist.current = dist;
       return;
     }
 
     pinchLastDist.current = null;
-    engine?.rotateCameraByTouch(e.clientX - previous.x, e.clientY - previous.y);
+    if (skipNextSingleLookDelta.current) {
+      skipNextSingleLookDelta.current = false;
+      return;
+    }
+    const dx = Math.max(-72, Math.min(72, e.clientX - previous.x));
+    const dy = Math.max(-72, Math.min(72, e.clientY - previous.y));
+    engine?.rotateCameraByTouch(dx, dy);
   };
 
   const handleLookEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const wasMultiTouch = lookPointers.current.size >= 2;
     lookPointers.current.delete(e.pointerId);
     if (lookPointers.current.size < 2) {
       pinchLastDist.current = null;
+      if (wasMultiTouch && lookPointers.current.size === 1) {
+        skipNextSingleLookDelta.current = true;
+      }
+    }
+    if (lookPointers.current.size === 0) {
+      skipNextSingleLookDelta.current = false;
     }
   };
 
@@ -214,6 +233,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
     heldPointers.current.clear();
     lookPointers.current.clear();
     pinchLastDist.current = null;
+    skipNextSingleLookDelta.current = false;
     setStickActive(false);
     setKnobDomOffset(0, 0);
     engine?.setMobileMove(0, 0);
@@ -249,6 +269,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
       {/* Left Virtual Movement Thumbstick (Phone & Tablet Independent Multi-Touch) */}
       <div
         className={`mobile-joystick-zone ${stickActive ? 'is-active' : ''}`}
+        onContextMenu={(e) => e.preventDefault()}
         onPointerDown={handleStickStart}
         onPointerMove={handleStickMove}
         onPointerUp={handleStickEnd}
@@ -267,6 +288,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
       {/* Right Screen Touch-Look Region (Phone & Tablet Independent Multi-Touch) */}
       <div
         className="mobile-look-pad"
+        onContextMenu={(e) => e.preventDefault()}
         onPointerDown={handleLookStart}
         onPointerMove={handleLookMove}
         onPointerUp={handleLookEnd}

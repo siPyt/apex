@@ -241,5 +241,22 @@ describe('Stepped Waterfall QualityGovernor & manual Auto/Low/Med/High persisten
     expect(phoneGov.getEffectiveTier()).toBe('low');
     expect(phoneGov.getProfile().charShadowDist).toBe(0);
     expect(phoneGov.getProfile().ambientStepStride).toBe(3);
+
+    const tabletGov = new QualityGovernor({
+      formFactor: 'tablet',
+      initialMode: 'auto',
+      initialHardwareTier: 'high',
+    });
+    expect(tabletGov.getProfile().bloomEnabled).toBe(false);
+    expect(tabletGov.getProfile().shadowUpdateStride).toBe(2);
+    for (let i = 0; i < 4; i++) {
+      expect(tabletGov.ingestFpsSample(22)).toBe(false);
+    }
+    let tabletDropped = false;
+    for (let i = 0; i < 3; i++) {
+      if (tabletGov.ingestFpsSample(22)) tabletDropped = true;
+    }
+    expect(tabletDropped).toBe(true);
+    expect(tabletGov.getEffectiveTier()).toBe('medium');
   });
 });
