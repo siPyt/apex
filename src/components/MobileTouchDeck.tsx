@@ -30,11 +30,13 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({
   paused = false,
 }) => {
   const [knobOffset, setKnobOffset] = useState({ x: 0, y: 0 });
+  const [stickActive, setStickActive] = useState(false);
   const [localAudioMuted, setLocalAudioMuted] = useState(() => soundFX.muted);
   const audioMuted = controlledMuted ?? localAudioMuted;
   const stickOrigin = useRef<{ x: number; y: number } | null>(null);
   const stickPointerId = useRef<number | null>(null);
   const stickRadius = useRef(46);
+  const heldPointers = useRef(new Map<string, number>());
   const lookPointers = useRef(new Map<number, { x: number; y: number }>());
   const pinchLastDist = useRef<number | null>(null);
 
@@ -66,19 +68,35 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({
     },
   });
 
-  const hold = (set: (active: boolean) => void, haptic = false) => ({
+  const hold = (slotKey: string, set: (active: boolean) => void, haptic = false) => ({
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
       if (!isPrimary(e)) return;
       e.preventDefault();
       e.stopPropagation();
       soundFX.unlock();
+      heldPointers.current.set(slotKey, e.pointerId);
       tryCapturePointer(e.currentTarget, e.pointerId);
       if (haptic) pulseHaptic(false);
       set(true);
     },
-    onPointerUp: () => set(false),
-    onPointerCancel: () => set(false),
-    onLostPointerCapture: () => set(false),
+    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
+      const activeId = heldPointers.current.get(slotKey);
+      if (activeId !== undefined && activeId !== e.pointerId) return;
+      heldPointers.current.delete(slotKey);
+      set(false);
+    },
+    onPointerCancel: (e: React.PointerEvent<HTMLButtonElement>) => {
+      const activeId = heldPointers.current.get(slotKey);
+      if (activeId !== undefined && activeId !== e.pointerId) return;
+      heldPointers.current.delete(slotKey);
+      set(false);
+    },
+    onLostPointerCapture: (e: React.PointerEvent<HTMLButtonElement>) => {
+      const activeId = heldPointers.current.get(slotKey);
+      if (activeId !== undefined && activeId !== e.pointerId) return;
+      heldPointers.current.delete(slotKey);
+      set(false);
+    },
   });
 
   const updateStick = (clientX: number, clientY: number) => {
@@ -91,9 +109,17 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({
       dx = (dx / len) * maxR;
       dy = (dy / len) * maxR;
     }
-    // Slight deadzone (8%) so resting a thumb doesn't drift
-    const normX = Math.abs(dx / maxR) < 0.08 ? 0 : dx / maxR;
-    const normY = Math.abs(dy / maxR) < 0.08 ? 0 : dy / maxR;
+    // Smooth radial deadzone (8%) so resting a thumb never drifts and diagonals never snap to axes
+    const clampedLen = Math.min(len, maxR);
+    const radialMag = clampedLen / maxR;
+    const dead = 0.08;
+    let normX = 0;
+    let normY = 0;
+    if (radialMag > dead && clampedLen > 1e-5) {
+      const rescaled = (radialMag - dead) / (1 - dead);
+      normX = (dx / clampedLen) * rescaled;
+      normY = (dy / clampedLen) * rescaled;
+    }
     setKnobOffset({ x: dx, y: dy });
     engine?.setMobileMove(normX, normY);
   };
@@ -115,6 +141,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({
       x: e.clientX,
       y: e.clientY,
     };
+    setStickActive(true);
     updateStick(e.clientX, e.clientY);
   };
 
@@ -128,6 +155,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({
     if (e.pointerId !== stickPointerId.current) return;
     stickPointerId.current = null;
     stickOrigin.current = null;
+    setStickActive(false);
     setKnobOffset({ x: 0, y: 0 });
     engine?.setMobileMove(0, 0);
   };
@@ -177,8 +205,10 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({
   const resetActiveTouches = () => {
     stickPointerId.current = null;
     stickOrigin.current = null;
+    heldPointers.current.clear();
     lookPointers.current.clear();
     pinchLastDist.current = null;
+    setStickActive(false);
     setKnobOffset({ x: 0, y: 0 });
     engine?.setMobileMove(0, 0);
     engine?.setMobileFiring(false);
@@ -212,7 +242,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({
     <>
       {/* Left Virtual Movement Thumbstick (Phone & Tablet Independent Multi-Touch) */}
       <div
-        className="mobile-joystick-zone"
+        className={`mobile-joystick-zone ${stickActive ? 'is-active' : ''}`}
         onPointerDown={handleStickStart}
         onPointerMove={handleStickMove}
         onPointerUp={handleStickEnd}
@@ -291,7 +321,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({
             <button
               type="button"
               className="power-slot-btn"
-              {...hold((on) => engine?.setMobileBrake?.(on), true)}
+              {...hold('drift', (on) => engine?.setMobileBrake?.(on), true)}
             >
               <span className="power-key">SPACE</span>
               <span className="power-label">DRIFT</span>
@@ -309,7 +339,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({
             <button
               type="button"
               className={`power-slot-btn ${telemetry.isBoosting ? 'active-toggle' : ''}`}
-              {...hold((on) => engine?.setBoost(on))}
+              {...hold('turbo', (on) => engine?.setBoost(on))}
             >
               <span className="power-key">SHIFT</span>
               <span className="power-label">TURBO</span>
@@ -326,7 +356,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({
           </>
         ) : (
           <>
-            <button type="button" className="power-slot-btn" {...hold((on) => engine?.setMobileFiring(on), true)}>
+            <button type="button" className="power-slot-btn" {...hold('bolt', (on) => engine?.setMobileFiring(on), true)}>
               <span className="power-key">LMB</span>
               <span className="power-label">BOLT</span>
             </button>
@@ -370,7 +400,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({
                 <button
                   type="button"
                   className="power-slot-btn"
-                  {...hold((on) => engine?.setMobileAscend(on ? 1 : 0))}
+                  {...hold('fly-up', (on) => engine?.setMobileAscend(on ? 1 : 0))}
                 >
                   <span className="power-key">SPACE</span>
                   <span className="power-label">UP</span>
@@ -379,7 +409,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({
                 <button
                   type="button"
                   className="power-slot-btn"
-                  {...hold((on) => engine?.setMobileAscend(on ? -1 : 0))}
+                  {...hold('fly-down', (on) => engine?.setMobileAscend(on ? -1 : 0))}
                 >
                   <span className="power-key">[C]</span>
                   <span className="power-label">DOWN</span>
@@ -399,7 +429,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = ({
             <button
               type="button"
               className={`power-slot-btn ${telemetry.isBoosting ? 'active-toggle' : ''}`}
-              {...hold((on) => engine?.setBoost(on))}
+              {...hold('mach', (on) => engine?.setBoost(on))}
             >
               <span className="power-key">SHIFT</span>
               <span className="power-label">MACH</span>

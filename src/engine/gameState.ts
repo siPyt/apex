@@ -16,7 +16,16 @@ export interface CharacterCustomSkin {
 export interface MinimapBlip {
   dx: number;
   dz: number;
-  kind: 'bank' | 'club' | 'bodega' | 'hospital' | 'lobby' | 'police' | 'zombie';
+  kind:
+    | 'bank'
+    | 'club'
+    | 'bodega'
+    | 'hospital'
+    | 'lobby'
+    | 'city_hall'
+    | 'precinct'
+    | 'police'
+    | 'zombie';
 }
 
 export interface TelemetrySnapshot {

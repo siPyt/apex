@@ -124,8 +124,17 @@ export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = ({
       const bz = b.dz * pxPerM;
       if (bx * bx + bz * bz > (RADAR_RADIUS_PX + 12) ** 2) continue;
 
-      if (b.kind === 'bank') {
-        ctx.fillStyle = '#facc15';
+      const isSafeHarbor = b.kind === 'bank' || b.kind === 'hospital' || b.kind === 'city_hall';
+      if (isSafeHarbor && wantedLevel > 0) {
+        ctx.strokeStyle = 'rgba(0, 229, 255, 0.85)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(bx, bz, 5.6, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+
+      if (b.kind === 'bank' || b.kind === 'city_hall') {
+        ctx.fillStyle = b.kind === 'city_hall' ? '#fcd34d' : '#facc15';
         ctx.fillRect(bx - 3, bz - 3, 6, 6);
       } else if (b.kind === 'club') {
         ctx.fillStyle = '#f43f5e';
@@ -136,6 +145,9 @@ export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = ({
         ctx.fillStyle = '#38bdf8';
         ctx.fillRect(bx - 3, bz - 1.2, 6, 2.4);
         ctx.fillRect(bx - 1.2, bz - 3, 2.4, 6);
+      } else if (b.kind === 'precinct') {
+        ctx.fillStyle = '#60a5fa';
+        ctx.fillRect(bx - 2.6, bz - 2.6, 5.2, 5.2);
       } else if (b.kind === 'bodega' || b.kind === 'lobby') {
         ctx.fillStyle = b.kind === 'bodega' ? '#34d399' : '#e2e8f0';
         ctx.beginPath();
@@ -162,9 +174,17 @@ export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = ({
       ctx.strokeRect(3, 3, w - 6, h - 6);
     }
 
-    // Center hero chevron pointing up
+    // Forward camera field-of-view cone + Center hero chevron pointing up
     ctx.save();
     ctx.translate(cx, cy);
+    ctx.fillStyle = 'rgba(0, 229, 255, 0.09)';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-22, -46);
+    ctx.lineTo(22, -46);
+    ctx.closePath();
+    ctx.fill();
+
     ctx.fillStyle = '#ffffff';
     ctx.strokeStyle = '#0284c7';
     ctx.lineWidth = 1.6;
@@ -178,8 +198,16 @@ export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = ({
     ctx.stroke();
     ctx.restore();
 
-    // North 'N' indicator riding the perimeter
+    // Subtle E / S / W perimeter ticks + bold North 'N' indicator riding the perimeter
     const northDist = RADAR_RADIUS_PX - 11;
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
+    for (const cardAngle of [Math.PI * 0.5, Math.PI, Math.PI * 1.5]) {
+      const tx = cx + Math.sin(playerHeading + cardAngle) * (northDist + 2);
+      const ty = cy - Math.cos(playerHeading + cardAngle) * (northDist + 2);
+      ctx.beginPath();
+      ctx.arc(tx, ty, 1.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
     const nx = cx + Math.sin(playerHeading) * northDist;
     const ny = cy - Math.cos(playerHeading) * northDist;
     ctx.fillStyle = '#0f172a';

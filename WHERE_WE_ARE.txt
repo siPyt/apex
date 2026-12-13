@@ -6,7 +6,8 @@ Project Folder: c:\Users\cfree\OneDrive\Desktop\apex
 
 1. CURRENT STATUS SUMMARY
 --------------------------------------------------------------------------------
-- All 20 unit test suites (115 / 115 tests) are passing.
+- All 20 unit test suites (117 / 117 tests) are passing after a full 15-pass
+  architecture, UI, vehicle, character, lighting, and Android Studio audit.
 - Both the Web/Vercel production build (dist/) and the Android Studio debug APK
   + signed Google Play Store Android App Bundle (.aab) are freshly synced,
   built, verified, and ready for launch at $2.99 USD.
@@ -26,12 +27,17 @@ Project Folder: c:\Users\cfree\OneDrive\Desktop\apex
     heights (6.5m–8.4m double-height ground arcades, 4.35m–4.85m upper stories,
     4-sided showcase windows, awnings, spandrel friezes, and balconies).
   * Every city block is ringed by unobstructed 360-degree walkable concrete
-    sidewalks (`±16.85m` pedestrian promenade clear of curb furniture & walls),
-    and every walk-in skyscraper/landmark elevator delivers APEX cleanly onto
-    its true upper rooftop or observation terrace.
-  * Upgraded 2x Retina GPS Radar (`LeonidaMinimap.tsx`) renders both the outer
-    360-degree sidewalk ring and inner building footprint on every city block,
-    and wide-angle third-person street camera frames towering facades upward.
+    sidewalks (`±16.1m` pedestrian promenade midline clear of curb furniture &
+    building walls), every walk-in skyscraper/condo/brick-loft/landmark elevator
+    delivers APEX onto an open sky-deck or rooftop heliport terrace clear of
+    mechanical penthouses and domes, and dynamic Sunset/Night window radiance
+    illuminates Downtown towers, Art-Deco facades, historic brick lofts, Tripo3D
+    curtain walls, and all 18 outer skyline districts.
+  * Upgraded 2x Retina GPS Radar (`LeonidaMinimap.tsx`) renders the outer
+    360-degree sidewalk ring, inner building footprint, cardinal compass ticks,
+    forward camera FOV wedge, `city_hall` & `precinct` icons, and cyan Safe
+    Harbor Wanted-evasion beacon rings, while lifted street-canyon fill lighting
+    keeps deep supertall shadows crisp across Sunset, Night, Noon, and Rain.
 
 - Enlarged Hyper-Detailed Vehicles, Seated Drivers & OBB Collisions:
   * Scaled all street, traffic, parked, Ferrari (`5.24m`), SWAT BearCat APC
@@ -40,16 +46,20 @@ Project Folder: c:\Users\cfree\OneDrive\Desktop\apex
     merged 3D hood power-domes, grilles, splitters, diffusers, B/C-pillars,
     dashboards, steering wheels, seated drivers, and ground-contact AO shadows.
   * Impenetrable swept wall collisions + rounded-OBB car collisions for APEX,
-    civilians, police/SWAT, and zombies (gliding around fenders, shoving stalled
-    cars, or knocking/hurling cars out of the way).
+    civilians, police/SWAT, and zombies, plus over-the-roof 3rd-person driving
+    & overhead-hoisting camera clearance for 3.36m–4.16m buses/trucks and
+    4-door wall/traffic-safe curb vehicle exit placement.
 
 - Glitch-Free Responsive UI Walkthrough (Mobile, Tablet, Desktop & Android):
   * 5-step interactive `UiWalkthroughOverlay.tsx` tailored automatically to
-    Mobile Phone Touch, Tablet Touch, and Desktop Mouse/Keyboard, with live
-    `TOUCH` / `KEYS` preview switching, horizontal touch-swipe navigation,
-    keyboard arrow/Enter/Esc support, Android hardware Back-button completion,
-    HUD zone spotlighting, automatic touch-latch release when modals open, and
-    replayable `GUIDE` / `GUIDE [?]` buttons on both HUD and Pause Menu.
+    Mobile Phone Touch, Tablet Touch, and Desktop Mouse/Keyboard, with animated
+    step progress bar, live `TOUCH` / `KEYS` preview switching, horizontal
+    touch-swipe navigation, keyboard Arrow/Enter/Esc/1-5/Home/End shortcuts,
+    320px–380px ultra-compact landscape phone rules, Android hardware Back-button
+    completion, HUD zone spotlighting, radial deadzone thumbstick rescaling,
+    per-button `pointerId` multi-touch locking, automatic pointer-lock & touch
+    latch release when modals open, Pause Menu quick `TIME` / `WEATHER` toggles,
+    and replayable `GUIDE` / `GUIDE [?]` buttons on both HUD and Pause Menu.
 
 - Web (Vercel) Login Gate, Loading Screen & Always-Horizontal Android Studio:
   * Vercel Routing Middleware (`middleware.ts`) + React fallback gate enforcing

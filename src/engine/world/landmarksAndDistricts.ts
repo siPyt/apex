@@ -1628,18 +1628,35 @@ export function buildLandmarksAndDistricts(
     podiumInst.setMatrixAt(i, dummy.matrix);
     if (hasWalkInLobby) {
       const theme = coreThemes[Math.abs(Math.round((t.x + t.z) / 80) + i) % coreThemes.length];
-      const elevX =
+      const topCenterX =
         t.archetype === 'twin_wing'
           ? t.x - t.podiumW * 0.16
-          : t.archetype === 'slab_ew'
-            ? t.x + t.podiumW * 0.08
-            : t.x;
-      const elevZ =
+          : t.archetype === 'slab_ns'
+            ? t.x + t.podiumW * 0.86 * 0.16
+            : t.archetype === 'slab_ew'
+              ? t.x + t.podiumW * 0.08
+              : t.x;
+      const topCenterZ =
         t.archetype === 'twin_wing'
           ? t.z - t.podiumD * 0.1
           : t.archetype === 'slab_ns'
             ? t.z - t.podiumD * 0.08
-            : t.z;
+            : t.archetype === 'slab_ew'
+              ? t.z - t.podiumD * 0.86 * 0.16
+              : t.z;
+      const topDeckD =
+        t.archetype === 'twin_wing'
+          ? t.podiumD * 0.58
+          : t.archetype === 'diag_prism'
+            ? t.podiumW * 0.58 * 0.68
+            : t.archetype === 'slab_ns'
+              ? t.podiumD * 0.44 * 0.9
+              : t.archetype === 'slab_ew'
+                ? t.podiumD * 0.86 * 0.58
+                : t.topD * 0.86;
+      // Land APEX on the open front sky-observation terrace outside the central mechanical penthouse!
+      const elevX = topCenterX;
+      const elevZ = topCenterZ - topDeckD * 0.36;
       coreEnterableShells.push({
         x: t.x,
         z: t.z,
@@ -2031,10 +2048,18 @@ export function buildLandmarksAndDistricts(
       for (let uy = startUy; uy < t.topH - 2.5; uy += 9.5) {
         exoBoxes.push({ x: topCx, y: uy, z: topCz, w: tw + 0.84, h: 0.44, d: td + 0.84, rotY: rot, color: exoStoneCol });
       }
-      // Multi-unit Rooftop Mechanical Penthouse, Twin Cooling-Tower Shrouds & Perimeter Screen Parapet
-      exoBoxes.push({ x: topCx, y: t.topH + 2.4, z: topCz, w: tw * 0.52, h: 4.8, d: td * 0.50, rotY: rot, color: exoSteelCol });
-      exoBoxes.push({ x: topCx - tw * 0.24, y: t.topH + 1.5, z: topCz + td * 0.22, w: tw * 0.24, h: 3.0, d: td * 0.24, rotY: rot, color: exoDarkMullion });
-      exoBoxes.push({ x: topCx + tw * 0.24, y: t.topH + 1.5, z: topCz - td * 0.22, w: tw * 0.24, h: 3.0, d: td * 0.24, rotY: rot, color: exoDarkMullion });
+      // Multi-unit Rooftop Mechanical Penthouse, Twin Cooling-Tower Shrouds & Perimeter Observation Glass Parapet
+      exoBoxes.push({ x: topCx, y: t.topH + 2.4, z: topCz, w: tw * 0.46, h: 4.8, d: td * 0.44, rotY: rot, color: exoSteelCol });
+      exoBoxes.push({ x: topCx - tw * 0.24, y: t.topH + 1.5, z: topCz + td * 0.22, w: tw * 0.22, h: 3.0, d: td * 0.22, rotY: rot, color: exoDarkMullion });
+      exoBoxes.push({ x: topCx + tw * 0.24, y: t.topH + 1.5, z: topCz - td * 0.22, w: tw * 0.22, h: 3.0, d: td * 0.22, rotY: rot, color: exoDarkMullion });
+      if (hasWalkInShell && !isRot45) {
+        // 3D Rooftop ElevatorVestibule Door Frame & 4-Sided Glass Sky-Deck Safety Railings on Walk-In Supertalls!
+        exoBoxes.push({ x: topCx, y: t.topH + 1.45, z: topCz - td * 0.23, w: 2.3, h: 2.9, d: 0.28, color: exoWarmLimestone });
+        for (const rSide of [-1, 1]) {
+          glassBalconyBoxes.push({ x: topCx, y: t.topH + 0.62, z: topCz + rSide * (td * 0.48), w: tw * 0.94, h: 1.15, d: 0.10 });
+          glassBalconyBoxes.push({ x: topCx + rSide * (tw * 0.48), y: t.topH + 0.62, z: topCz, w: 0.10, h: 1.15, d: td * 0.94 });
+        }
+      }
       if (t.topH > 105) {
         crownHalos.push({ x: topCx, y: t.topH + 5.6, z: topCz, r: Math.min(tw, td) * 0.46 });
       }

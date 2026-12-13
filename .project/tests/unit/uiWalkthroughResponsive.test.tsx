@@ -10,6 +10,7 @@ import {
   type WalkthroughSpotlightZone,
 } from '../../../src/components/UiWalkthroughOverlay';
 import { MobileTouchDeck } from '../../../src/components/MobileTouchDeck';
+import { LeonidaMinimap } from '../../../src/components/LeonidaMinimap';
 import { createInitialTelemetry } from '../../../src/engine/gameState';
 import type { GameControls } from '../../../src/engine/gameControls';
 
@@ -220,7 +221,97 @@ describe('Responsive Interactive UI Walkthrough (Mobile Phone, Tablet & Desktop)
     const css = fs.readFileSync(path.join(repoRoot, 'src/theme/game.css'), 'utf8');
     expect(css).toContain(':root.is-touch-ui .leonida-minimap canvas');
     expect(css).toContain('@media (min-width: 768px) and (min-height: 540px)');
+    expect(css).toContain('@media (max-height: 380px)');
     expect(css).toContain('z-index: 48;');
     expect(css).toContain('z-index: 14;');
+  });
+
+  it('updates step progressbar and supports Digit1-Digit5 / Home / End shortcuts plus cancelled swipe safety', () => {
+    const onClose = vi.fn();
+    render(<UiWalkthroughOverlay deviceMode="desktop" onClose={onClose} />);
+
+    const bar = screen.getByRole('progressbar');
+    expect(bar.getAttribute('aria-valuenow')).toBe('1');
+
+    fireEvent.keyDown(window, { code: 'Digit4' });
+    expect(screen.getByText(/STEP 4 OF 5/i)).toBeTruthy();
+    expect(bar.getAttribute('aria-valuenow')).toBe('4');
+
+    fireEvent.keyDown(window, { code: 'End' });
+    expect(screen.getByText(/STEP 5 OF 5/i)).toBeTruthy();
+    expect(bar.getAttribute('aria-valuenow')).toBe('5');
+
+    fireEvent.keyDown(window, { code: 'Home' });
+    expect(screen.getByText(/STEP 1 OF 5/i)).toBeTruthy();
+    expect(bar.getAttribute('aria-valuenow')).toBe('1');
+
+    // Cancelled touch gesture must not advance step on subsequent stray touchEnd
+    const card = screen
+      .getByTestId('ui-walkthrough-dialog')
+      .querySelector('.walkthrough-card') as HTMLElement;
+    fireEvent.touchStart(card, { touches: [{ clientX: 300, clientY: 140 }] });
+    fireEvent.touchCancel(card);
+    fireEvent.touchEnd(card, { changedTouches: [{ clientX: 120, clientY: 140 }] });
+    expect(screen.getByText(/STEP 1 OF 5/i)).toBeTruthy();
+  });
+
+  it('protects multi-touch held combat buttons by pointerId and renders city_hall / precinct Safe Harbor radar blips', () => {
+    const engine = makeControlsMock();
+    render(
+      <MobileTouchDeck
+        engine={engine}
+        telemetry={{
+          ...createInitialTelemetry(),
+          wantedLevel: 3,
+          minimapBlips: [
+            { dx: 18, dz: -22, kind: 'city_hall' },
+            { dx: -26, dz: 14, kind: 'precinct' },
+            { dx: 12, dz: 24, kind: 'hospital' },
+          ],
+        }}
+        paused={false}
+        audioMuted={false}
+        onToggleAudio={vi.fn()}
+        onGuide={vi.fn()}
+        onPause={vi.fn()}
+      />,
+    );
+
+    const dispatchPtr = (el: HTMLElement, type: string, pointerId: number) => {
+      const ev = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 });
+      Object.defineProperty(ev, 'pointerId', { value: pointerId });
+      Object.defineProperty(ev, 'pointerType', { value: 'touch' });
+      fireEvent(el, ev);
+    };
+
+    const boltBtn = screen.getByText('BOLT').closest('button')!;
+    dispatchPtr(boltBtn, 'pointerdown', 10);
+    expect(engine.setMobileFiring).toHaveBeenLastCalledWith(true);
+
+    // Lifting a different finger (`pointerId: 99`) must NOT cancel the active hold (`pointerId: 10`)
+    dispatchPtr(boltBtn, 'pointerup', 99);
+    expect(engine.setMobileFiring).toHaveBeenCalledTimes(1);
+
+    // Lifting the owning finger (`pointerId: 10`) releases firing cleanly
+    dispatchPtr(boltBtn, 'pointerup', 10);
+    expect(engine.setMobileFiring).toHaveBeenLastCalledWith(false);
+
+    // Render LeonidaMinimap with Wanted level + city_hall & precinct blips without throwing
+    const { container } = render(
+      <LeonidaMinimap
+        playerX={40}
+        playerZ={16}
+        playerHeading={0.4}
+        streetName="VICE BLVD"
+        wantedLevel={3}
+        wantedEvading={false}
+        blips={[
+          { dx: 20, dz: -18, kind: 'city_hall' },
+          { dx: -30, dz: 12, kind: 'precinct' },
+          { dx: 10, dz: 28, kind: 'bank' },
+        ]}
+      />,
+    );
+    expect(container.querySelector('canvas')).toBeTruthy();
   });
 });

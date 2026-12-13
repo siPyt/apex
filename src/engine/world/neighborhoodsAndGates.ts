@@ -10,6 +10,7 @@ import {
   createUltraHDGlassTowerMaterial,
   createWeatheredConcreteMaterial,
   getSharedDetailMaps,
+  sharedCityNightGlowUniform,
 } from './worldMaterials';
 import {
   createLandmarkAndInteriorBuilder,
@@ -104,7 +105,6 @@ export function getCustomNeighborhoodBlockInfo(
   const r2 = blockSporadicHash(bx, bz, 2);
 
   // 1. Immediate Spawn Showcase Ring (`|bx| <= 120, |bz| <= 120`) — Monumental urban density right around `(0, 0, 16)`!
-  if (bx === 40 && bz === -40) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'cyl_condo' };
   if (bx === -40 && bz === -40) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'brick_alley' };
   if (bx === -40 && bz === 40) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'parking_garage' };
   if (bx === -40 && bz === -120) return { occupied: true, needsLawnPad: false, needsDirtYard: false, kind: 'cyl_condo' };
@@ -246,6 +246,7 @@ export function createRedBrickMasonryMaterial(texLoader?: THREE.TextureLoader): 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uStoneDiff = { value: detail.diff };
     shader.uniforms.uStoneNor = { value: detail.nor };
+    shader.uniforms.uNightGlow = sharedCityNightGlowUniform;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vBrickWorld;\nvarying vec3 vBrickNorm;')
       .replace(
@@ -271,8 +272,10 @@ export function createRedBrickMasonryMaterial(texLoader?: THREE.TextureLoader): 
         `#include <common>
          uniform sampler2D uStoneDiff;
          uniform sampler2D uStoneNor;
+         uniform float uNightGlow;
          varying vec3 vBrickWorld;
          varying vec3 vBrickNorm;
+         vec3 gBrickWinEmissive;
          float hashBrick(vec2 p) {
            p = fract(p * vec2(127.1, 311.7));
            p += dot(p, p + 34.23);
@@ -283,6 +286,7 @@ export function createRedBrickMasonryMaterial(texLoader?: THREE.TextureLoader): 
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
+         gBrickWinEmissive = vec3(0.0);
          vec3 baseTint = diffuseColor.rgb;
          float isRoofB = step(0.7, abs(vBrickNorm.y));
          float hCoordB = abs(vBrickNorm.x) > 0.5 ? vBrickWorld.z : vBrickWorld.x;
@@ -339,9 +343,12 @@ export function createRedBrickMasonryMaterial(texLoader?: THREE.TextureLoader): 
            vec3 dayInterior = mix(vec3(0.26, 0.28, 0.30), vec3(0.11, 0.14, 0.18), paneV);
            float shadeBlind = step(1.0 - 0.35 * roomTone, paneV) * step(0.45, roomTone);
            vec3 unlitGlass = mix(dayInterior, skyReflect, 0.54);
-           vec3 winCol = litSeed > 0.56 ? mix(warmInterior, skyReflect, 0.22) : unlitGlass;
+           float brickLitCutoff = clamp(0.56 - clamp(uNightGlow, 0.0, 1.0) * 0.28, 0.20, 0.60);
+           float isBrickLit = step(brickLitCutoff, litSeed);
+           vec3 winCol = isBrickLit > 0.5 ? mix(warmInterior, skyReflect, 0.22 - 0.10 * clamp(uNightGlow, 0.0, 1.0)) : unlitGlass;
            winCol = mix(winCol, vec3(0.74, 0.70, 0.63), shadeBlind * 0.55);
            winCol *= revealAO;
+           gBrickWinEmissive = warmInterior * winMask * (1.0 - sash) * isBrickLit * (1.0 - shadeBlind * 0.45);
 
            // Carved limestone header lintel + center keystone + projecting stone sill
            float isUpper = step(5.85, vBrickWorld.y);
@@ -389,6 +396,12 @@ export function createRedBrickMasonryMaterial(texLoader?: THREE.TextureLoader): 
            float wM = step(0.20, wBX) * step(wBX, 0.80) * (vBrickWorld.y > 5.85 ? step(0.96, sYB) * step(sYB, 3.46) : step(0.42, vBrickWorld.y) * step(vBrickWorld.y, 4.68));
            roughnessFactor = mix(0.86, 0.06, wM);
          }
+        `,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+         totalEmissiveRadiance += gBrickWinEmissive * mix(0.12, 0.68, clamp(uNightGlow, 0.0, 1.0));
         `,
       );
   };
@@ -1055,6 +1068,7 @@ export function buildDiverseBuildingsAndNeighborhoods(
   const addCylindricalCondoTower = (x: number, z: number, radius: number, height: number, addPhys: boolean) => {
     const podW = Math.min(41.0, radius * 2.42);
     const podH = 16.4;
+    const crownH = height + 9.6;
     const facingDir = x > 0 ? '-x' : '+x';
     const faceSignX = x > 0 ? -1 : 1;
     if (Math.hypot(x, z) < 900) {
@@ -1070,6 +1084,9 @@ export function buildDiverseBuildingsAndNeighborhoods(
         wallColor: new THREE.Color(0xdcd6ca),
         awningColor: new THREE.Color(0x0f172a),
         theme: 'lobby',
+        elevatorRoofY: crownH + 0.36,
+        elevatorRoofX: x,
+        elevatorRoofZ: z - radius * 0.44,
       });
     } else {
       concreteBoxes.push({ x, y: podH * 0.5, z, w: podW, h: podH, d: podW, color: new THREE.Color(0xdcd6ca) });
@@ -1103,7 +1120,6 @@ export function buildDiverseBuildingsAndNeighborhoods(
       tint: towerTint,
     });
     // Stepped upper architectural glass crown penthouse drum + concrete roof ring
-    const crownH = height + 9.6;
     cylTowers.push({
       x,
       z,
@@ -1179,6 +1195,9 @@ export function buildDiverseBuildingsAndNeighborhoods(
           awningColor: new THREE.Color(0x7f1d1d),
           theme: 'bodega',
           skipOuterRoofVisual: true,
+          elevatorRoofY: bh + 1.82,
+          elevatorRoofX: bxC + 2.2,
+          elevatorRoofZ: z + 2.8,
         });
         const upperH = bh - 4.55;
         brickBoxes.push({ x: bxC, y: 4.55 + upperH * 0.5, z, w: bw, h: upperH, d, color: col });
@@ -1314,6 +1333,7 @@ export function buildDiverseBuildingsAndNeighborhoods(
             trimColor: new THREE.Color(0x6c6963),
             awningColor: new THREE.Color(0x4d433b),
             theme: 'hood_house',
+            elevatorRoofY: 0,
           });
         } else {
           blightBoxes.push({ x: qx, y: hh * 0.5, z: qz, w: hw, h: hh, d: hd, color: wallCol });
@@ -1421,6 +1441,9 @@ export function buildDiverseBuildingsAndNeighborhoods(
       trimColor: new THREE.Color(0xf59e0b),
       awningColor: new THREE.Color(0x334155),
       theme: 'plant_control',
+      elevatorRoofY: hallH + 0.44,
+      elevatorRoofX: x - 11.4,
+      elevatorRoofZ: z - 11.4 + 4.4,
     });
     hvacBoxes.push({ x: x - 11.4, y: hallH + 1.6, z: z - 11.4, w: 5.8, h: 2.8, d: 5.0 });
     addStaticPhysBox(x - 11.4, hallH * 0.5, z - 11.4, 15.2, hallH, 14.4, addPhys);

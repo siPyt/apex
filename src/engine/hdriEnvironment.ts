@@ -211,9 +211,9 @@ export function createLeonidaAtmosphereController(
   let targetNightGlow = 0.48;
   let curNightGlow = 0.48;
   let targetSunIntensity = 2.04;
-  let targetHemiIntensity = 1.68;
-  let targetAmbientIntensity = 0.82;
-  let targetBounceIntensity = 0.76;
+  let targetHemiIntensity = 1.76;
+  let targetAmbientIntensity = 0.88;
+  let targetBounceIntensity = 0.84;
   let targetFogDensity = 0.00048;
   const targetSunColor = new THREE.Color(0xffcfa0);
   const targetHemiColor = new THREE.Color(0xb8d8ff);
@@ -255,11 +255,11 @@ export function createLeonidaAtmosphereController(
       targetSunIntensity = raining ? 0.88 : 1.18;
       targetHemiColor.setHex(0x7ca2dc);
       targetHemiGroundColor.setHex(0x52607a);
-      targetHemiIntensity = raining ? 1.32 : 1.42;
+      targetHemiIntensity = raining ? 1.44 : 1.54;
       targetAmbientColor.setHex(0x9ab6e0);
-      targetAmbientIntensity = raining ? 0.64 : 0.68;
+      targetAmbientIntensity = raining ? 0.76 : 0.80;
       targetBounceColor.setHex(0x88aae0);
-      targetBounceIntensity = raining ? 0.46 : 0.54;
+      targetBounceIntensity = raining ? 0.58 : 0.66;
       targetScene.environmentIntensity = raining ? 0.94 : 1.06;
       baseExposure = 1.28;
       targetFogColor.setHex(raining ? 0x10192c : 0x152238);
@@ -269,11 +269,11 @@ export function createLeonidaAtmosphereController(
       targetSunIntensity = raining ? 1.44 : 2.16;
       targetHemiColor.setHex(raining ? 0xb4cae2 : 0xd8ecff);
       targetHemiGroundColor.setHex(0x989186);
-      targetHemiIntensity = raining ? 1.66 : 1.82;
+      targetHemiIntensity = raining ? 1.74 : 1.88;
       targetAmbientColor.setHex(0xe6f0fc);
-      targetAmbientIntensity = raining ? 0.86 : 0.84;
+      targetAmbientIntensity = raining ? 0.92 : 0.90;
       targetBounceColor.setHex(0xd2e6ff);
-      targetBounceIntensity = raining ? 0.68 : 0.82;
+      targetBounceIntensity = raining ? 0.76 : 0.88;
       targetScene.environmentIntensity = raining ? 1.04 : 1.18;
       baseExposure = 1.06;
       targetFogColor.setHex(raining ? 0x768598 : 0xa4bed2);
@@ -284,11 +284,11 @@ export function createLeonidaAtmosphereController(
       targetSunIntensity = raining ? 1.38 : 2.04;
       targetHemiColor.setHex(raining ? 0x9cb4d6 : 0xb8d8ff);
       targetHemiGroundColor.setHex(0x8f8578);
-      targetHemiIntensity = raining ? 1.62 : 1.68;
+      targetHemiIntensity = raining ? 1.70 : 1.76;
       targetAmbientColor.setHex(0xdce8f8);
-      targetAmbientIntensity = raining ? 0.86 : 0.82;
+      targetAmbientIntensity = raining ? 0.92 : 0.88;
       targetBounceColor.setHex(0xc4deff);
-      targetBounceIntensity = raining ? 0.66 : 0.76;
+      targetBounceIntensity = raining ? 0.74 : 0.84;
       targetScene.environmentIntensity = raining ? 1.02 : 1.16;
       baseExposure = raining ? 1.12 : 1.08;
       targetFogColor.setHex(raining ? 0x647082 : 0x948386);
@@ -392,7 +392,7 @@ export function createLeonidaAtmosphereController(
     setWorldCityNightGlow(curNightGlow);
 
     // Smooth camera eye adaptation when stepping from bright daylight into a dimmer lobby/club
-    const goalExp = isIndoors ? Math.min(1.32, baseExposure + 0.18) : baseExposure;
+    const goalExp = isIndoors ? Math.min(1.44, baseExposure + 0.18) : baseExposure;
     curExposure = THREE.MathUtils.lerp(curExposure, goalExp, Math.min(1, dt * 1.8));
     targetRenderer.toneMappingExposure = curExposure;
   };

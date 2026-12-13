@@ -180,10 +180,14 @@ function getCurtainWallGlassMaterial(): THREE.MeshPhysicalMaterial {
         `,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vCwWorld;\nuniform float uNightGlow;')
+      .replace(
+        '#include <common>',
+        '#include <common>\nvarying vec3 vCwWorld;\nuniform float uNightGlow;\nvec3 gCwWinEmissive;',
+      )
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
+         gCwWinEmissive = vec3(0.0);
          float fy = fract(vCwWorld.y / 4.75);
          float fx = fract((vCwWorld.x + vCwWorld.z) / 3.65);
          float floorBand = abs(fy - 0.5);
@@ -193,10 +197,19 @@ function getCurtainWallGlassMaterial(): THREE.MeshPhysicalMaterial {
          float cellSeed = fract(sin(floor(vCwWorld.y / 4.75) * 19.37 + floor((vCwWorld.x + vCwWorld.z) / 3.65) * 43.11) * 43758.5453);
          vec3 skyGrad = mix(vec3(0.18, 0.34, 0.48), vec3(0.32, 0.52, 0.66), fy);
          vec3 litOffice = mix(vec3(0.88, 0.74, 0.50), vec3(0.68, 0.80, 0.92), step(0.5, cellSeed));
-         vec3 glassTint = mix(skyGrad, litOffice, step(0.64, cellSeed) * (0.26 + 0.55 * uNightGlow));
+         float cwLitCutoff = clamp(0.64 - clamp(uNightGlow, 0.0, 1.0) * 0.28, 0.24, 0.68);
+         float isCwLit = step(cwLitCutoff, cellSeed) * (1.0 - spandrel) * (1.0 - isMullion);
+         vec3 glassTint = mix(skyGrad, litOffice, isCwLit * (0.28 + 0.58 * clamp(uNightGlow, 0.0, 1.0)));
          glassTint = mix(glassTint, vec3(0.11, 0.16, 0.22), spandrel);
          vec3 steelMullion = vec3(0.56, 0.61, 0.67);
          diffuseColor.rgb = mix(glassTint, steelMullion, isMullion);
+         gCwWinEmissive = litOffice * isCwLit;
+        `,
+      )
+      .replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+         totalEmissiveRadiance += gCwWinEmissive * mix(0.10, 0.72, clamp(uNightGlow, 0.0, 1.0));
         `,
       )
       .replace(
@@ -402,11 +415,11 @@ export function spawnSingleTripoBuildingPlot(
         root.add(tbl);
       }
 
-      // Illuminated outdoor host & menu podium at forecourt entrance
+      // Illuminated outdoor host & menu podium tucked inside ±19.05m so outer sidewalks stay wide open
       const podium = new THREE.Mesh(sharedPlazaGeos!.hostPodium, sharedPlazaMats!.bronzeMetal);
-      podium.position.set(patioSideX * 19.2, apronTopY + 0.59, 0);
+      podium.position.set(patioSideX * 18.75, apronTopY + 0.59, 0);
       const menuGlow = new THREE.Mesh(sharedPlazaGeos!.hostMenuGlow, sharedPlazaMats!.warmLantern);
-      menuGlow.position.set(patioSideX * 19.52, apronTopY + 0.96, 0);
+      menuGlow.position.set(patioSideX * 19.05, apronTopY + 0.96, 0);
       menuGlow.rotation.y = patioSideX > 0 ? Math.PI / 2 : -Math.PI / 2;
       root.add(podium, menuGlow);
     }
@@ -529,13 +542,27 @@ export function spawnSingleTripoBuildingPlot(
     lobbyGroup.add(canopySlab, canopyLight);
     root.add(lobbyGroup);
 
-    // Rooftop mechanical crown mast & red FAA aviation beacon atop colossal glass towers
+    // Rooftop mechanical crown penthouse, perimeter parapet ledge, mast & FAA aviation beacons atop colossal glass towers
     if (totalStructH > 80) {
+      const roofTopY = apronTopY + totalStructH;
+      const crownTrim = new THREE.Mesh(sharedPlazaGeos!.unitBox, sharedPlazaMats!.bronzeMetal);
+      crownTrim.scale.set(finalW * 0.88, 0.68, finalD * 0.88);
+      crownTrim.position.set(0, roofTopY + 0.24, 0);
+      const mechPenthouse = new THREE.Mesh(sharedPlazaGeos!.unitBox, sharedPlazaMats!.granite);
+      mechPenthouse.scale.set(Math.max(6.4, finalW * 0.34), 4.2, Math.max(6.4, finalD * 0.34));
+      mechPenthouse.position.set(0, roofTopY + 2.1, 0);
       const spire = new THREE.Mesh(sharedPlazaGeos!.spireMast, sharedPlazaMats!.steel);
-      spire.position.set(0, apronTopY + totalStructH + 8.8, 0);
+      spire.position.set(0, roofTopY + 11.4, 0);
       const beacon = new THREE.Mesh(sharedPlazaGeos!.beaconBulb, sharedPlazaMats!.beaconRed);
-      beacon.position.set(0, apronTopY + totalStructH + 18.2, 0);
-      root.add(spire, beacon);
+      beacon.position.set(0, roofTopY + 20.8, 0);
+      root.add(crownTrim, mechPenthouse, spire, beacon);
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const cornerLight = new THREE.Mesh(sharedPlazaGeos!.bollardCap, sharedPlazaMats!.beaconRed);
+          cornerLight.position.set(sx * finalW * 0.42, roofTopY + 0.65, sz * finalD * 0.42);
+          root.add(cornerLight);
+        }
+      }
     }
 
     // Corner stone hedge planters & illuminated stainless-steel plaza bollards kept inside ±20.1m so outer 360-deg sidewalks stay unobstructed

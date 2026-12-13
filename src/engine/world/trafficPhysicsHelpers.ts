@@ -523,10 +523,10 @@ export function resolveCharacterVsVehicles(
       const cy = v.body.position.y;
       const cz = v.body.position.z;
 
-      // Fast XZ broadphase (handles up to 12.5m buses and angled trucks with margin)
+      // Fast XZ broadphase (handles up to 12.5m angled buses and heavy trucks with full bumper margin)
       const bdx = curX - cx;
       const bdz = curZ - cz;
-      if (Math.abs(bdx) > 9.5 || Math.abs(bdz) > 9.5) continue;
+      if (Math.abs(bdx) > 10.5 || Math.abs(bdz) > 10.5) continue;
 
       const { halfW, halfH, halfL } = getVehicleHalfExtents(v);
       const carTopY = cy + halfH;

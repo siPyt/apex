@@ -97,7 +97,11 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
-    controls?.setPaused?.(pauseMenuOpen || walkthroughOpen || isPortraitTouch);
+    const modalOpen = pauseMenuOpen || walkthroughOpen || isPortraitTouch;
+    controls?.setPaused?.(modalOpen);
+    if (modalOpen && typeof document !== 'undefined' && document.pointerLockElement) {
+      document.exitPointerLock?.();
+    }
   }, [controls, pauseMenuOpen, walkthroughOpen, isPortraitTouch]);
 
   useEffect(() => {
@@ -515,6 +519,20 @@ export const App: React.FC = () => {
                     }}
                   >
                     CONTROLS WALKTHROUGH
+                  </button>
+                  <button
+                    type="button"
+                    className="pause-secondary-btn"
+                    onClick={() => controls?.cycleAtmosphereMode?.()}
+                  >
+                    TIME: {(telemetry.atmosphereMode ?? 'sunset').toUpperCase()}
+                  </button>
+                  <button
+                    type="button"
+                    className="pause-secondary-btn"
+                    onClick={() => controls?.toggleRain?.()}
+                  >
+                    {telemetry.isRaining ? 'WEATHER: STORM' : 'WEATHER: CLEAR'}
                   </button>
                   <button
                     type="button"

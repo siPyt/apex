@@ -18,7 +18,7 @@ import {
 import { buildDiverseBuildingsAndNeighborhoods } from '../../../src/engine/world/neighborhoodsAndGates';
 import { buildParksHillsAndMountains } from '../../../src/engine/world/parksHillsAndMountains';
 import { buildHillsideSuburbs, LEONIDA_SIGN } from '../../../src/engine/world/hillsideSuburbs';
-import type { BuildingCollider, DestructibleProp } from '../../../src/engine/viceCityWorld';
+import type { BuildingCollider, DestructibleProp, InteriorZone } from '../../../src/engine/viceCityWorld';
 
 function createMock2dContext(): CanvasRenderingContext2D {
   const noop = () => {};
@@ -78,6 +78,7 @@ describe('GTA 6 walk-in interiors, doors, and Leonida atmosphere', () => {
     const texLoader = new THREE.TextureLoader();
     const colliders: BuildingCollider[] = [];
     const destructibles: DestructibleProp[] = [];
+    const interiors: InteriorZone[] = [];
     let seed = 42;
     const rand = () => {
       seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -107,6 +108,7 @@ describe('GTA 6 walk-in interiors, doors, and Leonida atmosphere', () => {
           skipOuterRoofVisual: true,
         },
       ],
+      (iz) => interiors.push(iz),
     );
 
     const openableDoors = destructibles.filter(
@@ -199,6 +201,26 @@ describe('GTA 6 walk-in interiors, doors, and Leonida atmosphere', () => {
       (d) => d.kind === 'glass_door' && Math.abs(d.x - 120) < 24 && Math.abs(d.z - 40) < 20,
     );
     expect(cityHallDoors.length).toBe(3);
+
+    // Every multi-story elevator interior (`roofY > 10.5`) must deliver APEX onto a clear rooftop above any solid tower collider
+    const elevatorZones = interiors.filter((iz) => iz.roofY > 10.5);
+    expect(elevatorZones.length).toBeGreaterThan(12);
+    for (const iz of elevatorZones) {
+      const rx = iz.roofX ?? iz.cx;
+      const rz = iz.roofZ ?? iz.cz;
+      const landY = iz.roofY + 0.15;
+      const trappedInUpperTower = colliders.find(
+        (c) =>
+          !c.disabled &&
+          rx > c.minX + 0.45 &&
+          rx < c.maxX - 0.45 &&
+          rz > c.minZ + 0.45 &&
+          rz < c.maxZ - 0.45 &&
+          landY >= (c.minY ?? 0) &&
+          landY < c.roofY - 0.05,
+      );
+      expect(trappedInUpperTower).toBeUndefined();
+    }
   });
 
   it('keeps sun direction vectors normalized across elevations and clamps road wetness cleanly', () => {

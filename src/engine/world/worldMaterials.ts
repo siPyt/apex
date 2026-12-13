@@ -973,6 +973,7 @@ export function createUltraHDGlassTowerMaterial(texLoader?: THREE.TextureLoader)
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWallDiff = { value: wallDiff };
     shader.uniforms.uWallNor = { value: wallNor };
+    shader.uniforms.uNightGlow = sharedCityNightGlowUniform;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -1002,6 +1003,7 @@ export function createUltraHDGlassTowerMaterial(texLoader?: THREE.TextureLoader)
         `#include <common>
          uniform sampler2D uWallDiff;
          uniform sampler2D uWallNor;
+         uniform float uNightGlow;
          varying vec3 vWorldPosGlass;
          varying vec3 vWorldNormGlass;
          float hash21G(vec2 p) {
@@ -1124,12 +1126,13 @@ export function createUltraHDGlassTowerMaterial(texLoader?: THREE.TextureLoader)
              roomCol = mix(roomCol, blindCol, inBlind * 0.72 * distMipFade);
            }
 
-           // Realistic warm evening/night lit offices & condos with recessed 3D depth falloff
-           if (roomSeed > 0.72) {
-             vec3 warmArchLight = mix(vec3(0.92, 0.76, 0.52), vec3(0.26, 0.19, 0.12), clamp(-roomHit.z, 0.0, 1.0) * 0.62);
-             vec3 daylightOffice = mix(vec3(0.64, 0.76, 0.85), vec3(0.18, 0.24, 0.30), clamp(-roomHit.z, 0.0, 1.0) * 0.62);
-             vec3 litInterior = roomSeed > 0.88 ? daylightOffice : warmArchLight;
-             roomCol = mix(roomCol, litInterior * ceilingGrid, 0.78);
+           // Realistic warm evening/night lit offices & condos with dynamic sunset/night occupancy + recessed 3D depth falloff
+           float litCutoffG = mix(0.76, 0.42, clamp(uNightGlow, 0.0, 1.0));
+           if (roomSeed > litCutoffG) {
+             vec3 warmArchLight = mix(vec3(0.94, 0.77, 0.52), vec3(0.26, 0.19, 0.12), clamp(-roomHit.z, 0.0, 1.0) * 0.62);
+             vec3 daylightOffice = mix(vec3(0.64, 0.77, 0.88), vec3(0.18, 0.24, 0.30), clamp(-roomHit.z, 0.0, 1.0) * 0.62);
+             vec3 litInterior = roomSeed > 0.87 ? daylightOffice : warmArchLight;
+             roomCol = mix(roomCol, litInterior * ceilingGrid, mix(0.72, 0.90, clamp(uNightGlow, 0.0, 1.0)));
            }
 
            // Anodized architectural gunmetal-aluminum mullions, spandrel back-pans & honed limestone slab bands
@@ -1211,14 +1214,16 @@ export function createUltraHDGlassTowerMaterial(texLoader?: THREE.TextureLoader)
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
          if (abs(vWorldNormGlass.y) < 0.7 && gGlassPaneMask > 0.5) {
+           float nightBoostG = mix(0.24, 0.72, clamp(uNightGlow, 0.0, 1.0));
            if (vWorldPosGlass.y < 8.4) {
-             totalEmissiveRadiance += diffuseColor.rgb * 0.28;
+             totalEmissiveRadiance += diffuseColor.rgb * (0.24 + 0.38 * clamp(uNightGlow, 0.0, 1.0));
            } else {
              float hCoordE = abs(vWorldNormGlass.x) > 0.5 ? vWorldPosGlass.z : vWorldPosGlass.x;
              vec2 cellIdE = floor(vec2(hCoordE / 3.65, (vWorldPosGlass.y - 8.4) / 4.75));
              float roomSeedE = hash21G(cellIdE + floor(vWorldPosGlass.xz * 0.015));
-             if (roomSeedE > 0.79) {
-               totalEmissiveRadiance += diffuseColor.rgb * 0.34;
+             float emissiveCutoffG = mix(0.80, 0.44, clamp(uNightGlow, 0.0, 1.0));
+             if (roomSeedE > emissiveCutoffG) {
+               totalEmissiveRadiance += diffuseColor.rgb * nightBoostG;
              }
            }
          }
@@ -1265,6 +1270,7 @@ export function createArtDecoStuccoMaterial(texLoader?: THREE.TextureLoader): TH
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWallDiff = { value: wallDiff };
     shader.uniforms.uWallNor = { value: wallNor };
+    shader.uniforms.uNightGlow = sharedCityNightGlowUniform;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -1294,6 +1300,7 @@ export function createArtDecoStuccoMaterial(texLoader?: THREE.TextureLoader): TH
         `#include <common>
          uniform sampler2D uWallDiff;
          uniform sampler2D uWallNor;
+         uniform float uNightGlow;
          varying vec3 vWorldPosDeco;
          varying vec3 vWorldNormDeco;
          float hash21D(vec2 p) {
@@ -1392,8 +1399,9 @@ export function createArtDecoStuccoMaterial(texLoader?: THREE.TextureLoader): TH
              float drapeMask = (1.0 - smoothstep(0.24, 0.42, decoParallax.x)) + smoothstep(0.58, 0.76, decoParallax.x);
              darkSkyGlass = mix(darkSkyGlass, vec3(0.22, 0.21, 0.19) * curtainSlat, clamp(drapeMask, 0.0, 1.0) * 0.65);
            }
-           vec3 warmRoomGlow = mix(vec3(0.92, 0.74, 0.46), vec3(0.26, 0.17, 0.10), 1.0 - decoParallax.y) * curtainSlat;
-           vec3 glassCol = rSeed > 0.76 ? warmRoomGlow : darkSkyGlass;
+           vec3 warmRoomGlow = mix(vec3(0.94, 0.75, 0.46), vec3(0.26, 0.17, 0.10), 1.0 - decoParallax.y) * curtainSlat;
+           float decoLitCutoff = mix(0.78, 0.46, clamp(uNightGlow, 0.0, 1.0));
+           vec3 glassCol = rSeed > decoLitCutoff ? warmRoomGlow : darkSkyGlass;
 
            // Under-sill weathering drip stain on stucco
            float sillStain = 1.0 - 0.14 * smoothstep(0.18, 0.82, f.x) * (1.0 - smoothstep(0.02, 0.17, f.y)) * step(f.y, 0.18);
@@ -1481,8 +1489,8 @@ export function createArtDecoStuccoMaterial(texLoader?: THREE.TextureLoader): TH
            } else if (vWorldPosDeco.y >= 6.5) {
              vec2 winIdE = floor(vec2(hXE / 3.85, (vWorldPosDeco.y - 6.5) / 4.45));
              float rSeedE = hash21D(winIdE + floor(vWorldPosDeco.xz * 0.02));
-             if (rSeedE > 0.76) {
-               totalEmissiveRadiance += diffuseColor.rgb * 0.34;
+             if (rSeedE > mix(0.78, 0.46, clamp(uNightGlow, 0.0, 1.0))) {
+               totalEmissiveRadiance += diffuseColor.rgb * mix(0.28, 0.68, clamp(uNightGlow, 0.0, 1.0));
              }
            }
          }
@@ -1528,6 +1536,7 @@ export function createSuburbanHouseMaterial(texLoader?: THREE.TextureLoader): TH
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWallDiff = { value: wallDiff };
     shader.uniforms.uWallNor = { value: wallNor };
+    shader.uniforms.uNightGlow = sharedCityNightGlowUniform;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -1717,6 +1726,7 @@ export function createArchitecturalPodiumMaterial(texLoader?: THREE.TextureLoade
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWallDiff = { value: wallDiff };
     shader.uniforms.uWallNor = { value: wallNor };
+    shader.uniforms.uNightGlow = sharedCityNightGlowUniform;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -1871,6 +1881,7 @@ export function createWeatheredConcreteMaterial(
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWallDiff = { value: wallDiff };
     shader.uniforms.uWallNor = { value: wallNor };
+    shader.uniforms.uNightGlow = sharedCityNightGlowUniform;
 
     shader.vertexShader = shader.vertexShader
       .replace(

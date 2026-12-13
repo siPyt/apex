@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getSharedDetailMaps } from './worldMaterials';
+import { getSharedDetailMaps, sharedCityNightGlowUniform } from './worldMaterials';
 
 export interface BoxFacadeOptions {
   /** Bay width in meters (window spacing along each face). */
@@ -58,6 +58,7 @@ export function createBoxFacadeMaterial(
     shader.uniforms.uRoofCol = { value: roof };
     shader.uniforms.uGlassCol = { value: glass };
     shader.uniforms.uFrameCol = { value: frame };
+    shader.uniforms.uNightGlow = sharedCityNightGlowUniform;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -96,6 +97,7 @@ export function createBoxFacadeMaterial(
          uniform vec3 uRoofCol;
          uniform vec3 uGlassCol;
          uniform vec3 uFrameCol;
+         uniform float uNightGlow;
          varying vec3 vFacLocal;
          varying vec3 vFacSize;
          varying vec3 vFacObjN;
@@ -258,7 +260,8 @@ export function createBoxFacadeMaterial(
                gFacBevel.x += frameMask * sign(bx) * 0.55;
                gFacBevel.y += sill * 0.65 - lintel * 0.45;
              }
-             float isLit = step(litSeed, ${(opts.litChance ?? 0.18).toFixed(3)});
+             float dynLitChance = clamp(${(opts.litChance ?? 0.18).toFixed(3)} + uNightGlow * 0.34, 0.0, 0.88);
+             float isLit = step(litSeed, dynLitChance);
              vec3 room3D = sampleInteriorRoom3D(paneUV, vFacWorld, wNorm, tangU, isLit, litSeed);
              vec3 paneCol = uGlassCol * (0.14 + 0.12 * g.b) + room3D * 0.88;
              float paneEdgeAO = smoothstep(0.0, 0.09, min(min(paneUV.x, 1.0 - paneUV.x), min(paneUV.y, 1.0 - paneUV.y)));
@@ -314,7 +317,7 @@ export function createBoxFacadeMaterial(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
          if (gFacGlass > 0.5) {
-           totalEmissiveRadiance += diffuseColor.rgb * step(0.5, diffuseColor.r - diffuseColor.b) * 0.22;
+           totalEmissiveRadiance += diffuseColor.rgb * step(0.45, diffuseColor.r - diffuseColor.b) * mix(0.20, 0.52, clamp(uNightGlow, 0.0, 1.0));
          }`,
       );
   };

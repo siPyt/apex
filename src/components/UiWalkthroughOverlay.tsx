@@ -270,6 +270,21 @@ export const UiWalkthroughOverlay: React.FC<UiWalkthroughOverlayProps> = ({
         e.preventDefault();
         e.stopPropagation();
         setStepIndex((i) => Math.max(0, i - 1));
+      } else if (e.code === 'Home') {
+        e.preventDefault();
+        e.stopPropagation();
+        setStepIndex(0);
+      } else if (e.code === 'End') {
+        e.preventDefault();
+        e.stopPropagation();
+        setStepIndex(steps.length - 1);
+      } else if (/^Digit[1-5]$/.test(e.code)) {
+        const targetIdx = Number(e.code.slice(5)) - 1;
+        if (targetIdx >= 0 && targetIdx < steps.length) {
+          e.preventDefault();
+          e.stopPropagation();
+          setStepIndex(targetIdx);
+        }
       }
     };
     window.addEventListener('keydown', onKey, true);
@@ -313,7 +328,12 @@ export const UiWalkthroughOverlay: React.FC<UiWalkthroughOverlayProps> = ({
     applySwipeDelta(t.clientX - start.x, t.clientY - start.y);
   };
 
+  const clearSwipe = () => {
+    swipeStartRef.current = null;
+  };
+
   const showingTouch = previewMode !== 'desktop';
+  const progressPct = Math.round(((safeIndex + 1) / steps.length) * 100);
 
   return (
     <div
@@ -329,9 +349,21 @@ export const UiWalkthroughOverlay: React.FC<UiWalkthroughOverlayProps> = ({
         className="walkthrough-card"
         onPointerDown={handleCardPointerDown}
         onPointerUp={handleCardPointerUp}
+        onPointerCancel={clearSwipe}
         onTouchStart={handleCardTouchStart}
         onTouchEnd={handleCardTouchEnd}
+        onTouchCancel={clearSwipe}
       >
+        <div
+          className="walkthrough-progress-track"
+          role="progressbar"
+          aria-label="Walkthrough progress"
+          aria-valuemin={1}
+          aria-valuemax={steps.length}
+          aria-valuenow={safeIndex + 1}
+        >
+          <div className="walkthrough-progress-fill" style={{ width: `${progressPct}%` }} />
+        </div>
         <div className="walkthrough-header">
           <div className="walkthrough-header-badges">
             <span className="walkthrough-kicker">{current.kicker}</span>

@@ -337,6 +337,7 @@ export function createLandmarkAndInteriorBuilder(
     ceilY: number,
     rotY: number,
     theme: InteriorTheme,
+    hasElevator = false,
   ) => {
     const cos = Math.cos(rotY);
     const sin = Math.sin(rotY);
@@ -651,6 +652,22 @@ export function createLandmarkAndInteriorBuilder(
         addLight(innerW * 0.25, 1.15, innerD * 0.12, 0.08, 0.55, 0.95, 0x38bdf8);
         break;
       }
+    }
+
+    if (
+      hasElevator &&
+      theme !== 'lobby' &&
+      theme !== 'church' &&
+      theme !== 'mansion' &&
+      theme !== 'hood_house' &&
+      theme !== 'motel_room'
+    ) {
+      // Flush wall-mounted 3D Brushed-Bronze Elevator Door, Transom Floor Indicator & Illuminated Call Panel
+      const elevX = innerW * 0.476;
+      addFurn(elevX, 1.38, 0, 0.16, 2.72, 1.92, 0x92400e, true, false);
+      addFurn(elevX - 0.03, 1.38, 0, 0.05, 2.62, 0.05, 0x1e293b, true, false);
+      addLight(elevX - 0.05, 2.92, 0, 0.08, 0.18, 0.68, 0xfbbf24);
+      addLight(elevX - 0.05, 1.24, 1.16, 0.06, 0.28, 0.14, 0x38bdf8);
     }
   };
 
@@ -1165,7 +1182,8 @@ export function createLandmarkAndInteriorBuilder(
 
     const innerW = alongZ ? w - wallT * 2 : d - wallT * 2;
     const innerD = alongZ ? d - wallT * 2 : w - wallT * 2;
-    populateInteriorTheme(x, z, innerW, innerD, ceilY, rotY, theme);
+    const effectiveRoofY = opts.elevatorRoofY ?? totalH;
+    populateInteriorTheme(x, z, innerW, innerD, ceilY, rotY, theme, effectiveRoofY > 10.5);
     aoQuads.push([x, z, w + 3.2, d + 3.2]);
   };
 
@@ -1594,6 +1612,9 @@ export function createLandmarkAndInteriorBuilder(
         trimColor: new THREE.Color(0xc29b61),
         awningColor: new THREE.Color(0x9a3412),
         theme: 'church',
+        elevatorRoofY: 22.7,
+        elevatorRoofX: bx,
+        elevatorRoofZ: bz + 8.5,
       });
       // Central Basilica Dome + Twin 52m Limestone Belltowers + Glowing Rose Window!
       cylColumns.push({ x: bx, y: 29.5, z: bz - 5, rTop: 6.4, rBot: 7.4, h: 14.0, color: new THREE.Color(0x9a3412) });
@@ -1632,15 +1653,27 @@ export function createLandmarkAndInteriorBuilder(
         trimColor: new THREE.Color(0xcbd5e1),
         awningColor: new THREE.Color(0xdc2626),
         theme: 'hospital',
-        elevatorRoofY: 157.0,
+        elevatorRoofY: 157.15,
         elevatorRoofX: bx + 2,
+        elevatorRoofZ: bz + 9.2,
       });
-      // 30-Story Regional Medical Hospital Glass/Stone Tower (`y = 25 .. 156m`) + Glowing Red Medical Cross!
+      // 30-Story Regional Medical Hospital Glass/Stone Tower (`y = 25 .. 156m`) + Glowing Red Medical Cross & Rooftop Heliport!
       shellGlassBoxes.push({ x: bx + 2, y: 90.5, z: bz, w: 30, h: 131, d: 28, color: new THREE.Color(0xb8d8e8) });
-      shellStoneBoxes.push({ x: bx + 2, y: 156.5, z: bz, w: 31.6, h: 1.2, d: 29.6, color: new THREE.Color(0xf8fafc) });
+      shellStoneBoxes.push(
+        { x: bx + 2, y: 156.5, z: bz, w: 31.6, h: 1.2, d: 29.6, color: new THREE.Color(0xf8fafc) },
+        { x: bx + 2, y: 157.14, z: bz - 1.5, w: 15.6, h: 0.12, d: 15.6, color: new THREE.Color(0x334155) },
+      );
       emissiveBoxes.push(
         { x: bx - 13.2, y: 132, z: bz, w: 0.4, h: 9.2, d: 2.8, color: new THREE.Color(0xef4444) },
         { x: bx - 13.2, y: 132, z: bz, w: 0.4, h: 2.8, d: 9.2, color: new THREE.Color(0xef4444) },
+        // Rooftop Emergency Medical Helipad `H` Emblem & Perimeter Approach Beacons
+        { x: bx + 2 - 2.2, y: 157.22, z: bz - 1.5, w: 0.9, h: 0.05, d: 6.4, color: new THREE.Color(0xfef08a) },
+        { x: bx + 2 + 2.2, y: 157.22, z: bz - 1.5, w: 0.9, h: 0.05, d: 6.4, color: new THREE.Color(0xfef08a) },
+        { x: bx + 2, y: 157.22, z: bz - 1.5, w: 4.4, h: 0.05, d: 0.9, color: new THREE.Color(0xfef08a) },
+        { x: bx + 2 - 7.4, y: 157.28, z: bz - 1.5 - 7.4, w: 0.36, h: 0.22, d: 0.36, color: new THREE.Color(0x22c55e) },
+        { x: bx + 2 + 7.4, y: 157.28, z: bz - 1.5 - 7.4, w: 0.36, h: 0.22, d: 0.36, color: new THREE.Color(0x22c55e) },
+        { x: bx + 2 - 7.4, y: 157.28, z: bz - 1.5 + 7.4, w: 0.36, h: 0.22, d: 0.36, color: new THREE.Color(0x22c55e) },
+        { x: bx + 2 + 7.4, y: 157.28, z: bz - 1.5 + 7.4, w: 0.36, h: 0.22, d: 0.36, color: new THREE.Color(0x22c55e) },
       );
       registerCollider({ minX: bx - 13, maxX: bx + 17, minZ: bz - 14, maxZ: bz + 14, minY: 25.0, roofY: 157.0 });
       addUpperPhysicsTowerBox(bx, 4.65, 157.0, bz, 36, 34);

@@ -85,6 +85,8 @@ export const VercelLoginGate: React.FC<VercelLoginGateProps> = ({ onAuthenticate
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const isCoarseTouch =
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -157,7 +159,7 @@ export const VercelLoginGate: React.FC<VercelLoginGateProps> = ({ onAuthenticate
               value={username}
               onChange={(ev) => setUsername(ev.target.value)}
               required
-              autoFocus
+              autoFocus={!isCoarseTouch}
             />
           </div>
 

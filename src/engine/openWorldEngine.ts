@@ -134,7 +134,11 @@ import {
   spawnSingleTripoBuildingPlot,
   TRIPO_BUILDING_PLOTS,
 } from './world/tripoBuildings';
-import { setWorldShaderTime, setWorldWindStrength } from './world/worldMaterials';
+import {
+  setWorldShaderTime,
+  setWorldWindStrength,
+  sharedCityNightGlowUniform,
+} from './world/worldMaterials';
 
 /**
  * Builds a zombie rig exclusively from the user's Tripo3D zombie graphics (`zombie_tripo`,
@@ -725,8 +729,8 @@ export class ApexOpenWorldEngine {
     this.rainLines.visible = this.isRaining;
     this.scene.add(this.rainLines);
 
-    // Close-range character & alley key/rim fill light so APEX, nearby zombies, doorways, and vehicles stay easy to see in deep shade
-    this.heroKeyLight = new THREE.PointLight(0xf4f8ff, 1.45, 32, 1.1);
+    // Close-range character & alley key/rim fill light so APEX, nearby zombies, doorways, and vehicles stay easy to see in deep skyscraper shade
+    this.heroKeyLight = new THREE.PointLight(0xf4f8ff, 1.58, 36, 1.05);
     this.scene.add(this.heroKeyLight);
 
     this.physicsWorld = new CANNON.World({
@@ -2079,19 +2083,44 @@ export class ApexOpenWorldEngine {
     soundFX.updateVehicleEngine(false, 0);
 
     const q = v.mesh.quaternion;
-    const shape = v.body.shapes[0];
-    const exitSideDist =
-      shape instanceof CANNON.Box ? Math.max(2.35, shape.halfExtents.x + 1.25) : 2.35;
-    const leftVec = new THREE.Vector3(-exitSideDist, 0, 0).applyQuaternion(q);
-    let ex = v.body.position.x + leftVec.x;
-    let ez = v.body.position.z + leftVec.z;
-    if (this.worldEnv.queryBuildingAt(ex, ez, 0.5, this.playerPos.y)) {
-      const rightVec = new THREE.Vector3(exitSideDist, 0, 0).applyQuaternion(q);
-      ex = v.body.position.x + rightVec.x;
-      ez = v.body.position.z + rightVec.z;
+    const { halfW, halfL } = getVehicleHalfExtents(v);
+    const exitSideDist = Math.max(2.35, halfW + 1.18);
+    const exitEndDist = Math.max(3.1, halfL + 1.12);
+    const exitOffsets: ReadonlyArray<[number, number]> = [
+      [-exitSideDist, 0],
+      [exitSideDist, 0],
+      [0, -exitEndDist],
+      [0, exitEndDist],
+    ];
+    let ex = v.body.position.x;
+    let ez = v.body.position.z;
+    let foundClearExit = false;
+    for (const [ox, oz] of exitOffsets) {
+      const off = new THREE.Vector3(ox, 0, oz).applyQuaternion(q);
+      const cx = v.body.position.x + off.x;
+      const cz = v.body.position.z + off.z;
+      const gy = Math.max(0, this.worldEnv.getGroundHeightAt(cx, cz, this.playerPos.y));
+      if (this.worldEnv.queryBuildingAt(cx, cz, 0.52, gy)) continue;
+      const carCheck = resolveCharacterVsVehicles(cx, gy, cz, 0.46, this.vehicles);
+      if (!carCheck.hit) {
+        ex = cx;
+        ez = cz;
+        foundClearExit = true;
+        break;
+      }
+      if (!foundClearExit) {
+        ex = carCheck.x;
+        ez = carCheck.z;
+      }
+    }
+    if (!foundClearExit && ex === v.body.position.x && ez === v.body.position.z) {
+      const fallback = new THREE.Vector3(-exitSideDist, 0, 0).applyQuaternion(q);
+      ex = v.body.position.x + fallback.x;
+      ez = v.body.position.z + fallback.z;
     }
     const groundY = Math.max(0, this.worldEnv.getGroundHeightAt(ex, ez, this.playerPos.y));
-    this.playerPos.set(ex, groundY + 0.05, ez);
+    const finalCarStep = resolveCharacterVsVehicles(ex, groundY, ez, 0.46, this.vehicles);
+    this.playerPos.set(finalCarStep.x, groundY + 0.05, finalCarStep.z);
     this.playerVel.set(0, 0, 0);
     if (this.hero) this.hero.root.visible = true;
   }
@@ -2110,7 +2139,13 @@ export class ApexOpenWorldEngine {
     if (chosen.hasDriver) {
       chosen.hasDriver = false;
       chosen.driverMesh.visible = false;
-      this.spawnSidewalkCivilian(chosen.body.position.x + 2.3, chosen.body.position.z, true);
+      const { halfW } = getVehicleHalfExtents(chosen);
+      const ejectOff = new THREE.Vector3(-(halfW + 0.95), 0, 0).applyQuaternion(chosen.mesh.quaternion);
+      this.spawnSidewalkCivilian(
+        chosen.body.position.x + ejectOff.x,
+        chosen.body.position.z + ejectOff.z,
+        true,
+      );
     }
     chosen.isHeld = false;
     chosen.isThrown = false;
@@ -2255,27 +2290,29 @@ export class ApexOpenWorldEngine {
     }
     for (const w of v.wheels) w.rotation.x += this.drivingSpeed * dt * 2.2;
 
+    const rearAxleOff = Math.max(1.35, halfL * 0.72);
+    const trackHalfW = Math.max(0.72, halfW * 0.78);
     if (handbrake && Math.abs(this.drivingSpeed) > 10 && Math.random() < 0.45) {
       this.spawnSparkBurst(
-        new THREE.Vector3(v.body.position.x - fwdX * 1.4, groundY + 0.16, v.body.position.z - fwdZ * 1.4),
+        new THREE.Vector3(v.body.position.x - fwdX * rearAxleOff, groundY + 0.16, v.body.position.z - fwdZ * rearAxleOff),
         0x94a3b8,
         1,
       );
       this.stampTireSkid(
-        v.body.position.x - fwdX * 1.35 + Math.cos(newYaw) * 0.72,
+        v.body.position.x - fwdX * rearAxleOff + Math.cos(newYaw) * trackHalfW,
         groundY,
-        v.body.position.z - fwdZ * 1.35 - Math.sin(newYaw) * 0.72,
+        v.body.position.z - fwdZ * rearAxleOff - Math.sin(newYaw) * trackHalfW,
         newYaw,
       );
       this.stampTireSkid(
-        v.body.position.x - fwdX * 1.35 - Math.cos(newYaw) * 0.72,
+        v.body.position.x - fwdX * rearAxleOff - Math.cos(newYaw) * trackHalfW,
         groundY,
-        v.body.position.z - fwdZ * 1.35 + Math.sin(newYaw) * 0.72,
+        v.body.position.z - fwdZ * rearAxleOff + Math.sin(newYaw) * trackHalfW,
         newYaw,
       );
     } else if (this.isRaining && Math.abs(this.drivingSpeed) > 12 && Math.random() < 0.35) {
       this.spawnSparkBurst(
-        new THREE.Vector3(v.body.position.x - fwdX * 1.5, groundY + 0.14, v.body.position.z - fwdZ * 1.5),
+        new THREE.Vector3(v.body.position.x - fwdX * (rearAxleOff + 0.15), groundY + 0.14, v.body.position.z - fwdZ * (rearAxleOff + 0.15)),
         0xdbeafe,
         1,
       );
@@ -2284,7 +2321,7 @@ export class ApexOpenWorldEngine {
     if (Math.abs(this.drivingSpeed) > 5) {
       this.shatterDestructiblesInRadius(
         new THREE.Vector3(v.body.position.x, v.body.position.y, v.body.position.z),
-        2.4,
+        Math.max(2.4, halfW + 1.2),
       );
     }
 
@@ -2660,9 +2697,11 @@ export class ApexOpenWorldEngine {
       if (closest.hasDriver) {
         closest.hasDriver = false;
         closest.driverMesh.visible = false;
+        const { halfW } = getVehicleHalfExtents(closest);
+        const ejectOff = new THREE.Vector3(-(halfW + 0.95), 0, 0).applyQuaternion(closest.mesh.quaternion);
         this.spawnSidewalkCivilian(
-          closest.body.position.x + 2.2,
-          closest.body.position.z,
+          closest.body.position.x + ejectOff.x,
+          closest.body.position.z + ejectOff.z,
           true,
         );
       }
@@ -3158,14 +3197,33 @@ export class ApexOpenWorldEngine {
           if (mat instanceof THREE.MeshStandardMaterial) {
             if (mat.map) mat.map.anisotropy = 8;
             if (mat.normalMap) mat.normalMap.anisotropy = 8;
-            mat.envMapIntensity = Math.max(1.2, mat.envMapIntensity);
+            mat.envMapIntensity = Math.max(1.25, mat.envMapIntensity);
+            if (!mat.userData.nightGlowHooked) {
+              mat.userData.nightGlowHooked = true;
+              const prevCompile = mat.onBeforeCompile;
+              mat.customProgramCacheKey = () => 'apex-imported-district-nightglow-v1';
+              mat.onBeforeCompile = (shader, renderer) => {
+                prevCompile?.call(mat, shader, renderer);
+                shader.uniforms.uNightGlow = sharedCityNightGlowUniform;
+                shader.fragmentShader = shader.fragmentShader
+                  .replace('#include <common>', '#include <common>\nuniform float uNightGlow;')
+                  .replace(
+                    '#include <emissivemap_fragment>',
+                    `#include <emissivemap_fragment>
+                     float dLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+                     float dWinMask = smoothstep(0.48, 0.80, dLuma);
+                     totalEmissiveRadiance += mix(vec3(0.96, 0.77, 0.48), diffuseColor.rgb * 1.22, 0.44) * dWinMask * clamp(uNightGlow, 0.0, 1.0) * 0.58;
+                    `,
+                  );
+              };
+            }
           }
         }
       });
       root.add(model);
       root.scale.set(scale, scaleY, scale);
       root.rotation.y = spec.yaw;
-      root.position.set(spec.x, ground + 0.04, spec.z);
+      root.position.set(spec.x, ground - 0.02, spec.z);
       this.scene.add(root);
 
       // Register solid walk-around / roof-landable building colliders for every raised skyscraper & building cluster in the district!
@@ -3185,7 +3243,7 @@ export class ApexOpenWorldEngine {
           maxX: wx + hw,
           minZ: wz - hd,
           maxZ: wz + hd,
-          roofY: ground + 0.04 + towerH,
+          roofY: ground + towerH,
         });
       }
 
@@ -3218,6 +3276,7 @@ export class ApexOpenWorldEngine {
   }
 
   private releaseCivilianRig(rig: CivilianExactRig): void {
+    rig.root.rotation.set(0, 0, 0);
     rig.root.visible = false;
     rig.beaconMesh.visible = false;
     this.civilianRigPool.push(rig);
@@ -3537,6 +3596,12 @@ export class ApexOpenWorldEngine {
     const cx = civ.x;
     const cz = civ.z;
     const yaw = civ.heading;
+    for (const zom of this.zombies) {
+      if (zom.grappledTargetId === civ.id) {
+        zom.grappledTargetId = null;
+        zom.grappleTimer = 0;
+      }
+    }
     this.releaseCivilianRig(civ.rig);
     this.civilians.splice(idx, 1);
 
@@ -4950,6 +5015,7 @@ export class ApexOpenWorldEngine {
     const shape = car.body.shapes[0];
     const halfH = shape instanceof CANNON.Box ? shape.halfExtents.y : 0.58;
     const halfW = shape instanceof CANNON.Box ? shape.halfExtents.x : 1.02;
+    const halfL = shape instanceof CANNON.Box ? shape.halfExtents.z : 2.25;
     const floorPanY = car.sillOffsetY ?? 0.14;
 
     const yaw = this.playerYaw;
@@ -5070,9 +5136,9 @@ export class ApexOpenWorldEngine {
           .clone()
           .add(
             new THREE.Vector3(
-              (Math.random() - 0.5) * 1.5,
-              0.08 + Math.random() * 0.15,
-              (Math.random() - 0.5) * 3.0,
+              (Math.random() - 0.5) * Math.min(2.4, halfW * 1.5),
+              0.08 + Math.random() * 0.16,
+              (Math.random() - 0.5) * Math.min(7.5, halfL * 1.35),
             ).applyQuaternion(carQuat),
           );
         this.lightning.strike(palm, contact, {
@@ -5992,18 +6058,24 @@ export class ApexOpenWorldEngine {
             targetSpeed = 0;
           }
 
-          // Smooth curved Quadratic-Bezier intersection/bridge turning with forward blocker yielding
+          // Smooth curved Quadratic-Bezier intersection/bridge turning with forward blocker yielding (scaled for 12.25m buses & trucks)
           if (v.turnState?.active) {
+            const turnMyExt = getVehicleHalfExtents(v);
             let turnSpeed = Math.min(targetSpeed, 13.5);
             const curPt = evaluateBezierTurn(v.turnState, v.turnState.progress);
             for (const other of this.vehicles) {
               if (other === v || other.exploded || other.isHeld || other.isThrown) continue;
               if (Math.abs(other.body.position.y - v.body.position.y) > 2.2) continue;
+              const otherTurnExt = getVehicleHalfExtents(other);
               const dx = other.body.position.x - curPt.x;
               const dz = other.body.position.z - curPt.z;
               const fwdDist = dx * curPt.tangentX + dz * curPt.tangentZ;
               const latDist = Math.abs(-dx * curPt.tangentZ + dz * curPt.tangentX);
-              if (fwdDist > 1.2 && fwdDist < 9.2 && latDist < 2.75) {
+              if (
+                fwdDist > 1.2 &&
+                fwdDist < turnMyExt.halfL + otherTurnExt.halfL + 3.2 &&
+                latDist < turnMyExt.halfW + otherTurnExt.halfW + 0.85
+              ) {
                 turnSpeed = 0;
                 break;
               }
@@ -6606,8 +6678,8 @@ export class ApexOpenWorldEngine {
       for (const v of this.vehicles) {
         if (v.exploded || v.isHeld) continue;
         if (
-          Math.abs(v.body.position.x - civ.x) < 7 &&
-          Math.abs(v.body.position.z - civ.z) < 7 &&
+          Math.abs(v.body.position.x - civ.x) < 8.5 &&
+          Math.abs(v.body.position.z - civ.z) < 8.5 &&
           testVehicleHitCharacter(v, civ.x, civGroundNow, civ.z)
         ) {
           this.killCivilianByVehicle(civ, v);
@@ -6790,19 +6862,19 @@ export class ApexOpenWorldEngine {
               : Math.random() < 0.12
                 ? 3.1 + Math.random() * 0.75
                 : 1.35 + Math.random() * 0.9;
-            // Keep calm pedestrians centered inside the 360° concrete sidewalk promenade (~16.85m offset, clear of curb furniture & building podiums)
+            // Keep calm pedestrians centered inside the 360° concrete sidewalk promenade (~16.1m offset, dead-center between 13.0m curbs & 19.2m building podiums)
             const modX = ((civ.x % 80) + 80) % 80;
             const modZ = ((civ.z % 80) + 80) % 80;
             const distX = Math.min(modX, 80 - modX);
             const distZ = Math.min(modZ, 80 - modZ);
-            if (distX >= 13.2 && distX <= 19.2 && distZ > 15) {
-              const steerX = (16.85 - distX) * (modX < 40 ? 0.14 : -0.14);
+            if (distX >= 13.2 && distX <= 19.0 && distZ > 15) {
+              const steerX = (16.1 - distX) * (modX < 40 ? 0.16 : -0.16);
               const baseZ = civ.dirZ >= 0 ? 1 : -1;
               const len = Math.hypot(steerX, baseZ) || 1;
               civ.targetDirX = steerX / len;
               civ.targetDirZ = baseZ / len;
-            } else if (distZ >= 13.2 && distZ <= 19.2 && distX > 15) {
-              const steerZ = (16.85 - distZ) * (modZ < 40 ? 0.14 : -0.14);
+            } else if (distZ >= 13.2 && distZ <= 19.0 && distX > 15) {
+              const steerZ = (16.1 - distZ) * (modZ < 40 ? 0.16 : -0.16);
               const baseX = civ.dirX >= 0 ? 1 : -1;
               const len = Math.hypot(baseX, steerZ) || 1;
               civ.targetDirX = baseX / len;
@@ -7207,10 +7279,11 @@ export class ApexOpenWorldEngine {
       const rightX = Math.cos(yaw);
       const rightZ = -Math.sin(yaw);
 
+      const deployBack = getVehicleHalfExtents(v).halfL + 1.05;
       for (let slot = 0; slot < 2; slot++) {
         const lat = slot === 0 ? -1.05 : 1.05;
-        const sx = vx - fwdX * 4.25 + rightX * lat;
-        const sz = vz - fwdZ * 4.25 + rightZ * lat;
+        const sx = vx - fwdX * deployBack + rightX * lat;
+        const sz = vz - fwdZ * deployBack + rightZ * lat;
         const gh = this.worldEnv.getGroundHeightAt(sx, sz, 0);
         if (gh < -0.05 || this.worldEnv.queryBuildingAt(sx, sz, 0.85, gh)) continue;
 
@@ -7536,8 +7609,8 @@ export class ApexOpenWorldEngine {
           const vSpeed = Math.hypot(v.body.velocity.x, v.body.velocity.z);
           if (
             vSpeed > 3.8 &&
-            Math.abs(v.body.position.x - z.x) < 7 &&
-            Math.abs(v.body.position.z - z.z) < 7 &&
+            Math.abs(v.body.position.x - z.x) < 8.5 &&
+            Math.abs(v.body.position.z - z.z) < 8.5 &&
             testVehicleHitCharacter(v, z.x, groundFloor, z.z)
           ) {
             this.spawnSparkBurst(new THREE.Vector3(z.x, groundFloor + 1.0, z.z), 0xcbd5e1, 5);
@@ -8161,9 +8234,20 @@ export class ApexOpenWorldEngine {
       this.drivingVehicle && this.drivingVehicle.body.shapes[0] instanceof CANNON.Box
         ? this.drivingVehicle.body.shapes[0]
         : null;
-    const heldExtraDist = heldShape ? Math.min(7.5, Math.max(0, heldShape.halfExtents.z - 2.4) * 0.88) : 0;
-    const driveExtraDist = driveShape ? Math.min(8.5, Math.max(0, driveShape.halfExtents.z - 2.4) * 1.15) : 0;
+    const heldExtraHeight = heldShape ? Math.max(0, heldShape.halfExtents.y - 0.85) : 0;
+    const heldExtraDist = heldShape
+      ? Math.min(8.8, Math.max(0, heldShape.halfExtents.z - 2.4) * 0.92 + heldExtraHeight * 1.1)
+      : 0;
     const driveExtraHeight = driveShape ? Math.max(0, driveShape.halfExtents.y - 0.8) : 0;
+    const driveExtraDist = driveShape
+      ? Math.min(9.8, Math.max(0, driveShape.halfExtents.z - 2.4) * 1.22 + Math.max(0, driveShape.halfExtents.y - 1.1) * 1.15)
+      : 0;
+    const driveRoofClearY = driveShape
+      ? Math.max(1.66 + driveExtraHeight * 1.45, driveShape.halfExtents.y * 2 + 0.44)
+      : 1.66;
+    const driveLookY = driveShape
+      ? Math.max(1.46 + driveExtraHeight * 1.05, driveShape.halfExtents.y * 1.68)
+      : 1.46;
     const baseFollow = this.heldVehicle
       ? 7.4 + heldExtraDist
       : this.drivingVehicle
@@ -8176,14 +8260,14 @@ export class ApexOpenWorldEngine {
     const followDist = baseFollow * this.camZoom;
     const closeBlend = 1 - THREE.MathUtils.smoothstep(this.camZoom, 0.42, 0.85);
     const heightOffset = this.heldVehicle
-      ? 2.32 + heldExtraDist * 0.22
+      ? 2.32 + heldExtraDist * 0.24 + heldExtraHeight * 1.15
       : this.drivingVehicle
-        ? 1.66 + driveExtraHeight * 1.35
+        ? driveRoofClearY
         : THREE.MathUtils.lerp(1.66, 1.68, closeBlend);
     const lookAnchorY = this.heldVehicle
-      ? 1.88
+      ? 1.88 + heldExtraHeight * 0.65
       : this.drivingVehicle
-        ? 1.46 + driveExtraHeight * 0.95
+        ? driveLookY
         : THREE.MathUtils.lerp(1.46, 1.66, closeBlend);
 
     const anchorX = this.playerPos.x + rightX;
@@ -8375,11 +8459,14 @@ export class ApexOpenWorldEngine {
       const dz = z.cz - this.playerPos.z;
       if (dx * dx + dz * dz < 165 * 165) {
         const kind: MinimapBlip['kind'] =
-          z.theme === 'city_hall'
-            ? 'bank'
-            : z.theme === 'bank' || z.theme === 'club' || z.theme === 'bodega' || z.theme === 'hospital'
-              ? z.theme
-              : 'lobby';
+          z.theme === 'city_hall' ||
+          z.theme === 'precinct' ||
+          z.theme === 'bank' ||
+          z.theme === 'club' ||
+          z.theme === 'bodega' ||
+          z.theme === 'hospital'
+            ? z.theme
+            : 'lobby';
         minimapBlips.push({ dx, dz, kind });
       }
     }
