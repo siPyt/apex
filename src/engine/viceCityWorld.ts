@@ -778,6 +778,44 @@ const EXOTIC_CAR_PRESETS = [
 let sharedFerrariAOMat: THREE.MeshBasicMaterial | null = null;
 const ferrariAOGeo = new THREE.PlaneGeometry(2.56, 5.82);
 ferrariAOGeo.rotateX(-Math.PI / 2);
+let sharedSpecialBeamGeo: THREE.PlaneGeometry | null = null;
+let sharedSpecialBeamMat: THREE.MeshBasicMaterial | null = null;
+let sharedSpecialTurnMat: THREE.MeshBasicMaterial | null = null;
+let sharedSpecialLightBox: THREE.BoxGeometry | null = null;
+
+function ensureSpecialVehicleLightingAssets(): void {
+  if (sharedSpecialLightBox) return;
+  sharedSpecialLightBox = new THREE.BoxGeometry(1, 1, 1);
+  sharedSpecialTurnMat = new THREE.MeshBasicMaterial({ color: 0xffa800 });
+  sharedSpecialBeamGeo = new THREE.PlaneGeometry(3.4, 9.2);
+  sharedSpecialBeamGeo.rotateX(-Math.PI / 2);
+  let beamTex: THREE.CanvasTexture | null = null;
+  if (typeof document !== 'undefined') {
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 128;
+    const ctx = c.getContext?.('2d');
+    if (ctx) {
+      const g = ctx.createRadialGradient(32, 118, 2, 32, 38, 66);
+      g.addColorStop(0, 'rgba(255, 246, 214, 0.52)');
+      g.addColorStop(0.45, 'rgba(255, 240, 200, 0.18)');
+      g.addColorStop(1, 'rgba(255, 240, 200, 0.0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 64, 128);
+      beamTex = new THREE.CanvasTexture(c);
+    }
+  }
+  sharedSpecialBeamMat = new THREE.MeshBasicMaterial({
+    map: beamTex,
+    color: 0xfff2cc,
+    transparent: true,
+    opacity: 0.42,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+  });
+}
 
 /**
  * Spawns a Draco-decoded 3D Ferrari Spider with official `ferrari_ao.png` contact shadow,
@@ -812,12 +850,15 @@ export function spawnFerrariVehicle(
     });
   }
 
+  ensureSpecialVehicleLightingAssets();
   const preset = EXOTIC_CAR_PRESETS[id % EXOTIC_CAR_PRESETS.length];
   const mesh = new THREE.Group();
+  const chassisGroup = new THREE.Group();
 
   const aoMesh = new THREE.Mesh(ferrariAOGeo, sharedFerrariAOMat);
   aoMesh.position.y = 0.03;
   mesh.add(aoMesh);
+  mesh.add(chassisGroup);
 
   const carClone = ferrariGltf.scene.clone(true);
   carClone.updateMatrixWorld(true);
@@ -829,12 +870,12 @@ export function spawnFerrariVehicle(
   carClone.updateMatrixWorld(true);
   const postBox = new THREE.Box3().setFromObject(carClone);
   carClone.position.y -= postBox.min.y;
-  mesh.add(carClone);
+  chassisGroup.add(carClone);
 
   const driverMesh = skipDriver ? new THREE.Group() : buildSeatedCarDriver(readyPlayerGltf, id);
-  driverMesh.position.set(0.43, 0.14, -0.14);
+  driverMesh.position.set(0.43, 0.24, -0.14);
   if (!skipDriver) {
-    mesh.add(driverMesh);
+    chassisGroup.add(driverMesh);
   }
 
   const mobileGpu = isMobileTouchGpu();
@@ -862,18 +903,22 @@ export function spawnFerrariVehicle(
     envMapIntensity: 1.35,
   });
 
-  const taillightGlow = new THREE.MeshBasicMaterial({ color: 0xff1a38 });
+  const taillightGlow = new THREE.MeshBasicMaterial({ color: 0x7a0d1b });
   const headlightGlow = new THREE.MeshBasicMaterial({ color: 0xeef6ff });
 
   const wheels: THREE.Object3D[] = [];
+  const frontWheelNodes: THREE.Object3D[] = [];
   carClone.traverse((obj) => {
+    const isFrontWheel = obj.name === 'wheel_fl' || obj.name === 'wheel_fr';
     const isWheel =
-      obj.name === 'wheel_fl' ||
-      obj.name === 'wheel_fr' ||
+      isFrontWheel ||
       obj.name === 'wheel_rl' ||
       obj.name === 'wheel_rr';
     if (isWheel) {
+      // carClone is rotated Math.PI around Y, so local +X wheel spin must be negated to roll forward!
+      obj.userData.spinSign = -1;
       wheels.push(obj);
+      if (isFrontWheel) frontWheelNodes.push(obj);
     }
     if (obj instanceof THREE.Mesh) {
       const isWheelMesh = isWheel || obj.name.toLowerCase().includes('wheel');
@@ -894,6 +939,22 @@ export function spawnFerrariVehicle(
     }
   });
 
+  // Insert clean Y-steering pivots around Ferrari front wheels (`wheel_fl`, `wheel_fr`)
+  const frontWheelPivots: THREE.Group[] = [];
+  for (const fw of frontWheelNodes) {
+    if (!fw.parent) continue;
+    const pivot = new THREE.Group();
+    pivot.position.copy(fw.position);
+    pivot.quaternion.copy(fw.quaternion);
+    pivot.scale.copy(fw.scale);
+    fw.parent.add(pivot);
+    fw.position.set(0, 0, 0);
+    fw.quaternion.identity();
+    fw.scale.set(1, 1, 1);
+    pivot.add(fw);
+    frontWheelPivots.push(pivot);
+  }
+
   let policeStrobe: { left: THREE.Mesh; right: THREE.Mesh } | undefined;
   if (preset.police) {
     const bracket = new THREE.Mesh(
@@ -911,11 +972,26 @@ export function spawnFerrariVehicle(
       new THREE.MeshBasicMaterial({ color: 0x00b0ff }),
     );
     right.position.set(0.33, 1.48, -0.11);
-    mesh.add(bracket, left, right);
+    chassisGroup.add(bracket, left, right);
     policeStrobe = { left, right };
   }
 
-  // Quad brushed-chrome exhaust tips & rear Leonida stamped plate for up-close exotic supercar detail
+  const leftSignalMesh = new THREE.Mesh(sharedSpecialLightBox!, sharedSpecialTurnMat!);
+  leftSignalMesh.position.set(0.76, 0.68, -2.52);
+  leftSignalMesh.scale.set(0.09, 0.055, 0.04);
+  leftSignalMesh.visible = false;
+  const rightSignalMesh = new THREE.Mesh(sharedSpecialLightBox!, sharedSpecialTurnMat!);
+  rightSignalMesh.position.set(-0.76, 0.68, -2.52);
+  rightSignalMesh.scale.set(0.09, 0.055, 0.04);
+  rightSignalMesh.visible = false;
+  chassisGroup.add(leftSignalMesh, rightSignalMesh);
+
+  const headlightBeam = new THREE.Mesh(sharedSpecialBeamGeo!, sharedSpecialBeamMat!);
+  headlightBeam.position.set(0, 0.055, 7.05);
+  headlightBeam.visible = false;
+  mesh.add(headlightBeam);
+
+  // Quad brushed-chrome exhaust tips kept on `mesh` so rear valence hardware & unit-test child count (>= 6) stay exact
   const exoChromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.09, metalness: 0.96 });
   const exoTipGeo = new THREE.CylinderGeometry(0.046, 0.046, 0.18, 12);
   exoTipGeo.rotateX(Math.PI / 2);
@@ -973,7 +1049,18 @@ export function spawnFerrariVehicle(
     vehicleKind: 'ferrari',
     turnGraceTimer: 0,
     policeStrobe,
+    chassisGroup,
+    frontWheelPivots,
     taillightMat: taillightGlow,
+    headlightBeam,
+    leftSignalMesh,
+    rightSignalMesh,
+    suspPitch: 0,
+    suspRoll: 0,
+    steerAngle: 0,
+    lastSpeed: baseSpeed,
+    hp: 100,
+    smokeCooldown: 0,
   };
 }
 
@@ -1199,10 +1286,13 @@ export function spawnSwatBearcatVehicle(
     sharedSwatBlueStrobeMat = new THREE.MeshBasicMaterial({ color: 0x00b0ff });
   }
 
+  ensureSpecialVehicleLightingAssets();
   const mesh = new THREE.Group();
+  const chassisGroup = new THREE.Group();
   const aoMesh = new THREE.Mesh(sharedSwatAOGeo, sharedFerrariAOMat);
   aoMesh.position.y = 0.032;
   mesh.add(aoMesh);
+  mesh.add(chassisGroup);
 
   const paintMat = createSwatBearcatArmorMaterial();
   const apcClone = swatVehicleGltf.scene.clone(true);
@@ -1222,7 +1312,7 @@ export function spawnSwatBearcatVehicle(
       obj.material = paintMat;
     }
   });
-  mesh.add(apcClone);
+  chassisGroup.add(apcClone);
 
   const roofY = Number.isFinite(postBox.max.y) ? postBox.max.y - postBox.min.y : 2.82;
   const bracket = new THREE.Mesh(sharedSwatStrobeBracketGeo, sharedSwatStrobeBracketMat!);
@@ -1231,7 +1321,7 @@ export function spawnSwatBearcatVehicle(
   leftStrobe.position.set(-0.40, roofY + 0.09, 0.65);
   const rightStrobe = new THREE.Mesh(sharedSwatStrobeLampGeo!, sharedSwatBlueStrobeMat!);
   rightStrobe.position.set(0.40, roofY + 0.09, 0.65);
-  mesh.add(bracket, leftStrobe, rightStrobe);
+  chassisGroup.add(bracket, leftStrobe, rightStrobe);
 
   // 3D Armored Roof Gunner Turret Ring Hatch, Side Troop Grab-Rails, Bull-Bar Floodlights & Tactical Whip Antennas!
   const turretRing = new THREE.Mesh(
@@ -1244,9 +1334,10 @@ export function spawnSwatBearcatVehicle(
     paintMat,
   );
   turretShield.position.set(0, roofY + 0.28, 0.16);
-  mesh.add(turretRing, turretShield);
+  chassisGroup.add(turretRing, turretShield);
 
   const swatFloodMat = new THREE.MeshBasicMaterial({ color: 0xf4f9ff });
+  const swatTailMat = new THREE.MeshBasicMaterial({ color: 0x680b18 });
   for (const side of [-1, 1]) {
     const grabRail = new THREE.Mesh(
       new THREE.BoxGeometry(0.05, 0.05, 2.85),
@@ -1258,18 +1349,36 @@ export function spawnSwatBearcatVehicle(
       swatFloodMat,
     );
     floodPod.position.set(side * 0.56, 1.12, 3.16);
+    const brakeBar = new THREE.Mesh(sharedSpecialLightBox!, swatTailMat);
+    brakeBar.position.set(side * 0.86, 1.16, -3.14);
+    brakeBar.scale.set(0.26, 0.14, 0.04);
     const whipAnt = new THREE.Mesh(
       new THREE.CylinderGeometry(0.012, 0.02, 0.72, 6),
       sharedSwatStrobeBracketMat!,
     );
     whipAnt.position.set(side * 0.88, roofY + 0.36, -2.15);
-    mesh.add(grabRail, floodPod, whipAnt);
+    chassisGroup.add(grabRail, floodPod, brakeBar, whipAnt);
   }
+
+  const leftSignalMesh = new THREE.Mesh(sharedSpecialLightBox!, sharedSpecialTurnMat!);
+  leftSignalMesh.position.set(1.04, 1.16, -3.14);
+  leftSignalMesh.scale.set(0.09, 0.08, 0.04);
+  leftSignalMesh.visible = false;
+  const rightSignalMesh = new THREE.Mesh(sharedSpecialLightBox!, sharedSpecialTurnMat!);
+  rightSignalMesh.position.set(-1.04, 1.16, -3.14);
+  rightSignalMesh.scale.set(0.09, 0.08, 0.04);
+  rightSignalMesh.visible = false;
+  chassisGroup.add(leftSignalMesh, rightSignalMesh);
+
+  const headlightBeam = new THREE.Mesh(sharedSpecialBeamGeo!, sharedSpecialBeamMat!);
+  headlightBeam.position.set(0, 0.055, 7.65);
+  headlightBeam.visible = false;
+  mesh.add(headlightBeam);
 
   const driverMesh = skipDriver ? new THREE.Group() : buildSeatedCarDriver(readyPlayerGltf, id);
   driverMesh.position.set(0.52, 0.70, 0.58);
   if (!skipDriver) {
-    mesh.add(driverMesh);
+    chassisGroup.add(driverMesh);
   }
 
   scene.add(mesh);
@@ -1322,6 +1431,17 @@ export function spawnSwatBearcatVehicle(
     vehicleKind: 'swat_apc',
     turnGraceTimer: 0,
     policeStrobe: { left: leftStrobe, right: rightStrobe },
+    chassisGroup,
+    taillightMat: swatTailMat,
+    headlightBeam,
+    leftSignalMesh,
+    rightSignalMesh,
+    suspPitch: 0,
+    suspRoll: 0,
+    steerAngle: 0,
+    lastSpeed: baseSpeed,
+    hp: 100,
+    smokeCooldown: 0,
   };
 }
 

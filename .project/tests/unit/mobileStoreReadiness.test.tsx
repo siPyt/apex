@@ -392,6 +392,7 @@ describe('Vercel-safe Android & Apple store config checks', () => {
       'src/engine/world/facadeMaterials.ts',
       'src/engine/world/neighborhoodsAndGates.ts',
       'src/engine/world/vehicleModels.ts',
+      'src/engine/world/tripoVehicles.ts',
       'src/engine/viceCityWorld.ts',
     ];
     for (const rel of shaderFiles) {

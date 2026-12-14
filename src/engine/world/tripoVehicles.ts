@@ -254,9 +254,12 @@ function getVehicleAOMat(): THREE.MeshBasicMaterial {
 function enhanceBakedVehicleMaterial(
   src: THREE.Material,
   spec: TripoVehicleSpec,
+  rawMinY: number,
+  rawMaxY: number,
 ): THREE.MeshPhysicalMaterial {
   const std = src instanceof THREE.MeshStandardMaterial ? src : null;
   const mobileGpu = isMobileTouchGpu();
+  const boundsY = new THREE.Vector2(rawMinY, Math.max(rawMinY + 0.05, rawMaxY));
   const mat = new THREE.MeshPhysicalMaterial({
     color: std ? std.color.clone() : new THREE.Color(0xd8dde6),
     map: std?.map ?? null,
@@ -264,14 +267,14 @@ function enhanceBakedVehicleMaterial(
     roughnessMap: std?.roughnessMap ?? null,
     metalnessMap: std?.metalnessMap ?? null,
     roughness: std
-      ? Math.min(0.60, Math.max(mobileGpu ? 0.15 : 0.18, std.roughness * 0.88))
+      ? Math.min(0.56, Math.max(mobileGpu ? 0.14 : 0.16, std.roughness * 0.85))
       : mobileGpu
-        ? 0.24
-        : 0.30,
-    metalness: std ? Math.max(0.28, std.metalness) : 0.42,
+        ? 0.22
+        : 0.26,
+    metalness: std ? Math.max(0.32, std.metalness) : 0.44,
     clearcoat: mobileGpu ? 0 : spec.clearcoat,
     clearcoatRoughness: spec.clearcoatRoughness,
-    envMapIntensity: 1.62,
+    envMapIntensity: 1.66,
   });
   for (const tex of [mat.map, mat.normalMap, mat.roughnessMap, mat.metalnessMap]) {
     if (tex) tex.anisotropy = PREFERRED_TEXTURE_ANISOTROPY;
@@ -283,17 +286,62 @@ function enhanceBakedVehicleMaterial(
   mat.userData.baseMetalness = mat.metalness;
   mat.userData.baseClearcoat = mat.clearcoat;
   mat.customProgramCacheKey = () =>
-    mobileGpu ? 'apex-tripo-vehicle-pbr-mobile-v2' : 'apex-tripo-vehicle-pbr-v1';
+    mobileGpu ? 'apex-tripo-vehicle-pbr-mobile-v3' : 'apex-tripo-vehicle-pbr-v3';
   mat.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <lights_fragment_end>',
-      `#include <lights_fragment_end>
-       // Polynomial skylight rim glint (GLSL ES 3.00 NaN-safe across mobile Adreno/Mali GPUs)
-       float tvFres = 1.0 - saturate(dot(geometryNormal, geometryViewDir));
-       float tvFres3 = tvFres * tvFres * tvFres;
-       reflectedLight.indirectSpecular += vec3(0.042, 0.056, 0.076) * tvFres3;
-      `,
-    );
+    shader.uniforms.uTvBoundsY = { value: boundsY };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vTvLocalPos;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTvLocalPos = position;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+         uniform vec2 uTvBoundsY;
+         varying vec3 vTvLocalPos;
+         float gTvRubber = 0.0;
+         float gTvGlass = 0.0;`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         float tvH = clamp((vTvLocalPos.y - uTvBoundsY.x) / max(0.05, uTvBoundsY.y - uTvBoundsY.x), 0.0, 1.0);
+         float tvLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+         float tvMaxC = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
+         float tvMinC = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
+         float tvSat = tvMaxC - tvMinC;
+         // Separate matte vulcanized rubber tires (lower dark neutral band) from glossy cabin glass (upper dark neutral band)
+         gTvRubber = (1.0 - smoothstep(0.30, 0.40, tvH)) * (1.0 - smoothstep(0.14, 0.24, tvLuma)) * (1.0 - smoothstep(0.10, 0.18, tvSat));
+         gTvGlass = smoothstep(0.46, 0.55, tvH) * (1.0 - smoothstep(0.86, 0.94, tvH))
+           * (1.0 - smoothstep(0.18, 0.30, tvLuma)) * (1.0 - smoothstep(0.12, 0.22, tvSat));
+         // Subtle lower-rocker road-bounce AO + crisp tinted glass depth
+         float tvRockerAO = mix(0.84, 1.0, smoothstep(0.04, 0.26, tvH));
+         diffuseColor.rgb *= mix(tvRockerAO, 1.0, gTvRubber);
+         diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.72, 0.84, 0.98) + vec3(0.012, 0.022, 0.036), gTvGlass * 0.65);
+        `,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+         roughnessFactor = mix(roughnessFactor, 0.86, gTvRubber);
+         roughnessFactor = mix(roughnessFactor, 0.045, gTvGlass);
+        `,
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        `#include <metalnessmap_fragment>
+         metalnessFactor = mix(metalnessFactor, 0.04, gTvRubber);
+         metalnessFactor = mix(metalnessFactor, 0.18, gTvGlass);
+        `,
+      )
+      .replace(
+        '#include <lights_fragment_end>',
+        `#include <lights_fragment_end>
+         // Polynomial skylight rim glint & crisp cabin window sky reflection (GLSL ES 3.00 NaN-safe)
+         float tvFres = 1.0 - saturate(dot(geometryNormal, geometryViewDir));
+         float tvFres3 = tvFres * tvFres * tvFres;
+         reflectedLight.indirectSpecular += vec3(0.048, 0.064, 0.088) * tvFres3 * (1.0 - gTvRubber) * (1.0 + gTvGlass * 1.45);
+        `,
+      );
   };
   return mat;
 }
@@ -393,7 +441,7 @@ export function spawnTripoWorldVehicle(
       primaryShadowSet = true;
       obj.receiveShadow = !mobileGpu;
       const baseMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
-      const enhanced = enhanceBakedVehicleMaterial(baseMat, spec);
+      const enhanced = enhanceBakedVehicleMaterial(baseMat, spec, rawBox.min.y, rawBox.max.y);
       obj.material = enhanced;
       if (!primaryPaintMat) primaryPaintMat = enhanced;
     }

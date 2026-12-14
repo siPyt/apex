@@ -348,10 +348,10 @@ function zombieMaterial(base: THREE.Material, tint: number): THREE.Material {
   if (!(base instanceof THREE.MeshStandardMaterial)) return base;
   const m = base.clone();
   m.color.multiply(new THREE.Color(tint));
-  m.roughness = Math.max(0.52, m.roughness);
-  m.envMapIntensity = 1.26;
+  m.roughness = Math.min(0.64, Math.max(0.42, m.roughness * 0.86));
+  m.envMapIntensity = 1.34;
   if (m.normalMap) {
-    m.normalScale = new THREE.Vector2(1.45, 1.45);
+    m.normalScale = new THREE.Vector2(1.55, 1.55);
   }
   m.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader
@@ -366,7 +366,8 @@ function zombieMaterial(base: THREE.Material, tint: number): THREE.Material {
         `#include <lights_fragment_end>
         float tripoRimF = 1.0 - saturate(dot(geometryNormal, geometryViewDir));
         float tripoRim = tripoRimF * tripoRimF * tripoRimF;
-        reflectedLight.indirectDiffuse += (diffuseColor.rgb * 0.22 + vec3(0.032, 0.040, 0.050)) * tripoRim;`,
+        reflectedLight.indirectDiffuse += (diffuseColor.rgb * 0.24 + vec3(0.030, 0.036, 0.044)) * tripoRim;
+        reflectedLight.indirectSpecular += vec3(0.022, 0.024, 0.026) * tripoRim;`,
       );
   };
   return m;
@@ -647,11 +648,17 @@ export function animateTripoZombie(rig: TripoZombieRig, p: ZombieAnimParams): vo
     b.head.rotation.y += Math.sin(p.time * 1.1 + seed * 3.1) * 0.16 * (calm + lurk * 0.6);
     if (p.clawProgress > 0.001) {
       const t = p.clawProgress;
-      const slash = smooth(t, 0.2, 0.45) * (1 - smooth(t, 0.65, 1));
-      pivot.position.z += 0.22 * slash;
-      b.rUpperArm.rotation.x -= 0.7 * slash;
-      b.lUpperArm.rotation.x -= 0.65 * slash;
-      b.spine.rotation.x += 0.22 * slash;
+      const wind = t < 0.26 ? smooth(t, 0, 0.26) : 1 - smooth(t, 0.26, 0.42);
+      const slash = smooth(t, 0.24, 0.48) * (1 - smooth(t, 0.66, 1));
+      pivot.position.z += 0.24 * slash - 0.05 * wind;
+      b.rUpperArm.rotation.x += -0.82 * wind + 0.46 * slash;
+      b.rForeArm.rotation.x += -0.45 * wind + 0.18 * slash;
+      b.lUpperArm.rotation.x += -0.76 * wind + 0.42 * slash;
+      b.lForeArm.rotation.x += -0.38 * wind + 0.16 * slash;
+      b.rHand.rotation.x += 0.20 * wind - 0.36 * slash;
+      b.lHand.rotation.x += 0.20 * wind - 0.36 * slash;
+      b.chest.rotation.y += (p.clawVariant === 1 ? -1 : 1) * (-0.28 * wind + 0.38 * slash);
+      b.spine.rotation.x += -0.10 * wind + 0.26 * slash;
     }
     return;
   }

@@ -2388,17 +2388,23 @@ export class ApexOpenWorldEngine {
     );
     v.suspRoll = THREE.MathUtils.lerp(
       v.suspRoll ?? 0,
-      -this.drivingSteer * 0.08 * speedFactor,
+      this.drivingSteer * 0.085 * speedFactor * revSign,
       Math.min(1, dt * 10),
     );
     if (v.chassisGroup) {
       v.chassisGroup.rotation.x = v.suspPitch;
       v.chassisGroup.rotation.z = v.suspRoll;
     }
+    if (v.driverMesh) {
+      v.driverMesh.rotation.y = this.drivingSteer * 0.16;
+      v.driverMesh.rotation.z = -this.drivingSteer * 0.08 * speedFactor;
+    }
     if (v.frontWheelPivots) {
       for (const fp of v.frontWheelPivots) fp.rotation.y = this.drivingSteer * 0.45;
     }
-    for (const w of v.wheels) w.rotation.x += this.drivingSpeed * dt * 2.2;
+    for (const w of v.wheels) {
+      w.rotation.x += this.drivingSpeed * dt * 2.2 * ((w.userData.spinSign as number | undefined) ?? 1);
+    }
 
     const rearAxleOff = Math.max(1.35, halfL * 0.72);
     const trackHalfW = Math.max(0.72, halfW * 0.78);
@@ -5616,9 +5622,14 @@ export class ApexOpenWorldEngine {
       } else {
         this.prevStrideSin = 0;
       }
+      const sHero = Math.sin(this.heroAnimPhase);
       const strideBob =
         horizSpeed > 0.8
-          ? Math.abs(Math.sin(this.heroAnimPhase)) * (boosting ? 0.048 : 0.03) * loadFactor
+          ? (-0.032 * sHero * sHero +
+              (boosting
+                ? Math.max(0, Math.abs(sHero) - 0.52) * 0.072
+                : 0.012 * (1 - sHero * sHero))) *
+            loadFactor
           : 0;
       const landComp =
         this.landingTimer > 0
@@ -6209,6 +6220,10 @@ export class ApexOpenWorldEngine {
           }
 
           // Smooth curved Quadratic-Bezier intersection/bridge turning with forward blocker yielding (scaled for 12.25m buses & trucks)
+          const activeTurnSnap = v.turnState?.active ? v.turnState : null;
+          let nearestBumperGap = Number.POSITIVE_INFINITY;
+          let mergeLeftVel = 0;
+          let laneMergeErr = 0;
           if (v.turnState?.active) {
             const turnMyExt = getVehicleHalfExtents(v);
             let turnSpeed = Math.min(targetSpeed, 13.5);
@@ -6230,6 +6245,7 @@ export class ApexOpenWorldEngine {
                 break;
               }
             }
+            targetSpeed = turnSpeed;
             v.turnState.progress += (turnSpeed * dt) / Math.max(4, v.turnState.arcLen);
             const pt = evaluateBezierTurn(v.turnState, v.turnState.progress);
             const nextFloorY = Math.max(-0.15, this.worldEnv.getGroundHeightAt(pt.x, pt.z, v.body.position.y));
@@ -6252,13 +6268,14 @@ export class ApexOpenWorldEngine {
               );
               cq.slerp(targetQuat, Math.min(1, dt * 12));
               v.body.quaternion.set(cq.x, cq.y, cq.z, cq.w);
-              for (const w of v.wheels) w.rotation.x += turnSpeed * dt * 2.2;
+              for (const w of v.wheels) {
+                w.rotation.x += turnSpeed * dt * 2.2 * ((w.userData.spinSign as number | undefined) ?? 1);
+              }
             }
             if (v.turnState.progress >= 1.0) {
               v.turnState = null;
             }
-            continue;
-          }
+          } else {
 
           const targetBodyY = roadFloorY + halfH + 0.02;
           v.body.position.y = THREE.MathUtils.lerp(v.body.position.y, targetBodyY, Math.min(1, dt * 22));
@@ -6325,7 +6342,6 @@ export class ApexOpenWorldEngine {
             }
           }
 
-          let nearestBumperGap = Number.POSITIVE_INFINITY;
           let crossBlocking = false;
           let adjLaneClear = true;
           const myExt = getVehicleHalfExtents(v);
@@ -6409,8 +6425,13 @@ export class ApexOpenWorldEngine {
               v.driveDir * targetSpeed,
               Math.min(1, dt * accelRate),
             );
-            v.body.velocity.x = THREE.MathUtils.clamp((v.laneCoord - vx) * 4.5, -14, 14);
-            targetEuler.set(roadPitch, v.driveDir > 0 ? 0 : Math.PI, 0, 'YXZ');
+            const fwdAbs = Math.abs(v.body.velocity.z);
+            const latGain = THREE.MathUtils.clamp(fwdAbs / 4.0, 0, 1);
+            laneMergeErr = v.laneCoord - vx;
+            const latVel = THREE.MathUtils.clamp(laneMergeErr * 2.3, -3.8, 3.8) * latGain;
+            v.body.velocity.x = latVel;
+            const mergeYaw = Math.atan2(latVel, v.driveDir * Math.max(2.2, fwdAbs));
+            targetEuler.set(roadPitch, mergeYaw, 0, 'YXZ');
           } else {
             const accelRate = targetSpeed < Math.abs(v.body.velocity.x) ? 14.0 : 6.4;
             v.body.velocity.x = THREE.MathUtils.lerp(
@@ -6418,14 +6439,15 @@ export class ApexOpenWorldEngine {
               v.driveDir * targetSpeed,
               Math.min(1, dt * accelRate),
             );
-            v.body.velocity.z = THREE.MathUtils.clamp((v.laneCoord - vz) * 4.5, -14, 14);
-            targetEuler.set(
-              roadPitch,
-              v.driveDir > 0 ? Math.PI / 2 : -Math.PI / 2,
-              0,
-              'YXZ',
-            );
+            const fwdAbs = Math.abs(v.body.velocity.x);
+            const latGain = THREE.MathUtils.clamp(fwdAbs / 4.0, 0, 1);
+            laneMergeErr = v.laneCoord - vz;
+            const latVel = THREE.MathUtils.clamp(laneMergeErr * 2.3, -3.8, 3.8) * latGain;
+            v.body.velocity.z = latVel;
+            const mergeYaw = Math.atan2(v.driveDir * Math.max(2.2, fwdAbs), latVel);
+            targetEuler.set(roadPitch, mergeYaw, 0, 'YXZ');
           }
+          mergeLeftVel = v.body.velocity.x * fwdZ - v.body.velocity.z * fwdX;
 
           targetQuat.setFromEuler(targetEuler);
           const curQuat = this.tmpVehQuat2.set(
@@ -6439,7 +6461,8 @@ export class ApexOpenWorldEngine {
 
           const wheelSpin = Math.hypot(v.body.velocity.x, v.body.velocity.z) * dt * 2.2;
           for (const w of v.wheels) {
-            w.rotation.x += wheelSpin;
+            w.rotation.x += wheelSpin * ((w.userData.spinSign as number | undefined) ?? 1);
+          }
           }
 
           // Expressive vehicle taillights (brake flare), amber turn signals, headlight ground cones & spring suspension!
@@ -6457,18 +6480,25 @@ export class ApexOpenWorldEngine {
             v.headlightBeam.visible = lowLight && distFromPlayer < 105 && v.hasDriver;
           }
           const blinkOn = Math.floor(this.elapsedTotal * 3.6) % 2 === 0;
-          const turning = Boolean(v.turnState?.active);
+          const turnSnap = activeTurnSnap ?? (v.turnState?.active ? v.turnState : null);
           let steerTarget = 0;
           let rollTarget = 0;
-          if (turning && v.turnState) {
+          if (turnSnap) {
             const crossZ =
-              (v.turnState.ctrlX - v.turnState.startX) * (v.turnState.endZ - v.turnState.ctrlZ) -
-              (v.turnState.ctrlZ - v.turnState.startZ) * (v.turnState.endX - v.turnState.ctrlX);
+              (turnSnap.ctrlX - turnSnap.startX) * (turnSnap.endZ - turnSnap.ctrlZ) -
+              (turnSnap.ctrlZ - turnSnap.startZ) * (turnSnap.endX - turnSnap.ctrlX);
             const isLeftTurn = crossZ < 0;
             if (v.leftSignalMesh) v.leftSignalMesh.visible = isLeftTurn && blinkOn;
             if (v.rightSignalMesh) v.rightSignalMesh.visible = !isLeftTurn && blinkOn;
             steerTarget = isLeftTurn ? 0.34 : -0.34;
-            rollTarget = (isLeftTurn ? -0.055 : 0.055) * THREE.MathUtils.clamp(curSpd / 14, 0, 1);
+            rollTarget = (isLeftTurn ? 0.055 : -0.055) * THREE.MathUtils.clamp(curSpd / 14, 0, 1);
+          } else if (Math.abs(laneMergeErr) > 0.42 && Math.abs(mergeLeftVel) > 0.35 && curSpd > 2.5) {
+            const mergeLeft = mergeLeftVel > 0;
+            if (v.leftSignalMesh) v.leftSignalMesh.visible = mergeLeft && blinkOn;
+            if (v.rightSignalMesh) v.rightSignalMesh.visible = !mergeLeft && blinkOn;
+            const mergeFrac = THREE.MathUtils.clamp(Math.abs(mergeLeftVel) / 3.8, 0, 1);
+            steerTarget = (mergeLeft ? 0.16 : -0.16) * mergeFrac;
+            rollTarget = (mergeLeft ? 0.026 : -0.026) * mergeFrac;
           } else {
             if (v.leftSignalMesh) v.leftSignalMesh.visible = false;
             if (v.rightSignalMesh) v.rightSignalMesh.visible = false;
@@ -6480,6 +6510,10 @@ export class ApexOpenWorldEngine {
           if (v.chassisGroup) {
             v.chassisGroup.rotation.x = v.suspPitch;
             v.chassisGroup.rotation.z = v.suspRoll;
+          }
+          if (v.driverMesh) {
+            v.driverMesh.rotation.y = v.steerAngle * 0.35;
+            v.driverMesh.rotation.z = -v.suspRoll * 0.65;
           }
           if (v.frontWheelPivots) {
             for (const fp of v.frontWheelPivots) fp.rotation.y = v.steerAngle;
@@ -6777,11 +6811,41 @@ export class ApexOpenWorldEngine {
         civ.deadTimer <= 0 &&
         !civ.isPolice &&
         !civ.endangered &&
-        distPlayer > this.qualityProfile.animFullDist;
+        distPlayer > (this.isPhoneDevice ? 48 : 74);
       if (staggerFarCiv && ((civ.id & 1) !== (this.animTick & 1))) {
+        if (civ.currentSpeed > 0.02 && civ.pauseTimer <= 0) {
+          const stepX = civ.x + civ.dirX * civ.currentSpeed * rawStepDt;
+          const stepZ = civ.z + civ.dirZ * civ.currentSpeed * rawStepDt;
+          const prevG = Math.max(0, this.worldEnv.getGroundHeightAt(civ.x, civ.z, 0));
+          const nextG = this.worldEnv.getGroundHeightAt(stepX, stepZ, prevG);
+          if (
+            nextG >= -0.04 &&
+            Math.abs(nextG - prevG) <= 0.8 &&
+            !this.worldEnv.queryBuildingAt(stepX, stepZ, 0.5, prevG)
+          ) {
+            civ.x = stepX;
+            civ.z = stepZ;
+          }
+          civ.rig.animPhase += humanCadenceStep(civ.currentSpeed, rawStepDt);
+          const sC = Math.sin(civ.rig.animPhase);
+          const hipDrop = -0.028 * sC * sC * THREE.MathUtils.clamp(civ.currentSpeed / 2.6, 0, 1);
+          civ.rig.root.position.set(civ.x, Math.max(0, nextG) + hipDrop, civ.z);
+        }
+        if (civLodTop.shouldAnimate) {
+          animateHumanLocomotion(
+            civ.rig.bones,
+            civ.rig.animPhase,
+            THREE.MathUtils.clamp(civ.currentSpeed / 4.8, 0, 1),
+            false,
+            this.elapsedTotal + civ.id,
+            0,
+            0,
+            { skipFineDetail: true },
+          );
+        }
         continue;
       }
-      const dt = staggerFarCiv ? Math.min(0.1, rawStepDt * 2) : rawStepDt;
+      const dt = rawStepDt;
 
       if (civ.deadTimer > 0) {
         civ.deadTimer -= dt;
@@ -7236,7 +7300,9 @@ export class ApexOpenWorldEngine {
         civ.rig.animPhase += humanCadenceStep(civ.currentSpeed, dt);
 
         const standY = Math.max(0, this.worldEnv.getGroundHeightAt(civ.x, civ.z, 0));
-        civ.rig.root.position.set(civ.x, standY, civ.z);
+        const sCiv = Math.sin(civ.rig.animPhase);
+        const civHipDrop = -0.028 * sCiv * sCiv * THREE.MathUtils.clamp(civ.currentSpeed / 2.6, 0, 1);
+        civ.rig.root.position.set(civ.x, standY + civHipDrop, civ.z);
         let desiredHeading = civ.heading;
         if (civ.currentSpeed > 0.15) {
           desiredHeading = Math.atan2(civ.dirX, civ.dirZ);
@@ -7245,19 +7311,28 @@ export class ApexOpenWorldEngine {
           const target = this.zombies.find((candidate) => candidate.id === civ.shotTargetId);
           if (target) desiredHeading = Math.atan2(target.x - civ.x, target.z - civ.z);
         }
+        const prevCivHeading = civ.heading;
         civ.heading = approachAngle(
           civ.heading,
           desiredHeading,
-          civ.endangered || civ.isPolice ? 7.2 : 2.8,
+          civ.endangered || civ.isPolice ? 7.6 : 5.2,
           dt,
         );
         civ.rig.root.rotation.y = civ.heading;
+        const civYawRate = shortestAngleDelta(prevCivHeading, civ.heading) / Math.max(0.001, dt);
+        const civTurnBank = THREE.MathUtils.clamp(
+          civYawRate * 0.14 * THREE.MathUtils.clamp(civ.currentSpeed / 3.0, 0, 1),
+          -1,
+          1,
+        );
 
         const civLod = computeAnimationLod(distPlayer, this.animTick, civ.id, this.qualityProfile);
         syncCharacterShadowLod(civ.rig.root, civLod.castShadow);
         const activeGrapple = (civ.grappleSlowTimer ?? 0) > 0;
+        const nearSmoothCivDist = this.isPhoneDevice ? 34 : 52;
         if (
           civLod.shouldAnimate ||
+          distPlayer < nearSmoothCivDist ||
           civ.endangered ||
           activeGrapple ||
           (civ.isPolice && civ.aimBlend > 0.04)
@@ -7301,6 +7376,7 @@ export class ApexOpenWorldEngine {
             civHeadPitch,
             civ.isPolice
               ? {
+                  turnBank: civTurnBank,
                   leftArmAim: civ.aimBlend,
                   leftArmPitch: civ.aimPitch,
                   leftArmRecoil: THREE.MathUtils.clamp(civ.recoilTimer / 0.22, 0, 1),
@@ -7308,6 +7384,7 @@ export class ApexOpenWorldEngine {
                   skipFineDetail: civLod.skipFineDetail,
                 }
               : {
+                  turnBank: civTurnBank,
                   panicLevel: civPanic,
                   distressWave: civDistress,
                   faceMeshes: civ.rig.faceMeshes,
@@ -7360,7 +7437,7 @@ export class ApexOpenWorldEngine {
       civ.rig.animPhase += humanCadenceStep(civ.currentSpeed, dt);
       const rescuedLod = computeAnimationLod(distPlayer, this.animTick, civ.id, this.qualityProfile);
       syncCharacterShadowLod(civ.rig.root, rescuedLod.castShadow);
-      if (rescuedLod.shouldAnimate) {
+      if (rescuedLod.shouldAnimate || distPlayer < (this.isPhoneDevice ? 34 : 52)) {
         animateHumanLocomotion(
           civ.rig.bones,
           civ.rig.animPhase,
@@ -7373,9 +7450,11 @@ export class ApexOpenWorldEngine {
         );
       }
       const standY = Math.max(0, this.worldEnv.getGroundHeightAt(civ.x, civ.z, 0));
-      civ.rig.root.position.set(civ.x, standY, civ.z);
+      const sResc = Math.sin(civ.rig.animPhase);
+      const rescHipDrop = -0.028 * sResc * sResc * THREE.MathUtils.clamp(civ.currentSpeed / 2.6, 0, 1);
+      civ.rig.root.position.set(civ.x, standY + rescHipDrop, civ.z);
       const desiredHeading = Math.atan2(desiredX, desiredZ);
-      civ.heading = approachAngle(civ.heading, desiredHeading, 2.4, dt);
+      civ.heading = approachAngle(civ.heading, desiredHeading, 5.4, dt);
       civ.rig.root.rotation.y = civ.heading;
     }
   }
@@ -7721,11 +7800,43 @@ export class ApexOpenWorldEngine {
         z.ragdollTimer <= 0 &&
         z.clawTimer <= 0 &&
         z.grappledTargetId === null &&
-        distToHero2D > this.qualityProfile.animHalfDist;
+        distToHero2D > (this.isPhoneDevice ? 50 : 76);
       if (staggerFarZom && ((z.id & 1) !== (this.animTick & 1))) {
+        const zSpd = Math.hypot(z.moveVx, z.moveVz);
+        if (zSpd > 0.02) {
+          const stepX = z.x + z.moveVx * rawStepDt;
+          const stepZ = z.z + z.moveVz * rawStepDt;
+          const nextG = this.worldEnv.getGroundHeightAt(stepX, stepZ, z.y);
+          if (
+            nextG >= -0.04 &&
+            Math.abs(nextG - z.y) <= 0.8 &&
+            !this.worldEnv.queryBuildingAt(stepX, stepZ, 0.55, z.y)
+          ) {
+            z.x = stepX;
+            z.z = stepZ;
+            z.y = Math.max(0, nextG);
+          }
+          z.animPhase += zombieCadenceStep(zSpd, z.archetype, rawStepDt);
+          z.rig.root.position.set(z.x, z.y, z.z);
+        }
+        if (zLodTop.shouldAnimate) {
+          const farParams = {
+            phase: z.animPhase,
+            speedRatio: z.currentMoveRatio,
+            seedId: z.id,
+            time: this.elapsedTotal,
+            clawProgress: 0,
+            clawVariant: z.clawVariant,
+            isLeaping: false,
+            isRagdolling: false,
+            skipFineDetail: true,
+          };
+          if (isTripoZombieRig(z.rig)) animateTripoZombie(z.rig, farParams);
+          else animateZombieBiomechanics(z.rig, farParams);
+        }
         continue;
       }
-      const dt = staggerFarZom ? Math.min(0.1, rawStepDt * 2) : rawStepDt;
+      const dt = rawStepDt;
 
       if (z.burnTimer > 0) {
         z.burnTimer = Math.max(0, z.burnTimer - dt);
@@ -8160,8 +8271,10 @@ export class ApexOpenWorldEngine {
       const wasTilted = Math.abs(z.ragdollPitch ?? 0) > 0.001 || Math.abs(z.ragdollRoll ?? 0) > 0.001;
       const zLod = computeAnimationLod(distToHero2D, this.animTick, z.id, this.qualityProfile);
       syncCharacterShadowLod(z.rig.root, zLod.castShadow);
+      const nearSmoothZomDist = this.isPhoneDevice ? 38 : 56;
       if (
         zLod.shouldAnimate ||
+        distToHero2D < nearSmoothZomDist ||
         z.clawTimer > 0 ||
         isKnockbackPose ||
         wasTilted ||

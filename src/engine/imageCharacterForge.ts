@@ -668,7 +668,10 @@ export function animateHumanLocomotion(
       armLocalUpZ,
     );
     if (handBone) {
-      handBone.bone.quaternion.copy(handBone.restQuat);
+      // Natural anatomical wrist tendon lag & subtle breath relaxation instead of rigid mannequin wrists
+      const wristPitch = (-armSwing * (0.11 + 0.06 * run) + 0.04 * backDrive) * walkBlend + breath * 0.018;
+      const wristRoll = sgn * (0.035 * walkBlend + 0.015 * breath);
+      poseCalibratedBone(handBone, wristPitch, wristRoll, 0);
     }
   }
 
@@ -781,12 +784,19 @@ export function animateHumanLocomotion(
       mouthOpen = THREE.MathUtils.clamp((0.48 + 0.36 * Math.abs(Math.sin(idleTime * 6.2))) * fearAmt, 0, 0.92);
       mouthSmile = 0;
     } else {
+      // Periodic natural human eyelid micro-blink + subtle conversational mouth motion
+      const blinkCycle = (idleTime * 0.27 + (headYaw * 1.7)) % 1;
+      const blink = blinkCycle > 0.94 ? Math.sin(((blinkCycle - 0.94) / 0.06) * Math.PI) : 0;
       const talking =
         (actW > 0.2 && actKind === 'phone') || (idleWeight > 0.5 && Math.sin(idleTime * 0.7) > 0.25)
           ? Math.max(0, Math.sin(idleTime * 9.5) * Math.cos(idleTime * 4.1)) * 0.22
           : 0;
       mouthOpen = THREE.MathUtils.clamp(talking + heroProx * 0.16, 0, 0.45);
-      mouthSmile = THREE.MathUtils.clamp(0.14 + heroProx * 0.34 + (actKind === 'phone' ? 0.12 * actW : 0), 0, 0.58);
+      mouthSmile = THREE.MathUtils.clamp(
+        0.14 + heroProx * 0.34 + (actKind === 'phone' ? 0.12 * actW : 0) - blink * 0.06,
+        0,
+        0.58,
+      );
     }
     for (const fm of options.faceMeshes) {
       if (fm.morphTargetInfluences) {
@@ -5364,6 +5374,8 @@ const civShirtTints = [
 ];
 const civPantTints = [0x334155, 0x4b5563, 0x6b5e4c, 0x2c384a, 0x8b7e6a, 0x3f4652];
 const civSkinTones = [0xeccbb6, 0xd8ad90, 0xbc896a, 0x8f5d40, 0xf2d7c6, 0xa67354];
+const civHairTints = [0x1a1715, 0x3b2618, 0x634227, 0x9e784a, 0x4c535e, 0x6e331f, 0x28221e];
+const civShoeTints = [0xf1f5f9, 0x1e222a, 0x78583f, 0x24364e, 0x475569, 0xd6cfc2];
 const civShirtColors = [0xd6d3d1, 0x64748b, 0x94a3b8, 0x475569, 0x78716c, 0xa8a29e, 0xe2e8f0];
 const civTopMats = civShirtColors.map(
   (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.78 }),
@@ -5375,6 +5387,9 @@ const driverHairMat = new THREE.MeshStandardMaterial({ color: 0x181920, roughnes
 const cachedCivTopClones = new Map<number, THREE.MeshStandardMaterial>();
 const cachedCivBotClones = new Map<number, THREE.MeshStandardMaterial>();
 const cachedCivSkinClones = new Map<number, THREE.MeshStandardMaterial>();
+const cachedCivHairClones = new Map<number, THREE.MeshStandardMaterial>();
+const cachedCivShoeClones = new Map<number, THREE.MeshStandardMaterial>();
+let cachedCivEyeMat: THREE.MeshPhysicalMaterial | null = null;
 const _accScaleVec = new THREE.Vector3();
 
 // Shared static VRAM geometry & material pool for all civilian/SWAT wearable accessories (zero duplicate mobile buffers!)
@@ -5623,8 +5638,48 @@ export function buildRealisticCivilian(
         shadowMeshes.push(obj);
       } else if (obj.name === 'Wolf3D_Headwear') {
         obj.visible = seed % 3 === 0;
-      } else if (obj.name === 'Wolf3D_Beard') {
-        obj.visible = seed % 2 === 1;
+      } else if ((obj.name === 'Wolf3D_Hair' || obj.name === 'Wolf3D_Beard') && orig) {
+        if (obj.name === 'Wolf3D_Beard') {
+          obj.visible = seed % 2 === 1;
+        }
+        const hairIdx = (seed * 3 + 1) % civHairTints.length;
+        const hairKey = hairIdx * 2 + (obj.name === 'Wolf3D_Hair' ? 0 : 1);
+        let hMat = cachedCivHairClones.get(hairKey);
+        if (!hMat) {
+          hMat = orig.clone();
+          hMat.color.setHex(civHairTints[hairIdx]);
+          hMat.roughness = 0.64;
+          hMat.metalness = 0.06;
+          hMat.envMapIntensity = 1.18;
+          cachedCivHairClones.set(hairKey, hMat);
+        }
+        obj.material = hMat;
+      } else if (obj.name === 'Wolf3D_Outfit_Footwear' && orig) {
+        const shoeIdx = (seed * 5 + 2) % civShoeTints.length;
+        let sMat = cachedCivShoeClones.get(shoeIdx);
+        if (!sMat) {
+          sMat = orig.clone();
+          sMat.color.setHex(civShoeTints[shoeIdx]);
+          sMat.roughness = 0.56;
+          sMat.envMapIntensity = 1.18;
+          cachedCivShoeClones.set(shoeIdx, sMat);
+        }
+        obj.material = sMat;
+        obj.castShadow = true;
+        shadowMeshes.push(obj);
+      } else if ((obj.name === 'EyeLeft' || obj.name === 'EyeRight') && orig) {
+        if (!cachedCivEyeMat) {
+          cachedCivEyeMat = new THREE.MeshPhysicalMaterial({
+            color: 0xffffff,
+            map: orig.map ?? null,
+            roughness: 0.04,
+            metalness: 0.04,
+            clearcoat: 1.0,
+            clearcoatRoughness: 0.02,
+            envMapIntensity: 1.75,
+          });
+        }
+        obj.material = cachedCivEyeMat;
       } else if (obj.name === 'Wolf3D_Outfit_Top' && orig) {
         let mat = cachedCivTopClones.get(topIdx);
         if (!mat) {

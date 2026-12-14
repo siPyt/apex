@@ -424,8 +424,10 @@ export function buildAmbientCityCrowds(
            transformed.z = hy * sh + hz * ch;
          }
 
-         // Natural double-frequency vertical gait bob
-         transformed.y += abs(sPh) * mix(0.022, 0.052, runAmt);
+         // Keep stance shoe planted flush on sidewalk: pelvis drops on wide double-support (|sPh|=1) and springs over mid-stance (sPh=0)
+         float maxSpread = amp * 0.92;
+         float hipDrop = -0.80 * (1.0 - cos(sPh * maxSpread)) + runAmt * max(0.0, abs(sPh) - 0.55) * 0.065;
+         transformed.y += hipDrop;
         `,
       );
 

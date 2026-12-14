@@ -534,4 +534,188 @@ describe('GTA 6 realism upgrades — traffic signals, car suspension/lights, spa
       expect(Math.abs(supportY! - iz.roofY)).toBeLessThan(0.25);
     }
   });
+
+  it('equips Ferrari, SWAT BearCat, Tripo vehicles, and civilians with lifelike suspension, wheel spin signs, material shaders, eye specular, and wrist articulation', async () => {
+    const { spawnTripoWorldVehicle } = await import('../../../src/engine/world/tripoVehicles');
+    const { animateHumanLocomotion, buildRealisticCivilian } = await import(
+      '../../../src/engine/imageCharacterForge'
+    );
+
+    const scene = new THREE.Scene();
+    const physicsWorld = new CANNON.World();
+
+    // Build mock Ferrari with named wheels to verify steering pivots and forward spinSign (-1)
+    const ferrariScene = new THREE.Group();
+    ferrariScene.add(new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.15, 4.4)));
+    for (const [wName, wx, wz] of [
+      ['wheel_fl', 0.85, -1.35],
+      ['wheel_fr', -0.85, -1.35],
+      ['wheel_rl', 0.85, 1.35],
+      ['wheel_rr', -0.85, 1.35],
+    ] as const) {
+      const wm = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.24, 12));
+      wm.name = wName;
+      wm.position.set(wx, 0.34, wz);
+      ferrariScene.add(wm);
+    }
+    const ferrariMock = { scene: ferrariScene } as unknown as GLTF;
+    const swatMock = {
+      scene: new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.459, 0.492))),
+    } as unknown as GLTF;
+
+    // Build ReadyPlayerMe skeleton with hair, footwear, and eyes
+    const rpmRoot = new THREE.Group();
+    const bones: THREE.Bone[] = [];
+    const mkBone = (name: string, parent: THREE.Object3D, x: number, y: number, z: number, rz = 0) => {
+      const b = new THREE.Bone();
+      b.name = name;
+      b.position.set(x, y, z);
+      b.rotation.z = rz;
+      parent.add(b);
+      bones.push(b);
+      return b;
+    };
+    const hips = mkBone('Hips', rpmRoot, 0, 1.02, 0);
+    const sp = mkBone('Spine', hips, 0, 0.1, 0);
+    const sp1 = mkBone('Spine1', sp, 0, 0.13, 0);
+    const sp2 = mkBone('Spine2', sp1, 0, 0.12, 0);
+    const neck = mkBone('Neck', sp2, 0, 0.15, 0);
+    mkBone('Head', neck, 0, 0.11, 0);
+    const lSh = mkBone('LeftShoulder', sp2, 0.05, 0.14, 0, -1.42);
+    const lArm = mkBone('LeftArm', lSh, 0, 0.12, 0, -0.58);
+    const lFore = mkBone('LeftForeArm', lArm, 0, 0.28, 0, -0.06);
+    mkBone('LeftHand', lFore, 0, 0.25, 0);
+    const rSh = mkBone('RightShoulder', sp2, -0.05, 0.14, 0, 1.42);
+    const rArm = mkBone('RightArm', rSh, 0, 0.12, 0, 0.58);
+    const rFore = mkBone('RightForeArm', rArm, 0, 0.28, 0, 0.06);
+    mkBone('RightHand', rFore, 0, 0.25, 0);
+    const lUp = mkBone('LeftUpLeg', hips, 0.09, 0, 0, Math.PI + 0.06);
+    const lLeg = mkBone('LeftLeg', lUp, 0, 0.45, 0);
+    mkBone('LeftFoot', lLeg, 0, 0.44, 0);
+    const rUp = mkBone('RightUpLeg', hips, -0.09, 0, 0, Math.PI - 0.06);
+    const rLeg = mkBone('RightLeg', rUp, 0, 0.45, 0);
+    mkBone('RightFoot', rLeg, 0, 0.44, 0);
+    const sGeo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
+    const sIdx = new Uint16Array(sGeo.attributes.position.count * 4);
+    const sWt = new Float32Array(sGeo.attributes.position.count * 4);
+    for (let i = 0; i < sGeo.attributes.position.count; i++) sWt[i * 4] = 1;
+    sGeo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(sIdx, 4));
+    sGeo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sWt, 4));
+    rpmRoot.updateMatrixWorld(true);
+    const skel = new THREE.Skeleton(bones);
+    skel.calculateInverses();
+    for (const part of [
+      'Wolf3D_Head',
+      'Wolf3D_Body',
+      'Wolf3D_Outfit_Top',
+      'Wolf3D_Outfit_Bottom',
+      'Wolf3D_Outfit_Footwear',
+      'Wolf3D_Hair',
+      'EyeLeft',
+      'EyeRight',
+    ]) {
+      const sm = new THREE.SkinnedMesh(sGeo.clone(), new THREE.MeshStandardMaterial({ color: 0xffffff }));
+      sm.name = part;
+      sm.bind(skel, rpmRoot.matrixWorld);
+      rpmRoot.add(sm);
+    }
+    const rpmGltf = { scene: rpmRoot } as unknown as GLTF;
+
+    const ferrari = spawnFerrariVehicle(11, ferrariMock, rpmGltf, 0, 0, 'z', 3.4, 1, scene, physicsWorld, true);
+    expect(ferrari.chassisGroup).toBeDefined();
+    expect(ferrari.frontWheelPivots?.length).toBe(2);
+    expect(ferrari.wheels.length).toBe(4);
+    expect(ferrari.wheels.every((w) => w.userData.spinSign === -1)).toBe(true);
+    expect(ferrari.headlightBeam).toBeDefined();
+    expect(ferrari.leftSignalMesh).toBeDefined();
+    expect(ferrari.rightSignalMesh).toBeDefined();
+    expect(ferrari.driverMesh!.position.y).toBeGreaterThanOrEqual(0.22);
+
+    const bearcat = spawnSwatBearcatVehicle(12, swatMock, rpmGltf, 12, 0, 'z', 3.4, 1, scene, physicsWorld, true);
+    expect(bearcat.chassisGroup).toBeDefined();
+    expect(bearcat.taillightMat).toBeDefined();
+    expect(bearcat.headlightBeam).toBeDefined();
+    expect(bearcat.leftSignalMesh).toBeDefined();
+    expect(bearcat.rightSignalMesh).toBeDefined();
+
+    // Verify Tripo baked vehicle tire/glass/clearcoat shader compiles with balanced GLSL braces
+    const tripoMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(1.9, 1.4, 4.6),
+      new THREE.MeshStandardMaterial({ color: 0xdbeafe }),
+    );
+    const tripoCarGltf = { scene: new THREE.Group().add(tripoMesh) } as unknown as GLTF;
+    const tripoVeh = spawnTripoWorldVehicle(
+      13,
+      'mercedes_suv',
+      tripoCarGltf,
+      rpmGltf,
+      24,
+      0,
+      'z',
+      3.4,
+      1,
+      scene,
+      physicsWorld,
+      true,
+    );
+    let compiledTripoShader = false;
+    tripoVeh.mesh.traverse((o) => {
+      if (
+        o instanceof THREE.Mesh &&
+        o.material instanceof THREE.MeshPhysicalMaterial &&
+        o.material.customProgramCacheKey().includes('apex-tripo-vehicle-pbr')
+      ) {
+        const shaderObj = {
+          uniforms: THREE.UniformsUtils.clone(THREE.ShaderLib.physical.uniforms),
+          vertexShader: THREE.ShaderLib.physical.vertexShader,
+          fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+        };
+        o.material.onBeforeCompile(
+          shaderObj as unknown as THREE.WebGLProgramParametersWithUniforms,
+          {} as THREE.WebGLRenderer,
+        );
+        const countChar = (s: string, ch: string) => s.split(ch).length - 1;
+        expect(countChar(shaderObj.vertexShader, '{')).toBe(countChar(shaderObj.vertexShader, '}'));
+        expect(countChar(shaderObj.fragmentShader, '{')).toBe(countChar(shaderObj.fragmentShader, '}'));
+        expect(countChar(shaderObj.fragmentShader, '(')).toBe(countChar(shaderObj.fragmentShader, ')'));
+        expect(shaderObj.fragmentShader).toContain('gTvRubber');
+        expect(shaderObj.fragmentShader).toContain('gTvGlass');
+        compiledTripoShader = true;
+      }
+    });
+    expect(compiledTripoShader).toBe(true);
+
+    // Verify civilian diversity (hair & shoe tints + wet cornea MeshPhysicalMaterial eyes) and wrist tendon articulation
+    const civA = buildRealisticCivilian(rpmGltf, 1);
+    const civB = buildRealisticCivilian(rpmGltf, 2);
+    let hairColorA = 0;
+    let hairColorB = 0;
+    let shoeColorA = 0;
+    let shoeColorB = 0;
+    let wetEyeCount = 0;
+    civA.root.traverse((o) => {
+      if (o instanceof THREE.SkinnedMesh && o.material instanceof THREE.MeshStandardMaterial) {
+        if (o.name === 'Wolf3D_Hair') hairColorA = o.material.color.getHex();
+        if (o.name === 'Wolf3D_Outfit_Footwear') shoeColorA = o.material.color.getHex();
+        if ((o.name === 'EyeLeft' || o.name === 'EyeRight') && o.material instanceof THREE.MeshPhysicalMaterial) {
+          expect(o.material.clearcoat).toBeGreaterThanOrEqual(0.9);
+          expect(o.material.roughness).toBeLessThanOrEqual(0.06);
+          wetEyeCount++;
+        }
+      }
+    });
+    civB.root.traverse((o) => {
+      if (o instanceof THREE.SkinnedMesh && o.material instanceof THREE.MeshStandardMaterial) {
+        if (o.name === 'Wolf3D_Hair') hairColorB = o.material.color.getHex();
+        if (o.name === 'Wolf3D_Outfit_Footwear') shoeColorB = o.material.color.getHex();
+      }
+    });
+    expect(wetEyeCount).toBe(2);
+    expect(hairColorA).not.toBe(hairColorB);
+    expect(shoeColorA).not.toBe(shoeColorB);
+
+    animateHumanLocomotion(civA.bones, Math.PI * 0.4, 0.75, false, 1.2);
+    expect(civA.bones.leftHand!.bone.quaternion.angleTo(civA.bones.leftHand!.restQuat)).toBeGreaterThan(0.01);
+    expect(civA.bones.rightHand!.bone.quaternion.angleTo(civA.bones.rightHand!.restQuat)).toBeGreaterThan(0.01);
+  });
 });
