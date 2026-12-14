@@ -69,7 +69,8 @@ export function getWalkthroughSteps(deviceMode: WalkthroughDeviceMode): readonly
         summary:
           'Hold off fast zombie hordes and breach locked alley or estate gates with lightning, kinetic punches, and thrown vehicles.',
         spotlight: 'powers',
-        zoneLabel: 'BOTTOM-RIGHT ACTION DOCK',
+        zoneLabel:
+          deviceMode === 'phone' ? 'RIGHT THUMB CIRCLES + BOTTOM HOTBAR' : 'BOTTOM-RIGHT ACTION DOCK',
         chips: [
           { badge: 'HOLD BOLT', action: 'Forked Chain Lightning & Breach Gates' },
           { badge: 'PUNCH', action: 'Rear-Cross Knockback Punch' },
@@ -117,7 +118,8 @@ export function getWalkthroughSteps(deviceMode: WalkthroughDeviceMode): readonly
         summary:
           'Track threats on the top-right radar and customize time of day, tropical rainstorms, audio, and GPU quality anytime.',
         spotlight: 'hud',
-        zoneLabel: 'TOP-RIGHT RADAR & UTILITY STRIP',
+        zoneLabel:
+          deviceMode === 'phone' ? 'TOP BAR & CORNER RADAR' : 'TOP-RIGHT RADAR & UTILITY STRIP',
         chips: [
           { badge: 'SUNSET / NIGHT / NOON', action: 'Cycle Dynamic Time of Day' },
           { badge: 'RAIN', action: 'Toggle Tropical Storm & Wet Roads' },

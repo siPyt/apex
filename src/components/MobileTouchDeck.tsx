@@ -18,6 +18,8 @@ interface MobileTouchDeckProps {
   onToggleAudio?: () => void;
   /** True while Pause, Walkthrough, or Portrait Guard is open so active thumbsticks/holds reset cleanly. */
   paused?: boolean;
+  /** True strictly on mobile phones (never on tablets or desktops) to render the Minecraft-style minimal HUD. */
+  isMobilePhone?: boolean;
 }
 
 export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
@@ -28,6 +30,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
   audioMuted: controlledMuted,
   onToggleAudio,
   paused = false,
+  isMobilePhone = false,
 }) => {
   const [stickActive, setStickActive] = useState(false);
   const [localAudioMuted, setLocalAudioMuted] = useState(() => soundFX.muted);
@@ -140,8 +143,8 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
     stickPointerId.current = e.pointerId;
     const knob = e.currentTarget.querySelector<HTMLElement>('.mobile-joystick-knob');
     stickRadius.current = Math.max(
-      34,
-      (e.currentTarget.clientWidth - (knob?.clientWidth ?? 46)) * 0.5 - 4,
+      isMobilePhone ? 25 : 34,
+      (e.currentTarget.clientWidth - (knob?.clientWidth ?? (isMobilePhone ? 36 : 46))) * 0.5 - 4,
     );
     // True floating origin right under the player's thumb for zero initial jump on phones/tablets
     stickOrigin.current = {
@@ -263,6 +266,261 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
   }, [engine]);
 
   const isDriving = Boolean(telemetry.drivingVehicleName);
+
+  if (isMobilePhone) {
+    return (
+      <>
+        {/* Left Virtual Movement Thumbstick (Compact Translucent Minecraft Mobile Style) */}
+        <div
+          className={`mobile-joystick-zone mc-phone-stick ${stickActive ? 'is-active' : ''}`}
+          onContextMenu={(e) => e.preventDefault()}
+          onPointerDown={handleStickStart}
+          onPointerMove={handleStickMove}
+          onPointerUp={handleStickEnd}
+          onPointerCancel={handleStickEnd}
+          onLostPointerCapture={handleStickEnd}
+        >
+          <div
+            ref={knobRef}
+            className="mobile-joystick-knob"
+            style={{
+              transform: 'translate(-50%, -50%)',
+            }}
+          />
+        </div>
+
+        {/* Full-Screen Touch-Look Region (Unobstructed Right Side Camera Aim & Pinch Zoom) */}
+        <div
+          className="mobile-look-pad"
+          onContextMenu={(e) => e.preventDefault()}
+          onPointerDown={handleLookStart}
+          onPointerMove={handleLookMove}
+          onPointerUp={handleLookEnd}
+          onPointerCancel={handleLookEnd}
+          onLostPointerCapture={handleLookEnd}
+        />
+
+        {/* Minecraft-Style Slim Top-Center System Pills (Frees Top-Right Sky & Radar Area) */}
+        <div
+          className="mobile-utility-strip mc-phone-top-bar"
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <button
+            type="button"
+            className="mobile-util-btn mc-top-pill"
+            {...press(() => engine?.cycleAtmosphereMode?.())}
+          >
+            {(telemetry.atmosphereMode ?? 'sunset').toUpperCase()}
+          </button>
+          <button
+            type="button"
+            className={`mobile-util-btn mc-top-pill ${telemetry.isRaining ? 'active-toggle' : ''}`}
+            {...press(() => engine?.toggleRain?.())}
+          >
+            RAIN
+          </button>
+          <button
+            type="button"
+            className={`mobile-util-btn mc-top-pill ${audioMuted ? 'muted' : ''}`}
+            {...press(() => {
+              if (onToggleAudio) {
+                onToggleAudio();
+                return;
+              }
+              const next = engine?.toggleAudioMute?.();
+              if (typeof next === 'boolean') setLocalAudioMuted(next);
+            })}
+          >
+            {audioMuted ? 'MUTED' : 'SFX'}
+          </button>
+          {onGuide && (
+            <button
+              type="button"
+              className="mobile-util-btn mc-top-pill"
+              aria-label="Open controls walkthrough"
+              {...press(onGuide)}
+            >
+              GUIDE
+            </button>
+          )}
+          {onPause && (
+            <button
+              type="button"
+              className="mobile-util-btn mc-top-pill"
+              aria-label="Pause"
+              {...press(onPause)}
+            >
+              PAUSE
+            </button>
+          )}
+        </div>
+
+        {/* Minecraft-Style Slim Translucent Bottom-Center Hotbar (Zero Right-Side Footprint) */}
+        <div
+          className="mc-phone-hotbar"
+          role="toolbar"
+          aria-label="Powers hotbar"
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          {isDriving ? (
+            <>
+              <button
+                type="button"
+                className="mc-hotbar-slot"
+                {...press(() => engine?.triggerCarHorn?.())}
+              >
+                <span className="mc-slot-glyph" aria-hidden="true">♪</span>
+                <span className="mc-slot-label">HORN</span>
+              </button>
+              <button
+                type="button"
+                className={`mc-hotbar-slot ${telemetry.isBoosting ? 'is-selected' : ''}`}
+                {...hold('turbo', (on) => engine?.setBoost(on))}
+              >
+                <span className="mc-slot-glyph" aria-hidden="true">⚡</span>
+                <span className="mc-slot-label">TURBO</span>
+              </button>
+              <button
+                type="button"
+                className="mc-hotbar-slot is-context"
+                {...press(() => engine?.toggleEnterExitVehicle?.(), true)}
+              >
+                <span className="mc-slot-glyph" aria-hidden="true">↩</span>
+                <span className="mc-slot-label">EXIT</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className={`mc-hotbar-slot ${telemetry.heldVehicleName ? 'is-context' : ''}`}
+                {...press(() => engine?.triggerCarGrabOrThrow(), true)}
+              >
+                <span className="mc-slot-glyph" aria-hidden="true">
+                  {telemetry.heldVehicleName ? '↗' : '⊞'}
+                </span>
+                <span className="mc-slot-label">
+                  {telemetry.heldVehicleName ? 'HURL' : 'LIFT CAR'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="mc-hotbar-slot"
+                {...press(() => engine?.triggerMeteorSlam(), true)}
+              >
+                <span className="mc-slot-glyph" aria-hidden="true">☄</span>
+                <span className="mc-slot-label">SLAM</span>
+              </button>
+
+              <button
+                type="button"
+                className={`mc-hotbar-slot ${telemetry.isFlying ? 'is-selected' : ''}`}
+                {...press(() => engine?.toggleFlight())}
+              >
+                <span className="mc-slot-glyph" aria-hidden="true">✦</span>
+                <span className="mc-slot-label">{telemetry.isFlying ? 'LAND' : 'FLY'}</span>
+              </button>
+
+              <button
+                type="button"
+                className={`mc-hotbar-slot ${telemetry.isBoosting ? 'is-selected' : ''}`}
+                {...hold('mach', (on) => engine?.setBoost(on))}
+              >
+                <span className="mc-slot-glyph" aria-hidden="true">»</span>
+                <span className="mc-slot-label">MACH</span>
+              </button>
+
+              {telemetry.nearbyDriveVehicleName && !telemetry.heldVehicleName && (
+                <button
+                  type="button"
+                  className="mc-hotbar-slot is-context"
+                  {...press(() => engine?.toggleEnterExitVehicle?.(), true)}
+                >
+                  <span className="mc-slot-glyph" aria-hidden="true">◈</span>
+                  <span className="mc-slot-label">DRIVE</span>
+                </button>
+              )}
+
+              {telemetry.interiorActionPrompt && !telemetry.heldVehicleName && (
+                <button
+                  type="button"
+                  className="mc-hotbar-slot is-context"
+                  {...press(() => engine?.triggerInteriorInteraction?.(), true)}
+                >
+                  <span className="mc-slot-glyph" aria-hidden="true">◉</span>
+                  <span className="mc-slot-label">USE</span>
+                </button>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Minecraft-Style Minimal Semi-Transparent Floating Right-Thumb Circles (No Container Box) */}
+        <div className="mc-phone-right-pad" onContextMenu={(e) => e.preventDefault()}>
+          {isDriving ? (
+            <button
+              type="button"
+              className="mc-circle-btn mc-btn-primary mc-pos-drift"
+              {...hold('drift', (on) => engine?.setMobileBrake?.(on), true)}
+            >
+              <span className="mc-circle-label">DRIFT</span>
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="mc-circle-btn mc-btn-primary mc-pos-bolt"
+                {...hold('bolt', (on) => engine?.setMobileFiring(on), true)}
+              >
+                <span className="mc-circle-glyph" aria-hidden="true">⚡</span>
+                <span className="mc-circle-label">BOLT</span>
+              </button>
+
+              <button
+                type="button"
+                className="mc-circle-btn mc-pos-punch"
+                {...press(() => engine?.triggerPunch?.(), true)}
+              >
+                <span className="mc-circle-label">PUNCH</span>
+              </button>
+
+              {telemetry.isFlying ? (
+                <>
+                  <button
+                    type="button"
+                    className="mc-circle-btn mc-btn-flight mc-pos-up"
+                    {...hold('fly-up', (on) => engine?.setMobileAscend(on ? 1 : 0))}
+                  >
+                    <span className="mc-circle-glyph" aria-hidden="true">▲</span>
+                    <span className="mc-circle-label">UP</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="mc-circle-btn mc-btn-flight mc-pos-down"
+                    {...hold('fly-down', (on) => engine?.setMobileAscend(on ? -1 : 0))}
+                  >
+                    <span className="mc-circle-glyph" aria-hidden="true">▼</span>
+                    <span className="mc-circle-label">DOWN</span>
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="mc-circle-btn mc-pos-jump"
+                  {...press(() => engine?.triggerJumpOrVault?.())}
+                >
+                  <span className="mc-circle-glyph" aria-hidden="true">⤒</span>
+                  <span className="mc-circle-label">JUMP</span>
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </>
+    );
+  }
 
   return (
     <>

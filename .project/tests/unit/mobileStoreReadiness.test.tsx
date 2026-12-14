@@ -208,6 +208,93 @@ describe('Mobile touch deck & contextual driving/interior controls', () => {
     expect(resumeSpy).toHaveBeenCalledTimes(2);
     vi.unstubAllGlobals();
   });
+
+  it('uses a Minecraft-style bottom-center hotbar and minimal floating right-thumb circles strictly on mobile phones while leaving tablet/desktop untouched', () => {
+    const engine = makeControlsMock();
+    const baseTelemetry = {
+      ...createInitialTelemetry(),
+      nearbyDriveVehicleName: 'Vice Turismo Coupe',
+      interiorActionPrompt: '[Q] Use Elevator -> Rooftop',
+    };
+
+    // 1. Tablet / Desktop (`isMobilePhone={false}`) keeps `.power-bar-dock` and has zero `.mc-phone-*` elements
+    const tabletView = render(
+      <MobileTouchDeck engine={engine} telemetry={baseTelemetry} isMobilePhone={false} />,
+    );
+    expect(tabletView.container.querySelector('.power-bar-dock')).toBeTruthy();
+    expect(tabletView.container.querySelector('.mc-phone-hotbar')).toBeNull();
+    expect(tabletView.container.querySelector('.mc-phone-right-pad')).toBeNull();
+    tabletView.unmount();
+
+    // 2. Mobile Phone (`isMobilePhone={true}`) removes the right-side `.power-bar-dock` box and splits controls into
+    //    the bottom-center `.mc-phone-hotbar` + floating circular `.mc-phone-right-pad` + top-center `.mc-phone-top-bar`
+    const { container, rerender } = render(
+      <MobileTouchDeck
+        engine={engine}
+        telemetry={baseTelemetry}
+        isMobilePhone={true}
+        onGuide={vi.fn()}
+        onPause={vi.fn()}
+      />,
+    );
+    expect(container.querySelector('.power-bar-dock')).toBeNull();
+    const hotbar = container.querySelector('.mc-phone-hotbar')!;
+    const rightPad = container.querySelector('.mc-phone-right-pad')!;
+    const topBar = container.querySelector('.mc-phone-top-bar')!;
+    expect(hotbar).toBeTruthy();
+    expect(rightPad).toBeTruthy();
+    expect(topBar).toBeTruthy();
+
+    // Right-thumb pad on foot grounded holds only 3 small circular reflex buttons (BOLT, PUNCH, JUMP)
+    expect(rightPad.querySelectorAll('button')).toHaveLength(3);
+    fireEvent.pointerDown(screen.getByText('BOLT').closest('button')!, { pointerId: 1, pointerType: 'touch' });
+    fireEvent.pointerUp(screen.getByText('BOLT').closest('button')!, { pointerId: 1, pointerType: 'touch' });
+    fireEvent.pointerDown(screen.getByText('PUNCH').closest('button')!, { pointerId: 2, pointerType: 'touch' });
+    fireEvent.pointerDown(screen.getByText('JUMP').closest('button')!, { pointerId: 3, pointerType: 'touch' });
+    expect(engine.setMobileFiring).toHaveBeenCalledWith(true);
+    expect(engine.triggerPunch).toHaveBeenCalledTimes(1);
+    expect(engine.triggerJumpOrVault).toHaveBeenCalledTimes(1);
+
+    // Bottom-center hotbar triggers powers & contextual actions without crowding the right side
+    fireEvent.pointerDown(screen.getByText('LIFT CAR').closest('button')!, { pointerId: 4, pointerType: 'touch' });
+    fireEvent.pointerDown(screen.getByText('SLAM').closest('button')!, { pointerId: 5, pointerType: 'touch' });
+    fireEvent.pointerDown(screen.getByText('FLY').closest('button')!, { pointerId: 6, pointerType: 'touch' });
+    fireEvent.pointerDown(screen.getByText('DRIVE').closest('button')!, { pointerId: 7, pointerType: 'touch' });
+    fireEvent.pointerDown(screen.getByText('USE').closest('button')!, { pointerId: 8, pointerType: 'touch' });
+    expect(engine.triggerCarGrabOrThrow).toHaveBeenCalledTimes(1);
+    expect(engine.triggerMeteorSlam).toHaveBeenCalledTimes(1);
+    expect(engine.toggleFlight).toHaveBeenCalledTimes(1);
+    expect(engine.toggleEnterExitVehicle).toHaveBeenCalledTimes(1);
+    expect(engine.triggerInteriorInteraction).toHaveBeenCalledTimes(1);
+
+    // Flight mode swaps JUMP on the right edge for Creative-style stacked UP / DOWN circles
+    rerender(
+      <MobileTouchDeck
+        engine={engine}
+        telemetry={{ ...baseTelemetry, isFlying: true }}
+        isMobilePhone={true}
+      />,
+    );
+    const upCircle = screen.getByText('UP').closest('button')!;
+    const downCircle = screen.getByText('DOWN').closest('button')!;
+    expect(rightPad.contains(upCircle)).toBe(true);
+    expect(rightPad.contains(downCircle)).toBe(true);
+    fireEvent.pointerDown(upCircle, { pointerId: 9, pointerType: 'touch' });
+    expect(engine.setMobileAscend).toHaveBeenLastCalledWith(1);
+    fireEvent.pointerUp(upCircle, { pointerId: 9, pointerType: 'touch' });
+    expect(engine.setMobileAscend).toHaveBeenLastCalledWith(0);
+
+    // Driving mode leaves only a single DRIFT circle under the right thumb and puts HORN/TURBO/EXIT in the bottom hotbar
+    rerender(
+      <MobileTouchDeck
+        engine={engine}
+        telemetry={{ ...baseTelemetry, drivingVehicleName: 'Vice Turismo Coupe' }}
+        isMobilePhone={true}
+      />,
+    );
+    expect(rightPad.querySelectorAll('button')).toHaveLength(1);
+    expect(hotbar.contains(screen.getByText('EXIT').closest('button')!)).toBe(true);
+  });
 });
 
 describe('Vercel-safe Android & Apple store config checks', () => {

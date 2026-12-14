@@ -315,6 +315,7 @@ export const App: React.FC = () => {
   return (
     <IonApp
       className={isTouchUi ? 'is-touch-ui' : undefined}
+      data-device-mode={deviceMode}
       data-walkthrough-spotlight={walkthroughSpotlight ?? undefined}
     >
       <IonPage>
@@ -428,6 +429,7 @@ export const App: React.FC = () => {
             <MobileTouchDeck
               engine={controls}
               telemetry={telemetry}
+              isMobilePhone={deviceMode === 'phone'}
               paused={pauseMenuOpen || walkthroughOpen || isPortraitTouch}
               audioMuted={audioMuted}
               onToggleAudio={handleToggleAudio}
