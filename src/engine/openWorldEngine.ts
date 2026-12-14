@@ -92,6 +92,7 @@ import { type FootstepSurface, soundFX } from './audioSynth';
 import { GrittyLightningSystem } from './lightningFX';
 import {
   ImportedDistrictAsset,
+  type ImportedDistrictSpec,
   getImportedDistrictsForTier,
 } from './world/importedDistricts';
 import {
@@ -406,6 +407,17 @@ export class ApexOpenWorldEngine {
   }> = [];
   private districtVisibilityTimer = 0;
   private parkedAssetGrid = new Map<number, LiftableWorldAsset[]>();
+  private liftableAssetGrid = new Map<number, LiftableWorldAsset[]>();
+  private destructibleGrid = new Map<number, DestructibleProp[]>();
+  private walkInDoors: DestructibleProp[] = [];
+  private cachedDistrictProfiles = new Map<
+    ImportedDistrictAsset,
+    {
+      box: THREE.Box3;
+      streetLocalY: number;
+      towerCells: Array<{ lx: number; lz: number; halfW: number; halfD: number; relPeakY: number }>;
+    }
+  >();
   private resizeObserver: ResizeObserver | null = null;
   private animTick = 0;
 
@@ -517,7 +529,7 @@ export class ApexOpenWorldEngine {
   private punchCooldown = 0;
   private slamCooldown = 0;
   private zombieSpawnTimer = 0;
-  private zombieGroanTimer = 0.8;
+  private zombieGroanTimer = 3.2;
   private flameTexture: THREE.CanvasTexture | null = null;
   private sparkTexture: THREE.CanvasTexture | null = null;
   private civilianSpawnTimer = 0;
@@ -596,7 +608,7 @@ export class ApexOpenWorldEngine {
     this.qualityGovernor = new QualityGovernor({ formFactor });
     this.qualityProfile = this.qualityGovernor.getProfile();
     this.adaptiveDprScale = this.qualityGovernor.getEffectiveDprScale();
-    this.maxDeviceDpr = isPhone ? 1.0 : isTouchDevice ? 1.25 : 1.85;
+    this.maxDeviceDpr = isPhone ? 1.0 : isTouchDevice ? 1.18 : 1.35;
     const dpr = Math.max(
       0.62,
       Math.min(window.devicePixelRatio || 1, this.maxDeviceDpr) * this.adaptiveDprScale,
@@ -842,17 +854,41 @@ export class ApexOpenWorldEngine {
   private initWorldAndEntities(): void {
     this.worldEnv = buildViceCityWorld(this.scene, this.physicsWorld, this.formFactor);
     this.parkedAssetGrid.clear();
+    this.liftableAssetGrid.clear();
     for (const a of this.worldEnv.liftableAssets) {
-      if (a.category === 'boat' || a.category === 'prop') continue;
       const gx = Math.floor(a.x / 32);
       const gz = Math.floor(a.z / 32);
       const key = ((gx + 2048) << 12) ^ (gz + 2048);
+      let allBucket = this.liftableAssetGrid.get(key);
+      if (!allBucket) {
+        allBucket = [];
+        this.liftableAssetGrid.set(key, allBucket);
+      }
+      allBucket.push(a);
+
+      if (a.category === 'boat' || a.category === 'prop') continue;
       let bucket = this.parkedAssetGrid.get(key);
       if (!bucket) {
         bucket = [];
         this.parkedAssetGrid.set(key, bucket);
       }
       bucket.push(a);
+    }
+    this.destructibleGrid.clear();
+    this.walkInDoors = [];
+    for (const d of this.worldEnv.destructibles) {
+      if (d.kind === 'glass_door' || d.kind === 'door') {
+        this.walkInDoors.push(d);
+      }
+      const gx = Math.floor(d.x / 32);
+      const gz = Math.floor(d.z / 32);
+      const key = ((gx + 2048) << 12) ^ (gz + 2048);
+      let dBucket = this.destructibleGrid.get(key);
+      if (!dBucket) {
+        dBucket = [];
+        this.destructibleGrid.set(key, dBucket);
+      }
+      dBucket.push(d);
     }
     this.lightning = new GrittyLightningSystem(this.scene);
     const spawnGround = this.worldEnv.getGroundHeightAt(
@@ -1032,10 +1068,12 @@ export class ApexOpenWorldEngine {
           },
           onDistrictsReady: (readyGlbs) => {
             if (this.disposed) return;
-            this.pendingSpawnQueue.push(() => {
-              if (this.disposed) return;
-              this.spawnImportedDistricts(readyGlbs);
-            });
+            for (const spec of getImportedDistrictsForTier(this.formFactor)) {
+              this.pendingSpawnQueue.push(() => {
+                if (this.disposed) return;
+                this.spawnSingleImportedDistrict(spec, readyGlbs);
+              });
+            }
           },
         },
         this.formFactor,
@@ -1200,8 +1238,8 @@ export class ApexOpenWorldEngine {
         const localHordes = this.rovingHordes.filter(
           (h) => Math.hypot(h.x - this.playerPos.x, h.z - this.playerPos.z) <= (this.isPhoneDevice ? 220 : 380),
         );
-        const hordeSeeds = localHordes.length > 0 ? localHordes : this.rovingHordes.slice(0, this.isPhoneDevice ? 4 : 6);
-        const initPerHorde = this.isPhoneDevice ? 3 : 6;
+        const hordeSeeds = localHordes.length > 0 ? localHordes : this.rovingHordes.slice(0, this.isPhoneDevice ? 3 : 5);
+        const initPerHorde = this.isPhoneDevice ? 2 : this.isMobileDevice ? 3 : 4;
         for (const h of hordeSeeds) {
           for (let m = 0; m < initPerHorde; m++) {
             this.spawnZombie('roving_horde', h.id);
@@ -1218,7 +1256,7 @@ export class ApexOpenWorldEngine {
           [42, 30, 2],
           [-44, -20, 3],
         ];
-        const closeCount = this.isPhoneDevice ? Math.min(5, closeOutbreakOffsets.length) : closeOutbreakOffsets.length;
+        const closeCount = this.isPhoneDevice ? 4 : 6;
         for (let oz = 0; oz < closeCount; oz++) {
           const [ox, ozOff, hId] = closeOutbreakOffsets[oz];
           const sx = this.playerPos.x + ox;
@@ -1228,7 +1266,7 @@ export class ApexOpenWorldEngine {
             this.spawnZombie('roving_horde', hId, { x: sx, y: sy, z: sz });
           }
         }
-        const initProwlers = this.isPhoneDevice ? 5 : 12;
+        const initProwlers = this.isPhoneDevice ? 3 : 6;
         for (let s = 0; s < initProwlers; s++) {
           this.spawnZombie('lone_prowler', 0);
         }
@@ -1238,14 +1276,14 @@ export class ApexOpenWorldEngine {
           this.pendingSpawnQueue.push(() => this.spawnSidewalkCivilian());
         }
 
-        const queuedPerHorde = this.isPhoneDevice ? 2 : 6;
+        const queuedPerHorde = this.isPhoneDevice ? 1 : 2;
         for (let m = 0; m < queuedPerHorde; m++) {
           for (const h of hordeSeeds) {
             const hordeId = h.id;
             this.pendingSpawnQueue.push(() => this.spawnZombie('roving_horde', hordeId));
           }
         }
-        const queuedProwlers = this.isPhoneDevice ? 6 : 28;
+        const queuedProwlers = this.isPhoneDevice ? 3 : 8;
         for (let s = 0; s < queuedProwlers; s++) {
           this.pendingSpawnQueue.push(() => this.spawnZombie('lone_prowler', 0));
         }
@@ -1921,13 +1959,24 @@ export class ApexOpenWorldEngine {
 
   private shatterDestructiblesInRadius(center: THREE.Vector3, radius: number): void {
     const rSq = radius * radius;
-    for (const d of this.worldEnv.destructibles) {
-      if (d.broken) continue;
-      const dx = d.x - center.x;
-      const dy = d.y - center.y;
-      const dz = d.z - center.z;
-      if (dx * dx + dy * dy + dz * dz <= rSq) {
-        this.shatterDestructibleProp(d, new THREE.Vector3(dx, 0, dz));
+    const minGx = Math.floor((center.x - radius) / 32);
+    const maxGx = Math.floor((center.x + radius) / 32);
+    const minGz = Math.floor((center.z - radius) / 32);
+    const maxGz = Math.floor((center.z + radius) / 32);
+    for (let gx = minGx; gx <= maxGx; gx++) {
+      for (let gz = minGz; gz <= maxGz; gz++) {
+        const bucket = this.destructibleGrid.get(((gx + 2048) << 12) ^ (gz + 2048));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const d = bucket[i];
+          if (d.broken) continue;
+          const dx = d.x - center.x;
+          const dy = d.y - center.y;
+          const dz = d.z - center.z;
+          if (dx * dx + dy * dy + dz * dz <= rSq) {
+            this.shatterDestructibleProp(d, new THREE.Vector3(dx, 0, dz));
+          }
+        }
       }
     }
   }
@@ -2103,16 +2152,24 @@ export class ApexOpenWorldEngine {
       }
     }
 
-    for (const a of this.worldEnv.liftableAssets) {
-      if (a.claimed || a.category === 'boat' || a.category === 'aircraft' || a.category === 'prop') continue;
-      const d = Math.max(
-        0,
-        Math.hypot(a.x - this.playerPos.x, a.z - this.playerPos.z) - Math.max(a.halfW, a.halfL) * 0.72,
-      );
-      if (d < bestDist) {
-        bestDist = d;
-        bestAsset = a;
-        bestVeh = null;
+    const gx = Math.floor(this.playerPos.x / 32);
+    const gz = Math.floor(this.playerPos.z / 32);
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oz = -1; oz <= 1; oz++) {
+        const bucket = this.parkedAssetGrid.get(((gx + ox + 2048) << 12) ^ (gz + oz + 2048));
+        if (!bucket) continue;
+        for (const a of bucket) {
+          if (a.claimed || a.category === 'boat' || a.category === 'aircraft' || a.category === 'prop') continue;
+          const d = Math.max(
+            0,
+            Math.hypot(a.x - this.playerPos.x, a.z - this.playerPos.z) - Math.max(a.halfW, a.halfL) * 0.72,
+          );
+          if (d < bestDist) {
+            bestDist = d;
+            bestAsset = a;
+            bestVeh = null;
+          }
+        }
       }
     }
     return { veh: bestVeh, asset: bestAsset };
@@ -3133,7 +3190,7 @@ export class ApexOpenWorldEngine {
     return created;
   }
 
-  private spawnImportedDistricts(glbs: LoadedGameGLBs): void {
+  private spawnSingleImportedDistrict(spec: ImportedDistrictSpec, glbs: LoadedGameGLBs): void {
     const models: Record<ImportedDistrictAsset, LoadedGameGLBs['districtCoast']> = {
       coast: glbs.districtCoast,
       urban: glbs.districtUrban,
@@ -3153,167 +3210,160 @@ export class ApexOpenWorldEngine {
       energyPlant: 1.0,
     };
 
-    interface CachedDistrictTemplateProfile {
-      box: THREE.Box3;
-      streetLocalY: number;
-      towerCells: Array<{ lx: number; lz: number; halfW: number; halfD: number; relPeakY: number }>;
-    }
+    const gltf = models[spec.asset];
+    if (!gltf) return;
 
-    // Cache source bounding box + 28x28 street-vs-tower collision heightfield once per GLTF asset (6 evaluations total)
-    const cachedProfiles = new Map<ImportedDistrictAsset, CachedDistrictTemplateProfile>();
-    const tmpVert = new THREE.Vector3();
-    const invRootMat = new THREE.Matrix4();
-    const localMeshMat = new THREE.Matrix4();
     const GRID_N = 28;
+    let profile = this.cachedDistrictProfiles.get(spec.asset);
+    if (!profile) {
+      const tmpVert = new THREE.Vector3();
+      const invRootMat = new THREE.Matrix4();
+      const localMeshMat = new THREE.Matrix4();
+      gltf.scene.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(gltf.scene);
+      const wSpan = box.max.x - box.min.x;
+      const dSpan = box.max.z - box.min.z;
+      const hSpan = box.max.y - box.min.y;
+      const cellPeaks = new Float32Array(GRID_N * GRID_N).fill(-Infinity);
 
-    for (const spec of getImportedDistrictsForTier(this.formFactor)) {
-      const gltf = models[spec.asset];
-      if (!gltf) continue;
-      let profile = cachedProfiles.get(spec.asset);
-      if (!profile) {
-        gltf.scene.updateMatrixWorld(true);
-        const box = new THREE.Box3().setFromObject(gltf.scene);
-        const wSpan = box.max.x - box.min.x;
-        const dSpan = box.max.z - box.min.z;
-        const hSpan = box.max.y - box.min.y;
-        const cellPeaks = new Float32Array(GRID_N * GRID_N).fill(-Infinity);
-
-        if (wSpan > 1e-4 && dSpan > 1e-4 && hSpan > 1e-4) {
-          invRootMat.copy(gltf.scene.matrixWorld).invert();
-          gltf.scene.traverse((obj) => {
-            if (!(obj instanceof THREE.Mesh)) return;
-            const posAttr = obj.geometry?.attributes?.position;
-            if (!posAttr) return;
-            localMeshMat.multiplyMatrices(invRootMat, obj.matrixWorld);
-            for (let vi = 0; vi < posAttr.count; vi++) {
-              tmpVert.fromBufferAttribute(posAttr, vi).applyMatrix4(localMeshMat);
-              const gx = Math.min(GRID_N - 1, Math.max(0, Math.floor(((tmpVert.x - box.min.x) / wSpan) * GRID_N)));
-              const gz = Math.min(GRID_N - 1, Math.max(0, Math.floor(((tmpVert.z - box.min.z) / dSpan) * GRID_N)));
-              const idx = gz * GRID_N + gx;
-              if (tmpVert.y > cellPeaks[idx]) cellPeaks[idx] = tmpVert.y;
-            }
-          });
-        }
-
-        const populated: number[] = [];
-        for (let i = 0; i < cellPeaks.length; i++) {
-          if (Number.isFinite(cellPeaks[i])) populated.push(cellPeaks[i]);
-        }
-        populated.sort((a, b) => a - b);
-        const p20 = populated.length > 0 ? populated[Math.floor(populated.length * 0.2)] : box.min.y;
-        const streetLocalY = Math.min(box.min.y + hSpan * 0.055, Math.max(box.min.y, p20));
-
-        const midX = (box.min.x + box.max.x) * 0.5;
-        const midZ = (box.min.z + box.max.z) * 0.5;
-        const cellW = wSpan / GRID_N;
-        const cellD = dSpan / GRID_N;
-        const towerCells: CachedDistrictTemplateProfile['towerCells'] = [];
-        for (let gz = 0; gz < GRID_N; gz++) {
-          for (let gx = 0; gx < GRID_N; gx++) {
-            const peak = cellPeaks[gz * GRID_N + gx];
-            if (!Number.isFinite(peak)) continue;
-            const relPeakY = peak - streetLocalY;
-            if (relPeakY <= hSpan * 0.035) continue;
-            const lx = box.min.x + (gx + 0.5) * cellW - midX;
-            const lz = box.min.z + (gz + 0.5) * cellD - midZ;
-            towerCells.push({
-              lx,
-              lz,
-              halfW: cellW * 0.44,
-              halfD: cellD * 0.44,
-              relPeakY,
-            });
+      if (wSpan > 1e-4 && dSpan > 1e-4 && hSpan > 1e-4) {
+        invRootMat.copy(gltf.scene.matrixWorld).invert();
+        gltf.scene.traverse((obj) => {
+          if (!(obj instanceof THREE.Mesh)) return;
+          const posAttr = obj.geometry?.attributes?.position;
+          if (!posAttr) return;
+          localMeshMat.multiplyMatrices(invRootMat, obj.matrixWorld);
+          // Stride high-poly city meshes so 28x28 heightfield builds in <0.4ms instead of transforming 300k+ vertices in JS
+          const vertStride = Math.max(1, Math.floor(posAttr.count / 3600));
+          for (let vi = 0; vi < posAttr.count; vi += vertStride) {
+            tmpVert.fromBufferAttribute(posAttr, vi).applyMatrix4(localMeshMat);
+            const gx = Math.min(GRID_N - 1, Math.max(0, Math.floor(((tmpVert.x - box.min.x) / wSpan) * GRID_N)));
+            const gz = Math.min(GRID_N - 1, Math.max(0, Math.floor(((tmpVert.z - box.min.z) / dSpan) * GRID_N)));
+            const idx = gz * GRID_N + gx;
+            if (tmpVert.y > cellPeaks[idx]) cellPeaks[idx] = tmpVert.y;
           }
-        }
-
-        profile = { box, streetLocalY, towerCells };
-        cachedProfiles.set(spec.asset, profile);
-      }
-
-      const { box, streetLocalY, towerCells } = profile;
-      const width = box.max.x - box.min.x;
-      const depth = box.max.z - box.min.z;
-      const height = box.max.y - box.min.y;
-      const ground = Math.max(0, this.worldEnv.getGroundHeightAt(spec.x, spec.z, 0));
-      if (width <= 0 || depth <= 0 || height <= 0) continue;
-
-      const model = gltf.scene.clone(true);
-      const scale = spec.footprint / Math.max(width, depth);
-      const scaleY = scale * verticalReliefByAsset[spec.asset];
-      const root = new THREE.Group();
-      root.name = spec.name;
-      // Sink the diorama's base plinth (`-streetLocalY`) so the district's internal streets meet world terrain flush at foot level!
-      model.position.set(
-        -(box.min.x + box.max.x) * 0.5,
-        -streetLocalY,
-        -(box.min.z + box.max.z) * 0.5,
-      );
-      model.traverse((obj) => {
-        if (!(obj instanceof THREE.Mesh)) return;
-        obj.receiveShadow = true;
-        obj.castShadow = false;
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-        for (const mat of mats) {
-          if (mat instanceof THREE.MeshStandardMaterial) {
-            if (mat.map) mat.map.anisotropy = 8;
-            if (mat.normalMap) mat.normalMap.anisotropy = 8;
-            mat.envMapIntensity = Math.max(1.25, mat.envMapIntensity);
-            if (!mat.userData.nightGlowHooked) {
-              mat.userData.nightGlowHooked = true;
-              const prevCompile = mat.onBeforeCompile;
-              mat.customProgramCacheKey = () => 'apex-imported-district-nightglow-v1';
-              mat.onBeforeCompile = (shader, renderer) => {
-                prevCompile?.call(mat, shader, renderer);
-                shader.uniforms.uNightGlow = sharedCityNightGlowUniform;
-                shader.fragmentShader = shader.fragmentShader
-                  .replace('#include <common>', '#include <common>\nuniform float uNightGlow;')
-                  .replace(
-                    '#include <emissivemap_fragment>',
-                    `#include <emissivemap_fragment>
-                     float dLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-                     float dWinMask = smoothstep(0.48, 0.80, dLuma);
-                     totalEmissiveRadiance += mix(vec3(0.96, 0.77, 0.48), diffuseColor.rgb * 1.22, 0.44) * dWinMask * clamp(uNightGlow, 0.0, 1.0) * 0.58;
-                    `,
-                  );
-              };
-            }
-          }
-        }
-      });
-      root.add(model);
-      root.scale.set(scale, scaleY, scale);
-      root.rotation.y = spec.yaw;
-      root.position.set(spec.x, ground - 0.02, spec.z);
-      this.scene.add(root);
-
-      // Register solid walk-around / roof-landable building colliders for every raised skyscraper & building cluster in the district!
-      const cosY = Math.cos(spec.yaw);
-      const sinY = Math.sin(spec.yaw);
-      for (const cell of towerCells) {
-        const towerH = cell.relPeakY * scaleY;
-        if (towerH < 6.0) continue;
-        const dx = cell.lx * scale;
-        const dz = cell.lz * scale;
-        const wx = spec.x + dx * cosY + dz * sinY;
-        const wz = spec.z - dx * sinY + dz * cosY;
-        const hw = cell.halfW * scale * Math.abs(cosY) + cell.halfD * scale * Math.abs(sinY);
-        const hd = cell.halfW * scale * Math.abs(sinY) + cell.halfD * scale * Math.abs(cosY);
-        this.worldEnv.registerCollider({
-          minX: wx - hw,
-          maxX: wx + hw,
-          minZ: wz - hd,
-          maxZ: wz + hd,
-          roofY: ground + towerH,
         });
       }
 
-      this.importedDistrictRoots.push({
-        root,
-        x: spec.x,
-        z: spec.z,
-        footprint: spec.footprint,
+      const populated: number[] = [];
+      for (let i = 0; i < cellPeaks.length; i++) {
+        if (Number.isFinite(cellPeaks[i])) populated.push(cellPeaks[i]);
+      }
+      populated.sort((a, b) => a - b);
+      const p20 = populated.length > 0 ? populated[Math.floor(populated.length * 0.2)] : box.min.y;
+      const streetLocalY = Math.min(box.min.y + hSpan * 0.055, Math.max(box.min.y, p20));
+
+      const midX = (box.min.x + box.max.x) * 0.5;
+      const midZ = (box.min.z + box.max.z) * 0.5;
+      const cellW = wSpan / GRID_N;
+      const cellD = dSpan / GRID_N;
+      const towerCells: Array<{ lx: number; lz: number; halfW: number; halfD: number; relPeakY: number }> = [];
+      for (let gz = 0; gz < GRID_N; gz++) {
+        for (let gx = 0; gx < GRID_N; gx++) {
+          const peak = cellPeaks[gz * GRID_N + gx];
+          if (!Number.isFinite(peak)) continue;
+          const relPeakY = peak - streetLocalY;
+          if (relPeakY <= hSpan * 0.035) continue;
+          const lx = box.min.x + (gx + 0.5) * cellW - midX;
+          const lz = box.min.z + (gz + 0.5) * cellD - midZ;
+          towerCells.push({
+            lx,
+            lz,
+            halfW: cellW * 0.44,
+            halfD: cellD * 0.44,
+            relPeakY,
+          });
+        }
+      }
+
+      profile = { box, streetLocalY, towerCells };
+      this.cachedDistrictProfiles.set(spec.asset, profile);
+    }
+
+    const { box, streetLocalY, towerCells } = profile;
+    const width = box.max.x - box.min.x;
+    const depth = box.max.z - box.min.z;
+    const height = box.max.y - box.min.y;
+    const ground = Math.max(0, this.worldEnv.getGroundHeightAt(spec.x, spec.z, 0));
+    if (width <= 0 || depth <= 0 || height <= 0) return;
+
+    const model = gltf.scene.clone(true);
+    const scale = spec.footprint / Math.max(width, depth);
+    const scaleY = scale * verticalReliefByAsset[spec.asset];
+    const root = new THREE.Group();
+    root.name = spec.name;
+    // Sink the diorama's base plinth (`-streetLocalY`) so the district's internal streets meet world terrain flush at foot level!
+    model.position.set(
+      -(box.min.x + box.max.x) * 0.5,
+      -streetLocalY,
+      -(box.min.z + box.max.z) * 0.5,
+    );
+    model.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      obj.receiveShadow = !this.isPhoneDevice;
+      obj.castShadow = false;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const mat of mats) {
+        if (mat instanceof THREE.MeshStandardMaterial) {
+          const targetAniso = this.isPhoneDevice ? 2 : 4;
+          if (mat.map) mat.map.anisotropy = targetAniso;
+          if (mat.normalMap) mat.normalMap.anisotropy = targetAniso;
+          mat.envMapIntensity = Math.max(1.25, mat.envMapIntensity);
+          if (!mat.userData.nightGlowHooked) {
+            mat.userData.nightGlowHooked = true;
+            const prevCompile = mat.onBeforeCompile;
+            mat.customProgramCacheKey = () => 'apex-imported-district-nightglow-v1';
+            mat.onBeforeCompile = (shader, renderer) => {
+              prevCompile?.call(mat, shader, renderer);
+              shader.uniforms.uNightGlow = sharedCityNightGlowUniform;
+              shader.fragmentShader = shader.fragmentShader
+                .replace('#include <common>', '#include <common>\nuniform float uNightGlow;')
+                .replace(
+                  '#include <emissivemap_fragment>',
+                  `#include <emissivemap_fragment>
+                   float dLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+                   float dWinMask = smoothstep(0.48, 0.80, dLuma);
+                   totalEmissiveRadiance += mix(vec3(0.96, 0.77, 0.48), diffuseColor.rgb * 1.22, 0.44) * dWinMask * clamp(uNightGlow, 0.0, 1.0) * 0.58;
+                  `,
+                );
+            };
+          }
+        }
+      }
+    });
+    root.add(model);
+    root.scale.set(scale, scaleY, scale);
+    root.rotation.y = spec.yaw;
+    root.position.set(spec.x, ground - 0.02, spec.z);
+    this.scene.add(root);
+
+    // Register solid walk-around / roof-landable building colliders for every raised skyscraper & building cluster in the district!
+    const cosY = Math.cos(spec.yaw);
+    const sinY = Math.sin(spec.yaw);
+    for (const cell of towerCells) {
+      const towerH = cell.relPeakY * scaleY;
+      if (towerH < 6.0) continue;
+      const dx = cell.lx * scale;
+      const dz = cell.lz * scale;
+      const wx = spec.x + dx * cosY + dz * sinY;
+      const wz = spec.z - dx * sinY + dz * cosY;
+      const hw = cell.halfW * scale * Math.abs(cosY) + cell.halfD * scale * Math.abs(sinY);
+      const hd = cell.halfW * scale * Math.abs(sinY) + cell.halfD * scale * Math.abs(cosY);
+      this.worldEnv.registerCollider({
+        minX: wx - hw,
+        maxX: wx + hw,
+        minZ: wz - hd,
+        maxZ: wz + hd,
+        roofY: ground + towerH,
       });
     }
+
+    this.importedDistrictRoots.push({
+      root,
+      x: spec.x,
+      z: spec.z,
+      footprint: spec.footprint,
+    });
 
     this.districtVisibilityTimer = 0.5;
     this.updateImportedDistrictVisibility(0);
@@ -3493,8 +3543,8 @@ export class ApexOpenWorldEngine {
     exactPos?: { x: number; y: number; z: number; yaw?: number },
     allowConversionOverflow = false,
   ): void {
-    const baseMax = this.isPhoneDevice ? 38 : this.formFactor === 'tablet' ? 92 : 150;
-    const maxZombies = allowConversionOverflow ? baseMax + (this.isPhoneDevice ? 10 : 65) : baseMax;
+    const baseMax = this.isPhoneDevice ? 22 : this.formFactor === 'tablet' ? 38 : 56;
+    const maxZombies = allowConversionOverflow ? baseMax + (this.isPhoneDevice ? 8 : 16) : baseMax;
     if (!this.glbs) return;
     if (this.zombies.length >= maxZombies) {
       if (!allowConversionOverflow) return;
@@ -4334,11 +4384,14 @@ export class ApexOpenWorldEngine {
     }
     this.animTick++;
 
-    // Frame-sliced progressive spawn queue (gentle per-frame cap on phones & tablets so gameplay stays locked smooth)
-    const spawnBatchCap = this.isPhoneDevice ? 2 : this.isMobileDevice ? 5 : 14;
+    // Frame-sliced progressive spawn queue with strict per-frame ms budget so heavy building/district tasks never hitch gameplay
+    const spawnBatchCap = this.isPhoneDevice ? 2 : this.isMobileDevice ? 4 : 10;
+    const spawnBudgetMs = this.isPhoneDevice ? 2.2 : this.isMobileDevice ? 2.8 : 3.5;
+    const spawnStartMs = performance.now();
     for (let s = 0; s < spawnBatchCap && this.pendingSpawnQueue.length > 0; s++) {
       const task = this.pendingSpawnQueue.shift();
       if (task) task();
+      if (performance.now() - spawnStartMs >= spawnBudgetMs) break;
     }
 
     const rawDt = this.clock.getDelta();
@@ -4476,11 +4529,11 @@ export class ApexOpenWorldEngine {
       }
     }
 
-    // Occasional distant atmospheric VCPD canyon siren
+    // Distant VCPD siren echo only when player has active 2+ star Wanted pursuit
     this.sirenCooldown -= dt;
     if (this.sirenCooldown <= 0) {
-      this.sirenCooldown = this.wantedLevel > 0 ? 11 + Math.random() * 8 : 26 + Math.random() * 18;
-      if (this.wantedLevel > 0 || (this.atmoMode !== 'noon' && Math.hypot(this.playerPos.x, this.playerPos.z) < 700)) {
+      this.sirenCooldown = 24 + Math.random() * 18;
+      if (this.wantedLevel >= 2) {
         soundFX.playDistantSirenEcho();
       }
     }
@@ -4581,8 +4634,8 @@ export class ApexOpenWorldEngine {
     }
 
     // Automatically swing open walk-in doors (storefronts, hotel lobbies, clubs, banks, hospitals) on approach.
-    for (const prop of this.worldEnv.destructibles) {
-      if (prop.broken || (prop.kind !== 'glass_door' && prop.kind !== 'door')) continue;
+    for (const prop of this.walkInDoors) {
+      if (prop.broken) continue;
       if (this.playerPos.y > prop.collider.roofY + 0.6) continue;
       const dx = prop.x - this.playerPos.x;
       const dz = prop.z - this.playerPos.z;
@@ -6464,11 +6517,11 @@ export class ApexOpenWorldEngine {
             }
           }
 
-          if (curSpd > 8.5) {
+          if (curSpd > 19) {
             const dxCam = vx - this.camera.position.x;
             const dzCam = vz - this.camera.position.z;
             const distCam = Math.hypot(dxCam, dzCam);
-            if (distCam < 14 && distCam > 0.5) {
+            if (distCam < 7.5 && distCam > 0.5) {
               const camRightX = Math.cos(this.camYaw);
               const camRightZ = -Math.sin(this.camYaw);
               const pan = (dxCam * camRightX + dzCam * camRightZ) / distCam;
@@ -6694,16 +6747,19 @@ export class ApexOpenWorldEngine {
   private updateCivilians(rawStepDt: number): void {
     this.civilianSpawnTimer -= rawStepDt;
     if (this.civilianSpawnTimer <= 0) {
-      this.civilianSpawnTimer = 0.25;
-      const spawnBurst = this.isPhoneDevice ? 2 : 12;
-      for (let i = 0; i < spawnBurst; i++) {
-        this.spawnSidewalkCivilian();
+      this.civilianSpawnTimer = 0.35;
+      const maxCivs = getCityDensityBudget(this.formFactor).pedestrians;
+      if (this.civilians.length < maxCivs) {
+        const spawnBurst = this.isPhoneDevice ? 1 : 3;
+        for (let i = 0; i < spawnBurst; i++) {
+          this.spawnSidewalkCivilian();
+        }
       }
     }
 
     this.maybeDeploySwatSquadFromBearcat(rawStepDt);
 
-    const civCullDist = this.isPhoneDevice ? 98 : this.formFactor === 'tablet' ? 175 : 250;
+    const civCullDist = this.isPhoneDevice ? 98 : this.formFactor === 'tablet' ? 165 : 220;
     for (let i = this.civilians.length - 1; i >= 0; i--) {
       const civ = this.civilians[i];
 
@@ -6714,13 +6770,14 @@ export class ApexOpenWorldEngine {
         continue;
       }
 
-      const castShad = distPlayer < 56;
-      if (civ.rig.shadowMeshes[0]?.castShadow !== castShad) {
-        for (const sm of civ.rig.shadowMeshes) sm.castShadow = castShad;
-      }
+      const civLodTop = computeAnimationLod(distPlayer, this.animTick, civ.id, this.qualityProfile);
+      syncCharacterShadowLod(civ.rig.root, civLodTop.castShadow);
 
       const staggerFarCiv =
-        civ.deadTimer <= 0 && !civ.isPolice && !civ.endangered && distPlayer > 58;
+        civ.deadTimer <= 0 &&
+        !civ.isPolice &&
+        !civ.endangered &&
+        distPlayer > this.qualityProfile.animFullDist;
       if (staggerFarCiv && ((civ.id & 1) !== (this.animTick & 1))) {
         continue;
       }
@@ -7555,13 +7612,13 @@ export class ApexOpenWorldEngine {
           closeVisibleZombies++;
         }
       }
-      this.zombieSpawnTimer = this.isPhoneDevice ? 0.28 : closeVisibleZombies < 12 ? 0.12 : 0.24;
+      this.zombieSpawnTimer = this.isPhoneDevice ? 0.45 : closeVisibleZombies < 8 ? 0.22 : 0.42;
       const hordeCount = this.zombies.filter((z) => z.role === 'roving_horde').length;
       const nearbyHordes = this.rovingHordes.filter(
-        (horde) => Math.hypot(horde.x - this.playerPos.x, horde.z - this.playerPos.z) < (this.isPhoneDevice ? 140 : 250),
+        (horde) => Math.hypot(horde.x - this.playerPos.x, horde.z - this.playerPos.z) < (this.isPhoneDevice ? 140 : 230),
       );
-      const maxHordeZombies = this.isPhoneDevice ? 28 : this.formFactor === 'tablet' ? 72 : 122;
-      const minCloseTrigger = this.isPhoneDevice ? 4 : 8;
+      const maxHordeZombies = this.isPhoneDevice ? 16 : this.formFactor === 'tablet' ? 28 : 42;
+      const minCloseTrigger = this.isPhoneDevice ? 3 : 6;
       if (closeVisibleZombies >= minCloseTrigger && hordeCount < maxHordeZombies && nearbyHordes.length > 0) {
         const chosen = nearbyHordes[Math.floor(Math.random() * nearbyHordes.length)];
         this.spawnZombie('roving_horde', chosen.id);
@@ -7570,12 +7627,12 @@ export class ApexOpenWorldEngine {
       }
     }
 
-    // Ambient low guttural zombie groan director (spatialized nearby infected chorus)
+    // Subtle close-range zombie groan director (only audible when infected are within 18m)
     this.zombieGroanTimer -= rawStepDt;
-    if (this.zombieGroanTimer <= 0 && this.zombies.length > 0 && this.playerPos.y < 36) {
-      this.zombieGroanTimer = 1.05 + Math.random() * 1.35;
+    if (this.zombieGroanTimer <= 0 && this.zombies.length > 0 && this.playerPos.y < 24) {
+      this.zombieGroanTimer = 3.2 + Math.random() * 2.8;
       let bestZ: ActiveZombie | null = null;
-      let bestDist = 38;
+      let bestDist = 18;
       // Sample a random offset so different nearby zombies groan rather than always index 0
       const startIdx = Math.floor(Math.random() * this.zombies.length);
       for (let k = 0; k < this.zombies.length; k++) {
@@ -7589,7 +7646,7 @@ export class ApexOpenWorldEngine {
         if (d < bestDist) {
           bestDist = d;
           bestZ = cand;
-          if (d < 14) break;
+          if (d < 8) break;
         }
       }
       if (bestZ) {
@@ -7597,7 +7654,7 @@ export class ApexOpenWorldEngine {
       }
     }
 
-    const zombieCullDist = this.isPhoneDevice ? 112 : this.formFactor === 'tablet' ? 200 : 290;
+    const zombieCullDist = this.isPhoneDevice ? 105 : this.formFactor === 'tablet' ? 180 : 240;
     for (let i = this.zombies.length - 1; i >= 0; i--) {
       const z = this.zombies[i];
 
@@ -7656,17 +7713,15 @@ export class ApexOpenWorldEngine {
         continue;
       }
 
-      const castShad = distToHero2D < 56;
-      if (z.rig.shadowMeshes[0]?.castShadow !== castShad) {
-        for (const sm of z.rig.shadowMeshes) sm.castShadow = castShad;
-      }
+      const zLodTop = computeAnimationLod(distToHero2D, this.animTick, z.id, this.qualityProfile);
+      syncCharacterShadowLod(z.rig.root, zLodTop.castShadow);
 
       const staggerFarZom =
         z.burnTimer <= 0 &&
         z.ragdollTimer <= 0 &&
         z.clawTimer <= 0 &&
         z.grappledTargetId === null &&
-        distToHero2D > 62;
+        distToHero2D > this.qualityProfile.animHalfDist;
       if (staggerFarZom && ((z.id & 1) !== (this.animTick & 1))) {
         continue;
       }
@@ -8528,13 +8583,21 @@ export class ApexOpenWorldEngine {
         }
       }
       if (!nearbyVehiclePrompt) {
-        for (const a of this.worldEnv.liftableAssets) {
-          if (a.claimed) continue;
-          const halfSpan = Math.max(a.halfW, a.halfL);
-          const d = Math.hypot(a.x - this.playerPos.x, a.y - this.playerPos.y, a.z - this.playerPos.z);
-          if (Math.max(0, d - halfSpan * 0.75) < 18.0) {
-            nearbyVehiclePrompt = true;
-            break;
+        const gx = Math.floor(this.playerPos.x / 32);
+        const gz = Math.floor(this.playerPos.z / 32);
+        for (let ox = -1; ox <= 1 && !nearbyVehiclePrompt; ox++) {
+          for (let oz = -1; oz <= 1 && !nearbyVehiclePrompt; oz++) {
+            const bucket = this.liftableAssetGrid.get(((gx + ox + 2048) << 12) ^ (gz + oz + 2048));
+            if (!bucket) continue;
+            for (const a of bucket) {
+              if (a.claimed) continue;
+              const halfSpan = Math.max(a.halfW, a.halfL);
+              const d = Math.hypot(a.x - this.playerPos.x, a.y - this.playerPos.y, a.z - this.playerPos.z);
+              if (Math.max(0, d - halfSpan * 0.75) < 18.0) {
+                nearbyVehiclePrompt = true;
+                break;
+              }
+            }
           }
         }
       }

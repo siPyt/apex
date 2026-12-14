@@ -1156,14 +1156,28 @@ export function createLandmarkAndInteriorBuilder(
       shellStoneBoxes.push({ x, y: ceilY + 0.18, z, w, h: 0.36, d, color: trimColor });
     }
 
+    const outerRoofTopY = skipOuterRoofVisual ? totalH : totalH + 0.44;
     registerCollider({
       minX: x - w * 0.5,
       maxX: x + w * 0.5,
       minZ: z - d * 0.5,
       maxZ: z + d * 0.5,
       minY: 4.45,
-      roofY: totalH,
+      roofY: outerRoofTopY,
     });
+    if (!skipOuterRoofVisual) {
+      const chW = Math.min(4.2, w * 0.26) * 0.5;
+      const chD = Math.min(3.2, d * 0.24) * 0.5;
+      registerCollider({
+        minX: x - w * 0.22 - chW,
+        maxX: x - w * 0.22 + chW,
+        minZ: z - d * 0.18 - chD,
+        maxZ: z - d * 0.18 + chD,
+        minY: outerRoofTopY,
+        roofY: totalH + 1.68,
+        skipCameraCollide: true,
+      });
+    }
     registerInterior?.({
       minX: x - w * 0.5 + wallT * 0.75,
       maxX: x + w * 0.5 - wallT * 0.75,
@@ -1171,7 +1185,12 @@ export function createLandmarkAndInteriorBuilder(
       maxZ: z + d * 0.5 - wallT * 0.75,
       floorY: 0,
       ceilY,
-      roofY: opts.elevatorRoofY ?? totalH,
+      roofY:
+        opts.elevatorRoofY === undefined
+          ? outerRoofTopY
+          : opts.elevatorRoofY > 0
+            ? Math.max(opts.elevatorRoofY, outerRoofTopY)
+            : 0,
       ...(opts.elevatorRoofX !== undefined ? { roofX: opts.elevatorRoofX } : {}),
       ...(opts.elevatorRoofZ !== undefined ? { roofZ: opts.elevatorRoofZ } : {}),
       cx: x,
@@ -1264,7 +1283,7 @@ export function createLandmarkAndInteriorBuilder(
         trimColor: new THREE.Color(0xf2ede4),
         awningColor: new THREE.Color(0x85683a),
         theme: 'bank',
-        elevatorRoofY: 228.5,
+        elevatorRoofY: 228.62,
         elevatorRoofX: bx + 1.5,
         elevatorRoofZ: bz + 10.2,
       });
@@ -1315,8 +1334,11 @@ export function createLandmarkAndInteriorBuilder(
         { x: bx + 1.5, y: 234.0, z: bz, rTop: 7.8, rBot: 8.6, h: 11.0, color: new THREE.Color(0xd9ccb4) },
         { x: bx + 1.5, y: 248.5, z: bz, rTop: 0.22, rBot: 0.65, h: 18.0, color: new THREE.Color(0xd4af37) },
       );
-      registerCollider({ minX: bx - 16.5, maxX: bx + 19.5, minZ: bz - 19.5, maxZ: bz + 19.5, minY: 4.55, roofY: 228.5 });
-      addUpperPhysicsTowerBox(bx + 1.5, 4.65, 228.5, bz, 34, 36);
+      registerCollider({ minX: bx - 16.5, maxX: bx + 19.5, minZ: bz - 19.5, maxZ: bz + 19.5, minY: 4.55, roofY: 26.94 });
+      registerCollider({ minX: bx + 1.5 - 15.1, maxX: bx + 1.5 + 15.1, minZ: bz - 16.1, maxZ: bz + 16.1, minY: 26.5, roofY: 187.4 });
+      registerCollider({ minX: bx + 1.5 - 11.3, maxX: bx + 1.5 + 11.3, minZ: bz - 12.1, maxZ: bz + 12.1, minY: 186.5, roofY: 228.6 });
+      registerCollider({ minX: bx + 1.5 - 8.2, maxX: bx + 1.5 + 8.2, minZ: bz - 8.2, maxZ: bz + 8.2, minY: 228.5, roofY: 239.5 });
+      addUpperPhysicsTowerBox(bx + 1.5, 4.65, 228.6, bz, 34, 36);
     }
 
     // ==========================================================================
@@ -1383,7 +1405,10 @@ export function createLandmarkAndInteriorBuilder(
         { x: bx, y: roofY + 17.5, z: bz, rTop: 0.22, rBot: 0.68, h: 20, color: new THREE.Color(0x94a3b8) },
       );
       emissiveBoxes.push({ x: bx, y: roofY + 0.6, z: bz, w: 19, h: 0.7, d: 19, color: new THREE.Color(0x38bdf8) });
-      registerCollider({ minX: bx - 17, maxX: bx + 17, minZ: bz - 17, maxZ: bz + 17, minY: 14.5, roofY });
+      twistedPlates.push({ x: bx, y: roofY - 0.21, z: bz, w: 27.6, h: 0.42, d: 27.6, color: new THREE.Color(0xf1efe9) });
+      registerCollider({ minX: bx - 14, maxX: bx + 14, minZ: bz - 14, maxZ: bz + 14, minY: 14.5, roofY });
+      registerCollider({ minX: bx - 9.5, maxX: bx + 9.5, minZ: bz - 9.5, maxZ: bz + 9.5, minY: roofY, roofY: roofY + 0.95 });
+      registerCollider({ minX: bx - 9.6, maxX: bx + 9.6, minZ: bz - 9.6, maxZ: bz + 9.6, minY: roofY + 0.9, roofY: roofY + 8.4 });
       addUpperPhysicsTowerBox(bx, 14.5, roofY, bz, 34, 34);
     }
 
@@ -1407,7 +1432,7 @@ export function createLandmarkAndInteriorBuilder(
         wallColor: new THREE.Color(0xd5d9de),
         awningColor: new THREE.Color(0x0284c7),
         theme: 'lobby',
-        elevatorRoofY: 236.5,
+        elevatorRoofY: 236.98,
       });
       // Lower glass shaft (`y = 15.5 .. 94`)
       shellGlassBoxes.push({ x: bx, y: 54.75, z: bz, w: 39.6, h: 78.5, d: 26, color: new THREE.Color(0x9ac4d8) });
@@ -1432,8 +1457,8 @@ export function createLandmarkAndInteriorBuilder(
         }
       }
       emissiveBoxes.push({ x: bx, y: 236.6, z: bz, w: 40.5, h: 0.75, d: 26.9, color: new THREE.Color(0x00e5ff) });
-      registerCollider({ minX: bx - 19.8, maxX: bx + 19.8, minZ: bz - 13, maxZ: bz + 13, minY: 15.5, roofY: 236.5 });
-      addUpperPhysicsTowerBox(bx, 15.5, 236.5, bz, 39.6, 26);
+      registerCollider({ minX: bx - 20.25, maxX: bx + 20.25, minZ: bz - 13.45, maxZ: bz + 13.45, minY: 15.5, roofY: 236.98 });
+      addUpperPhysicsTowerBox(bx, 15.5, 236.98, bz, 39.6, 26);
     }
 
     // ==========================================================================
@@ -1458,7 +1483,7 @@ export function createLandmarkAndInteriorBuilder(
         trimColor: new THREE.Color(0x1e3a8a),
         awningColor: new THREE.Color(0x172554),
         theme: 'precinct',
-        elevatorRoofY: 123.0,
+        elevatorRoofY: 123.06,
       });
       // 22-Story VCPD Metro Headquarters Tower rising above the Precinct Podium (`y = 24 .. 122m`)
       shellGlassBoxes.push({ x: bx - 3, y: 73.0, z: bz - 4, w: 25, h: 98, d: 20, color: new THREE.Color(0x93b8d4) });
@@ -1479,8 +1504,8 @@ export function createLandmarkAndInteriorBuilder(
       emissiveBoxes.push({ x: bx - 3, y: 21.8, z: bz + 9.2, w: 22, h: 0.85, d: 0.25, color: new THREE.Color(0x2563eb) });
       cylColumns.push({ x: bx - 10, y: 132, z: bz - 8, rTop: 0.25, rBot: 0.72, h: 19, color: new THREE.Color(0x94a3b8) });
       emissiveBoxes.push({ x: bx - 10, y: 141.8, z: bz - 8, w: 0.55, h: 0.55, d: 0.55, color: new THREE.Color(0xef4444) });
-      registerCollider({ minX: bx - 16, maxX: bx + 10, minZ: bz - 15, maxZ: bz + 7, minY: 24.0, roofY: 123.0 });
-      addUpperPhysicsTowerBox(bx - 3, 24.0, 123.0, bz - 4, 25, 20);
+      registerCollider({ minX: bx - 16.4, maxX: bx + 10.4, minZ: bz - 14.9, maxZ: bz + 6.9, minY: 24.0, roofY: 123.05 });
+      addUpperPhysicsTowerBox(bx - 3, 24.0, 123.05, bz - 4, 25, 20);
 
       // Locked Precinct Motor-Pool Perimeter Wall tucked inside ±20.4m so outer 6.4m sidewalks stay 100% walkable!
       addSegmentedDestructibleWall(bx - 19.5, bz + 20.2, bx - 6, bz + 20.2, 2.5, 0.45, 0x94a3b8, 'stone_wall');
@@ -1612,12 +1637,13 @@ export function createLandmarkAndInteriorBuilder(
         trimColor: new THREE.Color(0xc29b61),
         awningColor: new THREE.Color(0x9a3412),
         theme: 'church',
-        elevatorRoofY: 22.7,
+        elevatorRoofY: 22.96,
         elevatorRoofX: bx,
         elevatorRoofZ: bz + 8.5,
       });
       // Central Basilica Dome + Twin 52m Limestone Belltowers + Glowing Rose Window!
       cylColumns.push({ x: bx, y: 29.5, z: bz - 5, rTop: 6.4, rBot: 7.4, h: 14.0, color: new THREE.Color(0x9a3412) });
+      registerCollider({ minX: bx - 6.8, maxX: bx + 6.8, minZ: bz - 11.8, maxZ: bz + 1.8, minY: 22.9, roofY: 36.5 });
       for (const side of [-12.2, 12.2]) {
         shellStuccoBoxes.push({ x: bx + side, y: 22.5, z: bz + 12.5, w: 7.6, h: 45, d: 7.6, color: new THREE.Color(0xeadbc5) });
         cylColumns.push({ x: bx + side, y: 48.2, z: bz + 12.5, rTop: 0.5, rBot: 4.1, h: 6.6, color: new THREE.Color(0x9a3412) });
@@ -1653,7 +1679,7 @@ export function createLandmarkAndInteriorBuilder(
         trimColor: new THREE.Color(0xcbd5e1),
         awningColor: new THREE.Color(0xdc2626),
         theme: 'hospital',
-        elevatorRoofY: 157.15,
+        elevatorRoofY: 157.22,
         elevatorRoofX: bx + 2,
         elevatorRoofZ: bz + 9.2,
       });
@@ -1675,8 +1701,8 @@ export function createLandmarkAndInteriorBuilder(
         { x: bx + 2 - 7.4, y: 157.28, z: bz - 1.5 + 7.4, w: 0.36, h: 0.22, d: 0.36, color: new THREE.Color(0x22c55e) },
         { x: bx + 2 + 7.4, y: 157.28, z: bz - 1.5 + 7.4, w: 0.36, h: 0.22, d: 0.36, color: new THREE.Color(0x22c55e) },
       );
-      registerCollider({ minX: bx - 13, maxX: bx + 17, minZ: bz - 14, maxZ: bz + 14, minY: 25.0, roofY: 157.0 });
-      addUpperPhysicsTowerBox(bx, 4.65, 157.0, bz, 36, 34);
+      registerCollider({ minX: bx - 13, maxX: bx + 17, minZ: bz - 14, maxZ: bz + 14, minY: 25.0, roofY: 157.2 });
+      addUpperPhysicsTowerBox(bx, 4.65, 157.2, bz, 36, 34);
     }
 
     // ==========================================================================
@@ -1700,15 +1726,15 @@ export function createLandmarkAndInteriorBuilder(
         trimColor: new THREE.Color(0x0f172a),
         awningColor: new THREE.Color(0xe11d48),
         theme: 'chop_shop',
-        elevatorRoofY: 137.0,
+        elevatorRoofY: 137.06,
         elevatorRoofZ: bz - 3,
       });
       // Corporate Glass Luxury Tower rising above the Exotic Motors Atrium (`y = 18.5 .. 136m`)
       shellGlassBoxes.push({ x: bx, y: 77.25, z: bz - 3, w: 28, h: 117.5, d: 22, color: new THREE.Color(0xa6c8dc) });
       shellStoneBoxes.push({ x: bx, y: 136.5, z: bz - 3, w: 29.6, h: 1.1, d: 23.6, color: new THREE.Color(0xe2e8f0) });
       emissiveBoxes.push({ x: bx, y: 15.8, z: bz + 14.2, w: 30, h: 0.75, d: 0.25, color: new THREE.Color(0xf43f5e) });
-      registerCollider({ minX: bx - 14, maxX: bx + 14, minZ: bz - 14, maxZ: bz + 8, minY: 18.5, roofY: 137.0 });
-      addUpperPhysicsTowerBox(bx, 18.5, 137.0, bz - 3, 28, 22);
+      registerCollider({ minX: bx - 14.8, maxX: bx + 14.8, minZ: bz - 14.8, maxZ: bz + 8.8, minY: 18.5, roofY: 137.05 });
+      addUpperPhysicsTowerBox(bx, 18.5, 137.05, bz - 3, 28, 22);
     }
 
     // ==========================================================================

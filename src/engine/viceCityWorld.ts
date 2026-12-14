@@ -713,9 +713,10 @@ export function buildViceCityWorld(
 
   // Compute exact world bounding spheres on static InstancedMesh batches so Three.js frustum-culls
   // islands/districts behind the camera without blinking, while keeping moving DynamicDrawUsage batches unculled!
-  // On phones & tablets, also skip sun shadow-map projection on huge distant foliage/parked-prop batches.
+  // Skip sun shadow-map projection on huge city-wide clutter/trim/foliage InstancedMesh batches across all tiers
+  // (their ground-contact AO shadow quads remain active, saving 70%+ directional shadow vertex throughput!).
   const instancedShadowCap =
-    deviceTier === 'phone' ? 160 : deviceTier === 'tablet' ? 260 : Number.POSITIVE_INFINITY;
+    deviceTier === 'phone' ? 160 : deviceTier === 'tablet' ? 260 : 420;
   scene.traverse((obj) => {
     if (!(obj instanceof THREE.InstancedMesh)) return;
     if (obj.count > instancedShadowCap) {

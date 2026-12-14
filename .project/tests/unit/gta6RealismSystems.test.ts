@@ -17,6 +17,7 @@ import {
 import { buildLandmarksAndDistricts } from '../../../src/engine/world/landmarksAndDistricts';
 import { buildStreetPropsAndAtmosphere } from '../../../src/engine/world/streetPropsAndVehicles';
 import {
+  buildViceCityWorld,
   spawnFerrariVehicle,
   spawnSwatBearcatVehicle,
   type BuildingCollider,
@@ -422,5 +423,115 @@ describe('GTA 6 realism upgrades — traffic signals, car suspension/lights, spa
     const sBox = new THREE.Box3().setFromObject(bearcat.mesh);
     expect(sBox.max.z - sBox.min.z).toBeGreaterThan(6.4);
     expect(sBox.max.y - sBox.min.y).toBeGreaterThan(2.75);
+  });
+
+  it('silences continuous background ambient noise beds during clear weather so no static over-sound hum plays', async () => {
+    let loopingSourcesStarted = 0;
+    const param = (val = 0) => ({
+      value: val,
+      setValueAtTime: vi.fn(),
+      linearRampToValueAtTime: vi.fn(),
+      exponentialRampToValueAtTime: vi.fn(),
+      setTargetAtTime: vi.fn(),
+    });
+    const node = () => ({ connect: vi.fn(), disconnect: vi.fn() });
+
+    class QuietCheckCtx {
+      sampleRate = 44100;
+      state = 'running';
+      currentTime = 1.0;
+      destination = node();
+      resume = vi.fn(async () => {});
+      createDynamicsCompressor = vi.fn(() => ({
+        ...node(),
+        threshold: param(),
+        knee: param(),
+        ratio: param(),
+        attack: param(),
+        release: param(),
+      }));
+      createConvolver = vi.fn(() => ({ ...node(), buffer: null }));
+      createBiquadFilter = vi.fn(() => ({
+        ...node(),
+        type: 'lowpass',
+        frequency: param(18000),
+        Q: param(1),
+      }));
+      createBuffer = vi.fn((ch: number, len: number, rate: number) => {
+        const arr = Array.from({ length: ch }, () => new Float32Array(len));
+        return { numberOfChannels: ch, length: len, sampleRate: rate, getChannelData: (i: number) => arr[i] };
+      });
+      createBufferSource = vi.fn(() => {
+        const src = {
+          ...node(),
+          buffer: null as unknown,
+          loop: false,
+          start: vi.fn(() => {
+            if (src.loop) loopingSourcesStarted++;
+          }),
+          stop: vi.fn(),
+        };
+        return src;
+      });
+      createWaveShaper = vi.fn(() => ({ ...node(), curve: null, oversample: 'none' }));
+      createGain = vi.fn(() => ({ ...node(), gain: param(1) }));
+      createOscillator = vi.fn(() => ({ ...node(), type: 'triangle', frequency: param(100), start: vi.fn(), stop: vi.fn() }));
+      createStereoPanner = vi.fn(() => ({ ...node(), pan: param(0) }));
+    }
+
+    Object.defineProperty(window, 'AudioContext', {
+      configurable: true,
+      writable: true,
+      value: QuietCheckCtx,
+    });
+
+    const { soundFX } = await import('../../../src/engine/audioSynth');
+    // Unlock the AudioContext with a one-shot footstep first, then verify clear weather starts 0 continuous looping beds
+    soundFX.playFootstep('asphalt', false, false);
+    expect(loopingSourcesStarted).toBe(0);
+
+    soundFX.updateAmbientEnvironment({
+      isIndoors: false,
+      interiorTheme: null,
+      isRaining: false,
+      isFlying: true,
+      altitude: 65,
+      oceanProximity: 1.0,
+      speed: 38,
+    });
+    expect(loopingSourcesStarted).toBe(0);
+
+    soundFX.updateAmbientEnvironment({
+      isIndoors: false,
+      interiorTheme: null,
+      isRaining: true,
+      isFlying: false,
+      altitude: 0,
+      oceanProximity: 0.5,
+      speed: 0,
+    });
+    expect(loopingSourcesStarted).toBe(1);
+  });
+
+  it('registers rooftop colliders flush with parapet crowns so landing on buildings never sinks APEX to his knees', () => {
+    const scene = new THREE.Scene();
+    const physicsWorld = new CANNON.World();
+    const env = buildViceCityWorld(scene, physicsWorld, 'phone');
+
+    // Art-Deco Ocean Drive hotel at (280, -280) includes its +0.51m crown cap, and Atlantis Sky-Court at (120, -40) sits flush at 236.98m
+    const decoDeckY = env.querySupportFloorAt(288, -280, 0.42, 60.0);
+    expect(decoDeckY).not.toBeNull();
+    expect(decoDeckY!).toBeGreaterThan(38.5);
+    const atlantisRoofY = env.querySupportFloorAt(120, -40, 0.42, 238.0);
+    expect(atlantisRoofY).toBeCloseTo(236.98, 2);
+
+    // Every multi-story elevator landing deck matches a flush support collider (zero knee-deep gap)
+    for (const iz of env.interiorZones.filter((z) => z.roofY > 10.5)) {
+      const rx = iz.roofX ?? iz.cx;
+      const rz = iz.roofZ ?? iz.cz;
+      const supportY = env.querySupportFloorAt(rx, rz, 0.42, iz.roofY + 0.6);
+      expect(supportY, `Missing rooftop support collider at (${rx}, ${rz}) for ${iz.theme}`).not.toBeNull();
+      expect(Math.abs(supportY! - iz.roofY)).toBeLessThan(0.25);
+    }
   });
 });

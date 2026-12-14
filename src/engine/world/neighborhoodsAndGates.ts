@@ -1085,7 +1085,7 @@ export function buildDiverseBuildingsAndNeighborhoods(
         wallColor: new THREE.Color(0xdcd6ca),
         awningColor: new THREE.Color(0x0f172a),
         theme: 'lobby',
-        elevatorRoofY: crownH + 0.36,
+        elevatorRoofY: crownH + 0.33,
         elevatorRoofX: x,
         elevatorRoofZ: z - radius * 0.44,
       });
@@ -1158,7 +1158,34 @@ export function buildDiverseBuildingsAndNeighborhoods(
     hvacBoxes.push({ x: x + 3.2, y: crownH + 1.4, z: z - 2.4, w: 4.0, h: 2.8, d: 3.6 });
     lanternGlowBoxes.push({ x, y: crownH + 5.6, z, w: 0.46, h: 0.46, d: 0.46, color: new THREE.Color(0xff2424) });
     aoFootprints.push([x, z, podW + 3.4, podW + 3.4]);
-    registerCollider({ minX: x - podW * 0.5, maxX: x + podW * 0.5, minZ: z - podW * 0.5, maxZ: z + podW * 0.5, minY: podH, roofY: crownH });
+    registerCollider({
+      minX: x - (podW + 1.4) * 0.5,
+      maxX: x + (podW + 1.4) * 0.5,
+      minZ: z - (podW + 1.4) * 0.5,
+      maxZ: z + (podW + 1.4) * 0.5,
+      ...(Math.hypot(x, z) < 900 ? { minY: 4.55 } : {}),
+      roofY: podH + 0.88,
+    });
+    const mainR = radius + 0.6;
+    registerCollider({
+      minX: x - mainR,
+      maxX: x + mainR,
+      minZ: z - mainR,
+      maxZ: z + mainR,
+      minY: podH,
+      roofY: height + 0.39,
+    });
+    const crownR = radius * 0.66 + 0.65;
+    registerCollider({
+      minX: x - crownR,
+      maxX: x + crownR,
+      minZ: z - crownR,
+      maxZ: z + crownR,
+      minY: height,
+      roofY: crownH + 0.32,
+    });
+    registerCollider({ minX: x - 5.6, maxX: x, minZ: z - 1.0, maxZ: z + 4.6, minY: crownH, roofY: crownH + 4.0 });
+    registerCollider({ minX: x + 1.2, maxX: x + 5.2, minZ: z - 4.2, maxZ: z - 0.6, minY: crownH, roofY: crownH + 2.8 });
     addStaticPhysBox(x, 4.65 + (height - 4.65) * 0.5, z, podW, Math.max(2, height - 4.65), podW, addPhys);
   };
 
@@ -1187,7 +1214,7 @@ export function buildDiverseBuildingsAndNeighborhoods(
           z,
           w: bw,
           d,
-          totalH: bh + 1.2,
+          totalH: bh + 1.79,
           facing: '+z',
           doorW: 3.6,
           doorKind: 'glass_door',
@@ -1196,7 +1223,7 @@ export function buildDiverseBuildingsAndNeighborhoods(
           awningColor: new THREE.Color(0x7f1d1d),
           theme: 'bodega',
           skipOuterRoofVisual: true,
-          elevatorRoofY: bh + 1.82,
+          elevatorRoofY: bh + 1.80,
           elevatorRoofX: bxC + 2.2,
           elevatorRoofZ: z + 2.8,
         });
@@ -1204,7 +1231,7 @@ export function buildDiverseBuildingsAndNeighborhoods(
         brickBoxes.push({ x: bxC, y: 4.55 + upperH * 0.5, z, w: bw, h: upperH, d, color: col });
       } else {
         brickBoxes.push({ x: bxC, y: bh * 0.5, z, w: bw, h: bh, d, color: col });
-        registerCollider({ minX: bxC - bw * 0.5, maxX: bxC + bw * 0.5, minZ: z - d * 0.5, maxZ: z + d * 0.5, roofY: bh + 1.2 });
+        registerCollider({ minX: bxC - (bw + 0.35) * 0.5, maxX: bxC + (bw + 0.35) * 0.5, minZ: z - (d + 0.35) * 0.5, maxZ: z + (d + 0.35) * 0.5, roofY: bh + 1.79 });
       }
 
       // Ground-floor double-height storefront limestone belt cornice at `y = 5.85`
@@ -1246,8 +1273,10 @@ export function buildDiverseBuildingsAndNeighborhoods(
       brickBoxes.push({ x: bxC, y: bh + 1.45, z, w: bw + 0.35, h: 0.68, d: d + 0.35, color: pilasterCol });
 
       // Rooftop brick elevator/stairwell bulkhead penthouse + twin HVAC chillers
-      brickBoxes.push({ x: bxC + (isLeft ? 2.6 : -2.6), y: bh + 3.4, z: z - 2.5, w: 5.4, h: 4.0, d: 6.4, color: pilasterCol });
-      concreteBoxes.push({ x: bxC + (isLeft ? 2.6 : -2.6), y: bh + 5.55, z: z - 2.5, w: 5.8, h: 0.32, d: 6.8, color: stoneTrimCol });
+      const bulkX = bxC + (isLeft ? 2.6 : -2.6);
+      brickBoxes.push({ x: bulkX, y: bh + 3.4, z: z - 2.5, w: 5.4, h: 4.0, d: 6.4, color: pilasterCol });
+      concreteBoxes.push({ x: bulkX, y: bh + 5.55, z: z - 2.5, w: 5.8, h: 0.32, d: 6.8, color: stoneTrimCol });
+      registerCollider({ minX: bulkX - 2.9, maxX: bulkX + 2.9, minZ: z - 5.9, maxZ: z + 0.9, minY: bh + 1.7, roofY: bh + 5.71 });
 
       // Exterior 3D window sills, wrought-iron fire-escape balconies & angled diagonal stair stringers!
       const alleySign = bxC < x ? 1 : -1;
@@ -1538,11 +1567,12 @@ export function buildDiverseBuildingsAndNeighborhoods(
         trimColor: new THREE.Color(0x94a3b8),
         awningColor: new THREE.Color(0x334155),
         theme: 'chop_shop',
+        elevatorRoofY: hL + 0.61,
       });
     } else {
       brickBoxes.push({ x: xL, y: hL * 0.5, z, w, h: hL, d, color: brickPalette[3] });
-      registerCollider({ minX: xL - w * 0.5, maxX: xL + w * 0.5, minZ: z - d * 0.5, maxZ: z + d * 0.5, roofY: hL });
     }
+    registerCollider({ minX: xL - (w + 0.6) * 0.5, maxX: xL + (w + 0.6) * 0.5, minZ: z - (d + 0.6) * 0.5, maxZ: z + (d + 0.6) * 0.5, minY: 4.55, roofY: hL + 0.6 });
     industrialBoxes.push({ x: xR, y: hR * 0.5, z, w, h: hR, d, color: industrialPalette[0] });
     // Structural steel roof fascias, clerestory translucent window bands & rooftop HVAC/ventilators
     concreteBoxes.push({ x: xL, y: hL + 0.3, z, w: w + 0.6, h: 0.6, d: d + 0.6, color: new THREE.Color(0x949ba3) });
@@ -1563,7 +1593,7 @@ export function buildDiverseBuildingsAndNeighborhoods(
     addDestructibleChainFence(x, 1.35, z + 19.9, 7.2, 2.7, 0);
 
     aoFootprints.push([xL, z, w + 2.4, d + 2.4], [xR, z, w + 2.4, d + 2.4]);
-    registerCollider({ minX: xR - w * 0.5, maxX: xR + w * 0.5, minZ: z - d * 0.5, maxZ: z + d * 0.5, roofY: hR });
+    registerCollider({ minX: xR - (w + 0.6) * 0.5, maxX: xR + (w + 0.6) * 0.5, minZ: z - (d + 0.6) * 0.5, maxZ: z + (d + 0.6) * 0.5, roofY: hR + 0.6 });
     addStaticPhysBox(xL, hL * 0.5, z, w, hL, d, addPhys);
     addStaticPhysBox(xR, hR * 0.5, z, w, hR, d, addPhys);
   };
@@ -1647,6 +1677,8 @@ export function buildDiverseBuildingsAndNeighborhoods(
     }
     aoFootprints.push([x, z, w + 3.0, d + 3.0]);
     registerCollider({ minX: x - w * 0.5, maxX: x + w * 0.5, minZ: z - d * 0.5, maxZ: z + d * 0.5, roofY: totalH });
+    registerCollider({ minX: x + w * 0.4 - 4.0, maxX: x + w * 0.4 + 4.0, minZ: z + d * 0.39 - 4.0, maxZ: z + d * 0.39 + 4.0, minY: totalH, roofY: coreH + 0.7 });
+    registerCollider({ minX: x - w * 0.4 - 3.7, maxX: x - w * 0.4 + 3.7, minZ: z - d * 0.39 - 3.7, maxZ: z - d * 0.39 + 3.7, minY: totalH, roofY: totalH + 4.88 });
     addStaticPhysBox(x, totalH * 0.5, z, w, totalH, d, addPhys);
   };
 
@@ -1665,9 +1697,11 @@ export function buildDiverseBuildingsAndNeighborhoods(
       trimColor: new THREE.Color(0xdc2626),
       awningColor: new THREE.Color(0xb91c1c),
       theme: 'bodega',
+      elevatorRoofY: 0,
     });
     // Stepped 2-story architectural retail parapet fascia + twin rooftop HVAC chillers
     concreteBoxes.push({ x, y: 11.0, z: z - 12.8, w: 26.6, h: 1.2, d: 13.2, color: new THREE.Color(0x1e293b) });
+    registerCollider({ minX: x - 13.3, maxX: x + 13.3, minZ: z - 19.4, maxZ: z - 6.2, minY: 4.55, roofY: 11.6 });
     lanternGlowBoxes.push({ x, y: 11.05, z: z - 6.14, w: 23.8, h: 0.62, d: 0.12, color: new THREE.Color(0xe11d48) });
     hvacBoxes.push({ x: x + 6.2, y: 12.3, z: z - 12.8, w: 3.8, h: 1.45, d: 3.2 });
     hvacBoxes.push({ x: x - 6.5, y: 12.2, z: z - 13.4, w: 3.0, h: 1.25, d: 2.8 });
@@ -1742,8 +1776,8 @@ export function buildDiverseBuildingsAndNeighborhoods(
     addDestructibleIronFence(x - 5.8, 0.76, z + 4.2, 15.2, 1.52, Math.PI / 2);
     addDestructibleIronFence(x + 5.8, 0.76, z + 4.2, 15.2, 1.52, Math.PI / 2);
     aoFootprints.push([x, z - 13.0, 42.2, 12.4], [x - 15.2, z + 3.0, 12.2, 24.4], [x + 15.2, z + 3.0, 12.2, 24.4]);
-    registerCollider({ minX: x - 20.3, maxX: x - 10.1, minZ: z - 8.2, maxZ: z + 14.2, roofY: wingH });
-    registerCollider({ minX: x + 10.1, maxX: x + 20.3, minZ: z - 8.2, maxZ: z + 14.2, roofY: wingH });
+    registerCollider({ minX: x - 20.6, maxX: x - 9.8, minZ: z - 8.5, maxZ: z + 14.5, roofY: wingH + 0.6 });
+    registerCollider({ minX: x + 9.8, maxX: x + 20.6, minZ: z - 8.5, maxZ: z + 14.5, roofY: wingH + 0.6 });
   };
 
   // 10. Multi-Story Urban Commercial Retail Plaza / Pawn Bodega & Auto Chop-Shop (11.4m-13.2m Tall) with 360-Deg Sidewalk Clearance!
@@ -1762,6 +1796,7 @@ export function buildDiverseBuildingsAndNeighborhoods(
       trimColor: new THREE.Color(0x334155),
       awningColor: new THREE.Color(0xb45309),
       theme: 'bodega',
+      elevatorRoofY: 0,
     });
     // Right Bay: Enterable High-Bay Auto Chop-Shop & Upper Offices (blow-open steel roll-up bay door!)
     landmarkBuilder.addEnterableBuilding({
@@ -1778,9 +1813,11 @@ export function buildDiverseBuildingsAndNeighborhoods(
       trimColor: new THREE.Color(0x1e293b),
       awningColor: new THREE.Color(0x1d4ed8),
       theme: 'chop_shop',
+      elevatorRoofY: 0,
     });
     // Tall stepped commercial sign parapet + glowing retail fascia signs + rooftop HVAC chillers
     concreteBoxes.push({ x, y: 12.35, z: z + 3.2, w: 39.2, h: 1.9, d: 1.5, color: new THREE.Color(0xe5e0d4) });
+    registerCollider({ minX: x - 19.6, maxX: x + 19.6, minZ: z + 2.45, maxZ: z + 3.95, minY: 11.4, roofY: 13.3 });
     lanternGlowBoxes.push({ x: x - 9.8, y: 12.35, z: z + 4.0, w: 15.0, h: 0.86, d: 0.12, color: new THREE.Color(0xf59e0b) });
     lanternGlowBoxes.push({ x: x + 9.8, y: 12.35, z: z + 4.0, w: 15.0, h: 0.86, d: 0.12, color: new THREE.Color(0x38bdf8) });
     hvacBoxes.push({ x: x - 10.5, y: 12.25, z: z - 6.5, w: 3.8, h: 1.7, d: 3.2 });

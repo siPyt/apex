@@ -1657,6 +1657,12 @@ export function buildLandmarksAndDistricts(
       // Land APEX on the open front sky-observation terrace outside the central mechanical penthouse!
       const elevX = topCenterX;
       const elevZ = topCenterZ - topDeckD * 0.36;
+      const walkRoofY =
+        t.archetype === 'twin_wing'
+          ? actualRoofY + 0.83
+          : t.hasHelipad
+            ? actualRoofY + 0.48
+            : actualRoofY;
       coreEnterableShells.push({
         x: t.x,
         z: t.z,
@@ -1672,7 +1678,7 @@ export function buildLandmarksAndDistricts(
         awningColor: new THREE.Color(theme === 'club' ? 0x9f1239 : 0x0f172a),
         theme,
         skipOuterRoofVisual: true,
-        elevatorRoofY: actualRoofY,
+        elevatorRoofY: walkRoofY,
         elevatorRoofX: elevX,
         elevatorRoofZ: elevZ,
       });
@@ -1811,14 +1817,144 @@ export function buildLandmarksAndDistricts(
       helipadInst.setMatrixAt(heliIdx++, dummy.matrix);
     }
 
+    // Tiered exact colliders (Podium Terrace + Mid-Shaft Setback Terrace + Upper Roof / Helipad / Mechanical Bulkheads)
+    // so landing on ANY tier or roof surface plants APEX's boots flush without sinking or floating!
+    const podiumMinY = hasWalkInLobby ? 4.55 : undefined;
     registerCollider({
       minX: t.x - t.podiumW * 0.5,
       maxX: t.x + t.podiumW * 0.5,
       minZ: t.z - t.podiumD * 0.5,
       maxZ: t.z + t.podiumD * 0.5,
-      ...(Math.hypot(t.x, t.z) < 260 && t.podiumH >= 9.0 ? { minY: 4.55 } : {}),
-      roofY: actualRoofY,
+      ...(podiumMinY !== undefined ? { minY: podiumMinY } : {}),
+      roofY: t.podiumH + 0.23,
     });
+
+    if (t.archetype === 'twin_wing') {
+      const hA = actualRoofY - t.podiumH;
+      const hB = hA * 0.72;
+      const xA = t.x - t.podiumW * 0.16;
+      const zA = t.z - t.podiumD * 0.10;
+      const wA = t.podiumW * 0.49;
+      const dA = t.podiumD * 0.59;
+      registerCollider({
+        minX: xA - wA * 0.5,
+        maxX: xA + wA * 0.5,
+        minZ: zA - dA * 0.5,
+        maxZ: zA + dA * 0.5,
+        minY: t.podiumH,
+        roofY: actualRoofY + 0.83,
+      });
+      // Twin-wing rooftop mechanical bulkhead (`h: 4.2` centered at `actualRoofY + 2.1`)
+      registerCollider({
+        minX: xA - t.podiumW * 0.13,
+        maxX: xA + t.podiumW * 0.13,
+        minZ: zA - t.podiumD * 0.14,
+        maxZ: zA + t.podiumD * 0.14,
+        minY: actualRoofY,
+        roofY: actualRoofY + 4.2,
+      });
+      const xB = t.x + t.podiumW * 0.16;
+      const zB = t.z + t.podiumD * 0.12;
+      registerCollider({
+        minX: xB - t.podiumW * 0.23,
+        maxX: xB + t.podiumW * 0.23,
+        minZ: zB - t.podiumD * 0.27,
+        maxZ: zB + t.podiumD * 0.27,
+        minY: t.podiumH,
+        roofY: t.podiumH + hB,
+      });
+    } else {
+      const isRot45 = t.archetype === 'diag_prism';
+      const diagBoxScale = isRot45 ? 1.16 : 1.0;
+      const sW =
+        (isRot45
+          ? t.podiumW * 0.58
+          : t.archetype === 'slab_ns'
+            ? t.podiumW * 0.86
+            : t.archetype === 'slab_ew'
+              ? t.podiumW * 0.44
+              : t.shaftW) * diagBoxScale;
+      const sD =
+        (isRot45
+          ? t.podiumW * 0.58
+          : t.archetype === 'slab_ns'
+            ? t.podiumD * 0.44
+            : t.archetype === 'slab_ew'
+              ? t.podiumD * 0.86
+              : t.shaftD * 0.86) * diagBoxScale;
+      const shCx = t.x + (t.archetype === 'slab_ew' ? t.podiumW * 0.08 : 0);
+      const shCz = t.z + (t.archetype === 'slab_ns' ? -t.podiumD * 0.08 : 0);
+      registerCollider({
+        minX: shCx - (sW + 0.6) * 0.5,
+        maxX: shCx + (sW + 0.6) * 0.5,
+        minZ: shCz - (sD + 0.6) * 0.5,
+        maxZ: shCz + (sD + 0.6) * 0.5,
+        minY: t.podiumH,
+        roofY: shaftTopY + 0.83,
+      });
+
+      const uW =
+        (isRot45
+          ? t.podiumW * 0.58 * 0.68
+          : t.archetype === 'slab_ns'
+            ? (t.podiumW * 0.86) * 0.58
+            : t.archetype === 'slab_ew'
+              ? (t.podiumW * 0.44) * 0.9
+              : t.topW) * diagBoxScale;
+      const uD =
+        (isRot45
+          ? t.podiumW * 0.58 * 0.68
+          : t.archetype === 'slab_ns'
+            ? (t.podiumD * 0.44) * 0.9
+            : t.archetype === 'slab_ew'
+              ? (t.podiumD * 0.86) * 0.58
+              : t.topD * 0.86) * diagBoxScale;
+      const uCx = t.archetype === 'slab_ns' ? shCx + (t.podiumW * 0.86) * 0.16 : shCx;
+      const uCz = t.archetype === 'slab_ew' ? shCz - (t.podiumD * 0.86) * 0.16 : shCz;
+      registerCollider({
+        minX: uCx - uW * 0.5,
+        maxX: uCx + uW * 0.5,
+        minZ: uCz - uD * 0.5,
+        maxZ: uCz + uD * 0.5,
+        minY: shaftTopY,
+        roofY: actualRoofY,
+      });
+      if (t.hasHelipad) {
+        registerCollider({
+          minX: t.x - 7.6,
+          maxX: t.x + 7.6,
+          minZ: t.z - 7.6,
+          maxZ: t.z + 7.6,
+          minY: actualRoofY,
+          roofY: actualRoofY + 0.48,
+        });
+      }
+      // Rooftop mechanical penthouse (`h: 4.8`) & twin cooling-tower shrouds (`h: 3.0`)
+      registerCollider({
+        minX: uCx - uW * 0.23,
+        maxX: uCx + uW * 0.23,
+        minZ: uCz - uD * 0.22,
+        maxZ: uCz + uD * 0.22,
+        minY: actualRoofY,
+        roofY: actualRoofY + 4.8,
+      });
+      registerCollider({
+        minX: uCx - uW * 0.35,
+        maxX: uCx - uW * 0.13,
+        minZ: uCz + uD * 0.11,
+        maxZ: uCz + uD * 0.33,
+        minY: actualRoofY,
+        roofY: actualRoofY + 3.0,
+      });
+      registerCollider({
+        minX: uCx + uW * 0.13,
+        maxX: uCx + uW * 0.35,
+        minZ: uCz - uD * 0.33,
+        maxZ: uCz - uD * 0.11,
+        minY: actualRoofY,
+        roofY: actualRoofY + 3.0,
+      });
+    }
 
     if (t.addPhysics) {
       const minPhysY = Math.hypot(t.x, t.z) < 260 && t.podiumH >= 9.0 ? 4.65 : 0;
@@ -2328,20 +2464,48 @@ export function buildLandmarksAndDistricts(
     }
 
     if (d.hasRoofPool) {
-      dummy.position.set(d.x, d.h + 0.16, d.z);
-      dummy.scale.set(d.w * 0.46, 0.25, d.d * 0.44);
+      dummy.position.set(d.x, d.h + 0.51, d.z);
+      dummy.scale.set(d.w * 0.46, 0.08, d.d * 0.44);
       dummy.updateMatrix();
       poolInst.setMatrixAt(poolIdx++, dummy.matrix);
     }
 
+    const decoTopY = d.h + 0.51;
     registerCollider({
-      minX: d.x - d.w * 0.5,
-      maxX: d.x + d.w * 0.5,
-      minZ: d.z - d.d * 0.5,
-      maxZ: d.z + d.d * 0.5,
+      minX: d.x - (d.w + 0.5) * 0.5,
+      maxX: d.x + (d.w + 0.5) * 0.5,
+      minZ: d.z - (d.d + 0.5) * 0.5,
+      maxZ: d.z + (d.d + 0.5) * 0.5,
       ...(Math.hypot(d.x, d.z) <= 340 && d.h >= 10.5 ? { minY: 4.55 } : {}),
-      roofY: d.h,
+      roofY: decoTopY,
     });
+    // Rooftop elevator bulkhead & HVAC unit colliders so APEX lands cleanly on top of them too
+    registerCollider({
+      minX: d.x - d.w * 0.22 - 2.6,
+      maxX: d.x - d.w * 0.22 + 2.6,
+      minZ: d.z - d.d * 0.18 - 2.3,
+      maxZ: d.z - d.d * 0.18 + 2.3,
+      minY: decoTopY,
+      roofY: d.h + 3.3,
+    });
+    registerCollider({
+      minX: d.x + d.w * 0.20 - 1.95,
+      maxX: d.x + d.w * 0.20 + 1.95,
+      minZ: d.z + d.d * 0.18 - 1.65,
+      maxZ: d.z + d.d * 0.18 + 1.65,
+      minY: decoTopY,
+      roofY: d.h + 2.2,
+    });
+    if (d.hasFinTower) {
+      registerCollider({
+        minX: d.x + d.w * 0.36 - 1.6,
+        maxX: d.x + d.w * 0.36 + 1.6,
+        minZ: d.z - 4.25,
+        maxZ: d.z + 4.25,
+        minY: decoTopY,
+        roofY: d.h + 5.5,
+      });
+    }
 
     if (d.addPhysics) {
       const minDecoPhysY = Math.hypot(d.x, d.z) <= 340 && d.h >= 10.5 ? 4.65 : 0;

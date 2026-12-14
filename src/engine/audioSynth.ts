@@ -195,52 +195,41 @@ class ProceduralSoundEngine {
     if (this.ambientBedReady || ctx.state === 'suspended') return;
     this.ambientBedReady = true;
 
-    const dur = 3.6;
+    // Only synthesize a gentle rain bed (kept at 0.0 gain unless the player explicitly toggles RAIN on);
+    // no continuous ocean/wind/city static noise loops play over the game!
+    const dur = 2.4;
     const len = Math.floor(ctx.sampleRate * dur);
     const bedBuf = ctx.createBuffer(2, len, ctx.sampleRate);
     for (let ch = 0; ch < 2; ch++) {
       const out = bedBuf.getChannelData(ch);
       let b0 = 0;
       let b1 = 0;
-      let b2 = 0;
       for (let i = 0; i < len; i++) {
         const w = Math.random() * 2 - 1;
-        b0 = 0.99765 * b0 + w * 0.099046;
-        b1 = 0.963 * b1 + w * 0.2965164;
-        b2 = 0.57 * b2 + w * 1.0526913;
-        out[i] = clampSample((b0 + b1 + b2 + w * 0.1848) * 0.14);
+        b0 = 0.98 * b0 + w * 0.12;
+        b1 = 0.72 * b1 + w * 0.28;
+        out[i] = clampSample((b0 + b1) * 0.12);
       }
     }
 
     const extBus = this.getWorldExternalBus(ctx);
-    const master = this.getOutputNode(ctx);
-
-    const makeBranch = (
-      type: BiquadFilterType,
-      freq: number,
-      q: number,
-      dest: AudioNode,
-    ): GainNode => {
-      const src = ctx.createBufferSource();
-      src.buffer = bedBuf;
-      src.loop = true;
-      const filter = ctx.createBiquadFilter();
-      filter.type = type;
-      filter.frequency.value = freq;
-      filter.Q.value = q;
-      const gain = ctx.createGain();
-      gain.gain.value = 0.0;
-      src.connect(filter);
-      filter.connect(gain);
-      gain.connect(dest);
-      src.start();
-      return gain;
-    };
-
-    this.oceanGain = makeBranch('lowpass', 520, 0.7, extBus);
-    this.rainGain = makeBranch('bandpass', 2400, 0.55, extBus);
-    this.cityGain = makeBranch('lowpass', 210, 0.7, extBus);
-    this.windGain = makeBranch('bandpass', 480, 1.15, master);
+    const src = ctx.createBufferSource();
+    src.buffer = bedBuf;
+    src.loop = true;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 2200;
+    filter.Q.value = 0.6;
+    const gain = ctx.createGain();
+    gain.gain.value = 0.0;
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(extBus);
+    src.start();
+    this.rainGain = gain;
+    this.oceanGain = null;
+    this.cityGain = null;
+    this.windGain = null;
   }
 
   private getGritDistortionCurve(): Float32Array<ArrayBuffer> {
@@ -896,18 +885,14 @@ class ProceduralSoundEngine {
     };
 
     if (this.muted) {
-      smoothRamp(this.oceanGain?.gain, 0, 0.05);
       smoothRamp(this.rainGain?.gain, 0, 0.05);
-      smoothRamp(this.windGain?.gain, 0, 0.05);
-      smoothRamp(this.cityGain?.gain, 0, 0.05);
       return;
     }
 
-    this.ensureAmbientBeds(ctx);
     const ext = this.getWorldExternalBus(ctx) as BiquadFilterNode;
     const reverb = this.getRoomReverbSend(ctx);
 
-    // Stepping into a building gently muffles outside traffic/rain and adds subtle room tail.
+    // Stepping into a building gently muffles outside sounds and adds subtle room tail.
     const cutoffTarget = state.isIndoors ? 640 : 18500;
     smoothRamp(ext.frequency, cutoffTarget, 0.16);
 
@@ -918,22 +903,13 @@ class ProceduralSoundEngine {
       : 0.0;
     smoothRamp(reverb?.gain, reverbTarget, 0.14);
 
+    if (state.isRaining) {
+      this.ensureAmbientBeds(ctx);
+    }
     if (!this.ambientBedReady) return;
 
-    const swell = 0.8 + 0.2 * Math.sin(now * 0.85);
-    const oceanTarget = state.oceanProximity * 0.11 * swell * (state.isIndoors ? 0.35 : 1.0);
-    const rainTarget = (state.isRaining ? 0.095 : 0.0) * (state.isIndoors ? 0.28 : 1.0);
-    const altWind = Math.min(1, Math.max(0, (state.altitude - 14) / 70));
-    const speedWind = Math.min(1, state.speed / 55);
-    const windTarget = state.isIndoors
-      ? 0.0
-      : (altWind * 0.075 + speedWind * 0.045) * (state.isRaining ? 1.35 : 1.0);
-    const cityTarget = (1 - state.oceanProximity * 0.65) * 0.032 * (state.isIndoors ? 0.4 : 1.0);
-
-    smoothRamp(this.oceanGain?.gain, oceanTarget, 0.25);
+    const rainTarget = (state.isRaining ? 0.036 : 0.0) * (state.isIndoors ? 0.25 : 1.0);
     smoothRamp(this.rainGain?.gain, rainTarget, 0.25);
-    smoothRamp(this.windGain?.gain, windTarget, 0.2);
-    smoothRamp(this.cityGain?.gain, cityTarget, 0.25);
   }
 
   /**
@@ -1002,12 +978,12 @@ class ProceduralSoundEngine {
     }
   }
 
-  /** Stereo passing-car tire whoosh with subtle Doppler downward sweep. */
+  /** Stereo passing-car tire whoosh with subtle Doppler downward sweep (only high-speed very close passes). */
   public playCarPassWhoosh(pan: number, speed: number, distanceMeters: number): void {
     const ctx = this.ensureContext();
-    if (!ctx || distanceMeters > 18 || speed < 7) return;
+    if (!ctx || distanceMeters > 8 || speed < 19) return;
     const now = ctx.currentTime;
-    if (now - this.lastCarPassAt < 0.72) return;
+    if (now - this.lastCarPassAt < 3.5) return;
     this.lastCarPassAt = now;
 
     const dur = 0.42;

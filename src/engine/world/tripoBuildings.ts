@@ -242,6 +242,17 @@ function resolvePlotGltf(glbs: LoadedGameGLBs, asset: TripoBuildingAssetKind): G
 }
 
 const enhancedMatCache = new WeakMap<THREE.Material, THREE.Material>();
+const rawGltfBoxCache = new WeakMap<THREE.Object3D, THREE.Box3>();
+
+function getCachedRawSceneBox(sceneRoot: THREE.Object3D): THREE.Box3 {
+  let box = rawGltfBoxCache.get(sceneRoot);
+  if (!box) {
+    sceneRoot.updateMatrixWorld(true);
+    box = new THREE.Box3().setFromObject(sceneRoot);
+    rawGltfBoxCache.set(sceneRoot, box);
+  }
+  return box;
+}
 
 /**
  * Spawns one reserved Tripo3D skyscraper or human-scale restaurant block with a seamless plaza/patio
@@ -260,15 +271,19 @@ export function spawnSingleTripoBuildingPlot(
   if (!gltf) return null;
   ensurePlazaAssets();
 
+  const srcBox = getCachedRawSceneBox(gltf.scene);
+  const srcW = srcBox.max.x - srcBox.min.x;
+  const srcH = srcBox.max.y - srcBox.min.y;
+  const srcD = srcBox.max.z - srcBox.min.z;
+  if (srcW <= 1e-4 || srcH <= 1e-4 || srcD <= 1e-4) return null;
+
   const clone = gltf.scene.clone(true);
   clone.rotation.y = plot.yawRad;
-  clone.updateMatrixWorld(true);
-
-  const rawBox = new THREE.Box3().setFromObject(clone);
-  const rawW = rawBox.max.x - rawBox.min.x;
-  const rawH = rawBox.max.y - rawBox.min.y;
-  const rawD = rawBox.max.z - rawBox.min.z;
-  if (rawW <= 1e-4 || rawH <= 1e-4 || rawD <= 1e-4) return null;
+  const absCos = Math.abs(Math.cos(plot.yawRad));
+  const absSin = Math.abs(Math.sin(plot.yawRad));
+  const rawW = srcW * absCos + srcD * absSin;
+  const rawH = srcH;
+  const rawD = srcW * absSin + srcD * absCos;
 
   const isRestaurant = plot.asset.type !== 'glass';
   const podiumH = isRestaurant ? 0 : 9.2;
@@ -288,14 +303,17 @@ export function spawnSingleTripoBuildingPlot(
   }
 
   clone.scale.set(horizScale, vertScale, horizScale);
-  clone.updateMatrixWorld(true);
 
-  const scaledBox = new THREE.Box3().setFromObject(clone);
-  const cx = (scaledBox.min.x + scaledBox.max.x) * 0.5;
-  const cz = (scaledBox.min.z + scaledBox.max.z) * 0.5;
-  const finalW = Math.min(40.8, scaledBox.max.x - scaledBox.min.x);
-  const finalD = Math.min(40.8, scaledBox.max.z - scaledBox.min.z);
-  const finalH = scaledBox.max.y - scaledBox.min.y;
+  const srcMidX = (srcBox.min.x + srcBox.max.x) * 0.5 * horizScale;
+  const srcMidZ = (srcBox.min.z + srcBox.max.z) * 0.5 * horizScale;
+  const cosYaw = Math.cos(plot.yawRad);
+  const sinYaw = Math.sin(plot.yawRad);
+  const cx = srcMidX * cosYaw + srcMidZ * sinYaw;
+  const cz = -srcMidX * sinYaw + srcMidZ * cosYaw;
+  const scaledMinY = srcBox.min.y * vertScale;
+  const finalW = Math.min(40.8, rawW * horizScale);
+  const finalD = Math.min(40.8, rawD * horizScale);
+  const finalH = rawH * vertScale;
   const podiumSpanW = isRestaurant ? finalW : Math.min(39.4, Math.max(33.5, finalW + 1.4));
   const podiumSpanD = isRestaurant ? finalD : Math.min(39.4, Math.max(33.5, finalD + 1.4));
   const effectiveW = Math.max(finalW, podiumSpanW);
@@ -314,7 +332,7 @@ export function spawnSingleTripoBuildingPlot(
   const totalStructH = isRestaurant ? finalH : podiumSeatY + finalH;
 
   // Seat bottom slightly inside the stone plaza slab or atop the 9.2m granite lobby podium so raw Tripo base fringe blends invisibly!
-  clone.position.set(-cx + bldgOffX, -scaledBox.min.y + apronTopY + podiumSeatY - 0.04, -cz + bldgOffZ);
+  clone.position.set(-cx + bldgOffX, -scaledMinY + apronTopY + podiumSeatY - 0.04, -cz + bldgOffZ);
 
   clone.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
@@ -551,19 +569,19 @@ export function spawnSingleTripoBuildingPlot(
     lobbyGroup.add(canopySlab, canopyLight);
     root.add(lobbyGroup);
 
-    // Rooftop mechanical crown penthouse, perimeter parapet ledge, mast & FAA aviation beacons atop colossal glass towers
+    // Rooftop crown parapet deck, low-profile spire plinth, mast & FAA aviation beacons atop colossal glass towers
     if (totalStructH > 80) {
       const roofTopY = apronTopY + totalStructH;
       const crownTrim = new THREE.Mesh(sharedPlazaGeos!.unitBox, sharedPlazaMats!.bronzeMetal);
-      crownTrim.scale.set(finalW * 0.88, 0.68, finalD * 0.88);
+      crownTrim.scale.set(finalW * 0.94, 0.68, finalD * 0.94);
       crownTrim.position.set(0, roofTopY + 0.24, 0);
       const mechPenthouse = new THREE.Mesh(sharedPlazaGeos!.unitBox, sharedPlazaMats!.granite);
-      mechPenthouse.scale.set(Math.max(6.4, finalW * 0.34), 4.2, Math.max(6.4, finalD * 0.34));
-      mechPenthouse.position.set(0, roofTopY + 2.1, 0);
+      mechPenthouse.scale.set(2.4, 0.34, 2.4);
+      mechPenthouse.position.set(0, roofTopY + 0.58, 0);
       const spire = new THREE.Mesh(sharedPlazaGeos!.spireMast, sharedPlazaMats!.steel);
-      spire.position.set(0, roofTopY + 11.4, 0);
+      spire.position.set(0, roofTopY + 10.1, 0);
       const beacon = new THREE.Mesh(sharedPlazaGeos!.beaconBulb, sharedPlazaMats!.beaconRed);
-      beacon.position.set(0, roofTopY + 20.8, 0);
+      beacon.position.set(0, roofTopY + 19.5, 0);
       root.add(crownTrim, mechPenthouse, spire, beacon);
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
@@ -604,7 +622,8 @@ export function spawnSingleTripoBuildingPlot(
 
   const worldCenterX = plot.bx + bldgOffX;
   const worldCenterZ = plot.bz + bldgOffZ;
-  const roofY = groundY + apronTopY + totalStructH;
+  const crownOffset = !isRestaurant && totalStructH > 80 ? 0.58 : 0;
+  const roofY = groundY + apronTopY + totalStructH + crownOffset;
   registerCollider({
     minX: worldCenterX - halfW,
     maxX: worldCenterX + halfW,
