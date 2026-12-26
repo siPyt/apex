@@ -94,7 +94,9 @@ describe('Playable outer districts', () => {
 
   it('installs the anti-aliased window grid and road markings on the shared materials', () => {
     const kit = districtMaterials();
-    const shader = () => ({ ...THREE.ShaderLib.standard, uniforms: {} });
+    // These hooks only consume the sources and uniforms from the renderer parameters.
+    type Shader = Parameters<typeof kit.facade.onBeforeCompile>[0];
+    const shader = () => ({ ...THREE.ShaderLib.standard, uniforms: {} } as Shader);
     const facade = shader(), paving = shader();
     kit.facade.onBeforeCompile(facade, {} as THREE.WebGLRenderer);
     kit.paving.onBeforeCompile(paving, {} as THREE.WebGLRenderer);
