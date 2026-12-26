@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { ZombieArchetype } from './combatMath';
+import { APEX_SCULPT_NODE, fitApexGeometry } from './apexSculpt';
+import { createApexMaterial } from './apexMaterials';
+import { createCapeMaterial } from './apexCape';
 
 export interface DerivedPBRMaps {
   albedoMap: THREE.CanvasTexture;
@@ -1129,6 +1132,9 @@ export function poseDeadHumanRagdoll(bones: CalibratedHumanSkeleton, variant = 0
 }
 
 export interface ZombieAnimParams {
+  /** Measured ground travel in metres per second and vertical leap velocity. */
+  groundSpeed?: number;
+  verticalSpeed?: number;
   phase: number;
   /** 0 = standing/cornered, 0.35..0.6 = shambling limp, 0.65..1.0 = feral sprint. */
   speedRatio: number;
@@ -4250,6 +4256,40 @@ function mountTripoGlbOnApexSkeleton(
   return mountedCount > 0;
 }
 
+/** Fit the actual shoulder, elbow and wrist centres before recording the rest pose. */
+function mountApexSculpt(
+  source: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>,
+  model: THREE.Object3D,
+  rig: THREE.Skeleton,
+): void {
+  const forward = new THREE.Vector3(0, 0, 1);
+  for (const side of ['Left', 'Right']) {
+    const sign = side === 'Left' ? 1 : -1;
+    const joint = (name: string) => rig.getBoneByName(side + name);
+    const segment = (a: string, b: string, x: number, y: number, z: number) => {
+      const target = new THREE.Vector3(sign * x, y, z);
+      aimBoneSegmentInCloned(model, joint(a), joint(b), target, forward);
+    };
+    segment('Shoulder', 'Arm', 0.212, 1.465, -0.092);
+    segment('Arm', 'ForeArm', 0.304, 1.184, -0.103);
+    segment('ForeArm', 'Hand', 0.301, 0.988, 0.013);
+    aimLeafBoneInCloned(model, joint('Hand'), new THREE.Vector3(-sign * 0.17, -1, 0.2), forward);
+    segment('UpLeg', 'Leg', 0.11, 0.54, -0.003);
+    segment('Leg', 'Foot', 0.122, 0.10, -0.012);
+  }
+  model.updateMatrixWorld(true);
+  const mesh = new THREE.SkinnedMesh(
+    fitApexGeometry(source.geometry, rig.bones),
+    createApexMaterial(source.material),
+  );
+  mesh.name = 'Apex';
+  mesh.castShadow = mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  mesh.userData.tripoHuman = true;
+  mesh.bind(new THREE.Skeleton(rig.bones), model.matrixWorld);
+  model.add(mesh);
+}
+
 export function buildApexHero(
   readyPlayerGltf: GLTF,
   tripoGltf?: GLTF | null,
@@ -4266,10 +4306,8 @@ export function buildApexHero(
   const cloned = SkeletonUtils.clone(readyPlayerGltf.scene);
   // True-to-life 6'2" (1.88 m) powerhouse build: exact 1.88m Y height with broad muscular V-taper frame!
   const heightScale = APEX_HEIGHT_METERS / RPM_UNSCALED_HAIR_TOP;
-  cloned.scale.set(heightScale * 1.06, heightScale, heightScale * 1.05);
+  cloned.scale.setScalar(heightScale);
   modelPivot.add(cloned);
-
-  const bones = calibrateHumanSkeleton(cloned);
 
   const texLoader = new THREE.TextureLoader();
   const carbonNorm = texLoader.load('/assets/textures/Carbon_Normal.png');
@@ -4429,12 +4467,16 @@ export function buildApexHero(
   // If user dropped an exported Tripo3D `.glb` at `/assets/models/apex_tripo.glb`, auto-skin & scrub gun/insignia!
   let usingCustomTripoMesh = false;
   if (tripoGltf && headSkinMesh?.skeleton) {
-    usingCustomTripoMesh = mountTripoGlbOnApexSkeleton(
-      tripoGltf,
-      cloned,
-      headSkinMesh.skeleton,
-      { apexCleanup: true },
-    );
+    const source = tripoGltf.scene.getObjectByName(APEX_SCULPT_NODE);
+    if (source instanceof THREE.Mesh && source.geometry.index &&
+        source.material instanceof THREE.MeshStandardMaterial) {
+      mountApexSculpt(source, cloned, headSkinMesh.skeleton);
+      usingCustomTripoMesh = true;
+    } else {
+      usingCustomTripoMesh = mountTripoGlbOnApexSkeleton(
+        tripoGltf, cloned, headSkinMesh.skeleton, { apexCleanup: true },
+      );
+    }
     if (usingCustomTripoMesh) {
       cloned.traverse((obj) => {
         if (obj instanceof THREE.Mesh && obj.name.startsWith('Wolf3D_')) {
@@ -4720,6 +4762,8 @@ export function buildApexHero(
     void rightLegBone;
   }
 
+  const bones = calibrateHumanSkeleton(cloned);
+
   // Heavy Bladed Forearm Tactical Gauntlets (BOTH HANDS FREE — ZERO GUN!) + Electric Plasma Arcs!
   const fistArcs: THREE.Line[] = [];
   for (const [sideSign, fa] of [
@@ -4761,11 +4805,10 @@ export function buildApexHero(
     fistArcs.push(arc);
   }
 
-  // Heavy Battle-Frayed Matte-Charcoal Cloak — tailored collar anchored flush at the base of APEX's neck
-  // (`Y ≈ 1.642m` on a 1.88m frame), following his trapezius slope and draping cleanly over his shoulder blades!
+  // Measured nape and shoulder clearance in the fitted bind pose.
   const shoulderY = RPM_UNSCALED_SHOULDER_Y * cloned.scale.y; // ≈ 1.474 m on a 1.88 m frame
   const collarY = shoulderY + 0.166 * (cloned.scale.y || 1); // ≈ 1.642 m right at the nape of APEX's neck!
-  const capeLen = collarY - 0.16; // Neck collar -> just above boot heel (~1.48 m)
+  const capeLen = collarY - 0.29;
 
   // Measure exact mounted neck-nape & shoulder-blade back Z directly in modelPivot space so there is zero gap or clip
   modelPivot.updateMatrixWorld(true);
@@ -4808,9 +4851,8 @@ export function buildApexHero(
     const x = posAttr.getX(i);
     const nx = x / 0.43; // -1 .. +1 across width
     const t = Math.max(0, -y / capeLen);
-    // Narrow anatomical neck collar (~0.21m) flaring smoothly across the traps (~0.48m) down to frayed hem (~0.96m)
-    const trapFlare = THREE.MathUtils.smoothstep(t, 0.0, 0.12);
-    const widthScale = THREE.MathUtils.lerp(0.245, 0.56, trapFlare) + Math.max(0, t - 0.12) * 0.63;
+    const trapFlare = THREE.MathUtils.smoothstep(t, 0.0, 0.096);
+    const widthScale = 0.36 + 0.255 * trapFlare + 0.31 * t;
     posAttr.setX(i, x * widthScale);
 
     // Slope outer collar tabs downward along APEX's trapezius ridge while wrapping gently into the neck/clavicle seam
@@ -4818,32 +4860,18 @@ export function buildApexHero(
     const collarWrap = (1 - THREE.MathUtils.smoothstep(t, 0.0, 0.09)) * (nx * nx) * 0.024;
     const trapSweep = THREE.MathUtils.smoothstep(t, 0.0, 0.09);
     posAttr.setZ(i, collarWrap - trapSweep * trapDepth - Math.sin(t * Math.PI) * 0.022);
-    if (t > 0.85) {
-      const fray =
-        Math.sin(x * 29) * 0.065 +
-        Math.cos(x * 53) * 0.045 +
-        Math.sin(x * 89) * 0.025;
-      posAttr.setY(i, y + collarSlopeY + fray * ((t - 0.85) / 0.15));
-    } else if (collarSlopeY !== 0) {
-      posAttr.setY(i, y + collarSlopeY);
-    }
+    const hem = t * t * (nx * nx * 0.09 + 0.013 * Math.sin(nx * 10));
+    posAttr.setY(i, y + collarSlopeY + hem);
   }
   capeGeo.computeVertexNormals();
   const capeBasePositions = new Float32Array(posAttr.array as Float32Array);
 
   const capeMesh = new THREE.Mesh(
     capeGeo,
-    // Charcoal cloth keeps enough diffuse response to read folds in shadow.
-    new THREE.MeshPhysicalMaterial({
-      color: 0x303645,
-      normalMap: carbonNorm,
-      normalScale: new THREE.Vector2(0.25, 0.25),
-      roughness: 0.74,
-      metalness: 0.0,
-      specularIntensity: 0.68,
-      side: THREE.DoubleSide,
-    }),
+    createCapeMaterial(carbonNorm),
   );
+  if (posAttr instanceof THREE.BufferAttribute) posAttr.setUsage(THREE.DynamicDrawUsage);
+  capeMesh.frustumCulled = false;
   // Anchor collar right at the base of APEX's neck and store exact rest Neck-to-collar offsets for live animation
   capeMesh.position.set(0, collarY, collarBaseZ);
   if (bones.neck) {

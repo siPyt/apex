@@ -50,6 +50,7 @@ import { animateTripoZombie, buildTripoZombie, isTripoZombieRig } from './zombie
 import {
   computeAnimationLod,
   detectHardwareQualityTier,
+  isBudgetGpu,
   nextQualityMode,
   QualityGovernor,
   syncCharacterShadowLod,
@@ -103,8 +104,12 @@ import {
   shortestAngleDelta,
   stepPoliceTacticalState,
   zombieCadenceStep,
+  zombiePounce,
+  zombieApproachSpeed,
 } from './locomotionMath';
 import { getCityDensityBudget } from './cityDensity';
+import { ApexCape } from './apexCape';
+import { ApexGait } from './apexGait';
 import { CityInstanceVisibility } from './world/cityInstanceVisibility';
 import { BOOST_SPEED, JOG_SPEED, chaseYaw, driveSpeed, driveYawRate, groundStride } from './playerMotion';
 import {
@@ -358,6 +363,10 @@ export class ApexOpenWorldEngine {
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private cityVisibility!: CityInstanceVisibility;
+  private populationTier: DeviceFormFactor = 'desktop';
+  private readonly actorFrustum = new THREE.Frustum();
+  private readonly actorProjection = new THREE.Matrix4();
+  private readonly actorBounds = new THREE.Sphere();
   private renderer!: THREE.WebGLRenderer;
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
@@ -426,6 +435,12 @@ export class ApexOpenWorldEngine {
 
   private hero: ApexHeroRig | null = null;
   private heroAnimPhase = 0;
+  private heroGait?: ApexGait;
+  private gazeYaw = 0;
+  private gazePitch = 0;
+  private cameraDistance = 4.5;
+  private cameraHeight = 1.66;
+  private cameraLookHeight = 1.46;
   private prevStrideSin = 0;
   private currentInterior: InteriorZone | null = null;
   private drivingVehicle: WorldVehicle | null = null;
@@ -478,7 +493,7 @@ export class ApexOpenWorldEngine {
   private prevHorizSpeed = 0;
   private heroAccelPitch = 0;
   private heroAirborneBlend = 0;
-  private capeTurnLag = 0;
+  private capeDynamics?: ApexCape;
   private heroHandOpenL = 0.38;
   private heroHandOpenR = 0.38;
   private castAnimTimer = 0;
@@ -519,7 +534,6 @@ export class ApexOpenWorldEngine {
   private liftSway = new THREE.Vector2();
   private liftSwayVel = new THREE.Vector2();
   private lightning!: GrittyLightningSystem;
-  private auraFlickerTimer = 0;
   private holdTetherLine!: THREE.Line;
   private throwAimLine!: THREE.Line;
   private contrailLeft!: THREE.Line;
@@ -608,7 +622,19 @@ export class ApexOpenWorldEngine {
     this.isPhoneDevice = isPhone;
     const formFactor: DeviceFormFactor = isPhone ? 'phone' : isTouchDevice ? 'tablet' : 'desktop';
     this.formFactor = formFactor;
-    this.qualityGovernor = new QualityGovernor({ formFactor });
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: false, // FXAA is applied once in the compositor.
+      precision: 'highp',
+      logarithmicDepthBuffer: false,
+      powerPreference: 'high-performance',
+    });
+    const gl = this.renderer.getContext();
+    const debug = gl.getExtension('WEBGL_debug_renderer_info');
+    const budgetGpu = debug && isBudgetGpu(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL));
+    this.qualityGovernor = new QualityGovernor({
+      formFactor,
+      initialHardwareTier: budgetGpu ? 'low' : undefined,
+    });
     this.qualityProfile = this.qualityGovernor.getProfile();
     this.adaptiveDprScale = this.qualityGovernor.getEffectiveDprScale();
     this.maxDeviceDpr = isPhone ? 1.0 : isTouchDevice ? 1.18 : 1.35;
@@ -624,12 +650,6 @@ export class ApexOpenWorldEngine {
 
     this.camera = new THREE.PerspectiveCamera(60, width / height, 0.55, 24000);
 
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: !isTouchDevice,
-      precision: 'highp',
-      logarithmicDepthBuffer: false,
-      powerPreference: 'high-performance',
-    });
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(width, height);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -646,9 +666,10 @@ export class ApexOpenWorldEngine {
     // Unified ACESFilmic + LeonidaColorGradePass (5-tap Cavity AO, highlight knee, S-curve grit & vignette)
     // across Phone, Tablet & Desktop so visuals match 1:1! Phones & tablets use a 0-MSAA 8-bit render target (skipping
     // the 11-pass HalfFloat bloom resolve) so mobile tile-based Adreno/Mali/Apple GPUs never stall on GMEM MSAA resolves.
-    const targetSamples = isPhone ? 0 : isTouchDevice ? 0 : Math.min(2, this.renderer.capabilities.maxSamples || 0);
+    const targetSamples = isPhone ? 0 :
+      !isTouchDevice && this.qualityProfile.tier === 'high' ? 2 : 0;
     const hdrRenderTarget = new THREE.WebGLRenderTarget(width, height, {
-      type: isTouchDevice ? THREE.UnsignedByteType : THREE.HalfFloatType,
+      type: isTouchDevice || budgetGpu ? THREE.UnsignedByteType : THREE.HalfFloatType,
       format: THREE.RGBAFormat,
       colorSpace: THREE.LinearSRGBColorSpace,
       samples: targetSamples,
@@ -715,8 +736,8 @@ export class ApexOpenWorldEngine {
     );
     this.sunLight.position.copy(sunDir).multiplyScalar(185);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.width = shadowRes;
-    this.sunLight.shadow.mapSize.height = shadowRes;
+    const shadowPixels = this.qualityProfile.tier === 'low' ? Math.min(shadowRes, 1536) : shadowRes;
+    this.sunLight.shadow.mapSize.set(shadowPixels, shadowPixels);
     this.sunLight.shadow.camera.near = 6;
     this.sunLight.shadow.camera.far = 360;
     this.sunLight.shadow.camera.left = -d;
@@ -855,7 +876,10 @@ export class ApexOpenWorldEngine {
   }
 
   private initWorldAndEntities(): void {
-    this.worldEnv = buildViceCityWorld(this.scene, this.physicsWorld, this.formFactor);
+    // Smaller simulation budgets on bandwidth-limited desktops, independent of touch UI.
+    this.populationTier = this.qualityProfile.tier === 'low' && !this.isMobileDevice
+      ? 'tablet' : this.formFactor;
+    this.worldEnv = buildViceCityWorld(this.scene, this.physicsWorld, this.populationTier);
     this.cityVisibility = new CityInstanceVisibility(this.scene);
     this.parkedAssetGrid.clear();
     this.liftableAssetGrid.clear();
@@ -1081,11 +1105,11 @@ export class ApexOpenWorldEngine {
             }
           },
         },
-        this.formFactor,
+        this.populationTier,
         );
 
         // 2. Fill the avenues with a diverse, fast-flowing GTA 6 vehicle fleet scaled to each device's budget & visible radius.
-        const densityBudget = getCityDensityBudget(this.formFactor);
+        const densityBudget = getCityDensityBudget(this.populationTier);
         const maxRoadCars = densityBudget.roadVehicles;
         const initRoadCars = densityBudget.initialRoadVehicles;
         const maxSpawnRadius = this.isPhoneDevice ? 118 : this.formFactor === 'tablet' ? 168 : 188;
@@ -1296,11 +1320,8 @@ export class ApexOpenWorldEngine {
         this.flamingos = spawnSouthBeachFlamingos(glbs.flamingo, this.scene);
 
         this.reportLoadProgress(0.95, 'COMPILING GPU SHADERS & RENDERING LEONIDA');
-        try {
-          this.renderer.compile(this.scene, this.camera);
-        } catch {
-          // Ignore shader precompile errors in headless test contexts
-        }
+        // Compile only the visible materials in the first real frame. Compiling the
+        // whole city here also compiles hidden fallback rigs and distant interiors.
         this.awaitingReadyRender = true;
 
         this.callbacks.onAnnouncement(
@@ -1426,8 +1447,8 @@ export class ApexOpenWorldEngine {
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
-    // On Low-tier phones & tablets, bypass EffectComposer offscreen blits and render directly to the hardware canvas backbuffer!
-    const useComposer = Boolean(this.composer) && !(this.isMobileDevice && this.qualityProfile.tier === 'low');
+    // Low quality skips the full-screen postprocessing passes on every form factor.
+    const useComposer = Boolean(this.composer) && this.qualityProfile.tier !== 'low';
     if (useComposer && this.composer) {
       this.composer.setPixelRatio(dpr);
       this.composer.setSize(w, h);
@@ -1486,13 +1507,7 @@ export class ApexOpenWorldEngine {
     if (code === 'KeyF') {
       this.toggleFlight();
     } else if (code === 'Space') {
-      // Deliberate double-tap in mid-air triggers flight without turning normal street jumps into accidental takeoff.
-      if (!this.isFlying && !this.isPlayerGrounded() && this.airTimeSec > 0.16) {
-        this.isFlying = true;
-        this.playerVel.y = Math.max(this.playerVel.y, 16);
-      } else {
-        this.tryVaultObstacle();
-      }
+      this.triggerJumpOrVault();
     } else if (code === 'KeyE') {
       this.triggerCarGrabOrThrow();
     } else if (code === 'KeyV') {
@@ -1565,9 +1580,9 @@ export class ApexOpenWorldEngine {
     if (this.isMobileDevice || this.paused) return;
     if (document.pointerLockElement === this.renderer.domElement) {
       if (e.movementX || e.movementY) this.freeLookTime = 1.45;
-      this.camYaw -= e.movementX * 0.0028;
+      this.camYaw -= THREE.MathUtils.clamp(e.movementX, -160, 160) * 0.0028;
       this.camPitch = THREE.MathUtils.clamp(
-        this.camPitch + e.movementY * 0.0025,
+        this.camPitch + THREE.MathUtils.clamp(e.movementY, -140, 140) * 0.0025,
         -1.46,
         1.46,
       );
@@ -1590,7 +1605,9 @@ export class ApexOpenWorldEngine {
 
   private handleWheel = (e: WheelEvent): void => {
     // Scroll wheel zooms in (down to 0.42x to inspect APEX's face up close) or out (1.6x)
-    this.camZoom = THREE.MathUtils.clamp(this.camZoom + e.deltaY * 0.0007, 0.42, 1.6);
+    if (this.paused) return;
+    const wheel = THREE.MathUtils.clamp(e.deltaY, -180, 180);
+    this.camZoom = THREE.MathUtils.clamp(this.camZoom + wheel * 0.0007, 0.42, 1.6);
   };
 
   public setMobileMove(x: number, y: number): void {
@@ -3388,15 +3405,31 @@ export class ApexOpenWorldEngine {
     if (this.districtVisibilityTimer < 0.4) return;
     this.districtVisibilityTimer = 0;
 
-    // Identical 15km+ skyline horizon across Desktop, Tablet & Phone (Three.js frustum-culls off-camera districts automatically)
+    // Preserve the full aerial horizon on all three device classes.
     const baseRange = 15000;
     const altitudeRange = Math.min(4500, Math.max(0, this.playerPos.y) * 1.5);
-    const visibleRangeSq = (baseRange + altitudeRange) ** 2;
+    // Distant meshes are hidden behind the city and fog at street level.
+    // Restore the full horizon progressively when climbing above the buildings.
+    const groundRange = this.qualityProfile.tier === 'low' ? 2400 : 4800;
+    const range = THREE.MathUtils.lerp(groundRange, baseRange,
+      THREE.MathUtils.smoothstep(this.playerPos.y, 20, 280));
+    const visibleRangeSq = (range + altitudeRange) ** 2;
     for (const district of this.importedDistrictRoots) {
       const dx = district.x - this.playerPos.x;
       const dz = district.z - this.playerPos.z;
       district.root.visible = dx * dx + dz * dz <= visibleRangeSq;
     }
+  }
+
+  /** Cull whole rigs before the renderer walks their parts. Simulation, combat
+   * and world positions still advance off screen. Keep nearby shadow casters. */
+  private actorVisible(x: number, y: number, z: number, distance: number): boolean {
+    if (distance < Math.max(10, this.qualityProfile.charShadowDist)) return true;
+    const range = this.qualityProfile.tier === 'low' ? 70 :
+      this.qualityProfile.tier === 'medium' ? 104 : 168;
+    this.actorBounds.center.set(x, y + 1, z);
+    this.actorBounds.radius = 3.5;
+    return distance < range && this.actorFrustum.intersectsSphere(this.actorBounds);
   }
 
   private releaseCivilianRig(rig: CivilianExactRig): void {
@@ -3438,7 +3471,7 @@ export class ApexOpenWorldEngine {
     exactZ?: number,
     panicked = false,
   ): void {
-    const maxCivs = getCityDensityBudget(this.formFactor).pedestrians;
+    const maxCivs = getCityDensityBudget(this.populationTier).pedestrians;
     if (!this.glbs || this.civilians.length >= maxCivs) return;
 
     let cx = exactX ?? 0;
@@ -3505,7 +3538,7 @@ export class ApexOpenWorldEngine {
     }
 
     const id = this.nextEntityId++;
-    const maxPolice = getCityDensityBudget(this.formFactor).policeOfficers;
+    const maxPolice = getCityDensityBudget(this.populationTier).policeOfficers;
     const activePolice = this.civilians.filter(
       (civilian) => civilian.isPolice && civilian.deadTimer <= 0,
     ).length;
@@ -3885,6 +3918,17 @@ export class ApexOpenWorldEngine {
     const nextFloor = Math.max(0, this.worldEnv.getGroundHeightAt(z.x, z.z, 0));
 
     if (z.y <= nextFloor) {
+      if (z.isLeapingAirborne) {
+        z.y = nextFloor;
+        z.isLeapingAirborne = false;
+        z.ragdollTimer = 0;
+        z.getUpTimer = 0.26;
+        z.moveVx = z.vx * 0.10;
+        z.moveVz = z.vz * 0.10;
+        z.vx = z.vy = z.vz = 0;
+        z.currentMoveRatio = 0.06;
+        return { nextFloor, collapse: 0 };
+      }
       if (z.vy < -6.5 && !z.ragdollBounceDone) {
         z.ragdollBounceDone = true;
         z.y = nextFloor + 0.08;
@@ -4386,7 +4430,8 @@ export class ApexOpenWorldEngine {
   private animate = (): void => {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.animate);
-    if (document.hidden || this.webglContextLost || (this.paused && !this.awaitingReadyRender)) {
+    if ((!this.glbs && !this.loadReadyEmitted) || document.hidden || this.webglContextLost ||
+        (this.paused && !this.awaitingReadyRender)) {
       this.clock.getDelta();
       return;
     }
@@ -4399,8 +4444,9 @@ export class ApexOpenWorldEngine {
     this.animTick++;
 
     // Frame-sliced progressive spawn queue with strict per-frame ms budget so heavy building/district tasks never hitch gameplay
-    const spawnBatchCap = this.isPhoneDevice ? 2 : this.isMobileDevice ? 4 : 10;
-    const spawnBudgetMs = this.isPhoneDevice ? 2.2 : this.isMobileDevice ? 2.8 : 3.5;
+    const spawnBatchCap = this.qualityProfile.tier === 'low' ? 2 : this.isMobileDevice ? 3 : 5;
+    const spawnBudgetMs = this.qualityProfile.tier === 'low' ? 1.6 :
+      this.isMobileDevice ? 2.2 : 3;
     const spawnStartMs = performance.now();
     for (let s = 0; s < spawnBatchCap && this.pendingSpawnQueue.length > 0; s++) {
       const task = this.pendingSpawnQueue.shift();
@@ -4450,13 +4496,18 @@ export class ApexOpenWorldEngine {
         this.renderer.shadowMap.needsUpdate = true;
       }
     }
+    this.updateCamera(dt);
+    this.camera.updateMatrixWorld();
+    this.actorProjection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    this.actorFrustum.setFromProjectionMatrix(this.actorProjection);
     this.updateCivilians(dt);
     this.updateRovingHordesAndZombies(dt);
     this.updateFlamingos(dt);
     this.updateVFX(dt);
     this.lightning.update(dt);
-    this.updateCamera(dt);
-    this.cityVisibility.update(this.camera);
+    const detail = this.qualityProfile.tier === 'low' ? 0.42 :
+      this.qualityProfile.tier === 'medium' ? 0.78 : 1;
+    this.cityVisibility.update(this.camera, detail);
     this.updateImportedDistrictVisibility(dt);
 
     this.worldEnv.waterNormals.offset.x += dt * 0.022;
@@ -4554,8 +4605,8 @@ export class ApexOpenWorldEngine {
       }
     }
 
-    // On Low-tier phones & tablets, bypass EffectComposer offscreen blits and render directly to the hardware canvas backbuffer!
-    const useComposer = Boolean(this.composer) && !(this.isMobileDevice && this.qualityProfile.tier === 'low');
+    // Low quality skips the full-screen postprocessing passes on every form factor.
+    const useComposer = Boolean(this.composer) && this.qualityProfile.tier !== 'low';
     if (useComposer && this.composer) {
       if (this.colorGradePass?.uniforms?.['uSunScreen']) {
         const sunDir = this.atmoController.sunDirection;
@@ -4731,9 +4782,6 @@ export class ApexOpenWorldEngine {
         this.playerVel.x = next.x;
         this.playerVel.z = next.z;
 
-        if (this.keys.has('Space') && groundedNow) {
-          this.playerVel.y = 14.2;
-        }
         this.playerVel.y -= 34 * dt;
       }
     }
@@ -4837,6 +4885,8 @@ export class ApexOpenWorldEngine {
       curZ = postWall.z;
     }
 
+    const travelX = (curX - this.playerPos.x) / dt;
+    const travelZ = (curZ - this.playerPos.z) / dt;
     this.playerPos.x = curX;
     this.playerPos.z = curZ;
 
@@ -4930,7 +4980,7 @@ export class ApexOpenWorldEngine {
       this.smoothRotatePlayerYaw(moveYaw, dt * 12);
     }
 
-    this.animateApexRig(dt, isMoving, boostRequested);
+    this.animateApexRig(dt, isMoving, boostRequested, travelX, travelZ);
 
     this.updateSunShadowTarget();
     // Position character fill light between camera and APEX so hero & nearby enemies stay 100% clear from every angle!
@@ -5335,18 +5385,23 @@ export class ApexOpenWorldEngine {
     );
     const baseGround = this.getGroundSupportHeight(this.playerPos.x, this.playerPos.z);
     const floor = slabY !== null ? Math.max(baseGround, slabY) : baseGround;
-    return Math.abs(this.playerPos.y - floor) < 0.22;
+    return this.playerVel.y <= 0.2 && Math.abs(this.playerPos.y - floor) < 0.085;
   }
 
   private smoothRotatePlayerYaw(targetYaw: number, rate: number): void {
     let diff = targetYaw - this.playerYaw;
     while (diff > Math.PI) diff -= Math.PI * 2;
     while (diff < -Math.PI) diff += Math.PI * 2;
-    this.playerYaw += diff * Math.min(1, rate);
+    const turn = diff * (1 - Math.exp(-rate));
+    this.playerYaw += THREE.MathUtils.clamp(turn, -rate, rate);
   }
 
-  private animateApexRig(dt: number, isMoving: boolean, boosting: boolean): void {
+  private animateApexRig(
+    dt: number, isMoving: boolean, boosting: boolean,
+    travelX = this.playerVel.x, travelZ = this.playerVel.z,
+  ): void {
     if (!this.hero) return;
+    const gait = this.heroGait ??= new ApexGait(this.hero);
     this.hero.root.position.copy(this.playerPos);
     this.hero.root.rotation.y = this.playerYaw;
     this.hero.contactShadow.visible = this.isPlayerGrounded();
@@ -5355,7 +5410,9 @@ export class ApexOpenWorldEngine {
     this.punchAnimTimer = Math.max(0, this.punchAnimTimer - dt);
 
     const totalSpeed = this.playerVel.length();
-    const horizSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+    const horizSpeed = this.isFlying
+      ? Math.hypot(this.playerVel.x, this.playerVel.z)
+      : Math.min(BOOST_SPEED, Math.hypot(travelX, travelZ));
     const b = this.hero.bones;
 
     // Natural human head-tracking toward camera aim reticle!
@@ -5363,8 +5420,14 @@ export class ApexOpenWorldEngine {
     let relHeadYaw = aimYaw - this.playerYaw;
     while (relHeadYaw > Math.PI) relHeadYaw -= Math.PI * 2;
     while (relHeadYaw < -Math.PI) relHeadYaw += Math.PI * 2;
-    relHeadYaw = THREE.MathUtils.clamp(relHeadYaw * 0.65, -0.52, 0.52);
-    const relHeadPitch = THREE.MathUtils.clamp(this.camPitch * 0.45, -0.36, 0.4);
+    // Relax gaze when orbiting past the face instead of snapping across the angle seam.
+    const attention = 1 - THREE.MathUtils.smoothstep(Math.abs(relHeadYaw), 1.7, Math.PI);
+    const look = THREE.MathUtils.clamp(relHeadYaw * 0.65, -0.52, 0.52) * attention;
+    this.gazeYaw = THREE.MathUtils.damp(this.gazeYaw, look, 12, dt);
+    this.gazePitch = THREE.MathUtils.damp(this.gazePitch,
+      THREE.MathUtils.clamp(this.camPitch * 0.45, -0.36, 0.4), 12, dt);
+    relHeadYaw = this.gazeYaw;
+    const relHeadPitch = this.gazePitch;
 
     // Smoothly blend from poised hover -> angled aerodynamic cruise -> horizontal Mach Superman flight!
     const aeroCruiseTarget =
@@ -5400,6 +5463,10 @@ export class ApexOpenWorldEngine {
       this.hero!.modelPivot.quaternion.copy(this.tmpBankQuat).multiply(this.tmpPitchQuat);
     };
     const prevPivotPitch = this.heroPivotPitch;
+    if (this.isFlying || this.isSlamming) {
+      this.heroAirborneBlend = 1;
+      this.prevHorizSpeed = Math.min(BOOST_SPEED, horizSpeed);
+    }
 
     if (this.isSlamming) {
       // Aggressive downward fist-first Meteor Slam dive posture!
@@ -5607,7 +5674,7 @@ export class ApexOpenWorldEngine {
         const accelTilt = this.heroAccelPitch * 0.075 * loadFactor;
         const targetGroundLean = THREE.MathUtils.clamp(cruiseLean + accelTilt, -0.06, 0.25);
         appliedPitch = THREE.MathUtils.lerp(
-          prevPivotPitch,
+          grounded ? THREE.MathUtils.clamp(prevPivotPitch, -0.20, 0.32) : prevPivotPitch,
           targetGroundLean,
           Math.min(1, dt * 10),
         );
@@ -5630,81 +5697,31 @@ export class ApexOpenWorldEngine {
       } else {
         this.prevStrideSin = 0;
       }
-      const sHero = Math.sin(this.heroAnimPhase);
-      const strideBob =
-        horizSpeed > 0.8
-          ? (-0.032 * sHero * sHero +
-              (boosting
-                ? Math.max(0, Math.abs(sHero) - 0.52) * 0.072
-                : 0.012 * (1 - sHero * sHero))) *
-            loadFactor
-          : 0;
-      const landComp =
-        this.landingTimer > 0
-          ? Math.sin((this.landingTimer / 0.24) * Math.PI) * this.landingImpact
-          : 0;
-
+      const impact = this.landingTimer > 0
+        ? Math.sin((this.landingTimer / 0.24) * Math.PI) * this.landingImpact : 0;
+      // Bank around the centre of mass. Foot targets remain in unbanked player space.
+      this.tmpComVec.set(0, 1.02, 0).applyQuaternion(this.hero.modelPivot.quaternion);
       this.hero.modelPivot.position.set(
-        0,
-        1.02 * (1 - Math.cos(appliedPitch)) + strideBob - 0.16 * landComp,
-        -1.02 * Math.sin(appliedPitch),
+        -this.tmpComVec.x, 1.02 - this.tmpComVec.y, -this.tmpComVec.z,
       );
+      const lx = Math.cos(this.playerYaw) * 0.145;
+      const lz = -Math.sin(this.playerYaw) * 0.145;
+      const floor = this.getGroundSupportHeight(this.playerPos.x, this.playerPos.z);
+      const sampleFeet = grounded && Math.abs(floor - this.playerPos.y) < 0.25;
+      const left = sampleFeet
+        ? this.getGroundSupportHeight(this.playerPos.x + lx, this.playerPos.z + lz) - floor : 0;
+      const right = sampleFeet
+        ? this.getGroundSupportHeight(this.playerPos.x - lx, this.playerPos.z - lz) - floor : 0;
+      gait.animate(dt, this.heroAnimPhase, horizSpeed, travelX, travelZ, this.elapsedTotal,
+        this.heroAirborneBlend, this.playerVel.y, impact, relHeadYaw, relHeadPitch, left, right);
 
-      animateHumanLocomotion(
-        b,
-        this.heroAnimPhase,
-        moveIntensity,
-        false,
-        this.elapsedTotal,
-        relHeadYaw,
-        relHeadPitch,
-        {
-          turnBank: THREE.MathUtils.clamp(this.bankRoll * 2.8, -1, 1),
-          accelPitch: this.heroAccelPitch,
-          airborne: this.heroAirborneBlend,
-          verticalVel: this.playerVel.y,
-        },
-      );
-
-      if (landComp > 0.02 && horizSpeed < 9.5) {
-        const lw = landComp * (1 - THREE.MathUtils.smoothstep(horizSpeed, 3.5, 9.5) * 0.55);
-        blendPoseCalibratedBone(b.hips, 0.06 * lw, 0, 0, lw);
-        blendPoseCalibratedBone(b.spineLower, 0.14 * lw, 0, 0, lw);
-        blendPoseCalibratedBone(b.spine, 0.22 * lw, 0, 0, lw);
-        blendPoseCalibratedBone(b.chest, 0.10 * lw, 0, 0, lw);
-        blendPoseCalibratedBone(b.leftUpLeg, -0.56 * lw, 0.06 * lw, 0, lw);
-        blendPoseCalibratedBone(b.leftLeg, 0.98 * lw, 0, 0, lw);
-        blendPoseCalibratedBone(b.leftFoot, -0.22 * lw, 0, 0, lw);
-        blendPoseCalibratedBone(b.rightUpLeg, -0.46 * lw, -0.06 * lw, 0, lw);
-        blendPoseCalibratedBone(b.rightLeg, 0.86 * lw, 0, 0, lw);
-        blendPoseCalibratedBone(b.rightFoot, -0.18 * lw, 0, 0, lw);
-      }
-
-      // Procedural Curb / Hill Foot IK when planted on uneven ground + Parkour Vault pose
       this.vaultTimer = Math.max(0, this.vaultTimer - dt);
       if (this.vaultTimer > 0) {
         const vp = Math.sin((this.vaultTimer / 0.28) * Math.PI);
-        poseCalibratedBone(b.spine, 0.28 * vp, 0, 0);
-        poseCalibratedBone(b.rightArm, -1.25 * vp, 0, -0.18);
-        poseCalibratedBone(b.leftUpLeg, -0.85 * vp, 0);
-        poseCalibratedBone(b.leftLeg, 1.35 * vp);
-      } else if (this.isPlayerGrounded() && horizSpeed < 10.5) {
-        const rightX = Math.cos(this.playerYaw) * 0.22;
-        const rightZ = -Math.sin(this.playerYaw) * 0.22;
-        const lFootGround = this.getGroundSupportHeight(this.playerPos.x - rightX, this.playerPos.z - rightZ);
-        const rFootGround = this.getGroundSupportHeight(this.playerPos.x + rightX, this.playerPos.z + rightZ);
-        const footDiff = THREE.MathUtils.clamp(lFootGround - rFootGround, -0.34, 0.34);
-        if (Math.abs(footDiff) > 0.04) {
-          this.hero.modelPivot.position.y -= Math.abs(footDiff) * 0.44;
-          const ikLift = Math.min(1, Math.abs(footDiff) / 0.34);
-          if (footDiff > 0) {
-            poseCalibratedBone(b.leftUpLeg, -0.58 * ikLift, 0);
-            poseCalibratedBone(b.leftLeg, 1.05 * ikLift);
-          } else {
-            poseCalibratedBone(b.rightUpLeg, -0.58 * ikLift, 0);
-            poseCalibratedBone(b.rightLeg, 1.05 * ikLift);
-          }
-        }
+        blendPoseCalibratedBone(b.spine, 0.28, 0, 0, vp);
+        blendPoseCalibratedBone(b.rightArm, -1.25, 0, -0.18, vp);
+        blendPoseCalibratedBone(b.leftUpLeg, -0.85, 0, 0, vp);
+        blendPoseCalibratedBone(b.leftLeg, 1.35, 0, 0, vp);
       }
     }
 
@@ -5817,88 +5834,29 @@ export class ApexOpenWorldEngine {
       this.hero.setHandOpen('right', this.heroHandOpenR);
     }
 
-    // Neck-Anchored Aerodynamic Cloth Simulation: tracks live Neck bone so the collar stays flush at APEX's neck
-    // during idle, sprinting, crouching, punching & flying while draping cleanly over his traps & shoulder blades!
-    let crouchForwardShift = 0;
-    const lookUpTilt = (1 - m) * Math.max(0, -relHeadPitch - 0.12);
-    if (b.neck) {
-      this.hero.modelPivot.updateMatrixWorld(true);
-      const neckWorld = b.neck.bone.getWorldPosition(new THREE.Vector3());
-      const neckInPivot = this.hero.modelPivot.worldToLocal(neckWorld);
-      const baseOffY = (this.hero.capeMesh.userData.neckOffsetY as number | undefined) ?? 0.092;
-      const baseOffZ = (this.hero.capeMesh.userData.neckOffsetZ as number | undefined) ?? -0.061;
-      const neckRestZ = (this.hero.capeMesh.userData.neckRestZ as number | undefined) ?? -0.035;
-      // In horizontal Superman flight (m -> 1), APEX lifts his chin ~80° to look downrange, folding his occiput over his neck;
-      // smoothly tuck the collar right to the base of his tilted head so there is zero gap AND zero head-through-cape clipping!
-      const offY = THREE.MathUtils.lerp(baseOffY, 0.004, m) - lookUpTilt * 0.032;
-      this.hero.capeMesh.position.set(neckInPivot.x, neckInPivot.y + offY, neckInPivot.z + baseOffZ);
-      crouchForwardShift = Math.max(0, neckInPivot.z - neckRestZ);
-    }
-
-    const punchWhip =
-      this.punchAnimTimer > 0 ? Math.sin((1 - this.punchAnimTimer / 0.24) * Math.PI) * 0.28 : 0;
-    this.capeTurnLag = THREE.MathUtils.lerp(
-      this.capeTurnLag,
-      THREE.MathUtils.clamp(-this.bankRoll * 1.45 + punchWhip, -0.55, 0.55),
-      Math.min(1, dt * 7.5),
-    );
-    const fallBillow = THREE.MathUtils.clamp(-this.playerVel.y * 0.022, -0.04, 0.38) * (1 - m * 0.8);
-    const capeAttr = this.hero.capeMesh.geometry.attributes.position as THREE.BufferAttribute;
-    const capeUV = this.hero.capeMesh.geometry.attributes.uv;
-    const base = this.hero.capeBasePositions;
-    const capeLen = this.hero.capeLength || 1.48;
-    // Tighten flutter amplitude into a sleek laminar slipstream during fast horizontal flight so the cape NEVER clips through APEX's back/legs!
-    const windAmp = (0.04 + Math.min(0.22, totalSpeed * 0.0032)) * (1 - m * 0.58);
-    const collarTuckDepth = m * 0.052 + lookUpTilt * 0.036;
-    for (let i = 0; i < capeAttr.count; i++) {
-      const bx = base[i * 3];
-      const by = base[i * 3 + 1]; // 0.0 at neck collar -> -capeLen at frayed hem
-      const dCollar = Math.max(0, -by / capeLen);
-      const bz =
-        base[i * 3 + 2] -
-        collarTuckDepth * (1 - THREE.MathUtils.smoothstep(dCollar, 0.0, 0.085));
-      const dQuad = dCollar * dCollar;
-      const waveZ =
-        Math.sin(this.elapsedTotal * (6.5 + totalSpeed * 0.13) - dCollar * 4.8 + bx * 3.2) *
-        windAmp *
-        dCollar;
-      const waveX =
-        Math.cos(this.elapsedTotal * 4.2 - dCollar * 3.1 + by * 2.0) *
-          (windAmp * 0.35) *
-          dCollar +
-        this.capeTurnLag * dQuad;
-      const trail =
-        -dCollar * (Math.min(0.58, totalSpeed * 0.01) * (1 - m * 0.72) + m * 0.14 + crouchForwardShift * 1.15) -
-        fallBillow * dQuad * 0.6;
-      const billowY = by + fallBillow * dQuad * 0.36;
-      // Preserve tailored neck-to-trap drape contour `bz` as the forward ceiling so collar hugs neck while lower cloth never pokes through back/traps!
-      const across = capeUV.getX(i);
-      const gather = Math.sin(across * 27 + 1.6 * dCollar + 0.4 * waveX);
-      const fold = (0.032 + 0.026 * gather) * THREE.MathUtils.smoothstep(dCollar, 0, 0.32);
-      const safeZ = Math.min(bz - 0.004 * dCollar, bz + waveZ + trail) - fold;
-      capeAttr.setXYZ(i, bx + waveX, Math.min(0, billowY), safeZ);
-    }
-    capeAttr.needsUpdate = true;
+    const punchWhip = this.punchAnimTimer > 0
+      ? Math.sin((1 - this.punchAnimTimer / 0.24) * Math.PI) * this.punchHandSide * 0.22 : 0;
+    const cape = this.capeDynamics ??= new ApexCape();
+    cape.update(this.hero, dt, horizSpeed, this.playerVel.y, this.bankRoll, m, punchWhip,
+      (1 - m) * Math.max(0, -relHeadPitch - 0.12));
     if (!this.isPhoneDevice || (this.animTick & 1) === 0) {
       if (this.animTick % this.qualityProfile.capeNormalStride === 0) {
         this.hero.capeMesh.geometry.computeVertexNormals();
       }
     }
 
-    // Menacing stuttering high-voltage gauntlet arcs + flickering cobalt aura
-    this.auraFlickerTimer -= dt;
-    if (this.auraFlickerTimer <= 0) {
-      this.auraFlickerTimer = 0.035 + Math.random() * 0.06;
-      const surge = this.castAnimTimer > 0 || this.heldVehicle !== null ? 1.85 : 1.0;
-      this.hero.auraLight.intensity =
-        (0.8 + Math.random() * 0.95) * surge * (Math.random() > 0.14 ? 1 : 0.35);
-    }
+    // Keep the idle light stable. Rapid flashes are reserved for active powers.
+    const charged = this.castAnimTimer > 0 || this.heldVehicle !== null || this.isSlamming;
+    const pulse = charged ? 1.8 + 0.37 * Math.sin(this.elapsedTotal * 32) :
+      0.32 + 0.046 * Math.sin(this.elapsedTotal * 2);
+    this.hero.auraLight.intensity = THREE.MathUtils.damp(
+      this.hero.auraLight.intensity, pulse, 18, dt,
+    );
 
     for (let aIdx = 0; aIdx < this.hero.fistArcs.length; aIdx++) {
       const line = this.hero.fistArcs[aIdx];
-      // Intermittent threatening snaps instead of smooth uniform circles
-      const firingBoost = this.castAnimTimer > 0 || this.heldVehicle !== null;
-      line.visible = firingBoost || Math.random() > 0.22;
+      const firingBoost = charged;
+      line.visible = charged || (boosting && isMoving);
       if (!line.visible) continue;
       const pAttr = line.geometry.attributes.position as THREE.BufferAttribute;
       let lx = (Math.random() - 0.5) * 0.05;
@@ -5930,7 +5888,6 @@ export class ApexOpenWorldEngine {
   ): void {
     if (!this.hero) return;
     if (this.liftPhase === 'none') {
-      this.hero.setWristExtension('right', 0);
       return;
     }
 
@@ -6110,8 +6067,18 @@ export class ApexOpenWorldEngine {
         v.body.position.x - this.playerPos.x,
         v.body.position.z - this.playerPos.z,
       );
+      const detailRange = this.qualityProfile.tier === 'high' ? 38 :
+        this.qualityProfile.tier === 'medium' ? 22 : 8;
+      const interactive = v.isHeld || v.isThrown || v.playerDriven;
+      if (v.trafficLod) {
+        const { full, distant } = v.trafficLod;
+        const threshold = detailRange + (full.visible ? 3 : 0);
+        full.visible = Boolean(interactive || distFromPlayer < threshold);
+        distant.visible = !full.visible;
+      }
+      syncCharacterShadowLod(v.mesh, Boolean(interactive || distFromPlayer < detailRange + 3));
       if (v.driverMesh) {
-        v.driverMesh.visible = v.hasDriver && distFromPlayer < 52;
+        v.driverMesh.visible = v.hasDriver && distFromPlayer < detailRange;
       }
 
       if (v.exploded) {
@@ -6802,9 +6769,9 @@ export class ApexOpenWorldEngine {
     this.civilianSpawnTimer -= rawStepDt;
     if (this.civilianSpawnTimer <= 0) {
       this.civilianSpawnTimer = 0.35;
-      const maxCivs = getCityDensityBudget(this.formFactor).pedestrians;
+      const maxCivs = getCityDensityBudget(this.populationTier).pedestrians;
       if (this.civilians.length < maxCivs) {
-        const spawnBurst = this.isPhoneDevice ? 1 : 3;
+        const spawnBurst = this.isPhoneDevice || this.qualityProfile.tier === 'low' ? 1 : 3;
         for (let i = 0; i < spawnBurst; i++) {
           this.spawnSidewalkCivilian();
         }
@@ -6824,6 +6791,7 @@ export class ApexOpenWorldEngine {
         continue;
       }
 
+      civ.rig.root.visible = this.actorVisible(civ.x, civ.rig.root.position.y, civ.z, distPlayer);
       const civLodTop = computeAnimationLod(distPlayer, this.animTick, civ.id, this.qualityProfile);
       syncCharacterShadowLod(civ.rig.root, civLodTop.castShadow);
 
@@ -6851,7 +6819,7 @@ export class ApexOpenWorldEngine {
           const hipDrop = -0.028 * sC * sC * THREE.MathUtils.clamp(civ.currentSpeed / 2.6, 0, 1);
           civ.rig.root.position.set(civ.x, Math.max(0, nextG) + hipDrop, civ.z);
         }
-        if (civLodTop.shouldAnimate) {
+        if (civ.rig.root.visible && civLodTop.shouldAnimate) {
           animateHumanLocomotion(
             civ.rig.bones,
             civ.rig.animPhase,
@@ -7350,13 +7318,13 @@ export class ApexOpenWorldEngine {
         syncCharacterShadowLod(civ.rig.root, civLod.castShadow);
         const activeGrapple = (civ.grappleSlowTimer ?? 0) > 0;
         const nearSmoothCivDist = this.isPhoneDevice ? 34 : 52;
-        if (
+        if (civ.rig.root.visible && (
           civLod.shouldAnimate ||
           distPlayer < nearSmoothCivDist ||
           civ.endangered ||
           activeGrapple ||
           (civ.isPolice && civ.aimBlend > 0.04)
-        ) {
+        )) {
           let civHeadYaw = 0;
           let civHeadPitch = 0;
           if (!civLod.skipFineDetail && !civ.isPolice && distPlayer < 16 && distPlayer > 0.8) {
@@ -7485,7 +7453,7 @@ export class ApexOpenWorldEngine {
     if (this.swatDeployCooldown > 0) return;
     this.swatDeployCooldown = this.wantedLevel >= 2 ? 7.5 : 11.5;
 
-    const budget = getCityDensityBudget(this.formFactor);
+    const budget = getCityDensityBudget(this.populationTier);
     const swatOverflow = this.isPhoneDevice ? 2 : 6;
     const activePolice = this.civilians.filter((c) => c.isPolice && c.deadTimer <= 0).length;
     if (activePolice >= budget.policeOfficers + swatOverflow || this.civilians.length >= budget.pedestrians + swatOverflow) {
@@ -7812,12 +7780,13 @@ export class ApexOpenWorldEngine {
         continue;
       }
 
+      z.rig.root.visible = this.actorVisible(z.x, z.y, z.z, distToHero2D);
       const zLodTop = computeAnimationLod(distToHero2D, this.animTick, z.id, this.qualityProfile);
       syncCharacterShadowLod(z.rig.root, zLodTop.castShadow);
 
       const staggerFarZom =
         z.burnTimer <= 0 &&
-        z.ragdollTimer <= 0 &&
+        z.ragdollTimer <= 0 && !z.isLeapingAirborne &&
         z.clawTimer <= 0 &&
         z.grappledTargetId === null &&
         distToHero2D > (this.isPhoneDevice ? 50 : 76);
@@ -7835,14 +7804,15 @@ export class ApexOpenWorldEngine {
             z.x = stepX;
             z.z = stepZ;
             z.y = Math.max(0, nextG);
+            z.animPhase += zombieCadenceStep(zSpd, z.archetype, rawStepDt);
           }
-          z.animPhase += zombieCadenceStep(zSpd, z.archetype, rawStepDt);
           z.rig.root.position.set(z.x, z.y, z.z);
         }
-        if (zLodTop.shouldAnimate) {
+        if (z.rig.root.visible && zLodTop.shouldAnimate) {
           const farParams = {
             phase: z.animPhase,
             speedRatio: z.currentMoveRatio,
+            groundSpeed: zSpd,
             seedId: z.id,
             time: this.elapsedTotal,
             clawProgress: 0,
@@ -7872,8 +7842,9 @@ export class ApexOpenWorldEngine {
       const groundFloor = Math.max(0, this.worldEnv.getGroundHeightAt(z.x, z.z, 0));
 
       let liveCollapse = 0;
-      const hadRagdoll = z.ragdollTimer > 0;
-      if (z.ragdollTimer > 0 || z.y > groundFloor + 0.06) {
+      const hadRagdoll = z.ragdollTimer > 0 && !z.isLeapingAirborne;
+      let groundSpeed = 0;
+      if (z.isLeapingAirborne || z.ragdollTimer > 0 || z.y > groundFloor + 0.06) {
         const stepped = this.stepZombieRagdollMotion(z, dt);
         liveCollapse = stepped.collapse;
         if (hadRagdoll && z.ragdollTimer <= 0 && z.hp > 0 && !z.isLeapingAirborne) {
@@ -7913,13 +7884,15 @@ export class ApexOpenWorldEngine {
 
         let chasedCiv: ActiveCivilian | null = null;
         let closestCivDist = 38;
-        for (const civ of this.civilians) {
-          if (civ.rescuedTimer > 0 || civ.deadTimer > 0) continue;
-          const civilDist = Math.hypot(civ.x - z.x, civ.z - z.z);
-          const detectDist = civ.isPolice ? 26 : 38;
-          if (civilDist < detectDist && civilDist < closestCivDist) {
-            closestCivDist = civilDist;
-            chasedCiv = civ;
+        if (!heroClose) {
+          for (const civ of this.civilians) {
+            if (civ.rescuedTimer > 0 || civ.deadTimer > 0) continue;
+            const civilDist = Math.hypot(civ.x - z.x, civ.z - z.z);
+            const detectDist = civ.isPolice ? 26 : 38;
+            if (civilDist < detectDist && civilDist < closestCivDist) {
+              closestCivDist = civilDist;
+              chasedCiv = civ;
+            }
           }
         }
         const isAggroNow = Boolean(heroClose || chasedCiv);
@@ -7934,8 +7907,11 @@ export class ApexOpenWorldEngine {
         if (heroClose) {
           z.grappledTargetId = null;
           z.grappleTimer = 0;
-          const slotAngle = z.id * 2.39996;
-          const slotRadius = 1.35 + (z.id % 3) * 0.34;
+          // Approach from the current side. A fixed world angle can send
+          // an attacker straight through the player to reach the other side.
+          const slotAngle = Math.atan2(z.z - this.playerPos.z, z.x - this.playerPos.x)
+            + ((z.id % 5) - 2) * 0.13;
+          const slotRadius = z.archetype === 'brute' ? 1.48 : 1.10;
           goalX = this.playerPos.x + Math.cos(slotAngle) * slotRadius;
           goalZ = this.playerPos.z + Math.sin(slotAngle) * slotRadius;
         } else if (chasedCiv) {
@@ -7983,14 +7959,16 @@ export class ApexOpenWorldEngine {
 
         // Slow down naturally as the zombie reaches its melee clawing slot instead of marching in place
         const arrivalScale = heroClose ? THREE.MathUtils.clamp(gLen / 1.15, 0, 1) : 1;
-        const clawSlowdown = z.clawTimer > 0 ? 0.26 : 1;
+        const braking = z.archetype === 'brute' ? 8.5 : 12;
+        const clawSlowdown = z.clawTimer > 0 ? 0.18 : 1;
         const getUpSlowdown = (z.getUpTimer ?? 0) > 0 ? 1 - ((z.getUpTimer ?? 0) / 0.44) * 0.72 : 1;
         z.hitFlinchTimer = Math.max(0, (z.hitFlinchTimer ?? 0) - dt);
         const isShamble = z.currentMoveRatio < 0.62;
         const limpSurge = isShamble
           ? 1 + 0.24 * Math.sin(z.animPhase) * (z.id % 2 === 0 ? 1 : -1)
           : 1;
-        const moveSpeed = desiredSpeed * arrivalScale * clawSlowdown * getUpSlowdown * limpSurge;
+        const approach = desiredSpeed * clawSlowdown * getUpSlowdown * limpSurge;
+        const moveSpeed = zombieApproachSpeed(approach, gLen, braking);
 
         let sepX = 0;
         let sepZ = 0;
@@ -8054,15 +8032,19 @@ export class ApexOpenWorldEngine {
           }
         }
         const sLen = Math.hypot(steerX, steerZ);
+        const steerYaw = Math.atan2(steerX, steerZ);
+        const alignment = Math.cos(steerYaw - z.facingYaw);
+        const turnScale = 0.16 + 0.84 * THREE.MathUtils.smoothstep(alignment, -0.58, 0.92);
+        const speed = moveSpeed * turnScale;
         const targetVelocity = {
-          x: sLen > 0.04 && moveSpeed > 0.12 ? (steerX / sLen) * moveSpeed : 0,
-          z: sLen > 0.04 && moveSpeed > 0.12 ? (steerZ / sLen) * moveSpeed : 0,
+          x: sLen > 0.04 && speed > 0.12 ? (steerX / sLen) * speed : 0,
+          z: sLen > 0.04 && speed > 0.12 ? (steerZ / sLen) * speed : 0,
         };
         const movementVelocity = approachPlanarVelocity(
           { x: z.moveVx, z: z.moveVz },
           targetVelocity,
-          z.role === 'roving_horde' && heroClose ? 5.2 : 3.5,
-          6.8,
+          heroClose ? (z.archetype === 'brute' ? 4.8 : 7.4) : 3.5,
+          braking,
           dt,
         );
         z.moveVx = movementVelocity.x;
@@ -8104,27 +8086,28 @@ export class ApexOpenWorldEngine {
           z.moveVz *= 0.25;
         }
 
-        const actualSpeed = Math.hypot(z.x - prevX, z.z - prevZ) / Math.max(0.001, dt);
-        z.currentMoveRatio = THREE.MathUtils.lerp(
+        const actualSpeed = Math.min(z.speed * 1.25, Math.hypot(z.x - prevX, z.z - prevZ) / Math.max(0.001, dt));
+        groundSpeed = actualSpeed;
+        z.currentMoveRatio = THREE.MathUtils.damp(
           z.currentMoveRatio,
           THREE.MathUtils.clamp(actualSpeed / Math.max(1, z.speed), 0, 1),
-          Math.min(1, dt * 8),
+          11, dt,
         );
 
         if (
           heroClose &&
           z.archetype === 'leaper' &&
-          z.leapCooldown <= 0 &&
+          z.leapCooldown <= 0 && z.clawTimer <= 0 &&
+          alignment > 0.85 && Math.abs(this.playerPos.y - z.y) < 2 &&
           distToHero2D > 4.2 &&
           distToHero2D < 14
         ) {
           z.leapCooldown = 3.4;
-          const toHeroX = (this.playerPos.x - z.x) / distToHero2D;
-          const toHeroZ = (this.playerPos.z - z.z) / distToHero2D;
-          z.vx = toHeroX * 17;
-          z.vz = toHeroZ * 17;
-          z.vy = 11.5;
-          z.ragdollTimer = 0.35;
+          const targetYaw = Math.atan2(this.playerPos.x - z.x, this.playerPos.z - z.z);
+          const leap = zombiePounce(Math.hypot(this.playerPos.x - z.x, this.playerPos.z - z.z), ZOMBIE_FLIGHT_GRAVITY);
+          z.vx = Math.sin(targetYaw) * leap.speed;
+          z.vz = Math.cos(targetYaw) * leap.speed;
+          z.vy = leap.vertical;
           z.isLeapingAirborne = true;
           soundFX.playZombieAggroSnarl(distToHero2D);
         }
@@ -8134,8 +8117,9 @@ export class ApexOpenWorldEngine {
         let desiredYaw = z.facingYaw;
         if (heroClose && distToHero2D < 4.8) {
           desiredYaw = Math.atan2(this.playerPos.x - z.x, this.playerPos.z - z.z);
-        } else if (sLen > 0.12 && actualSpeed > 0.22) {
-          desiredYaw = Math.atan2(z.moveVx, z.moveVz);
+        } else if (sLen > 0.12 && moveSpeed > 0.12) {
+          desiredYaw = actualSpeed > 0.35 && alignment > 0.35
+            ? Math.atan2(z.x - prevX, z.z - prevZ) : steerYaw;
         }
         const maxTurnRate =
           z.archetype === 'leaper' ? 7.6 : z.archetype === 'brute' ? 3.5 : 5.4;
@@ -8188,7 +8172,7 @@ export class ApexOpenWorldEngine {
           const gWall = this.worldEnv.resolveCharacterWallStep(z.x, z.z, gCar.x, gCar.z, 0.46, z.y);
           z.x = THREE.MathUtils.lerp(z.x, gWall.x, Math.min(1, dt * 16));
           z.z = THREE.MathUtils.lerp(z.z, gWall.z, Math.min(1, dt * 16));
-          z.facingYaw = Math.atan2(chasedCiv.x - z.x, chasedCiv.z - z.z);
+          z.facingYaw = approachAngle(z.facingYaw, Math.atan2(dxC, dzC), maxTurnRate, dt);
           z.rig.root.rotation.y = z.facingYaw;
           z.grappledTargetId = chasedCiv.id;
           z.grappleTimer = 0.68;
@@ -8223,7 +8207,7 @@ export class ApexOpenWorldEngine {
           const dxC = chasedCiv.x - z.x;
           const dzC = chasedCiv.z - z.z;
           const dC = Math.hypot(dxC, dzC) || 1;
-          z.facingYaw = Math.atan2(dxC, dzC);
+          z.facingYaw = approachAngle(z.facingYaw, Math.atan2(dxC, dzC), maxTurnRate, dt);
           z.rig.root.rotation.y = z.facingYaw;
           if (dC < 2.8) {
             const baseAng = Math.atan2(dzC, dxC);
@@ -8248,9 +8232,10 @@ export class ApexOpenWorldEngine {
         this.playerPos.z - z.z,
       );
 
-      // Start vicious claw windup when in melee reach of APEX
+      const reach = Math.min(z.attackRange, z.archetype === 'brute' ? 2.12 : 1.74);
+      const facingTarget = Math.cos(z.facingYaw - Math.atan2(this.playerPos.x - z.x, this.playerPos.z - z.z));
       if (
-        distHero3D <= z.attackRange + 0.55 &&
+        distHero3D <= reach + 0.35 && facingTarget > 0.53 && !z.isLeapingAirborne &&
         z.attackTimer <= 0 &&
         z.clawTimer <= 0 &&
         z.ragdollTimer <= 0
@@ -8267,10 +8252,11 @@ export class ApexOpenWorldEngine {
       const clawProgress =
         z.clawTimer > 0 ? 1 - z.clawTimer / z.clawDuration : 0;
 
-      // Trigger the physical claw-slash impact & armor scrape right at the apex of the downswing (t >= 0.34)!
-      if (z.clawStrikePending && clawProgress >= 0.34) {
+      // Resolve once at extension. Dodging the windup or moving behind cover avoids damage.
+      if (z.clawStrikePending && clawProgress >= 0.46) {
         z.clawStrikePending = false;
-        if (distHero3D <= z.attackRange + 1.2) {
+        if (distHero3D <= reach && facingTarget > 0.35 &&
+            !this.worldEnv.queryBuildingAt((z.x + this.playerPos.x) / 2, (z.z + this.playerPos.z) / 2, 0.08, z.y + 1)) {
           this.vitals = applyDamageToPlayer(this.vitals, 25, this.isFlying);
           soundFX.playZombieClawSlash(distHero3D);
           this.spawnClawSlashArc(
@@ -8289,20 +8275,21 @@ export class ApexOpenWorldEngine {
 
       const isKnockbackPose = z.ragdollTimer > 0 && !z.isLeapingAirborne;
       const wasTilted = Math.abs(z.ragdollPitch ?? 0) > 0.001 || Math.abs(z.ragdollRoll ?? 0) > 0.001;
-      const zLod = computeAnimationLod(distToHero2D, this.animTick, z.id, this.qualityProfile);
-      syncCharacterShadowLod(z.rig.root, zLod.castShadow);
+      const zLod = zLodTop;
       const nearSmoothZomDist = this.isPhoneDevice ? 38 : 56;
-      if (
+      if (z.rig.root.visible && (
         zLod.shouldAnimate ||
         distToHero2D < nearSmoothZomDist ||
         z.clawTimer > 0 ||
         isKnockbackPose ||
         wasTilted ||
         (z.hitFlinchTimer ?? 0) > 0
-      ) {
+      )) {
         const animParams = {
           phase: z.animPhase,
           speedRatio: z.currentMoveRatio,
+          groundSpeed,
+          verticalSpeed: z.vy,
           seedId: z.id,
           time: this.elapsedTotal,
           clawProgress,
@@ -8320,7 +8307,7 @@ export class ApexOpenWorldEngine {
           headTrackYaw: z.headTrackYaw ?? 0,
           headTrackPitch: z.headTrackPitch ?? 0,
           turnBank: z.turnBank ?? 0,
-          hungerReach: z.clawTimer > 0 ? 0 : (z.hungerReach ?? 0),
+          hungerReach: (z.hungerReach ?? 0) * (1 - Math.sin(Math.PI * clawProgress)),
           getUpBlend:
             (z.getUpTimer ?? 0) > 0
               ? THREE.MathUtils.smoothstep((z.getUpTimer ?? 0) / 0.44, 0, 1)
@@ -8554,7 +8541,8 @@ export class ApexOpenWorldEngine {
           : this.currentInterior
             ? 3.35
             : 4.5;
-    const followDist = baseFollow * this.camZoom;
+    this.cameraDistance = THREE.MathUtils.damp(this.cameraDistance, baseFollow * this.camZoom, 10, dt);
+    const followDist = this.cameraDistance;
     const closeBlend = 1 - THREE.MathUtils.smoothstep(this.camZoom, 0.42, 0.85);
     const heightOffset = this.heldVehicle
       ? 2.32 + heldExtraDist * 0.24 + heldExtraHeight * 1.15
@@ -8567,8 +8555,10 @@ export class ApexOpenWorldEngine {
         ? driveLookY
         : THREE.MathUtils.lerp(1.46, 1.66, closeBlend);
 
+    this.cameraHeight = THREE.MathUtils.damp(this.cameraHeight, heightOffset, 12, dt);
+    this.cameraLookHeight = THREE.MathUtils.damp(this.cameraLookHeight, lookAnchorY, 12, dt);
     const anchorX = this.playerPos.x + rightX;
-    const anchorY = this.playerPos.y + heightOffset;
+    const anchorY = this.playerPos.y + this.cameraHeight;
     const anchorZ = this.playerPos.z + rightZ;
     const camFloorSupport = this.worldEnv.querySupportFloorAt(
       this.playerPos.x,
@@ -8629,7 +8619,7 @@ export class ApexOpenWorldEngine {
     }
     const lookTarget = this.tmpLookTarget.set(
       anchorX - Math.sin(this.camYaw) * Math.cos(this.camPitch) * 12,
-      this.playerPos.y + lookAnchorY - Math.sin(this.camPitch) * 12,
+      this.playerPos.y + this.cameraLookHeight - Math.sin(this.camPitch) * 12,
       anchorZ - Math.cos(this.camYaw) * Math.cos(this.camPitch) * 12,
     );
     this.camera.lookAt(lookTarget);
@@ -8685,8 +8675,9 @@ export class ApexOpenWorldEngine {
   }
 
   private emitTelemetryIfDue(rawDt: number): void {
-    // Ignore isolated startup shader-compile / background wake spikes so HUD never flashes 0 FPS
-    if (rawDt > 0 && rawDt <= 0.4) {
+    // Include slow rendering during streaming. Otherwise a persistently overloaded
+    // renderer never collects enough samples to leave High.
+    if (this.loadReadyEmitted && rawDt > 0 && rawDt <= 1) {
       this.frameCounter++;
       this.fpsAccum += rawDt;
     }
@@ -8696,7 +8687,7 @@ export class ApexOpenWorldEngine {
       this.fpsAccum = 0;
 
       // Stepped waterfall quality governor (DPR -> Bloom/Sharpen/FXAA -> Shadow Stride -> Animation LOD)
-      if (this.glbs && this.pendingSpawnQueue.length === 0) {
+      if (this.glbs) {
         if (this.qualityGovernor.ingestFpsSample(this.currentFps)) {
           this.applyQualityProfile();
         }

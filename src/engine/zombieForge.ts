@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { relaxZombieSkin } from './zombieSkin';
+import { bindInfectedLeg, plantInfectedFeet } from './zombieGait';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { ZombieArchetype } from './combatMath';
 import type { RealZombieRig, ZombieAnimParams } from './imageCharacterForge';
@@ -61,18 +63,18 @@ const TRIPO_LEAPER_JOINTS: Record<string, V3> = {
   lElbow: [0.20, 0.44, 0.08],
   lWrist: [0.21, 0.23, 0.15],
   lFingers: [0.21, 0.16, 0.21],
-  rShoulder: [-0.22, 0.68, 0.13],
-  rElbow: [-0.22, 0.66, 0.24],
-  rWrist: [-0.21, 0.65, 0.34],
-  rFingers: [-0.20, 0.64, 0.43],
+  rShoulder: [-0.201, 0.664, 0.01],
+  rElbow: [-0.261, 0.62, 0.184],
+  rWrist: [-0.23, 0.594, 0.375],
+  rFingers: [-0.184, 0.566, 0.577],
   lHip: [0.12, 0.40, -0.22],
   lKnee: [0.17, 0.24, -0.20],
-  lAnkle: [0.20, 0.08, -0.35],
-  lToe: [0.21, 0.03, -0.43],
+  lAnkle: [0.145, 0.092, -0.44],
+  lToe: [0.21, 0.03, -0.34],
   rHip: [-0.14, 0.40, -0.23],
   rKnee: [-0.23, 0.24, -0.14],
-  rAnkle: [-0.29, 0.09, -0.20],
-  rToe: [-0.30, 0.04, -0.27],
+  rAnkle: [-0.319, 0.094, -0.274],
+  rToe: [-0.29, 0.025, -0.16],
 };
 
 /** Joint centres in normalised `zombie_shambler_tripo.glb` (`Zombies.glb`, natively facing +Z). */
@@ -111,19 +113,19 @@ export const TRIPO_STALKER_JOINTS: Record<string, V3> = {
   crown: [0.165, 0.985, -0.020],
   lShoulder: [0.185, 0.748, -0.088],
   lElbow: [0.295, 0.715, -0.122],
-  lWrist: [0.355, 0.625, -0.152],
-  lFingers: [0.405, 0.595, -0.175],
+  lWrist: [0.24, 0.555, -0.23],
+  lFingers: [0.174, 0.534, -0.26],
   rShoulder: [-0.165, 0.735, -0.035],
-  rElbow: [-0.245, 0.665, -0.010],
-  rWrist: [-0.325, 0.525, 0.045],
-  rFingers: [-0.375, 0.415, 0.115],
+  rElbow: [-0.33, 0.452, 0.064],
+  rWrist: [-0.315, 0.207, 0.21],
+  rFingers: [-0.319, 0.079, 0.22],
   lHip: [0.145, 0.445, -0.105],
-  lKnee: [0.269, 0.274, -0.043],
+  lKnee: [0.299, 0.23, -0.021],
   lAnkle: [0.323, 0.098, -0.081],
   lToe: [0.368, 0.022, -0.018],
-  rHip: [-0.145, 0.445, -0.055],
-  rKnee: [-0.248, 0.256, 0.078],
-  rAnkle: [-0.229, 0.102, -0.001],
+  rHip: [-0.085, 0.428, -0.105],
+  rKnee: [-0.129, 0.234, -0.062],
+  rAnkle: [-0.149, 0.105, -0.206],
   rToe: [-0.178, 0.022, -0.160],
 };
 
@@ -190,27 +192,37 @@ export function skinTripoZombieGeometry(
   const q = new THREE.Vector3();
   for (let i = 0; i < pos.count; i++) {
     p.fromBufferAttribute(pos, i);
+    // The stalker's hanging hand overlaps the shin in height. Separate
+    // the two by depth so that the arm never stretches with the stride.
+    const hangingHand = joints === TRIPO_STALKER_JOINTS && p.y < 0.39 && p.z > 0.007 && p.x < -0.185;
+    const reachingHand = isLeaper && p.y < 0.52 && p.z > -0.055 && p.x > 0;
+    // The leaper's outstretched fingertips wrap across the face in X.
+    // In depth they lie well beyond its jaw and move with the wrist.
+    const leadArm = isLeaper && p.z > 0.31 && p.y > 0.43 && p.y < 0.78;
     let best = 0;
     for (let b = 0; b < bones.length; b++) {
       const bName = bones[b].name;
-      if (isLeaper && p.y < 0.34 && (bName === 'spine' || bName === 'chest')) {
+      if ((leadArm && (b < 9 || b > 10)) ||
+          (hangingHand && (b < 8 || b > 10)) || (reachingHand && (b < 5 || b > 7))) {
+        dist[b] = 1e6;
+      } else if (isLeaper && p.y < 0.34 && b < 11 && !reachingHand) {
         dist[b] = 1e6;
       } else if (
         isLeaper &&
-        p.x > -0.135 &&
+        !leadArm && p.x > -0.135 &&
         (bName === 'rUpperArm' || bName === 'rForeArm' || bName === 'rHand')
       ) {
         dist[b] = 1e6;
       } else if (isLeaper && p.x < -0.145 && p.z > 0.25 && (bName === 'head' || bName === 'chest')) {
         dist[b] = 1e6;
       } else if (
-        isWidePackZombie &&
-        Math.abs(p.x) < 0.15 &&
+        isWidePackZombie && !hangingHand &&
+        (Math.abs(p.x) < 0.15 || p.y < 0.33) &&
         (bName.includes('Arm') || bName.includes('Hand'))
       ) {
         dist[b] = 1e6;
       } else if (
-        isWidePackZombie &&
+        joints === TRIPO_SHAMBLER_JOINTS &&
         Math.abs(p.x) > 0.29 &&
         p.y > 0.34 &&
         (bName.includes('Thigh') || bName.includes('Shin') || bName === 'hips' || bName === 'spine')
@@ -332,6 +344,7 @@ interface TripoTemplate {
   geometry: THREE.BufferGeometry;
   bounds: THREE.Sphere;
   materials: Record<ZombieArchetype, THREE.Material>;
+  legs: ReturnType<typeof bindInfectedLeg>[];
   joints: Record<string, V3>;
   isLeaperSculpt: boolean;
   sculptVariant: TripoZombieSculptVariant;
@@ -413,6 +426,7 @@ function getTripoTemplate(
       geometry.scale(1 / h, 1 / h, 1 / h);
       if (yawRad !== 0) geometry.rotateY(yawRad);
       skinTripoZombieGeometry(geometry, joints);
+      relaxZombieSkin(geometry, TRIPO_ZOMBIE_BONES.length);
       geometry.computeBoundingSphere();
       const bounds = geometry.boundingSphere!.clone();
       bounds.radius *= 1.6; // room for swinging limbs
@@ -421,6 +435,8 @@ function getTripoTemplate(
         geometry,
         bounds,
         joints,
+        legs: [bindInfectedLeg(geometry, joints, resolvedVariant, 'l'),
+          bindInfectedLeg(geometry, joints, resolvedVariant, 'r')],
         isLeaperSculpt: isAdditiveSculpt,
         sculptVariant: resolvedVariant,
         materials: {
@@ -438,6 +454,8 @@ function getTripoTemplate(
 export interface TripoZombieRig extends RealZombieRig {
   tripo: {
     bones: Record<TripoZombieBoneName, THREE.Bone>;
+    legs: TripoTemplate['legs'];
+    archetype: ZombieArchetype;
     /** World metres per model unit. */
     scale: number;
     isLeaperSculpt?: boolean;
@@ -550,7 +568,7 @@ export function buildTripoZombie(
     hpBarGroup,
     hpBarFill,
     shadowMeshes: [mesh],
-    tripo: { bones, scale, isLeaperSculpt: tpl.isLeaperSculpt, sculptVariant: tpl.sculptVariant },
+    tripo: { bones, scale, legs: tpl.legs, archetype, isLeaperSculpt: tpl.isLeaperSculpt, sculptVariant: tpl.sculptVariant },
   };
 }
 
@@ -575,21 +593,24 @@ export function animateTripoZombie(rig: TripoZombieRig, p: ZombieAnimParams): vo
   const hunger = THREE.MathUtils.clamp(p.hungerReach ?? 0, 0, 1);
   const getUp = THREE.MathUtils.clamp(p.getUpBlend ?? 0, 0, 1);
   const lurk = THREE.MathUtils.clamp(p.lurkLookBlend ?? 0, 0, 1);
-  const twitch = Math.sin(p.time * 4.2 + seed * 3.7) > 0.90 ? Math.sin(p.time * 26 + seed) * 0.075 : 0;
+  const twitch = smooth(Math.sin(p.time * 4.2 + seed * 3.7), 0.84, 1) * Math.sin(p.time * 19 + seed) * 0.065;
   b.head.rotation.z = ((seed % 5) - 2) * 0.04 + twitch;
   b.head.rotation.y = twitch * 0.35 + trackYaw * 0.62;
   b.head.rotation.x = -trackPitch * 0.55;
 
   if (rig.tripo.isLeaperSculpt) {
     if (p.isLeaping) {
-      pivot.position.set(0, 0.14, 0.16);
-      pivot.rotation.x = 0.22;
-      b.spine.rotation.x = -0.18;
-      b.chest.rotation.x = -0.14;
-      b.rUpperArm.rotation.x = -0.45;
-      b.lUpperArm.rotation.x = -0.55;
-      b.lThigh.rotation.x = 0.55;
-      b.rThigh.rotation.x = 0.55;
+      const tuck = smooth(p.verticalSpeed ?? 0, -9, 5);
+      pivot.position.set(0, 0.06 + 0.08 * tuck, 0.11);
+      pivot.rotation.x = 0.08 + 0.14 * tuck;
+      b.spine.rotation.x = -0.08 - 0.12 * tuck;
+      b.chest.rotation.x = -0.09;
+      b.rUpperArm.rotation.x = 0.08 - 0.38 * tuck;
+      b.lUpperArm.rotation.x = -0.61 - 0.51 * tuck;
+      b.lThigh.rotation.x = -0.21 - 0.48 * tuck;
+      b.rThigh.rotation.x = 0.38 * tuck;
+      b.lShin.rotation.x = 0.14 + 0.86 * tuck;
+      b.rShin.rotation.x = 0.16 + 0.62 * tuck;
       return;
     }
     if (p.isRagdolling) {
@@ -617,22 +638,18 @@ export function animateTripoZombie(rig: TripoZombieRig, p: ZombieAnimParams): vo
     const sway = Math.sin(p.time * 1.45 + seed * 2.1);
     const isShamblerSculpt = rig.tripo.sculptVariant === 'shambler';
     const isStalkerSculpt = rig.tripo.sculptVariant === 'stalker';
-    // Grounded stride sink on wide-stance shambler/stalker sculpts so bent swinging legs plant into asphalt instead of floating
-    pivot.position.y =
-      isShamblerSculpt || isStalkerSculpt
-        ? -Math.abs(s) * 0.032 * stride - 0.025 * lurk * calm - 0.28 * getUp
-        : Math.max(0, Math.abs(s) * 0.042 * stride) - 0.025 * lurk * calm - 0.28 * getUp;
     pivot.position.x = sway * 0.018 * calm + s * 0.018 * stride;
-    pivot.rotation.z = -turnBank * 0.14 * stride;
+    b.chest.rotation.z = -turnBank * 0.19 * stride;
     b.spine.rotation.x = 0.04 * breath + 0.09 * Math.sin(phi * 2) * stride + hunger * 0.12 + lurk * 0.10 * calm + 0.38 * getUp;
     b.hips.rotation.y = s * 0.12 * stride + sway * 0.04 * calm;
     b.chest.rotation.y = -s * 0.16 * stride + trackYaw * 0.22;
-    b.lThigh.rotation.x = -s * 0.52 * stride + 0.45 * getUp;
-    b.lShin.rotation.x = Math.max(0, c) * 0.36 * stride + 0.55 * getUp;
-    b.rThigh.rotation.x = s * 0.52 * stride + 0.32 * getUp;
-    b.rShin.rotation.x = Math.max(0, -c) * 0.36 * stride + 0.48 * getUp;
-    b.lUpperArm.rotation.x = -0.35 * c * stride + breath * 0.05 - hunger * 0.48;
-    b.rUpperArm.rotation.x = 0.35 * c * stride - breath * 0.05 - hunger * 0.48;
+    const swing = Math.sin(phi + 0.28) * stride * (0.20 + 0.46 * spd);
+    b.lUpperArm.rotation.x = swing + breath * 0.05 - hunger * 0.48;
+    b.rUpperArm.rotation.x = -swing - breath * 0.05 - hunger * 0.48;
+    b.lForeArm.rotation.x = -0.36 * stride - Math.max(0, -swing) * 0.43;
+    b.rForeArm.rotation.x = -0.32 * stride - Math.max(0, swing) * 0.50;
+    b.lHand.rotation.x = -0.14 * c * stride;
+    b.rHand.rotation.x = 0.14 * c * stride;
     if (isShamblerSculpt) {
       // Fold Zombies.glb's horizontal +X left arm forward & down into a natural shambling/reaching claw posture
       b.lUpperArm.rotation.y = -0.82 - hunger * 0.22 + 0.18 * s * stride;
@@ -643,6 +660,11 @@ export function animateTripoZombie(rig: TripoZombieRig, p: ZombieAnimParams): vo
       b.lUpperArm.rotation.y = -0.38 - hunger * 0.20 + 0.16 * s * stride;
       b.lForeArm.rotation.x = -0.22 * stride - hunger * 0.24;
       b.rForeArm.rotation.x = -0.20 * Math.max(0, -c) * stride - hunger * 0.26;
+    } else {
+      // This sculpt already reaches ahead. Swing from its raised shoulder.
+      b.rUpperArm.rotation.x = 0.31 - 0.52 * swing - 0.25 * hunger;
+      b.rForeArm.rotation.x = -0.14 * stride + 0.075 * c;
+      b.lUpperArm.rotation.x -= 0.27 * stride;
     }
     b.head.rotation.x += -0.06 * breath - 0.08 * stride + lurk * 0.12 * calm - 0.28 * getUp;
     b.head.rotation.y += Math.sin(p.time * 1.1 + seed * 3.1) * 0.16 * (calm + lurk * 0.6);
@@ -651,15 +673,19 @@ export function animateTripoZombie(rig: TripoZombieRig, p: ZombieAnimParams): vo
       const wind = t < 0.26 ? smooth(t, 0, 0.26) : 1 - smooth(t, 0.26, 0.42);
       const slash = smooth(t, 0.24, 0.48) * (1 - smooth(t, 0.66, 1));
       pivot.position.z += 0.24 * slash - 0.05 * wind;
-      b.rUpperArm.rotation.x += -0.82 * wind + 0.46 * slash;
-      b.rForeArm.rotation.x += -0.45 * wind + 0.18 * slash;
-      b.lUpperArm.rotation.x += -0.76 * wind + 0.42 * slash;
-      b.lForeArm.rotation.x += -0.38 * wind + 0.16 * slash;
-      b.rHand.rotation.x += 0.20 * wind - 0.36 * slash;
-      b.lHand.rotation.x += 0.20 * wind - 0.36 * slash;
+      const right = p.clawVariant === 1 ? 0.18 : 1;
+      const left = p.clawVariant === 0 ? 0.18 : 1;
+      const raised = rig.tripo.sculptVariant === 'leaper';
+      b.rUpperArm.rotation.x += right * (raised ? -0.57 * wind + 0.05 * slash : 0.26 * wind - 0.91 * slash);
+      b.rForeArm.rotation.x += right * (-0.42 * wind + 0.09 * slash);
+      b.lUpperArm.rotation.x += left * (0.22 * wind - 0.94 * slash);
+      b.lForeArm.rotation.x += left * (-0.38 * wind + 0.16 * slash);
+      b.rHand.rotation.x += right * (0.20 * wind - 0.36 * slash);
+      b.lHand.rotation.x += left * (0.20 * wind - 0.36 * slash);
       b.chest.rotation.y += (p.clawVariant === 1 ? -1 : 1) * (-0.28 * wind + 0.38 * slash);
       b.spine.rotation.x += -0.10 * wind + 0.26 * slash;
     }
+    plantInfectedFeet(rig, p);
     return;
   }
 
@@ -797,6 +823,7 @@ export function animateTripoZombie(rig: TripoZombieRig, p: ZombieAnimParams): vo
     }
   }
 
+  plantInfectedFeet(rig, p);
   const flinch = THREE.MathUtils.clamp(p.hitFlinch ?? 0, 0, 1);
   if (flinch > 0.01) {
     const fSide = p.hitSide ?? (seed % 2 === 0 ? 1 : -1);

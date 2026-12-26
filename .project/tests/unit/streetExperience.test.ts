@@ -78,6 +78,25 @@ describe('Street rendering', () => {
     lists.dispose();
   });
 
+  it('culls small expensive car batches and keeps their lighter companions in range', () => {
+    const scene = new THREE.Scene();
+    const material = new THREE.MeshBasicMaterial();
+    const bodies = new THREE.InstancedMesh(new THREE.SphereGeometry(2, 24, 24), material, 12);
+    const wheels = new THREE.InstancedMesh(new THREE.BoxGeometry(), material, 12);
+    wheels.userData.detailRange = 190;
+    for (let i = 0; i < bodies.count; i++) {
+      const matrix = new THREE.Matrix4().makeTranslation(0, 0, -22 - i * 100);
+      bodies.setMatrixAt(i, matrix);
+      wheels.setMatrixAt(i, matrix);
+    }
+    scene.add(bodies, wheels);
+    const lists = new CityInstanceVisibility(scene);
+    lists.update(new THREE.PerspectiveCamera(60, 1, 0.5, 24000), 0.42);
+    expect(scene.children.map(o => (o as THREE.InstancedMesh).count)).toEqual([1, 1]);
+    expect(bodies.count).toBe(12);
+    lists.dispose();
+  });
+
   it('refreshes a moving batch when its positions change without camera movement', () => {
     const scene = new THREE.Scene();
     const source = new THREE.InstancedMesh(

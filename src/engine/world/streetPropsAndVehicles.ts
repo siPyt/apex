@@ -459,8 +459,10 @@ export function buildStreetPropsAndAtmosphere(
     glassInst.receiveShadow = true;
 
     const detailInst = new THREE.InstancedMesh(detailGeo, automotiveDetailMat, list.length);
-    detailInst.castShadow = true;
+    detailInst.castShadow = false;
     detailInst.receiveShadow = true;
+    bodyInst.userData.detailRange = glassInst.userData.detailRange = 220;
+    detailInst.userData.detailRange = 118;
 
     list.forEach((vp, idx) => {
       dummy.position.set(vp.x, vp.y, vp.z);
@@ -773,6 +775,9 @@ export function buildStreetPropsAndAtmosphere(
   });
   if (vehicleLightInst.instanceColor) vehicleLightInst.instanceColor.needsUpdate = true;
 
+  for (const part of [vehicleWheelInst, vehicleTrimInst, vehicleLightInst, plateInst, policeDoorInst, cargoBoxInst]) {
+    if (part) part.userData.detailRange = 220;
+  }
   scene.add(vehicleWheelInst, vehicleTrimInst, vehicleLightInst);
 
   // ============================================================================

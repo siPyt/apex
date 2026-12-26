@@ -60,7 +60,7 @@ class VisibleBatch {
     this.streams.push({ source, target, version: -1 });
   }
 
-  update(eye: THREE.Vector3, frustum: THREE.Frustum, refresh: boolean): void {
+  update(eye: THREE.Vector3, frustum: THREE.Frustum, refresh: boolean, detail: number): void {
     const { source, mesh, matrix, bounds } = this;
     if (source.matrixAutoUpdate) source.updateMatrix();
     if (!mesh.matrix.equals(source.matrix)) {
@@ -79,6 +79,7 @@ class VisibleBatch {
     this.previousCount = source.count;
     let count = 0;
     const localBounds = source.geometry.boundingSphere!;
+    const detailRange = source.userData.detailRange as number | undefined;
     for (let i = 0; i < source.count; i++) {
       source.getMatrixAt(i, matrix);
       matrix.premultiply(source.matrix);
@@ -88,12 +89,14 @@ class VisibleBatch {
       const distanceSq = bounds.center.distanceToSquared(eye);
       // Preserve the distant skyline and large spans. Small street detail and
       // moving traffic have a shorter range, even when viewed from a rooftop.
-      const range = this.moving ? 360 : 200 + bounds.radius * 105;
+      const range = detailRange ? detailRange * detail : this.moving ? 340 * detail :
+        bounds.radius < 12 ? (120 + bounds.radius * 35) * detail : 200 + bounds.radius * 105;
       if (distanceSq > range * range) continue;
       // Keep nearby off-camera casters in the sun pass. Pad the frustum so the
       // cached static list also covers small camera movements between refreshes.
       bounds.radius += 14 + Math.sqrt(distanceSq) * 0.16;
-      if (!(mesh.castShadow && distanceSq < 220 * 220) && !frustum.intersectsSphere(bounds)) {
+      const casterRange = (64 + Math.min(120, localBounds.radius * 4)) * detail;
+      if (!(mesh.castShadow && distanceSq < casterRange ** 2) && !frustum.intersectsSphere(bounds)) {
         continue;
       }
       for (const stream of this.streams) {
@@ -128,13 +131,17 @@ export class CityInstanceVisibility {
   private readonly matrix = new THREE.Matrix4();
   private readonly lastEye = new THREE.Vector3(Infinity, 0, 0);
   private readonly lastRotation = new THREE.Quaternion();
-  private readonly lastProjection = new THREE.Matrix4();
+  private lastDetail = 0;
+  private lastFov = 0;
+  private lastAspect = 0;
 
   constructor(scene: THREE.Scene) {
     for (const source of [...scene.children]) {
       if (!(source instanceof THREE.InstancedMesh) || source.children.length) continue;
       const vertices = source.geometry.index ?? source.geometry.attributes.position;
-      if (source.count < 64 || source.count * vertices.count < 18000) continue;
+      // A few dozen detailed parked cars can cost more than thousands of boxes.
+      // Keep the lighter companion batches on the same distance cutoff.
+      if (source.count < 2 || (!source.userData.detailRange && source.count * vertices.count < 18000)) continue;
       const batch = new VisibleBatch(source);
       scene.remove(source);
       scene.add(batch.mesh);
@@ -142,20 +149,23 @@ export class CityInstanceVisibility {
     }
   }
 
-  update(camera: THREE.PerspectiveCamera): void {
+  update(camera: THREE.PerspectiveCamera, detail = 1): void {
     camera.updateMatrixWorld();
     this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.matrix);
     const refresh =
       this.lastEye.distanceToSquared(camera.position) > 100 ||
       this.lastRotation.angleTo(camera.quaternion) > 0.12 ||
-      !this.lastProjection.equals(camera.projectionMatrix);
+      Math.abs(this.lastFov - camera.fov) > 3 || this.lastAspect !== camera.aspect ||
+      detail !== this.lastDetail;
     if (refresh) {
       this.lastEye.copy(camera.position);
       this.lastRotation.copy(camera.quaternion);
-      this.lastProjection.copy(camera.projectionMatrix);
+      this.lastFov = camera.fov;
+      this.lastAspect = camera.aspect;
+      this.lastDetail = detail;
     }
-    for (const batch of this.batches) batch.update(camera.position, this.frustum, refresh);
+    for (const batch of this.batches) batch.update(camera.position, this.frustum, refresh, detail);
   }
 
   dispose(): void {

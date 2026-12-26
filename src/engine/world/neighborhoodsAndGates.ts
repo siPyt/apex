@@ -2176,6 +2176,7 @@ export function buildDiverseBuildingsAndNeighborhoods(
       clearcoat: 0.5,
     });
     const ringInst = new THREE.InstancedMesh(ringGeo, ringMat, balconyRings.length);
+    ringInst.userData.detailRange = 480;
     ringInst.frustumCulled = false;
     ringInst.castShadow = true;
     ringInst.receiveShadow = true;
@@ -2204,6 +2205,8 @@ export function buildDiverseBuildingsAndNeighborhoods(
       side: THREE.DoubleSide,
     });
     const glassRingInst = new THREE.InstancedMesh(glassRingGeo, glassRingMat, cylGlassRings.length);
+    glassRingInst.userData.detailRange = 390;
+    glassRingMat.forceSinglePass = true;
     glassRingInst.frustumCulled = false;
     cylGlassRings.forEach((gr, idx) => {
       dummy.position.set(gr.x, gr.y, gr.z);

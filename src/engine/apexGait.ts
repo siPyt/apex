@@ -1,0 +1,193 @@
+import { MathUtils, Quaternion, Vector3 } from 'three';
+import {
+  type ApexHeroRig, type CalibratedHumanSkeleton, aimCalibratedLimb, poseCalibratedBone,
+} from './imageCharacterForge';
+import { groundStride } from './playerMotion';
+
+const { clamp, damp, lerp, smoothstep } = MathUtils;
+const cycle = Math.PI * 2;
+const lateral = new Vector3(1, 0, 0);
+
+export interface FootStep {
+  travel: number;
+  height: number;
+  pitch: number;
+}
+
+/** Phase zero is heel contact. Match the stance velocity to the pavement. The return
+ * arc has the same tangents at both ends to avoid a pop at toe-off or touchdown. */
+export function sampleFootStep(phase: number, speed: number, out: FootStep): FootStep {
+  const u = MathUtils.euclideanModulo(phase / cycle, 1);
+  const run = smoothstep(speed, 1.45, 3.5);
+  const sprint = smoothstep(speed, 3.65, 10);
+  const stride = speed > 0 ? speed * cycle / groundStride(speed, 1) : 0;
+  const stance = Math.min(lerp(0.56, 0.32, run), 0.81 / Math.max(0.01, stride));
+  const span = stance * stride;
+  const contact = span * 0.44;
+  const heel = -lerp(0.21, 0.065, run);
+  const release = 0.48 + run * 0.35;
+  if (u < stance) {
+    const t = u / stance;
+    out.travel = contact - u * stride;
+    out.pitch = heel * (1 - smoothstep(t, 0, 0.26)) + release * smoothstep(t, 0.57, 1);
+    out.height = 0;
+  } else {
+    const t = (u - stance) / (1 - stance);
+    const lift = Math.sin(Math.PI * t);
+    const fold = Math.sin(Math.PI * Math.pow(t, 0.68));
+    const tangent = Math.min(1.55, stride * (1 - stance));
+    out.travel = contact - span + span * t * t * (3 - 2 * t) -
+      tangent * t * (1 - t) * (1 - 2 * t);
+    out.pitch = lerp(release, heel, smoothstep(t, 0.12, 0.88)) + 0.28 * run * lift;
+    out.height = 0.085 * lift * lift + (run * 0.22 + sprint * 0.095) * fold * fold;
+  }
+  // Rotation is about the ankle, so compensate for the heel and toe lever arms.
+  out.height += Math.max(0, Math.sin(out.pitch) * (out.pitch > 0 ? 0.182 : -0.097)
+    + 0.098 * (Math.cos(out.pitch) - 1));
+  return out;
+}
+
+function bindLeg(hero: ApexHeroRig, left: boolean) {
+  const b = hero.bones;
+  const hip = (left ? b.leftUpLeg : b.rightUpLeg)?.bone;
+  const knee = (left ? b.leftLeg : b.rightLeg)?.bone;
+  const ankle = (left ? b.leftFoot : b.rightFoot)?.bone;
+  if (!hip || !knee || !ankle) return;
+  const inRoot = hero.root.getWorldQuaternion(new Quaternion()).invert();
+  const rest = (bone: typeof hip) => bone.getWorldQuaternion(new Quaternion()).premultiply(inRoot);
+  const origin = (bone: typeof hip) => hero.root.worldToLocal(bone.getWorldPosition(new Vector3()));
+  const shin = origin(ankle).sub(origin(knee));
+  const thigh = origin(knee).sub(origin(hip));
+  return {
+    hip, knee, ankle, sign: left ? 1 : -1, sole: origin(ankle),
+    upper: thigh.length(), lower: shin.length(), thigh: thigh.normalize(), shin: shin.normalize(),
+    upperRest: rest(hip), lowerRest: rest(knee), footRest: rest(ankle),
+    step: { travel: 0, pitch: 0, height: 0 }, floor: 0,
+  };
+}
+
+type Leg = NonNullable<ReturnType<typeof bindLeg>>;
+
+/** Two-bone IK in player space. Resolve the knee forward of the hip/ankle line,
+ * then convert back to bone-local rotations, cancelling torso lean and hip twist. */
+export class ApexGait {
+  private readonly legs;
+  private readonly origin = new Vector3();
+  private readonly direction = new Vector3();
+  private readonly bend = new Vector3();
+  private readonly shin = new Vector3();
+  private readonly target = new Vector3();
+  private readonly parent = new Quaternion();
+  private readonly upper = new Quaternion();
+  private readonly lower = new Quaternion();
+  private readonly foot = new Quaternion();
+  private readonly inverseRoot = new Quaternion();
+  private readonly inverseMatrix;
+  private weight = 0;
+  private strideSpeed = 0;
+  private forward = 1;
+  private side = 0;
+
+  constructor(private readonly hero: ApexHeroRig) {
+    this.inverseMatrix = hero.root.matrixWorld.clone();
+    this.legs = [bindLeg(hero, true), bindLeg(hero, false)];
+  }
+
+  private solve(leg: Leg, pitch: number) {
+    const { hip, knee, ankle, upper: a, lower: b } = leg;
+    hip.updateWorldMatrix(true, false);
+    this.origin.setFromMatrixPosition(hip.matrixWorld).applyMatrix4(this.inverseMatrix);
+    const dir = this.direction.subVectors(this.target, this.origin);
+    const d = clamp(dir.length(), Math.abs(a - b) + 0.001, a + b - 0.0001);
+    dir.normalize();
+    const along = (a * a - b * b + d * d) / (2 * d);
+    const offset = Math.sqrt(Math.max(0, a * a - along * along));
+    const bend = this.bend.set(leg.sign * 0.12 + this.side * 0.18, 0, 1);
+    bend.addScaledVector(dir, -bend.dot(dir)).normalize();
+    this.shin.copy(dir).multiplyScalar(d - along).addScaledVector(bend, -offset).normalize();
+    dir.multiplyScalar(along).addScaledVector(bend, offset).normalize();
+    this.upper.setFromUnitVectors(leg.thigh, dir).multiply(leg.upperRest);
+    this.lower.setFromUnitVectors(leg.shin, this.shin).multiply(leg.lowerRest);
+    this.foot.setFromAxisAngle(lateral, pitch).multiply(leg.footRest);
+    hip.parent!.getWorldQuaternion(this.parent).premultiply(this.inverseRoot).invert();
+    hip.quaternion.copy(this.parent).multiply(this.upper);
+    knee.quaternion.copy(this.upper.invert()).multiply(this.lower);
+    ankle.quaternion.copy(this.lower.invert()).multiply(this.foot);
+  }
+
+  animate(
+    dt: number, phase: number, speed: number, vx: number, vz: number, time: number,
+    air: number, vertical: number, impact: number, yaw: number, pitch: number,
+    leftFloor: number, rightFloor: number,
+  ) {
+    const { root, bones, modelPivot } = this.hero;
+    // Carry the last stride briefly into a sudden stop or a wall contact.
+    this.strideSpeed = Math.max(speed, damp(this.strideSpeed, speed, 13, dt));
+    const run = smoothstep(this.strideSpeed, 1.45, 3.5);
+    const sprint = smoothstep(this.strideSpeed, 3.65, 10);
+    this.weight = damp(this.weight, smoothstep(speed, 0.03, 0.84), 21, dt);
+    const w = this.weight * (1 - air);
+    if (speed > 0.05) {
+      const sin = Math.sin(root.rotation.y), cos = Math.cos(root.rotation.y);
+      this.side = damp(this.side, (vx * cos - vz * sin) / speed, 18, dt);
+      this.forward = damp(this.forward, (vx * sin + vz * cos) / speed, 18, dt);
+    }
+    const breath = Math.sin(time * 1.83) * (1 - w);
+    const drive = Math.cos(phase + 0.39) * w;
+    const stance = 0.5 + 0.5 * Math.cos(2 * phase - 1.38);
+    const sink = lerp(0.081 - 0.047 * stance, 0.016 + 0.086 * stance, run);
+    const sway = 0.012 * Math.sin(time * 0.93) * (1 - w) + 0.027 * w * Math.sin(phase);
+    modelPivot.position.x += sway;
+    modelPivot.position.y -= lerp(0.009 - breath * 0.003, sink, w) + 0.16 * impact;
+    poseCalibratedBone(bones.hips, 0, drive * 0.028, -drive * 0.087);
+    poseCalibratedBone(bones.spineLower, impact * 0.21, -sway * 0.4, drive * 0.06);
+    poseCalibratedBone(bones.spine, 0.022 + breath * 0.012 + impact * 0.22, 0, drive * 0.085);
+    poseCalibratedBone(bones.chest, 0.01 + breath * 0.014 + w * 0.024, 0, drive * 0.063);
+    poseCalibratedBone(bones.neck, -0.048 - impact * 0.15, 0, yaw * 0.28 - drive * 0.035);
+    poseCalibratedBone(bones.head, pitch - 0.07 - run * 0.085 - impact * 0.14, 0,
+      yaw * 0.72 - drive * 0.085 + Math.sin(time * 0.63) * (1 - w) * 0.041);
+    this.poseArms(bones, drive, w, run, sprint, breath, air, impact);
+
+    root.updateWorldMatrix(true, false);
+    this.inverseMatrix.copy(root.matrixWorld).invert();
+    this.inverseRoot.copy(root.quaternion).invert();
+    const rise = smoothstep(vertical, -11, 9);
+    for (const leg of this.legs) {
+      if (!leg) continue;
+      const left = leg.sign > 0;
+      const targetFloor = clamp(left ? leftFloor : rightFloor, -0.16, 0.24);
+      leg.floor = damp(leg.floor, targetFloor, 18, dt);
+      const step = sampleFootStep(phase + (left ? 0 : Math.PI), this.strideSpeed, leg.step);
+      const z = step.travel * w;
+      const x = leg.sign * lerp(0.156, 0.103, w) + this.side * z * 0.46;
+      this.target.set(
+        x, leg.sole.y + 0.003 + step.height * w + leg.floor * (1 - air),
+        leg.sole.z + this.forward * z + leg.sign * (1 - w) * 0.042,
+      );
+      this.target.y += air * (left ? 0.06 + 0.32 * rise : 0.04 + 0.16 * rise);
+      this.target.z += air * (left ? 0.115 : -0.16 - rise * 0.24);
+      this.solve(leg, step.pitch * w + air * (left ? 0.22 : 0.62));
+    }
+  }
+
+  private poseArms(
+    b: CalibratedHumanSkeleton, drive: number, w: number, run: number, sprint: number,
+    breath: number, air: number, impact: number,
+  ) {
+    for (let side = 1; side >= -1; side -= 2) {
+      const left = side > 0;
+      const swing = -side * drive * (0.34 + run * 0.33 + sprint * 0.16);
+      const humerus = swing - 0.09 - run * 0.24 - impact * 0.35 - side * air * 0.42;
+      const forearm = humerus + 0.32 + w * 0.12 + run * 0.99 + air * 0.61 + breath * 0.032;
+      poseCalibratedBone(left ? b.leftShoulder : b.rightShoulder, 0, side * breath * 0.016,
+        drive * 0.065);
+      aimCalibratedLimb(left ? b.leftArm : b.rightArm, b.modelRoot,
+        side * (0.217 + air * 0.25), -Math.cos(humerus), Math.sin(humerus),
+        0, Math.sin(humerus), Math.cos(humerus), 0, 0, 1);
+      aimCalibratedLimb(left ? b.leftForeArm : b.rightForeArm, b.modelRoot,
+        -side * (0.024 + Math.max(0, swing) * 0.34), -Math.cos(forearm), Math.sin(forearm),
+        0, Math.sin(forearm), Math.cos(forearm), 0, 0, 1);
+      poseCalibratedBone(left ? b.leftHand : b.rightHand, 0.13 - swing * 0.085, side * 0.05);
+    }
+  }
+}

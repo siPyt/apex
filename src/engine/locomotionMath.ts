@@ -73,10 +73,28 @@ export function zombieCadenceStep(
   dt: number,
 ): number {
   if (dt <= 0 || actualSpeed <= 0.035) return 0;
-  const strideRate =
-    archetype === 'brute' ? 1.58 : archetype === 'leaper' ? 2.42 : 2.12;
-  const onsetRamp = Math.min(1, actualSpeed / 0.55) * (archetype === 'brute' ? 1.15 : 1.55);
-  return dt * (onsetRamp + actualSpeed * strideRate);
+  const heavy = archetype === 'brute';
+  const feral = archetype === 'leaper';
+  const stride = (heavy ? 1.68 : feral ? 1.12 : 1.33) + Math.min(1, actualSpeed / 6) *
+    (heavy ? 1.94 : feral ? 1.64 : 1.8);
+  const maxHz = heavy ? 1.78 : feral ? 2.58 : 2.32;
+  return dt * 2 * Math.PI * Math.min(maxHz, actualSpeed / stride);
+}
+
+/** Aim short of the target so the feet land in striking range. */
+export function zombiePounce(distance: number, gravity: number) {
+  const duration = Math.max(0.44, Math.min(0.85, 0.29 + distance * 0.04));
+  return {
+    speed: Math.max(0, distance - 1.12) / duration,
+    vertical: 0.5 * gravity * duration,
+  };
+}
+
+/** Brake over the remaining approach distance. Keep a small dead zone at the
+ * goal so a stopped attacker does not continually reverse its feet. */
+export function zombieApproachSpeed(speed: number, distance: number, braking: number) {
+  const remaining = Math.max(0, distance - 0.09);
+  return Math.min(speed, 4.1 * remaining, Math.sqrt(2 * braking * remaining));
 }
 
 export function approachAngle(

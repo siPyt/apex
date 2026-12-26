@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { buildSeatedCarDriver } from './imageCharacterForge';
+import { getSharedVehicleGeometries } from './world/vehicleModels';
 import {
   isMobileTouchGpu,
   PREFERRED_TEXTURE_ANISOTROPY,
@@ -163,6 +164,7 @@ export interface WorldVehicle {
   roadCoord?: number;
   laneIndex?: 0 | 1;
   vehicleKind?: string;
+  trafficLod?: { full: THREE.Object3D; distant: THREE.Group };
   turnGraceTimer?: number;
   turnState?: VehicleTurnState | null;
   brakeHoldTimer?: number;
@@ -252,7 +254,7 @@ export interface ViceCityEnvironment {
  *   Vice Marina, Vice Port Container Terminal, Stockyard, Port Gellhorn Suburbs, Grassrivers Wetlands & Leonida Keys)
  * - Elevated I-95 & I-395 Interstate Highways, Cable-Stayed Bay Causeways & FDOT Green Overhead Guide Signs
  * - 380+ Human-Scale Parked Street Vehicles (1.42m-3.15m SUVs, Vans, Buses, Muscle Cars, Cruisers & Sedans)
- * - Sidewalk Bus Shelters, Lifeguard Towers, Café Umbrellas, Palms & Towering Cumulonimbus Sunset Clouds
+ * - Sidewalk Bus Shelters, Lifeguard Towers, CafÃ© Umbrellas, Palms & Towering Cumulonimbus Sunset Clouds
  * - Glare-free dielectric asphalt & Turquoise South Florida Shallow Lagoon / Gulf Stream Water
  */
 export function createSpatialColliderSolver(cellSize = 80) {
@@ -446,7 +448,50 @@ export function createSpatialColliderSolver(cellSize = 80) {
     };
   };
 
+  const queryCameraSafeFraction = (
+    ax: number,
+    ay: number,
+    az: number,
+    cx: number,
+    cy: number,
+    cz: number,
+  ): number => {
+    // Intersect the whole camera arm with expanded wall boxes. A fixed number
+    // of point probes snapped the camera in large steps and missed thin walls.
+    const dx = cx - ax, dy = cy - ay, dz = cz - az;
+    let nearest = 1;
+    const maxX = Math.floor(Math.max(ax, cx) / cellSize);
+    const maxZ = Math.floor(Math.max(az, cz) / cellSize);
+    for (let ix = Math.floor(Math.min(ax, cx) / cellSize); ix <= maxX; ix++) {
+      for (let iz = Math.floor(Math.min(az, cz) / cellSize); iz <= maxZ; iz++) {
+        const list = spatialCells.get(`${ix}:${iz}`);
+        if (!list) continue;
+        for (const b of list) {
+          if (b.disabled || b.skipCameraCollide) continue;
+          const loY = (b.minY ?? -1) - 0.25;
+          const hiY = b.roofY + 0.25;
+          if (Math.max(ay, cy) < loY || Math.min(ay, cy) > hiY ||
+              Math.max(ax, cx) < b.minX - 0.32 || Math.min(ax, cx) > b.maxX + 0.32 ||
+              Math.max(az, cz) < b.minZ - 0.32 || Math.min(az, cz) > b.maxZ + 0.32) continue;
+          const enter = Math.max(
+            dx ? ((dx > 0 ? b.minX - 0.32 : b.maxX + 0.32) - ax) / dx : -Infinity,
+            dy ? ((dy > 0 ? loY : hiY) - ay) / dy : -Infinity,
+            dz ? ((dz > 0 ? b.minZ - 0.32 : b.maxZ + 0.32) - az) / dz : -Infinity,
+          );
+          const exit = Math.min(
+            dx ? ((dx > 0 ? b.maxX + 0.32 : b.minX - 0.32) - ax) / dx : Infinity,
+            dy ? ((dy > 0 ? hiY : loY) - ay) / dy : Infinity,
+            dz ? ((dz > 0 ? b.maxZ + 0.32 : b.minZ - 0.32) - az) / dz : Infinity,
+          );
+          if (enter <= exit && exit >= 0) nearest = Math.min(nearest, enter);
+        }
+      }
+    }
+    return Math.max(0.22, nearest);
+  };
+
   return {
+    queryCameraSafeFraction,
     spatialCells,
     registerCollider,
     queryBuildingAt,
@@ -460,9 +505,17 @@ export function buildViceCityWorld(
   physicsWorld: CANNON.World,
   deviceTier: DeviceTier = 'desktop',
 ): ViceCityEnvironment {
+  let seed = 42;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  const texLoader = new THREE.TextureLoader();
+
   const cellSize = 80;
   const {
-    spatialCells,
+    queryCameraSafeFraction,
     registerCollider,
     queryBuildingAt,
     querySupportFloorAt,
@@ -493,53 +546,7 @@ export function buildViceCityWorld(
     return null;
   };
 
-  /**
-   *Sweeps from the player shoulder anchor `(ax, ay, az)` to desired camera `(cx, cy, cz)`
-   * so the 3rd-person camera never clips inside buildings when walking narrow alleys or industrial plants!
-   */
-  const queryCameraSafeFraction = (
-    ax: number,
-    ay: number,
-    az: number,
-    cx: number,
-    cy: number,
-    cz: number,
-  ): number => {
-    const steps = 12;
-    for (let i = 1; i <= steps; i++) {
-      const t = i / steps;
-      const sx = ax + (cx - ax) * t;
-      const sy = ay + (cy - ay) * t;
-      const sz = az + (cz - az) * t;
-      const list = spatialCells.get(`${Math.floor(sx / cellSize)}:${Math.floor(sz / cellSize)}`);
-      if (!list) continue;
-      for (const b of list) {
-        if (b.disabled || b.skipCameraCollide) continue;
-        const minY = b.minY ?? -1;
-        if (
-          sy > minY - 0.25 &&
-          sy < b.roofY + 0.25 &&
-          sx > b.minX - 0.32 &&
-          sx < b.maxX + 0.32 &&
-          sz > b.minZ - 0.32 &&
-          sz < b.maxZ + 0.32
-        ) {
-          return Math.max(0.22, (i - 1) / steps);
-        }
-      }
-    }
-    return 1.0;
-  };
-
-  let seed = 42;
-  const rand = () => {
-    seed = (seed * 16807) % 2147483647;
-    return (seed - 1) / 2147483646;
-  };
-
-  const texLoader = new THREE.TextureLoader();
-
-  // 1. Soft Golden-Hour Solar Corona aligned with `LEONIDA_SUN_ELEVATION_DEG` (toned to 0.34 opacity — natural atmospheric glow)
+  // 1. Soft Golden-Hour Solar Corona aligned with `LEONIDA_SUN_ELEVATION_DEG` (toned to 0.34 opacity â€” natural atmospheric glow)
   const sunDir = getLeonidaSunDirection();
   const flare0 = texLoader.load('/assets/textures/lensflare0.png');
   const sunCorona = new THREE.Sprite(
@@ -817,6 +824,9 @@ function ensureSpecialVehicleLightingAssets(): void {
   });
 }
 
+const distantTire = new THREE.CylinderGeometry(0.39, 0.39, 0.29, 10).rotateZ(Math.PI / 2);
+const distantRubber = new THREE.MeshStandardMaterial({ color: 0x15161a });
+
 /**
  * Spawns a Draco-decoded 3D Ferrari Spider with official `ferrari_ao.png` contact shadow,
  * metallic clearcoat reflections, and a seated 3D Civilian Driver!
@@ -939,6 +949,24 @@ export function spawnFerrariVehicle(
     }
   });
 
+  // The detailed convertible includes hundreds of thousands of interior triangles.
+  // Share a light silhouette between traffic instances, including for distant shadows.
+  const distant = new THREE.Group();
+  const { bodyGeo, glassGeo } = getSharedVehicleGeometries('muscle');
+  const shell = new THREE.Mesh(bodyGeo, paintMat);
+  shell.castShadow = true;
+  distant.add(shell, new THREE.Mesh(glassGeo, glassMat));
+  for (const x of [-0.99, 0.99]) {
+    for (const z of [-1.5, 1.5]) {
+      const wheel = new THREE.Mesh(distantTire, distantRubber);
+      wheel.position.set(x, 0.39, z);
+      distant.add(wheel);
+    }
+  }
+  distant.scale.set(1, 0.88, 0.98);
+  distant.visible = false;
+  chassisGroup.add(distant);
+
   // Insert clean Y-steering pivots around Ferrari front wheels (`wheel_fl`, `wheel_fr`)
   const frontWheelPivots: THREE.Group[] = [];
   for (const fw of frontWheelNodes) {
@@ -1047,6 +1075,7 @@ export function spawnFerrariVehicle(
     baseSpeed,
     halfHeight: 0.58,
     vehicleKind: 'ferrari',
+    trafficLod: { full: carClone, distant },
     turnGraceTimer: 0,
     policeStrobe,
     chassisGroup,
@@ -1073,7 +1102,7 @@ let sharedSwatBlueStrobeMat: THREE.MeshBasicMaterial | null = null;
 
 /**
  * Procedural Tactical Ballistic-Steel PBR Material for `swat_vehicle_tripo.glb`
- * (authored with front bull-bar at `-X`, rear troop double-doors at `+X`, height `+Y` `0..0.459`, width `±Z`).
+ * (authored with front bull-bar at `-X`, rear troop double-doors at `+X`, height `+Y` `0..0.459`, width `Â±Z`).
  * Separates matte charcoal ballistic armor, reflective solar-tinted armored windshields & gun-ports,
  * vulcanized off-road tires + gunmetal beadlock hubs, crisp white VCPD // S.W.A.T. flank striping,
  * and blazing xenon bull-bar LED headlights & crimson LED brake lamps (100% GLSL ES 3.00 NaN-safe).
@@ -1296,7 +1325,7 @@ export function spawnSwatBearcatVehicle(
 
   const paintMat = createSwatBearcatArmorMaterial();
   const apcClone = swatVehicleGltf.scene.clone(true);
-  // Raw model has front bull-bar at -X (len 1.0), roof at +Y (0.459), hull width ±Z (0.492):
+  // Raw model has front bull-bar at -X (len 1.0), roof at +Y (0.459), hull width Â±Z (0.492):
   // Rotate +PI/2 around Y so front bull-bar points to +Z forward (6.55m long x 2.82m tall x 2.45m hull wide)!
   apcClone.scale.set(6.55, 6.15, 4.98);
   apcClone.rotation.y = Math.PI / 2;

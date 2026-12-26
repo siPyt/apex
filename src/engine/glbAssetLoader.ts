@@ -69,7 +69,12 @@ let lastCoreProgress: CoreGLBProgress = {
   label: 'CORE RIGS',
 };
 let sharedLoader: GLTFLoader | null = null;
-let extendedStreamPromise: Promise<void> | null = null;
+interface AssetStages {
+  street: Promise<void>;
+  architecture: Promise<void>;
+  districts: Promise<void>;
+}
+const streams = new WeakMap<LoadedGameGLBs, AssetStages>();
 
 function getSharedGLTFLoader(): GLTFLoader {
   if (sharedLoader) return sharedLoader;
@@ -295,11 +300,7 @@ export function loadCoreGLBAssets(
   return cachedCorePromise;
 }
 
-/**
- * Stage 2 (Background World Streaming): Streams all secondary SWAT/zombie/civilian rigs,
- * 6 extra street vehicle models, 12 architectural buildings & restaurants, and 6 horizon
- * skyline districts smoothly in the background while gameplay is already running at 60 FPS!
- */
+/** Notify each engine as soon as a stage is ready, including after a remount. */
 export function streamExtendedGLBAssets(
   glbs: LoadedGameGLBs,
   callbacks: ProgressiveGLBCallbacks = {},
@@ -311,8 +312,9 @@ export function streamExtendedGLBAssets(
   const workerConcurrency = isPhone ? 1 : isTablet ? 2 : 4;
   const delayMs = isPhone ? 75 : isTablet ? 35 : 0;
 
-  if (!extendedStreamPromise) {
-    extendedStreamPromise = (async () => {
+  let stages = streams.get(glbs);
+  if (!stages) {
+    const street = (async () => {
       // Wave A: Immediate street characters & vehicles (phone & tablet skip unused heavyweight Michelle/Soldier duplicates)
       const waveATasks: Array<() => Promise<void>> = isPhone
         ? [
@@ -347,6 +349,8 @@ export function streamExtendedGLBAssets(
                 ]),
           ];
       await runBoundedQueue(waveATasks, workerConcurrency, delayMs);
+    })();
+    const architecture = street.then(async () => {
 
       // Wave B: Modern Glass Skyscrapers + Restaurants (phone loads 3, tablet loads 5 low-VRAM variants, desktop loads all 9)
       const glassIndices = isPhone ? [0, 2, 3] : isTablet ? [0, 1, 2, 3, 4] : [0, 1, 2, 3, 4, 5, 6, 7, 8];
@@ -367,6 +371,8 @@ export function streamExtendedGLBAssets(
               ]),
       ];
       await runBoundedQueue(waveBTasks, workerConcurrency, delayMs);
+    });
+    const districts = architecture.then(async () => {
 
       // Wave C: Far horizon skyline districts
       const waveCTasks: Array<() => Promise<void>> = [
@@ -381,12 +387,14 @@ export function streamExtendedGLBAssets(
           : [async () => { glbs.npcLineupTripo = await loadOptionalGlb('/assets/models/npc_lineup_tripo.glb'); }]),
       ];
       await runBoundedQueue(waveCTasks, isPhone ? 1 : isTablet ? 2 : 3, delayMs);
-    })();
+    });
+    stages = { street, architecture, districts };
+    streams.set(glbs, stages);
   }
 
-  return extendedStreamPromise.then(() => {
-    callbacks.onStreetFleetReady?.(glbs);
-    callbacks.onArchitectureReady?.(glbs);
-    callbacks.onDistrictsReady?.(glbs);
-  });
+  return Promise.all([
+    stages.street.then(() => callbacks.onStreetFleetReady?.(glbs)),
+    stages.architecture.then(() => callbacks.onArchitectureReady?.(glbs)),
+    stages.districts.then(() => callbacks.onDistrictsReady?.(glbs)),
+  ]).then(() => undefined);
 }

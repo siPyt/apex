@@ -157,6 +157,12 @@ export function getQualityProfile(
   };
 }
 
+/** Integrated laptop GPUs can score highly on the small benchmark scene but
+ * share memory bandwidth with the CPU in the full city. */
+export function isBudgetGpu(label: string): boolean {
+  return /swiftshader|llvmpipe|software|basic render|intel.*(iris|uhd|hd graphics)/i.test(label);
+}
+
 function classifyFallbackHeuristic(
   gpuString: string | undefined,
   formFactor: DeviceFormFactor,
@@ -166,13 +172,7 @@ function classifyFallbackHeuristic(
   const gpu = (gpuString ?? '').toLowerCase();
 
   if (
-    gpu.includes('swiftshader') ||
-    gpu.includes('llvmpipe') ||
-    gpu.includes('software') ||
-    gpu.includes('basic render') ||
-    gpu.includes('hd graphics 4') ||
-    gpu.includes('hd graphics 5') ||
-    gpu.includes('uhd graphics 60') ||
+    isBudgetGpu(gpu) ||
     gpu.includes('mali-t') ||
     gpu.includes('mali-g5') ||
     gpu.includes('mali-4') ||
@@ -247,7 +247,7 @@ export async function detectHardwareQualityTier(
 
     const label = res.gpu ? res.gpu.toUpperCase() : `${options.formFactor.toUpperCase()} GPU`;
 
-    if (res.type === 'BLOCKLISTED' || res.type === 'WEBGL_UNSUPPORTED') {
+    if (isBudgetGpu(label) || res.type === 'BLOCKLISTED' || res.type === 'WEBGL_UNSUPPORTED') {
       return { tier: 'low', gpuLabel: label, rawTier: 0, source: res.type };
     }
 
@@ -454,6 +454,14 @@ export class QualityGovernor {
 
     const isPhone = this.formFactor === 'phone';
     const isMobile = this.formFactor !== 'desktop';
+    // Don't spend tens of seconds stepping through resolution changes at single-digit FPS.
+    if (fps < 18 && this.autoTier !== 'low' && this.warmupSamples >= 2) {
+      this.autoTier = 'low';
+      this.fineDprMultiplier = 1;
+      this.cooldownSamples = 4;
+      this.lowFpsStreak = this.highFpsStreak = 0;
+      return true;
+    }
     const warmupReq = isPhone ? 3 : isMobile ? 4 : 6;
     if (this.warmupSamples < warmupReq) {
       this.warmupSamples++;
