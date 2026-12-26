@@ -953,9 +953,11 @@ function getVehicleGlassDetailTexture(): THREE.CanvasTexture | null {
     (ctx, w, h) => {
       // Deep solar-tinted blue-black automotive glass base
       const g = ctx.createLinearGradient(0, 0, 0, h);
-      g.addColorStop(0, '#070e15');
-      g.addColorStop(0.55, '#0c1621');
-      g.addColorStop(1, '#101d29');
+      g.addColorStop(0, '#7093aa');
+      g.addColorStop(0.32, '#455d74');
+      g.addColorStop(0.56, '#273c53');
+      g.addColorStop(0.61, '#1a2736');
+      g.addColorStop(1, '#243643');
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, w, h);
 
@@ -1117,7 +1119,6 @@ let cachedTrimMat: THREE.MeshStandardMaterial | null = null;
 let cachedChromeMat: THREE.MeshStandardMaterial | null = null;
 let cachedPoliceWhiteMat: THREE.MeshStandardMaterial | null = null;
 let cachedCargoBoxMat: THREE.MeshStandardMaterial | null = null;
-let cachedBusStripeMat: THREE.MeshStandardMaterial | null = null;
 let cachedPlateMat: THREE.MeshStandardMaterial | null = null;
 let cachedHeadlightMat: THREE.MeshBasicMaterial | null = null;
 let cachedDrlMat: THREE.MeshBasicMaterial | null = null;
@@ -1129,7 +1130,6 @@ let cachedTrafficAOMat: THREE.MeshBasicMaterial | null = null;
 const cachedTrafficAOGeoMap = new Map<ParkedVehicleKind, THREE.PlaneGeometry>();
 let cachedTurnAmberMat: THREE.MeshBasicMaterial | null = null;
 let cachedUnitBox: THREE.BoxGeometry | null = null;
-let cachedExhaustCylGeo: THREE.CylinderGeometry | null = null;
 
 export interface SharedAutomotiveMaterials {
   paintMat: THREE.MeshPhysicalMaterial;
@@ -1169,10 +1169,6 @@ export function ensureSharedDrivingMaterials(): void {
   const bodyMaps = getVehicleBodyDetailMaps();
   const glassTex = getVehicleGlassDetailTexture();
   if (!cachedUnitBox) cachedUnitBox = new THREE.BoxGeometry(1, 1, 1);
-  if (!cachedExhaustCylGeo) {
-    cachedExhaustCylGeo = new THREE.CylinderGeometry(1, 1, 1, 12);
-    cachedExhaustCylGeo.rotateX(Math.PI / 2);
-  }
   if (!cachedWheelMat) {
     cachedWheelMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -1186,8 +1182,8 @@ export function ensureSharedDrivingMaterials(): void {
       color: 0xffffff,
       map: glassTex,
       vertexColors: true,
-      metalness: 0.14,
-      roughness: 0.03,
+      metalness: 0.26,
+      roughness: 0.135,
       ior: 1.52,
       reflectivity: 0.95,
       clearcoat: isMobileTouchGpu() ? 0 : 1.0,
@@ -1223,7 +1219,6 @@ export function ensureSharedDrivingMaterials(): void {
       metalness: 0.38,
     });
   }
-  if (!cachedBusStripeMat) cachedBusStripeMat = new THREE.MeshStandardMaterial({ color: 0x164e78, roughness: 0.35, metalness: 0.28 });
   if (!cachedPlateMat) {
     cachedPlateMat = new THREE.MeshStandardMaterial({
       color: 0xf8fafc,
@@ -1410,7 +1405,7 @@ export function buildVehicleDetailLayout(kind: ParkedVehicleKind): {
   }
 
   // 2. Sculpted Multi-Slat Honeycomb Front Grille + Chrome Surround & Louver Bars + Front/Rear Plates
-  const grilleY = spec.groundClear + 0.27;
+  const grilleY = spec.groundClear + (kind === 'suv' || kind === 'pickup' ? 0.42 : 0.33);
   const grilleH = kind === 'suv' || kind === 'pickup' || kind === 'boxtruck' ? 0.44 : 0.26;
   trim.push({ x: 0, y: grilleY, z: len * 0.491, w: w * 0.56, h: grilleH, d: 0.07, role: 'dark_trim' });
   trim.push({ x: 0, y: grilleY + grilleH * 0.48, z: len * 0.497, w: w * 0.57, h: 0.026, d: 0.035, role: 'chrome' });
@@ -1606,10 +1601,31 @@ export function buildVehicleDetailLayout(kind: ParkedVehicleKind): {
     lights.push({ x: 0, y: spec.height - 0.30, z: len * 0.493, w: 1.68, h: 0.26, d: 0.065, role: 'bus_route' });
   }
 
+  // The end caps curve 20 mm beyond half-length. Layer the lamps, grilles
+  // and plates on the actual fascia instead of burying them inside the car.
+  const nose = len * 0.5;
+  for (const part of trim) {
+    const end = Math.sign(part.z);
+    if (part.role === 'plate') {
+      part.z = end * (nose + 0.045);
+    } else if (part.role === 'dark_trim' && Math.abs(part.z) >= len * 0.469 && part.d <= 0.08) {
+      part.z = end * (nose - 0.004);
+    } else if (part.role === 'chrome' && Math.abs(part.z) >= len * 0.48 && part.d <= 0.045) {
+      part.z = end * (nose + 0.024);
+    }
+  }
+  for (const light of lights) {
+    if (Math.abs(light.z) > len * 0.46) light.z = Math.sign(light.z) * (nose + 0.015);
+  }
   return { trim, lights };
 }
 
 const cachedMergedDetailGeos = new Map<ParkedVehicleKind, THREE.BufferGeometry>();
+const drivingTrim = new Map<ParkedVehicleKind, THREE.BufferGeometry>();
+
+function isFixedTrim(part: VehicleDetailPartBox): boolean {
+  return part.role === 'dark_trim' || part.role === 'chrome' || part.role === 'bus_stripe';
+}
 let cachedMergedDetailMat: THREE.MeshStandardMaterial | null = null;
 
 function getDetailRoleVertexColor(role: VehicleDetailRole): [number, number, number] {
@@ -1641,7 +1657,7 @@ function getDetailRoleVertexColor(role: VehicleDetailRole): [number, number, num
       return [0.98, 0.66, 0.08];
     case 'dark_trim':
     default:
-      return [0.07, 0.08, 0.10];
+      return [0.014, 0.018, 0.026];
   }
 }
 
@@ -1656,7 +1672,12 @@ export function getSharedMergedVehicleDetailGeometry(kind: ParkedVehicleKind): T
   if (geo) return geo;
 
   const layout = buildVehicleDetailLayout(kind);
-  const allParts = [...layout.trim, ...layout.lights];
+  geo = mergeVehicleBoxes([...layout.trim, ...layout.lights]);
+  cachedMergedDetailGeos.set(kind, geo);
+  return geo;
+}
+
+function mergeVehicleBoxes(allParts: VehicleDetailPartBox[]) {
   const boxTemplate = new THREE.BoxGeometry(1, 1, 1);
   const srcPos = boxTemplate.attributes.position as THREE.BufferAttribute;
   const srcNorm = boxTemplate.attributes.normal as THREE.BufferAttribute;
@@ -1693,13 +1714,12 @@ export function getSharedMergedVehicleDetailGeometry(kind: ParkedVehicleKind): T
   }
   boxTemplate.dispose();
 
-  geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.setIndex(new THREE.BufferAttribute(indices, 1));
-  cachedMergedDetailGeos.set(kind, geo);
-  return geo;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
+  return geometry;
 }
 
 export function getSharedMergedVehicleDetailMaterial(): THREE.MeshStandardMaterial {
@@ -1823,30 +1843,24 @@ export function spawnSculptedDrivingVehicle(
   const taillightMat = new THREE.MeshBasicMaterial({ color: 0x7a0d1b });
   let policeStrobe: { left: THREE.Mesh; right: THREE.Mesh } | undefined;
 
+  // Static trim shares one buffer per vehicle type. Plates, paint, liveries
+  // and moving lamps keep their own textures and independent animation.
+  let trim = drivingTrim.get(kind);
+  if (!trim) {
+    trim = mergeVehicleBoxes(detailLayout.trim.filter(isFixedTrim));
+    drivingTrim.set(kind, trim);
+  }
+  const fascia = new THREE.Mesh(trim, getSharedMergedVehicleDetailMaterial());
+  fascia.receiveShadow = true;
+  chassisGroup.add(fascia);
   for (const part of detailLayout.trim) {
-    const isExhaust = part.role === 'chrome' && part.z < -spec.length * 0.45 && part.y < spec.groundClear + 0.1;
-    const geom = isExhaust ? cachedExhaustCylGeo! : cachedUnitBox!;
-    const mat =
-      part.role === 'chrome'
-        ? cachedChromeMat!
-        : part.role === 'body_paint'
-          ? paintMat
-          : part.role === 'police_door'
-            ? cachedPoliceWhiteMat!
-            : part.role === 'cargo_box'
-              ? cachedCargoBoxMat!
-              : part.role === 'bus_stripe'
-                ? cachedBusStripeMat!
-                : part.role === 'plate'
-                  ? cachedPlateMat!
-                  : cachedTrimMat!;
-    const pm = new THREE.Mesh(geom, mat);
+    if (isFixedTrim(part)) continue;
+    const mat = part.role === 'body_paint' ? paintMat
+      : part.role === 'police_door' ? cachedPoliceWhiteMat!
+      : part.role === 'cargo_box' ? cachedCargoBoxMat! : cachedPlateMat!;
+    const pm = new THREE.Mesh(cachedUnitBox!, mat);
     pm.position.set(part.x, part.y, part.z);
-    if (isExhaust) {
-      pm.scale.set(part.w * 0.5, part.h * 0.5, part.d);
-    } else {
-      pm.scale.set(part.w, part.h, part.d);
-    }
+    pm.scale.set(part.w, part.h, part.d);
     if (part.role === 'cargo_box') pm.castShadow = true;
     chassisGroup.add(pm);
   }
@@ -1894,11 +1908,11 @@ export function spawnSculptedDrivingVehicle(
         ? 1.05
         : 0.82;
   const leftSignalMesh = new THREE.Mesh(cachedUnitBox!, cachedTurnAmberMat!);
-  leftSignalMesh.position.set(spec.width * 0.35, tailY, -spec.length * 0.481);
+  leftSignalMesh.position.set(spec.width * 0.35, tailY, -spec.length * 0.5 - 0.046);
   leftSignalMesh.scale.set(0.11, 0.09, 0.07);
   leftSignalMesh.visible = false;
   const rightSignalMesh = new THREE.Mesh(cachedUnitBox!, cachedTurnAmberMat!);
-  rightSignalMesh.position.set(-spec.width * 0.35, tailY, -spec.length * 0.481);
+  rightSignalMesh.position.set(-spec.width * 0.35, tailY, -spec.length * 0.5 - 0.046);
   rightSignalMesh.scale.set(0.11, 0.09, 0.07);
   rightSignalMesh.visible = false;
   chassisGroup.add(leftSignalMesh, rightSignalMesh);

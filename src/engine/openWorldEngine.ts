@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
+import { prepareOpeningView } from './sceneWarmup';
 import { Capacitor } from '@capacitor/core';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -567,6 +568,7 @@ export class ApexOpenWorldEngine {
   private paused = false;
   private awaitingReadyRender = false;
   private loadReadyEmitted = false;
+  private openingPhase: 'population' | 'materials' | 'compiling' | 'ready' = 'population';
   private webglContextLost = false;
   private clock = new THREE.Clock();
   private telemetryTimer = 0;
@@ -1320,8 +1322,8 @@ export class ApexOpenWorldEngine {
         this.flamingos = spawnSouthBeachFlamingos(glbs.flamingo, this.scene);
 
         this.reportLoadProgress(0.95, 'COMPILING GPU SHADERS & RENDERING LEONIDA');
-        // Compile only the visible materials in the first real frame. Compiling the
-        // whole city here also compiles hidden fallback rigs and distant interiors.
+        // End the initial batch here. Background districts may keep arriving.
+        this.pendingSpawnQueue.push(() => { this.openingPhase = 'materials'; });
         this.awaitingReadyRender = true;
 
         this.callbacks.onAnnouncement(
@@ -4430,7 +4432,8 @@ export class ApexOpenWorldEngine {
   private animate = (): void => {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.animate);
-    if ((!this.glbs && !this.loadReadyEmitted) || document.hidden || this.webglContextLost ||
+    if ((!this.glbs && !this.loadReadyEmitted) || this.openingPhase === 'compiling' ||
+        document.hidden || this.webglContextLost ||
         (this.paused && !this.awaitingReadyRender)) {
       this.clock.getDelta();
       return;
@@ -4444,8 +4447,9 @@ export class ApexOpenWorldEngine {
     this.animTick++;
 
     // Frame-sliced progressive spawn queue with strict per-frame ms budget so heavy building/district tasks never hitch gameplay
-    const spawnBatchCap = this.qualityProfile.tier === 'low' ? 2 : this.isMobileDevice ? 3 : 5;
-    const spawnBudgetMs = this.qualityProfile.tier === 'low' ? 1.6 :
+    const populating = this.awaitingReadyRender && this.openingPhase === 'population';
+    const spawnBatchCap = populating ? 10 : this.qualityProfile.tier === 'low' ? 2 : this.isMobileDevice ? 3 : 5;
+    const spawnBudgetMs = populating ? 10 : this.qualityProfile.tier === 'low' ? 1.6 :
       this.isMobileDevice ? 2.2 : 3;
     const spawnStartMs = performance.now();
     for (let s = 0; s < spawnBatchCap && this.pendingSpawnQueue.length > 0; s++) {
@@ -4455,6 +4459,7 @@ export class ApexOpenWorldEngine {
     }
 
     const rawDt = this.clock.getDelta();
+    if (this.awaitingReadyRender && this.openingPhase === 'population') return;
     const dt = Math.min(0.05, Math.max(0.001, rawDt));
     this.elapsedTotal += dt;
     setWorldShaderTime(this.elapsedTotal);
@@ -4509,6 +4514,14 @@ export class ApexOpenWorldEngine {
       this.qualityProfile.tier === 'medium' ? 0.78 : 1;
     this.cityVisibility.update(this.camera, detail);
     this.updateImportedDistrictVisibility(dt);
+    if (this.openingPhase === 'materials') {
+      this.openingPhase = 'compiling';
+      const target = this.qualityProfile.tier === 'low' ? null : this.composer?.readBuffer ?? null;
+      void prepareOpeningView(this.renderer, this.scene, this.camera, target)
+        .catch(error => console.warn('Preparing the first view failed. Continuing with normal rendering.', error))
+        .finally(() => { this.openingPhase = 'ready'; });
+      return;
+    }
 
     this.worldEnv.waterNormals.offset.x += dt * 0.022;
     this.worldEnv.waterNormals.offset.y += dt * 0.015;
