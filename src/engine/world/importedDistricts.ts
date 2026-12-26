@@ -15,7 +15,7 @@ export interface ImportedDistrictSpec {
   x: number;
   z: number;
   footprint: number;
-  yaw: number;
+  streetY: number;
   tier: DeviceTier;
 }
 
@@ -28,7 +28,7 @@ export const IMPORTED_DISTRICTS: readonly ImportedDistrictSpec[] = [
     x: -6400,
     z: -5000,
     footprint: 2100,
-    yaw: 0.1,
+    streetY: 14,
     tier: 'phone',
   },
   {
@@ -39,7 +39,7 @@ export const IMPORTED_DISTRICTS: readonly ImportedDistrictSpec[] = [
     x: 4800,
     z: -6500,
     footprint: 2150,
-    yaw: -0.18,
+    streetY: 0.2,
     tier: 'phone',
   },
   {
@@ -50,7 +50,7 @@ export const IMPORTED_DISTRICTS: readonly ImportedDistrictSpec[] = [
     x: -3600,
     z: -8000,
     footprint: 2050,
-    yaw: 0.06,
+    streetY: 484,
     tier: 'phone',
   },
   {
@@ -61,7 +61,7 @@ export const IMPORTED_DISTRICTS: readonly ImportedDistrictSpec[] = [
     x: 5000,
     z: 1700,
     footprint: 1850,
-    yaw: 0.23,
+    streetY: 0.2,
     tier: 'phone',
   },
   {
@@ -72,7 +72,7 @@ export const IMPORTED_DISTRICTS: readonly ImportedDistrictSpec[] = [
     x: -700,
     z: -8500,
     footprint: 2450,
-    yaw: -0.05,
+    streetY: 535,
     tier: 'phone',
   },
   {
@@ -83,7 +83,7 @@ export const IMPORTED_DISTRICTS: readonly ImportedDistrictSpec[] = [
     x: -8200,
     z: 100,
     footprint: 1800,
-    yaw: 0.32,
+    streetY: 0.2,
     tier: 'phone',
   },
   {
@@ -94,7 +94,7 @@ export const IMPORTED_DISTRICTS: readonly ImportedDistrictSpec[] = [
     x: -5000,
     z: -2200,
     footprint: 1850,
-    yaw: -0.14,
+    streetY: 638,
     tier: 'tablet',
   },
   {
@@ -105,7 +105,7 @@ export const IMPORTED_DISTRICTS: readonly ImportedDistrictSpec[] = [
     x: 3600,
     z: -3000,
     footprint: 1460,
-    yaw: 0.12,
+    streetY: 19,
     tier: 'tablet',
   },
   {
@@ -116,7 +116,7 @@ export const IMPORTED_DISTRICTS: readonly ImportedDistrictSpec[] = [
     x: -2500,
     z: -4300,
     footprint: 1850,
-    yaw: -0.22,
+    streetY: 325,
     tier: 'tablet',
   },
   {
@@ -127,7 +127,7 @@ export const IMPORTED_DISTRICTS: readonly ImportedDistrictSpec[] = [
     x: 4200,
     z: 2800,
     footprint: 1600,
-    yaw: 0.04,
+    streetY: 0.2,
     tier: 'tablet',
   },
   {
@@ -138,7 +138,7 @@ export const IMPORTED_DISTRICTS: readonly ImportedDistrictSpec[] = [
     x: 800,
     z: -5200,
     footprint: 1980,
-    yaw: 0.19,
+    streetY: 185,
     tier: 'tablet',
   },
   {
@@ -149,7 +149,7 @@ export const IMPORTED_DISTRICTS: readonly ImportedDistrictSpec[] = [
     x: -6500,
     z: 2000,
     footprint: 1650,
-    yaw: -0.28,
+    streetY: 56,
     tier: 'tablet',
   },
   {
@@ -160,7 +160,7 @@ export const IMPORTED_DISTRICTS: readonly ImportedDistrictSpec[] = [
     x: -7800,
     z: -2600,
     footprint: 1900,
-    yaw: 0.26,
+    streetY: 78,
     tier: 'desktop',
   },
   {
@@ -171,7 +171,7 @@ export const IMPORTED_DISTRICTS: readonly ImportedDistrictSpec[] = [
     x: 6000,
     z: -1500,
     footprint: 1850,
-    yaw: -0.08,
+    streetY: 0.2,
     tier: 'desktop',
   },
   {
@@ -182,7 +182,7 @@ export const IMPORTED_DISTRICTS: readonly ImportedDistrictSpec[] = [
     x: -5200,
     z: -6900,
     footprint: 1900,
-    yaw: 0.16,
+    streetY: 535,
     tier: 'desktop',
   },
   {
@@ -193,7 +193,7 @@ export const IMPORTED_DISTRICTS: readonly ImportedDistrictSpec[] = [
     x: 5600,
     z: 3100,
     footprint: 1650,
-    yaw: -0.2,
+    streetY: 0.2,
     tier: 'desktop',
   },
   {
@@ -204,7 +204,7 @@ export const IMPORTED_DISTRICTS: readonly ImportedDistrictSpec[] = [
     x: 1900,
     z: -3500,
     footprint: 1900,
-    yaw: 0.09,
+    streetY: 0.2,
     tier: 'desktop',
   },
   {
@@ -215,10 +215,30 @@ export const IMPORTED_DISTRICTS: readonly ImportedDistrictSpec[] = [
     x: -7800,
     z: 3000,
     footprint: 1680,
-    yaw: 0.31,
+    streetY: 45,
     tier: 'desktop',
   },
 ];
+
+/** The street grid, shoreline, traffic and building foundations share a single survey. */
+export const BLOCK = 100;
+
+export function districtRadius(spec: ImportedDistrictSpec): number {
+  return Math.round(spec.footprint / 400) * BLOCK;
+}
+
+export const DISTRICT_SITES = IMPORTED_DISTRICTS.map(spec => ({
+  ...spec,
+  half: districtRadius(spec) + 22,
+}));
+
+export function districtAt(x: number, z: number) {
+  if (Math.abs(x) < 2650 && z > -2800) return undefined;
+  for (const site of DISTRICT_SITES) {
+    if (Math.abs(x - site.x) <= site.half && Math.abs(z - site.z) <= site.half) return site;
+  }
+  return undefined;
+}
 
 const TIER_RANK: Record<DeviceTier, number> = {
   phone: 0,

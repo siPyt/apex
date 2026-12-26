@@ -97,10 +97,12 @@ import {
 import { type FootstepSurface, soundFX } from './audioSynth';
 import { GrittyLightningSystem } from './lightningFX';
 import {
-  ImportedDistrictAsset,
-  type ImportedDistrictSpec,
+  IMPORTED_DISTRICTS,
+  districtAt,
   getImportedDistrictsForTier,
 } from './world/importedDistricts';
+import { flightFov, flightSpeed, flightStep } from './flight';
+import { buildDistrict, districtMaterials } from './world/buildDistrict';
 import {
   type PoliceTacticalState,
   approachAngle,
@@ -152,7 +154,6 @@ import {
 import {
   setWorldShaderTime,
   setWorldWindStrength,
-  sharedCityNightGlowUniform,
 } from './world/worldMaterials';
 
 /**
@@ -420,25 +421,13 @@ export class ApexOpenWorldEngine {
   private readonly nextZombieVariant: Record<ZombieArchetype, number> = { sprinter: 0, leaper: 0, brute: 0 };
   private civilianRigPool: CivilianExactRig[] = [];
   private pendingSpawnQueue: Array<() => void> = [];
-  private importedDistrictRoots: Array<{
-    root: THREE.Group;
-    x: number;
-    z: number;
-    footprint: number;
-  }> = [];
+  private readonly importedDistrictRoots: Array<ReturnType<typeof buildDistrict>> = [];
+  private readonly districtKit = districtMaterials();
   private districtVisibilityTimer = 0;
   private parkedAssetGrid = new Map<number, LiftableWorldAsset[]>();
   private liftableAssetGrid = new Map<number, LiftableWorldAsset[]>();
   private destructibleGrid = new Map<number, DestructibleProp[]>();
   private walkInDoors: DestructibleProp[] = [];
-  private cachedDistrictProfiles = new Map<
-    ImportedDistrictAsset,
-    {
-      box: THREE.Box3;
-      streetLocalY: number;
-      towerCells: Array<{ lx: number; lz: number; halfW: number; halfD: number; relPeakY: number }>;
-    }
-  >();
   private resizeObserver: ResizeObserver | null = null;
   private animTick = 0;
 
@@ -536,6 +525,8 @@ export class ApexOpenWorldEngine {
   private landingTimer = 0;
   private landingImpact = 0;
   private isBoosting = false;
+  private readonly flightDelta = new THREE.Vector3();
+  private readonly flightVehicles: WorldVehicle[] = [];
   private isSlamming = false;
   private spaceHoldTime = 0;
   private airTimeSec = 0;
@@ -1049,8 +1040,21 @@ export class ApexOpenWorldEngine {
           this.scene.add(this.hero.root);
         });
 
-        // Stream secondary vehicles, extra SWAT/zombie models, 15 human-scale restaurants/glass towers,
-        // and 18 distant horizon districts smoothly in the background (1 plot per frame -> zero frame hitches!)
+        // Every neighborhood is reachable on every device. Scale the number of lots
+        // per block, and prepare the shared materials before the first aerial view.
+        const denseDistricts = getImportedDistrictsForTier(this.formFactor);
+        for (const spec of IMPORTED_DISTRICTS) {
+          this.pendingSpawnQueue.push(() => {
+            if (this.disposed) return;
+            const district = buildDistrict(spec, this.worldEnv, this.districtKit, denseDistricts.includes(spec));
+            this.scene.add(district.root);
+            this.importedDistrictRoots.push(district);
+            district.root.traverse(child => {
+              if (child instanceof THREE.Mesh || child instanceof THREE.Line) this.openingAdditions.push(child);
+            });
+            this.districtVisibilityTimer = 1;
+          });
+        }
         void streamExtendedGLBAssets(
           glbs,
           {
@@ -1142,15 +1146,6 @@ export class ApexOpenWorldEngine {
               });
             }
             this.pendingSpawnQueue.push(() => { this.buildingsPlaced = true; });
-          },
-          onDistrictsReady: (readyGlbs) => {
-            if (this.disposed) return;
-            for (const spec of getImportedDistrictsForTier(this.formFactor)) {
-              this.pendingSpawnQueue.push(() => {
-                if (this.disposed) return;
-                this.spawnSingleImportedDistrict(spec, readyGlbs);
-              });
-            }
           },
         },
         this.populationTier,
@@ -2169,6 +2164,12 @@ export class ApexOpenWorldEngine {
         Math.abs(y - fromRoof.roofY) < 6) {
       return { kind: 'return', site: fromRoof, prompt: '[Q] Take lift inside' };
     }
+    if (!this.isFlying && districtAt(x, playerZ)) {
+      const roof = this.worldEnv.buildings.nearby(x, playerZ).find(b =>
+        !b.bounds.disabled && Math.abs(y - b.roofY) < 1.5 &&
+        Math.hypot(x - b.roofX, playerZ - b.roofZ) < 5);
+      if (roof) return { kind: 'return', site: roof, prompt: '[Q] Take lift inside' };
+    }
     const site = this.worldEnv.buildings.entrance(x, y, playerZ, this.getGroundSupportHeight(x, playerZ));
     if (site && !this.isFlying) {
       return { kind: 'enter', site, prompt: `[Q] Enter ${site.use}` };
@@ -2285,9 +2286,11 @@ export class ApexOpenWorldEngine {
     } else if (action.kind === 'search') {
       this.takeSupplies(action.key);
     } else if (action.kind === 'enter' || action.kind === 'return') {
-      const fromRoof = action.kind === 'return' ? this.roofReturn : undefined;
-      this.enterFloor(action.site, fromRoof ? action.site.floors - 1 : action.site.lobby ? 1 : 0,
-        fromRoof?.street ?? this.playerPos.clone());
+      const { site } = action;
+      const returning = action.kind === 'return';
+      const street = returning ? (this.roofReturn?.site === site ? this.roofReturn.street : undefined) ??
+        new THREE.Vector3(site.cx, site.streetY, site.bounds.maxZ + 2.4) : this.playerPos.clone();
+      this.enterFloor(site, returning ? site.floors - 1 : site.lobby ? 1 : 0, street);
       this.roofReturn = undefined;
       soundFX.playElevatorDing();
     } else if (action.kind === 'door' || action.kind === 'elevator_down') {
@@ -3431,207 +3434,20 @@ export class ApexOpenWorldEngine {
     return created;
   }
 
-  private spawnSingleImportedDistrict(spec: ImportedDistrictSpec, glbs: LoadedGameGLBs): void {
-    const models: Record<ImportedDistrictAsset, LoadedGameGLBs['districtCoast']> = {
-      coast: glbs.districtCoast,
-      urban: glbs.districtUrban,
-      newYork: glbs.districtNewYork,
-      melbourne: glbs.districtMelbourne,
-      skyline: glbs.districtSkyline,
-      energyPlant: glbs.districtEnergyPlant,
-    };
-
-    // Vertical relief multipliers restoring full skyscraper proportions on low-aspect district meshes (`skyline` rawH=0.175, `coast` 0.308, `urban` 0.360)
-    const verticalReliefByAsset: Record<ImportedDistrictAsset, number> = {
-      coast: 1.28,
-      urban: 1.22,
-      newYork: 1.0,
-      melbourne: 1.0,
-      skyline: 1.65,
-      energyPlant: 1.0,
-    };
-
-    const gltf = models[spec.asset];
-    if (!gltf) return;
-
-    const GRID_N = 28;
-    let profile = this.cachedDistrictProfiles.get(spec.asset);
-    if (!profile) {
-      const tmpVert = new THREE.Vector3();
-      const invRootMat = new THREE.Matrix4();
-      const localMeshMat = new THREE.Matrix4();
-      gltf.scene.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(gltf.scene);
-      const wSpan = box.max.x - box.min.x;
-      const dSpan = box.max.z - box.min.z;
-      const hSpan = box.max.y - box.min.y;
-      const cellPeaks = new Float32Array(GRID_N * GRID_N).fill(-Infinity);
-
-      if (wSpan > 1e-4 && dSpan > 1e-4 && hSpan > 1e-4) {
-        invRootMat.copy(gltf.scene.matrixWorld).invert();
-        gltf.scene.traverse((obj) => {
-          if (!(obj instanceof THREE.Mesh)) return;
-          const posAttr = obj.geometry?.attributes?.position;
-          if (!posAttr) return;
-          localMeshMat.multiplyMatrices(invRootMat, obj.matrixWorld);
-          // Stride high-poly city meshes so 28x28 heightfield builds in <0.4ms instead of transforming 300k+ vertices in JS
-          const vertStride = Math.max(1, Math.floor(posAttr.count / 3600));
-          for (let vi = 0; vi < posAttr.count; vi += vertStride) {
-            tmpVert.fromBufferAttribute(posAttr, vi).applyMatrix4(localMeshMat);
-            const gx = Math.min(GRID_N - 1, Math.max(0, Math.floor(((tmpVert.x - box.min.x) / wSpan) * GRID_N)));
-            const gz = Math.min(GRID_N - 1, Math.max(0, Math.floor(((tmpVert.z - box.min.z) / dSpan) * GRID_N)));
-            const idx = gz * GRID_N + gx;
-            if (tmpVert.y > cellPeaks[idx]) cellPeaks[idx] = tmpVert.y;
-          }
-        });
-      }
-
-      const populated: number[] = [];
-      for (let i = 0; i < cellPeaks.length; i++) {
-        if (Number.isFinite(cellPeaks[i])) populated.push(cellPeaks[i]);
-      }
-      populated.sort((a, b) => a - b);
-      const p20 = populated.length > 0 ? populated[Math.floor(populated.length * 0.2)] : box.min.y;
-      const streetLocalY = Math.min(box.min.y + hSpan * 0.055, Math.max(box.min.y, p20));
-
-      const midX = (box.min.x + box.max.x) * 0.5;
-      const midZ = (box.min.z + box.max.z) * 0.5;
-      const cellW = wSpan / GRID_N;
-      const cellD = dSpan / GRID_N;
-      const towerCells: Array<{ lx: number; lz: number; halfW: number; halfD: number; relPeakY: number }> = [];
-      for (let gz = 0; gz < GRID_N; gz++) {
-        for (let gx = 0; gx < GRID_N; gx++) {
-          const peak = cellPeaks[gz * GRID_N + gx];
-          if (!Number.isFinite(peak)) continue;
-          const relPeakY = peak - streetLocalY;
-          if (relPeakY <= hSpan * 0.035) continue;
-          const lx = box.min.x + (gx + 0.5) * cellW - midX;
-          const lz = box.min.z + (gz + 0.5) * cellD - midZ;
-          towerCells.push({
-            lx,
-            lz,
-            halfW: cellW * 0.44,
-            halfD: cellD * 0.44,
-            relPeakY,
-          });
-        }
-      }
-
-      profile = { box, streetLocalY, towerCells };
-      this.cachedDistrictProfiles.set(spec.asset, profile);
-    }
-
-    const { box, streetLocalY, towerCells } = profile;
-    const width = box.max.x - box.min.x;
-    const depth = box.max.z - box.min.z;
-    const height = box.max.y - box.min.y;
-    const ground = Math.max(0, this.worldEnv.getGroundHeightAt(spec.x, spec.z, 0));
-    if (width <= 0 || depth <= 0 || height <= 0) return;
-
-    const model = gltf.scene.clone(true);
-    const scale = spec.footprint / Math.max(width, depth);
-    const scaleY = scale * verticalReliefByAsset[spec.asset];
-    const root = new THREE.Group();
-    root.name = spec.name;
-    // Sink the diorama's base plinth (`-streetLocalY`) so the district's internal streets meet world terrain flush at foot level!
-    model.position.set(
-      -(box.min.x + box.max.x) * 0.5,
-      -streetLocalY,
-      -(box.min.z + box.max.z) * 0.5,
-    );
-    model.traverse((obj) => {
-      if (!(obj instanceof THREE.Mesh)) return;
-      obj.receiveShadow = !this.isPhoneDevice;
-      obj.castShadow = false;
-      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      for (const mat of mats) {
-        if (mat instanceof THREE.MeshStandardMaterial) {
-          const targetAniso = this.isPhoneDevice ? 2 : 4;
-          if (mat.map) mat.map.anisotropy = targetAniso;
-          if (mat.normalMap) mat.normalMap.anisotropy = targetAniso;
-          mat.envMapIntensity = Math.max(1.25, mat.envMapIntensity);
-          if (!mat.userData.nightGlowHooked) {
-            mat.userData.nightGlowHooked = true;
-            const prevCompile = mat.onBeforeCompile;
-            mat.customProgramCacheKey = () => 'apex-imported-district-nightglow-v1';
-            mat.onBeforeCompile = (shader, renderer) => {
-              prevCompile?.call(mat, shader, renderer);
-              shader.uniforms.uNightGlow = sharedCityNightGlowUniform;
-              shader.fragmentShader = shader.fragmentShader
-                .replace('#include <common>', '#include <common>\nuniform float uNightGlow;')
-                .replace(
-                  '#include <emissivemap_fragment>',
-                  `#include <emissivemap_fragment>
-                   float dLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-                   float dWinMask = smoothstep(0.48, 0.80, dLuma);
-                   totalEmissiveRadiance += mix(vec3(0.96, 0.77, 0.48), diffuseColor.rgb * 1.22, 0.44) * dWinMask * clamp(uNightGlow, 0.0, 1.0) * 0.58;
-                  `,
-                );
-            };
-          }
-        }
-      }
-    });
-    root.add(model);
-    root.scale.set(scale, scaleY, scale);
-    root.rotation.y = spec.yaw;
-    root.position.set(spec.x, ground - 0.02, spec.z);
-    this.scene.add(root);
-
-    // Register solid walk-around / roof-landable building colliders for every raised skyscraper & building cluster in the district!
-    const cosY = Math.cos(spec.yaw);
-    const sinY = Math.sin(spec.yaw);
-    for (const cell of towerCells) {
-      const towerH = cell.relPeakY * scaleY;
-      if (towerH < 6.0) continue;
-      const dx = cell.lx * scale;
-      const dz = cell.lz * scale;
-      const wx = spec.x + dx * cosY + dz * sinY;
-      const wz = spec.z - dx * sinY + dz * cosY;
-      // Keep the 12% street gap between adjacent samples. Enclosing every
-      // rotated cell in its full AABB joins entire rows into an impassable wall.
-      const hw = cell.halfW * scale * Math.abs(cosY);
-      const hd = cell.halfD * scale * Math.abs(cosY);
-      if (this.worldEnv.buildings.overlaps(wx - hw, wx + hw, wz - hd, wz + hd)) continue;
-      this.worldEnv.registerCollider({
-        minX: wx - hw,
-        maxX: wx + hw,
-        minZ: wz - hd,
-        maxZ: wz + hd,
-        roofY: ground + towerH,
-        access: { use: towerH > 30 ? 'Offices' : 'Apartments', streetY: ground },
-      });
-    }
-
-    this.importedDistrictRoots.push({
-      root,
-      x: spec.x,
-      z: spec.z,
-      footprint: spec.footprint,
-    });
-
-    this.districtVisibilityTimer = 0.5;
-    this.updateImportedDistrictVisibility(0);
-  }
-
   private updateImportedDistrictVisibility(dt: number): void {
     this.districtVisibilityTimer += dt;
-    if (this.districtVisibilityTimer < 0.4) return;
+    if (this.districtVisibilityTimer < 0.08) return;
     this.districtVisibilityTimer = 0;
-
-    // Preserve the full aerial horizon on all three device classes.
     const baseRange = 15000;
-    const altitudeRange = Math.min(4500, Math.max(0, this.playerPos.y) * 1.5);
-    // Distant meshes are hidden behind the city and fog at street level.
-    // Restore the full horizon progressively when climbing above the buildings.
-    const groundRange = this.qualityProfile.tier === 'low' ? 2400 : 4800;
-    const range = THREE.MathUtils.lerp(groundRange, baseRange,
-      THREE.MathUtils.smoothstep(this.playerPos.y, 20, 280));
-    const visibleRangeSq = (range + altitudeRange) ** 2;
+    const high = THREE.MathUtils.smoothstep(this.playerPos.y, 18, 250);
+    const range = THREE.MathUtils.lerp(this.qualityProfile.tier === 'low' ? 3100 : 5500, baseRange, high);
     for (const district of this.importedDistrictRoots) {
-      const dx = district.x - this.playerPos.x;
-      const dz = district.z - this.playerPos.z;
-      district.root.visible = dx * dx + dz * dz <= visibleRangeSq;
+      const dx = Math.abs(this.playerPos.x-district.x);
+      const dz = Math.abs(this.playerPos.z-district.z);
+      const edge = Math.max(dx,dz) - district.footprint / 2;
+      district.root.visible = edge < range + (district.root.visible ? 350 : 0);
+      district.mid.visible = edge < (district.mid.visible ? 2100 : 1900);
+      district.street.visible = edge < (district.street.visible ? 420 : 330);
     }
   }
 
@@ -3639,6 +3455,7 @@ export class ApexOpenWorldEngine {
    * and world positions still advance off screen. Keep nearby shadow casters. */
   private actorVisible(x: number, y: number, z: number, distance: number): boolean {
     if (this.openingPhase === 'materials' && distance < 120) return true;
+    if (this.isFlying) distance = Math.hypot(distance, this.playerPos.y - y);
     if (distance < Math.max(10, this.qualityProfile.charShadowDist)) return true;
     const range = this.qualityProfile.tier === 'low' ? 70 :
       this.qualityProfile.tier === 'medium' ? 104 : 168;
@@ -3890,7 +3707,7 @@ export class ApexOpenWorldEngine {
         const cx = horde.x + offX;
         const cz = horde.z + offZ;
         const gh = this.worldEnv.getGroundHeightAt(cx, cz, 0);
-        if (gh >= -0.05 && gh <= 260 && !this.worldEnv.queryBuildingAt(cx, cz, 1.4, gh)) {
+        if (gh >= -0.05 && (gh <= 260 || districtAt(cx, cz)) && !this.worldEnv.queryBuildingAt(cx, cz, 1.4, gh)) {
           hordeOffsetX = offX;
           hordeOffsetZ = offZ;
           sx = cx;
@@ -3927,7 +3744,7 @@ export class ApexOpenWorldEngine {
         sx = anchorX + Math.cos(ang) * dist;
         sz = anchorZ + Math.sin(ang) * dist;
         const gh = this.worldEnv.getGroundHeightAt(sx, sz, 0);
-        if (gh >= -0.05 && gh <= 260 && !this.worldEnv.queryBuildingAt(sx, sz, 1.8, gh)) {
+        if (gh >= -0.05 && (gh <= 260 || districtAt(sx, sz)) && !this.worldEnv.queryBuildingAt(sx, sz, 1.8, gh)) {
           sy = gh;
           valid = true;
           break;
@@ -4769,9 +4586,18 @@ export class ApexOpenWorldEngine {
       this.renderFrame(rawDt);
       return;
     }
-    this.physicsWorld.step(1 / 60, dt, this.isMobileDevice ? 2 : 3);
-    this.drivingVehicle?.body.velocity.set(this.playerVel.x, 0, this.playerVel.z);
-    this.updateVehicles(dt);
+    // The ambient traffic layer still runs aloft. Keep interactive physics
+    // live for held, thrown, damaged or exploding vehicles even on a climb.
+    const aboveTraffic = this.isFlying && this.playerPos.y -
+      this.getGroundSupportHeight(this.playerPos.x, this.playerPos.z) > 95;
+    if (aboveTraffic && !this.drivingVehicle && !this.heldVehicle &&
+        !this.vehicles.some(v => v.isThrown || v.isHeld || v.exploded || (v.shoveTimer ?? 0) > 0 || (v.hp ?? 100) < 100)) {
+      for (const v of this.vehicles) v.mesh.visible = false;
+    } else {
+      this.physicsWorld.step(1 / 60, dt, this.isMobileDevice ? 2 : 3);
+      this.drivingVehicle?.body.velocity.set(this.playerVel.x, 0, this.playerVel.z);
+      this.updateVehicles(dt, aboveTraffic);
+    }
     this.worldEnv.trafficSignals.update(dt);
     const bgStride = this.qualityProfile.ambientStepStride;
     this.transitDtAccum += dt;
@@ -5098,26 +4924,13 @@ export class ApexOpenWorldEngine {
 
     if (!this.isSlamming) {
       if (this.isFlying) {
-        const aim3D = this.getAimDirection();
-        const right3D = new THREE.Vector3(Math.cos(this.camYaw), 0, -Math.sin(this.camYaw));
-
-        const cruiseBonus =
-          boostRequested && (this.playerPos.y > 140 || Math.hypot(this.playerPos.x, this.playerPos.z) > 1800)
-            ? 110
-            : 0;
-        const flySpeed = boostRequested ? 175 + cruiseBonus : 54;
-        const vertSpeed = boostRequested ? 165 : 52;
-
-        let vertInput = this.mobileAscend;
-        if (this.keys.has('Space')) vertInput += 1;
-        if (this.keys.has('KeyC') || this.keys.has('ControlLeft')) vertInput -= 1;
-
-        const targetVel = new THREE.Vector3()
-          .addScaledVector(aim3D, moveForward * flySpeed)
-          .addScaledVector(right3D, moveRight * (flySpeed * 0.85));
-        targetVel.y += vertInput * vertSpeed;
-
-        this.playerVel.lerp(targetVel, Math.min(1, dt * 7.5));
+        let vertical = this.mobileAscend;
+        if (this.keys.has('Space')) vertical++;
+        if (this.keys.has('KeyC') || this.keys.has('ControlLeft')) vertical--;
+        const { x, y, z } = this.playerPos;
+        const speed = flightSpeed(y, Math.hypot(x, z), boostRequested);
+        flightStep(this.playerVel, this.flightDelta, dt, this.camYaw, this.camPitch,
+          moveForward, moveRight, vertical, speed, boostRequested);
       } else {
         const camFwdX = -Math.sin(this.camYaw);
         const camFwdZ = -Math.cos(this.camYaw);
@@ -5143,17 +4956,19 @@ export class ApexOpenWorldEngine {
 
     this.carImpactAudioCooldown = Math.max(0, this.carImpactAudioCooldown - dt);
 
+    const motion = this.flightDelta;
+    if (!this.isFlying || this.isSlamming) motion.copy(this.playerVel).multiplyScalar(dt);
     const nextX = THREE.MathUtils.clamp(
-      this.playerPos.x + this.playerVel.x * dt,
+      this.playerPos.x + motion.x,
       -WORLD_BOUNDS.clampExtent,
       WORLD_BOUNDS.clampExtent,
     );
     const nextZ = THREE.MathUtils.clamp(
-      this.playerPos.z + this.playerVel.z * dt,
+      this.playerPos.z + motion.z,
       -WORLD_BOUNDS.clampExtent,
       WORLD_BOUNDS.clampExtent,
     );
-    let nextY = Math.min(WORLD_BOUNDS.maxAltitude, this.playerPos.y + this.playerVel.y * dt);
+    let nextY = Math.min(WORLD_BOUNDS.maxAltitude, this.playerPos.y + motion.y);
 
     const camFwdMoveX = -Math.sin(this.camYaw);
     const camFwdMoveZ = -Math.cos(this.camYaw);
@@ -5170,7 +4985,18 @@ export class ApexOpenWorldEngine {
 
     const playerRadius = 0.42;
     const totalMoveDist = Math.hypot(nextX - this.playerPos.x, nextZ - this.playerPos.z);
-    const subSteps = Math.min(24, Math.max(1, Math.ceil(totalMoveDist / 0.52)));
+    const subSteps = Math.max(1, Math.ceil(totalMoveDist / 0.52));
+    const strideX = (nextX - this.playerPos.x) / subSteps;
+    const strideZ = (nextZ - this.playerPos.z) / subSteps;
+    const highFlight = this.isFlying && Math.min(this.playerPos.y,nextY) >
+      this.worldEnv.getGroundHeightAt(this.playerPos.x,this.playerPos.z,this.playerPos.y) + 35;
+    const cars = this.floor || highFlight ? this.flightVehicles : this.vehicles;
+    this.flightVehicles.length = 0;
+    if (highFlight) {
+      for (const v of this.vehicles) {
+        if (v.body.position.y >= Math.min(this.playerPos.y, nextY) - 10) cars.push(v);
+      }
+    }
     const subDt = dt / subSteps;
     let curX = this.playerPos.x;
     let curZ = this.playerPos.z;
@@ -5178,21 +5004,22 @@ export class ApexOpenWorldEngine {
     let wallRoofSupport: number | null = null;
 
     for (let s = 1; s <= subSteps; s++) {
-      const frac = s / subSteps;
-      const candX = THREE.MathUtils.lerp(this.playerPos.x, nextX, frac);
-      const candZ = THREE.MathUtils.lerp(this.playerPos.z, nextZ, frac);
-
-      // Wake any static parked street/lot car touched by APEX so he can push or knock parked cars too!
-      if (!this.floor) {
-        this.promoteNearbyParkedVehiclesForApex(candX, this.playerPos.y, candZ, playerRadius + 0.14);
+      // Start from the resolved point. Reapplying the blocked distance every
+      // substep can push a boosted player around a corner or through a wall.
+      const candX = curX + strideX;
+      const candZ = curZ + strideZ;
+      const footY = this.isFlying ? THREE.MathUtils.lerp(this.playerPos.y, nextY, (s-1)/subSteps)
+        : this.playerPos.y;
+      if (!this.floor && !highFlight) {
+        this.promoteNearbyParkedVehiclesForApex(candX, footY, candZ, playerRadius + 0.14);
       }
 
       const carRes = resolveCharacterVsVehicles(
         candX,
-        this.playerPos.y,
+        footY,
         candZ,
         playerRadius,
-        this.floor ? [] : this.vehicles,
+        cars,
         wishDirX,
         wishDirZ,
       );
@@ -5210,7 +5037,7 @@ export class ApexOpenWorldEngine {
         carRes.x,
         carRes.z,
         playerRadius,
-        this.playerPos.y,
+        footY,
       );
       curX = wallRes.x;
       curZ = wallRes.z;
@@ -5228,8 +5055,7 @@ export class ApexOpenWorldEngine {
     }
 
     // Final guarantee against being wedged into a car after sliding off an adjacent wall
-    const postCar = resolveCharacterVsVehicles(curX, this.playerPos.y, curZ, playerRadius,
-      this.floor ? [] : this.vehicles);
+    const postCar = resolveCharacterVsVehicles(curX, this.playerPos.y, curZ, playerRadius, cars);
     if (postCar.hit) {
       const postWall = this.worldEnv.resolveCharacterWallStep(
         curX,
@@ -5800,9 +5626,8 @@ export class ApexOpenWorldEngine {
     // Smoothly blend from poised hover -> angled aerodynamic cruise -> horizontal Mach Superman flight!
     const aeroCruiseTarget =
       this.isFlying && !this.heldVehicle
-        ? boosting && totalSpeed > 16
-          ? 1.0
-          : THREE.MathUtils.smoothstep(totalSpeed, 22, 52) * 0.72
+        ? THREE.MathUtils.smoothstep(totalSpeed, 22, 52) * 0.72 +
+          THREE.MathUtils.smoothstep(totalSpeed, 55, 125) * 0.28
         : 0.0;
     this.machPoseBlend = THREE.MathUtils.lerp(
       this.machPoseBlend,
@@ -6420,9 +6245,12 @@ export class ApexOpenWorldEngine {
     }
   }
 
-  private updateVehicles(dt: number): void {
+  private updateVehicles(dt: number, aboveTraffic: boolean): void {
     const strobeOn = Math.floor(this.elapsedTotal * 10) % 2 === 0;
     const maxCarRadius = this.isPhoneDevice ? 126 : this.formFactor === 'tablet' ? 188 : 228;
+    // Distant traffic stays on its own roads while flying overhead. Repopulate
+    // gradually on descent instead of moving the whole fleet on one frame.
+    let recycleBudget = aboveTraffic ? 0 : 2;
     const targetQuat = this.tmpVehQuat;
     const targetEuler = this.tmpVehEuler;
 
@@ -6444,7 +6272,7 @@ export class ApexOpenWorldEngine {
         this.qualityProfile.tier === 'medium' ? 22 : 8;
       const interactive = v.isHeld || v.isThrown || v.playerDriven;
       const low = this.qualityProfile.tier === 'low';
-      v.mesh.visible = Boolean(interactive || !low || distFromPlayer < (v.mesh.visible ? 145 : 130));
+      v.mesh.visible = Boolean(interactive || (!aboveTraffic && (!low || distFromPlayer < (v.mesh.visible ? 145 : 130))));
       if (v.trafficLod) {
         const { full, distant } = v.trafficLod;
         const threshold = (v.mesh.userData.isTripoVehicle || v.vehicleKind === 'swat_apc'
@@ -6473,9 +6301,9 @@ export class ApexOpenWorldEngine {
         !v.isPromotedAsset &&
         !v.isHeld &&
         !v.isThrown &&
-        distFromPlayer > maxCarRadius &&
-        this.playerPos.y < 360
+        !v.playerDriven && distFromPlayer > maxCarRadius && recycleBudget > 0
       ) {
+        recycleBudget--;
         this.recycleCarNearPlayer(v);
       } else if (!v.isHeld && !v.isThrown) {
         const vx = v.body.position.x;
@@ -7147,7 +6975,7 @@ export class ApexOpenWorldEngine {
     if (this.civilianSpawnTimer <= 0) {
       this.civilianSpawnTimer = 0.35;
       const maxCivs = getCityDensityBudget(this.populationTier).pedestrians;
-      if (this.civilians.length < maxCivs) {
+      if (this.civilians.length < maxCivs && (!this.isFlying || this.playerPos.y - this.getGroundSupportHeight(this.playerPos.x, this.playerPos.z) < 110)) {
         const spawnBurst = this.isPhoneDevice || this.qualityProfile.tier === 'low' ? 1 : 3;
         for (let i = 0; i < spawnBurst; i++) {
           this.spawnSidewalkCivilian();
@@ -8046,11 +7874,12 @@ export class ApexOpenWorldEngine {
       }
     }
 
+    const aboveStreet = this.playerPos.y - (districtAt(this.playerPos.x, this.playerPos.z)?.streetY ?? 0);
     this.zombieSpawnTimer -= rawStepDt;
     if (
       this.zombieSpawnTimer <= 0 &&
       this.pendingSpawnQueue.length === 0 &&
-      this.playerPos.y < 240
+      aboveStreet < 240
     ) {
       let closeVisibleZombies = 0;
       for (const z of this.zombies) {
@@ -8075,7 +7904,7 @@ export class ApexOpenWorldEngine {
 
     // Subtle close-range zombie groan director (only audible when infected are within 18m)
     this.zombieGroanTimer -= rawStepDt;
-    if (this.zombieGroanTimer <= 0 && this.zombies.length > 0 && this.playerPos.y < 24) {
+    if (this.zombieGroanTimer <= 0 && this.zombies.length > 0 && aboveStreet < 24) {
       this.zombieGroanTimer = 3.2 + Math.random() * 2.8;
       let bestZ: ActiveZombie | null = null;
       let bestDist = 18;
@@ -8871,11 +8700,11 @@ export class ApexOpenWorldEngine {
         : 0;
     const baseFov = this.drivingVehicle
       ? 53 + driveRatio * 10
-      : boosting && this.isFlying
-        ? 82
-        : boosting && !this.isFlying
+      : this.isFlying
+        ? flightFov(this.playerVel.length())
+        : boosting
           ? 61
-          : (this.isFlying || this.heldVehicle ? 60 : 51) + lookUpBlend * 6.5;
+          : (this.heldVehicle ? 60 : 51) + lookUpBlend * 6.5;
     const targetFov = baseFov + this.punchFovKick;
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, this.punchFovKick > 1 ? 22 : 6, dt);
@@ -8928,7 +8757,7 @@ export class ApexOpenWorldEngine {
       ? 2.32 + heldExtraDist * 0.24 + heldExtraHeight * 1.15
       : this.drivingVehicle
         ? driveRoofClearY
-        : THREE.MathUtils.lerp(1.66, 1.68, closeBlend);
+        : this.isFlying ? 1.74 + 0.88 * this.machPoseBlend : THREE.MathUtils.lerp(1.66, 1.68, closeBlend);
     const lookAnchorY = this.heldVehicle
       ? 1.88 + heldExtraHeight * 0.65
       : this.drivingVehicle
@@ -9225,6 +9054,9 @@ export class ApexOpenWorldEngine {
         : this.currentInterior?.theme ?? null,
       interiorActionPrompt: interiorAction?.prompt ?? null,
       floorMap: this.floor?.map,
+      districtMap: this.floor ? undefined : this.importedDistrictRoots.find(({map}) =>
+        Math.abs(this.playerPos.x-map.x) <= map.half+120 &&
+        Math.abs(this.playerPos.z-map.z) <= map.half+120)?.map,
       streetName: this.floor
         ? this.floor.site.floors === 1 ? 'Roof lift' : 'Roof · Right'
         : resolveStreetName(this.playerPos.x, this.playerPos.z),
@@ -9298,6 +9130,20 @@ export class ApexOpenWorldEngine {
     this.disposeOwnedObject(this.contrailLeft);
     this.disposeOwnedObject(this.contrailRight);
     this.lightning?.dispose();
+    for (const {root} of this.importedDistrictRoots) {
+      root.traverse(part => {
+        if (part instanceof THREE.InstancedMesh) part.dispose();
+        if (part instanceof THREE.Mesh || part instanceof THREE.Line) {
+          part.geometry.dispose();
+          if (!Object.values(this.districtKit).includes(part.material)) part.material.dispose();
+        }
+      });
+      root.removeFromParent();
+    }
+    for (const material of Object.values(this.districtKit)) {
+      material.map?.dispose();
+      material.dispose();
+    }
     this.cityVisibility?.dispose();
     this.composer?.dispose();
     for (const mesh of [...this.effectTemplates.children]) this.disposeOwnedObject(mesh);

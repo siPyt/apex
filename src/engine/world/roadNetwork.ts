@@ -3,7 +3,7 @@ import {
   MARINA_FINGER_PIERS_Z,
   getGroundHeightAt,
 } from './worldLayout';
-import { IMPORTED_DISTRICTS } from './importedDistricts';
+import { BLOCK, districtRadius, IMPORTED_DISTRICTS } from './importedDistricts';
 
 export type RoadAxis = 'x' | 'z';
 
@@ -317,9 +317,8 @@ function buildCoreCorridors(): RoadCorridor[] {
 
   // 9. Outer Imported District Local Boulevards & Perimeter Loops
   for (const dist of IMPORTED_DISTRICTS) {
-    const half = Math.round(dist.footprint * 0.48);
-    const ringOff = Math.round(dist.footprint * 0.34);
-    for (const dx of [-ringOff, 0, ringOff]) {
+    const half = districtRadius(dist);
+    for (let dx = -half; dx <= half; dx += BLOCK) {
       list.push({
         id: `imp-${dist.id}-ns-${dx}`,
         axis: 'z',
@@ -331,7 +330,7 @@ function buildCoreCorridors(): RoadCorridor[] {
         isHighlandDistrict: true,
       });
     }
-    for (const dz of [-ringOff, 0, ringOff]) {
+    for (let dz = -half; dz <= half; dz += BLOCK) {
       list.push({
         id: `imp-${dist.id}-ew-${dz}`,
         axis: 'x',
@@ -420,7 +419,8 @@ export function pickNearestRoadSpawns(
     const startAlong = Math.ceil(minSeg / step) * step;
     for (let along = startAlong; along <= maxSeg; along += step) {
       // Avoid spawning right inside intersection centers
-      if (Math.abs(((along % 80) + 80) % 80) < 15) continue;
+      if (c.isHighlandDistrict ? Math.abs(along - Math.round(along / BLOCK) * BLOCK) < 12 :
+          Math.abs(((along % 80) + 80) % 80) < 15) continue;
       for (const dir of [1, -1] as const) {
         const laneIndex: 0 | 1 = ((Math.abs(Math.round(along + c.coord + seedOffset)) + (dir > 0 ? 0 : 1)) % 2) as 0 | 1;
         const laneCoord = c.coord + getRightHandLaneOffset(c.axis, dir, laneIndex);
@@ -494,9 +494,11 @@ export function pickSidewalkWalkSpots(
     if (maxSeg <= minSeg) continue;
 
     for (let along = Math.ceil(minSeg / 26) * 26; along <= maxSeg; along += 26) {
-      if (Math.abs(((along % 80) + 80) % 80) < 18) continue;
+      if (c.isHighlandDistrict ? Math.abs(along - Math.round(along / BLOCK) * BLOCK) < 14 :
+          Math.abs(((along % 80) + 80) % 80) < 18) continue;
       for (const baseSide of [-16.85, 16.85]) {
         const side =
+          c.isHighlandDistrict ? Math.sign(baseSide) * 11.6 :
           c.axis === 'z' && c.coord === 0 && baseSide < 0 && Math.abs(along) <= 360
             ? -17.35
             : baseSide;
@@ -867,10 +869,7 @@ export function buildSurfaceArterialRoutes(): SurfaceArterialLoop[] {
     },
     // Outer Imported District Ring Boulevards (strictly kept on validated dry terrain)
     ...IMPORTED_DISTRICTS.slice(0, 18).flatMap((dist) => {
-      const candidateRadii = [
-        Math.round(dist.footprint * 0.21),
-        Math.round(dist.footprint * 0.14),
-      ];
+      const candidateRadii = [districtRadius(dist) - BLOCK];
       for (const r of candidateRadii) {
         const ringSamples: ReadonlyArray<readonly [number, number]> = [
           [dist.x - r, dist.z - r],

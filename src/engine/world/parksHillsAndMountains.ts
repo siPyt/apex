@@ -272,7 +272,8 @@ function createWildernessTerrainMaterial(
          }
 
          // 2. Striated Dark Granite & Slate Cliff Rock (emerges on steep slopes & mountain crags)
-         float strata = 0.5 + 0.5 * sin(hY * 0.42 + cliffGrain.r * 5.2 + vTerWorld.x * 0.015);
+         // Broad rock variation avoids the horizontal strobing of periodic height bands.
+         float strata = clamp(0.65 * cliffGrain.r + 0.55 * macroTex.g, 0.0, 1.0);
          vec3 darkSlate = vec3(0.23, 0.23, 0.24);
          vec3 warmGranite = vec3(0.43, 0.40, 0.36);
          vec3 rockCol = mix(darkSlate, warmGranite, strata) * (0.74 + 0.50 * cliffGrain.g);
@@ -285,6 +286,11 @@ function createWildernessTerrainMaterial(
          // Blend steep cliff rock across all elevations
          float cliffMask = smoothstep(0.18, 0.40, slope + highlandT * 0.14);
          vec3 terrainCol = mix(baseBiome, rockCol, cliffMask);
+         vec2 ridge = vTerWorld.xz + hY * vec2(.37,-.61);
+         float relief = sin(ridge.x*.027 + 1.35*sin(ridge.y*.045)) *
+                        sin(ridge.y*.026 + .48*sin(ridge.x*.13));
+         float scree = sin(ridge.y*.2+relief*3.) * cos(ridge.x*.135+ridge.y*.07);
+         terrainCol *= 1. + (.12*relief + .052*scree) * (.42 + .58*cliffMask);
 
          // 4. Sunlit High-Alpine Snowcaps & Ridge Cornices above 740m (steep spires stay dark granite!)
          float snowAlt = smoothstep(730.0, 920.0 + macroTex.r * 70.0, hY);

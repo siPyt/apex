@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import type { FloorMap, MinimapBlip } from '../engine/gameState';
+import type { DistrictMap, FloorMap, MinimapBlip } from '../engine/gameState';
 
 interface LeonidaMinimapProps {
   playerX: number;
@@ -8,6 +8,7 @@ interface LeonidaMinimapProps {
   wantedLevel: number;
   wantedEvading: boolean;
   floorMap?: FloorMap;
+  districtMap?: DistrictMap;
   blips: MinimapBlip[];
   streetName: string;
 }
@@ -23,6 +24,7 @@ export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = React.memo(({
   wantedLevel,
   wantedEvading,
   floorMap,
+  districtMap,
   blips,
   streetName,
 }) => {
@@ -99,6 +101,27 @@ export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = React.memo(({
       }
       ctx.stroke();
       ctx.translate(offsetX, offsetZ);
+    } else if (districtMap) {
+      const { x, z, half, block, plots, parks } = districtMap;
+      ctx.save();
+      ctx.scale(pxPerM, pxPerM);
+      ctx.translate(-playerX, -playerZ);
+      ctx.fillStyle = '#384758';
+      ctx.fillRect(x-half,z-half,2*half,2*half);
+      ctx.fillStyle = '#192536';
+      const last = Math.floor(half / block) * block;
+      for (let offset = -last; offset <= last; offset += block) {
+        ctx.fillRect(x+offset-8, z-half, 16, 2*half);
+        ctx.fillRect(x-half, z+offset-8, 2*half, 16);
+      }
+      ctx.fillStyle = '#365e50';
+      for (const park of parks) ctx.fillRect(park.x-38,park.z-38,76,76);
+      ctx.fillStyle = '#647585';
+      for (const lot of plots) {
+        if (Math.abs(lot.x-playerX) > 210 || Math.abs(lot.z-playerZ) > 210) continue;
+        ctx.fillRect(lot.x-lot.width/2,lot.z-lot.depth/2,lot.width,lot.depth);
+      }
+      ctx.restore();
     } else {
       // Biscayne Bay & Ocean Drive shoreline shading east of x = 440m
       const oceanScreenX = (440 - playerX) * pxPerM;
@@ -284,7 +307,7 @@ export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = React.memo(({
 
     ctx.restore();
     ctx.restore();
-  }, [playerX, playerZ, playerHeading, wantedLevel, wantedEvading, blips, floorMap]);
+  }, [playerX, playerZ, playerHeading, wantedLevel, wantedEvading, blips, floorMap, districtMap]);
 
   return (
     <div className="leonida-minimap" aria-label="Leonida GPS Radar">

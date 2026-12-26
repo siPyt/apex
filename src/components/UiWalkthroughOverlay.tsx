@@ -93,7 +93,7 @@ export function getWalkthroughSteps(deviceMode: WalkthroughDeviceMode): readonly
           { badge: 'HOLD DOWN', action: 'Dive Back Toward Street Level' },
           { badge: 'HOLD MACH', action: 'Supersonic Flight & Sprint Boost' },
         ],
-        tip: 'You can also double-tap JUMP while airborne for instant takeoff and land atop any skyscraper helipad.',
+        tip: 'Keep your left thumb on the stick. Hold MACH and drag to steer with your right thumb. Release to slow down.',
       },
       {
         id: 'vehicles-interiors',

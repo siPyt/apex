@@ -1,0 +1,249 @@
+import * as THREE from 'three';
+import type { ViceCityEnvironment } from '../viceCityWorld';
+import { BLOCK, districtRadius, type ImportedDistrictSpec } from './importedDistricts';
+import { planDistrict } from './districtBlocks';
+import { districtFacade, districtPaving } from './districtMaterials';
+import { createStorefrontGlass, towerSign } from './storefront';
+
+type DistrictWorld = Pick<ViceCityEnvironment, 'registerCollider' | 'buildings'>;
+
+/** Collect parts at build time. A whole district shares draw calls by material and range. */
+class Instances {
+  private readonly transforms: THREE.Matrix4[] = [];
+  private readonly colors: number[] = [];
+  private readonly styles: number[] = [];
+
+  add(x: number, y: number, z: number, w: number, h: number, d: number, color: number,
+    style = 0, yaw = 0, tilt = 0) {
+    const matrix = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0, yaw, tilt, 'YXZ'));
+    matrix.scale(new THREE.Vector3(w,h,d)).setPosition(x,y,z);
+    this.transforms.push(matrix);
+    this.colors.push(color);
+    this.styles.push(style);
+  }
+
+  draw(group: THREE.Group, geometry: THREE.BufferGeometry, material: THREE.Material,
+    name: string, cast = false, facade = false) {
+    if (!this.transforms.length) return;
+    if (facade) geometry.setAttribute('style', new THREE.InstancedBufferAttribute(new Float32Array(this.styles),1));
+    const mesh = new THREE.InstancedMesh(geometry,material,this.transforms.length);
+    mesh.name = name;
+    const color = new THREE.Color();
+    for (let i=0; i<this.transforms.length; i++) {
+      mesh.setMatrixAt(i,this.transforms[i]);
+      mesh.setColorAt(i,color.setHex(this.colors[i]));
+    }
+    mesh.castShadow = cast;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+}
+
+export function districtMaterials() {
+  return {
+    facade: districtFacade(),
+    paving: districtPaving(),
+    trim: new THREE.MeshStandardMaterial({roughness: 0.76, metalness: 0.07}),
+    lobby: createStorefrontGlass(true),
+    residential: towerSign('Residences') ?? new THREE.MeshBasicMaterial(),
+    commercial: towerSign('Exchange') ?? new THREE.MeshBasicMaterial(),
+    market: towerSign('Market') ?? new THREE.MeshBasicMaterial(),
+    leaves: new THREE.MeshLambertMaterial({side: THREE.DoubleSide}),
+  };
+}
+
+function coolingTower(x: number, z: number, radius: number, height: number, root: THREE.Group,
+  trim: THREE.Material) {
+  const profile = [[.91,0],[1,.06],[.88,.23],[.73,.52],[.68,.74],[.69,.88],[.75,.98],
+    [.77,1],[.72,1],[.66,.89],[.62,.73],[.65,.54],[.72,.32]];
+  const geometry = new THREE.LatheGeometry(profile.map(([r,h])=>new THREE.Vector2(radius*r,height*h)),40);
+  const shell = new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({
+    color:0xadaca0, roughness:.92, side:THREE.DoubleSide,
+  }));
+  shell.position.set(x,0,z);
+  shell.castShadow = shell.receiveShadow = true;
+  root.add(shell);
+  for (const [r,h] of [profile[1],profile[3],profile[6],profile[7]]) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(r*radius,.68,5,40),trim);
+    ring.rotation.x = Math.PI/2;
+    ring.position.set(x,h*height,z);
+    root.add(ring);
+  }
+  const deck = new THREE.Mesh(new THREE.CylinderGeometry(radius*.726,radius*.726,1,40),trim);
+  deck.position.set(x,height-1,z);
+  root.add(deck);
+}
+
+export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
+  materials: ReturnType<typeof districtMaterials>, dense: boolean) {
+  const root = new THREE.Group(), mid = new THREE.Group(), street = new THREE.Group();
+  root.position.set(spec.x,spec.streetY,spec.z);
+  root.name = spec.name;
+  root.add(mid,street);
+  const half = districtRadius(spec) + 22;
+  const base = new THREE.BoxGeometry(half*2, 2, half*2).translate(0,-1,0);
+  const paving = new THREE.Mesh(base,materials.paving);
+  paving.receiveShadow = true;
+  root.add(paving);
+  const towers = new Instances(), roofs = new Instances(), trim = new Instances(), entrances = new Instances();
+  const trees = new Instances(), trunks = new Instances(), fronds = new Instances();
+  const lawns = new Instances(), tanks = new Instances();
+  const signs = { commercial: new Instances(), residential: new Instances(), market: new Instances() };
+  const {plots, parks} = planDistrict(spec,dense);
+  const placed: typeof plots = [];
+  const market = spec.asset === 'urban';
+  const palms = spec.asset === 'melbourne' || spec.asset === 'coast';
+  const roofMetal = 0x59646a, ivory = 0xe5e0ce;
+  const bounds = (x:number,z:number,w:number,d:number,top:number) => ({
+    minX:spec.x+x-w/2, maxX:spec.x+x+w/2, minZ:spec.z+z-d/2, maxZ:spec.z+z+d/2, roofY:spec.streetY+top,
+  });
+  function tree(x: number,z: number,palm: boolean) {
+    const h = 5.4 + Math.sin(x*9+z)*1.6 + (palm ? 3 : 0);
+    trunks.add(x,h/2,z,.38,h,.38,0x7c6143);
+    if (palm) {
+      for (let i=0; i<7; i++) {
+        const a = i*2.4+x;
+        fronds.add(x+Math.cos(a)*1.45,h+.4*Math.sin(i),z-Math.sin(a)*1.45,
+          2.35,.32,.7,i%2 ? 0x618532 : 0x427346,0,a,.5*Math.cos(i));
+      }
+    } else trees.add(x,h,z,3.8,h*.68,3.5, h>5.3 ? 0x547445 : 0x324f35);
+  }
+  for (const p of plots) {
+    const x = p.x-spec.x, z = p.z-spec.z;
+    const w = p.width, d = p.depth, top = p.floors*4.2;
+    const plot = bounds(x,z,w,d,top);
+    if (world.buildings.overlaps(plot.minX,plot.maxX,plot.minZ,plot.maxZ)) continue;
+    placed.push(p);
+    if (p.crown === 'plant') {
+      const r = Math.min(w,d)/2;
+      coolingTower(x,z,r,top,root,materials.trim);
+      // Three stacked sections leave room to fly around the narrower waist.
+      for (const [level,a,b,scale] of [[0,0,.23,1],[1,.23,.52,.87],[2,.52,1,.73]]) {
+        const size = 2*r*scale;
+        world.registerCollider({...bounds(x,z,size,size,b*top), minY:level ? spec.streetY+a*top : undefined,
+          access:level ? undefined : {use:p.use,streetY:spec.streetY,topY:spec.streetY+top}});
+      }
+      continue;
+    }
+    const podium = p.podium*4.2;
+    const tw = w-2*p.setback, td = d-2*p.setback;
+    if (podium) {
+      towers.add(x,podium/2,z,w,podium,d,p.style ? 0xb6a89d : 0xadbcc0,2);
+      world.registerCollider({...bounds(x,z,tw,td,top),minY:spec.streetY+podium});
+      roofs.add(x,podium-.26,z,w+.6,.52,d+.6,ivory);
+    }
+    towers.add(x,(top+podium)/2,z,tw,top-podium,td,p.tint,p.style);
+    // Keep the lift landing beside the core, clear of roof equipment and masts.
+    world.registerCollider({...plot,roofY:spec.streetY+(podium||top),access:{
+      use:p.use,streetY:spec.streetY,topY:spec.streetY+top+(market ? 2.12 : 0),roofX:p.x,roofZ:p.z+td*.36,
+    }});
+    roofs.add(x,top-.27,z,tw+.45,.54,td+.45,p.style===0 ? roofMetal : ivory);
+    if (p.crown || (spec.asset==='newYork' && p.floors>26)) {
+      const spire = p.crown==='spire', blue = p.crown==='pyramid';
+      const side = Math.min(tw,td);
+      const height = blue ? 43 : spire ? 28 : 8;
+      const color = blue ? 0x184464 : spire ? 0x95b4c5 : 0xd9cfbb;
+      const tiers = blue ? 10 : 4;
+      for (let j=0; j<tiers; j++) {
+        const s = side*.61*(1-j/tiers);
+        roofs.add(x,top+(j+.5)*height/tiers,z,s,height/tiers,s,color);
+        world.registerCollider({...bounds(x,z,s,s,top+(j+1)*height/tiers),minY:spec.streetY+top+j*height/tiers});
+      }
+      const needle = spire ? 54 : blue ? 19 : 7;
+      roofs.add(x,top+height+needle/2,z,.84,needle,.84,roofMetal);
+      if (spire || blue) {
+        for (const side of [-1,1]) for (const sign of [-1,1]) {
+          roofs.add(x+side*tw*.49,(top+podium)/2,z+sign*td*.49,1.6,top-podium,1.6,0xabc3cf);
+        }
+      }
+    } else if (market) {
+      // Paired eaves and a shallow ridged metal roof over each street shop.
+      for (const dir of [-1,1]) {
+        roofs.add(x+dir*w*.25,top+1.04,z,w*.54,.24,d+.95,roofMetal,0,0,-dir*.20);
+      }
+      for (let j=0;j<4;j++) {
+        const roof = bounds(x,z,w*(1-(j+.5)/4),d,top+(j+1)*.53);
+        world.registerCollider({...roof,minY:spec.streetY+top});
+      }
+    } else {
+      const rh = p.floors > 14 ? 4.8 : 2.6;
+      const rw = Math.min(13,tw*.33), rd = Math.min(11,td*.25);
+      roofs.add(x,top+rh/2,z-td*.13,rw,rh,rd,p.style===0 ? 0x80969d : 0xb0aaa0);
+      world.registerCollider({...bounds(x,z-td*.13,rw,rd,top+rh),minY:spec.streetY+top});
+      roofs.add(x,top+rh-.14,z-td*.13,rw+.42,.28,rd+.42,roofMetal);
+      for(let j=-1; j<=1; j++) {
+        trim.add(x+j*rw*.25,top+rh+.26,z-td*.13,rw*.2,.52,rd*.66,0x424f54);
+      }
+    }
+    if(p.floors>10 && p.style!==0) {
+      for (let h=podium+4.2;h<top-1;h+=8.4)
+        trim.add(x,h,z,tw+.96,.32,td+.96,ivory);
+    } else if (p.style===0) {
+      for(const sign of [-1,1]) for(const i of [-.38, .38])
+        trim.add(x+i*tw,(top+podium)/2,z+sign*td*.5,.46,top-podium,.84,0xb4c6cf);
+    }
+    const signage = p.use==='Apartments' || p.use==='Hotel' ? signs.residential :
+      p.use==='Cafe' || market ? signs.market : signs.commercial;
+    const awning = market ? (p.floors===1 ? 0xb04230 : 0x306661) : palms ? 0x328985 : 0x304450;
+    for (const sign of [-1,1]) {
+      const face = z+sign*d/2;
+      trim.add(x,3.28,face+sign*.96,market?w-.12:8.6,.28,2.15,awning);
+      signage.add(x,3.57,face+sign*2.07,6.4,.8,1,0xffffff,0,sign>0 ? 0 : Math.PI);
+      for(const side of [-1,1]) {
+        trim.add(x+side*2.47,1.62,face+sign*.16,.29,3.24,.55,0xb3aea3);
+      }
+      trim.add(x,3.12,face+sign*1.93,market?w-.15:8.4,.085,.1,0xfadc9c);
+      entrances.add(x,1.54,face+sign*.055,4.6,3.08,.095,0xffffff);
+      if (market) {
+        for (const offset of [-6.5,6.5]) entrances.add(x+offset,1.51,face+sign*.05,5.6,2.95,.09,0xffffff);
+      }
+    }
+    if (palms && p.width > 28) {
+      tree(x-w*.38,z+d/2+2.8,true);
+      tree(x+w*.38,z+d/2+2.8,true);
+    }
+    if (spec.asset==='energyPlant' && p.width>35) {
+      for(const side of [-1,1]) tanks.add(x+side*w*.26,top+2.2,z+td*.12,4,4.4,4,0xbcbbb4);
+    }
+  }
+  for (const park of parks) {
+    const x=park.x-spec.x, z=park.z-spec.z;
+    const pool = spec.asset==='coast' && z<0;
+    for(const i of [-1,1]) for(const j of [-1,1]) {
+      lawns.add(x+i*20,.04,z+j*20,36,.08,36,pool ? 0x438c97 : 0x719359);
+      tree(x+i*37,z+j*36,palms);
+      tree(x+i*12,z+j*37,palms);
+      if(!pool) tree(x+i*28,z+j*13,false);
+    }
+  }
+  if (market) {
+    const cablePoints: number[]=[];
+    for(let dz=-half+22;dz<half;dz+=BLOCK) {
+      for(let dx=-half+22;dx<half-22;dx+=BLOCK) {
+        const x=dx+15,z=dz+10.5;
+        trim.add(x,4.85,z,.24,9.7,.24,0x51433a);
+        trim.add(x,8.95,z,.25,.17,3.1,0x51433a);
+        if(dx+BLOCK>=half-22) continue;
+        for(const line of [-1,0,1]) for(let k=0;k<8;k++) {
+          for(const t of [k/8,(k+1)/8]) cablePoints.push(x+BLOCK*t,9.2-1.95*Math.sin(Math.PI*t),z+line);
+        }
+      }
+    }
+    const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.Float32BufferAttribute(cablePoints,3));
+    street.add(new THREE.LineSegments(g,new THREE.LineBasicMaterial({color:0x352e2a})));
+  }
+  towers.draw(root,new THREE.BoxGeometry(),materials.facade,'Buildings',true,true);
+  roofs.draw(mid,new THREE.BoxGeometry(),materials.trim,'Rooftops',true);
+  lawns.draw(mid,new THREE.BoxGeometry(),materials.trim,'Gardens');
+  tanks.draw(mid,new THREE.CylinderGeometry(1,1,1,12),materials.trim,'Tanks');
+  trim.draw(street,new THREE.BoxGeometry(),materials.trim,'Awnings and balconies');
+  entrances.draw(street,new THREE.BoxGeometry(),materials.lobby,'Street entrances');
+  for (const type of ['commercial','residential','market'] as const)
+    signs[type].draw(street,new THREE.PlaneGeometry(),materials[type],'Entrance signs');
+  trunks.draw(mid,new THREE.BoxGeometry(),materials.trim,'Tree trunks');
+  trees.draw(mid,new THREE.IcosahedronGeometry(1,0),materials.leaves,'Trees');
+  fronds.draw(mid,new THREE.OctahedronGeometry(1),materials.leaves,'Palms');
+  const map = {x:spec.x, z:spec.z, half, block:BLOCK, plots:placed, parks};
+  return {root,mid,street,map,x:spec.x,z:spec.z,footprint:half*2};
+}

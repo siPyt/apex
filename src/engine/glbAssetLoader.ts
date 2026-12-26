@@ -37,18 +37,11 @@ export interface LoadedGameGLBs {
   npcLineupTripo: GLTF | null;
   michelleGltf: GLTF | null;
   soldierGltf: GLTF | null;
-  districtCoast: GLTF | null;
-  districtUrban: GLTF | null;
-  districtNewYork: GLTF | null;
-  districtMelbourne: GLTF | null;
-  districtSkyline: GLTF | null;
-  districtEnergyPlant: GLTF | null;
 }
 
 export interface ProgressiveGLBCallbacks {
   onStreetFleetReady?: (glbs: LoadedGameGLBs) => void;
   onArchitectureReady?: (glbs: LoadedGameGLBs) => void;
-  onDistrictsReady?: (glbs: LoadedGameGLBs) => void;
 }
 
 export interface CoreGLBProgress {
@@ -72,7 +65,7 @@ let sharedLoader: GLTFLoader | null = null;
 interface AssetStages {
   street: Promise<void>;
   architecture: Promise<void>;
-  districts: Promise<void>;
+  lineup: Promise<void>;
 }
 const streams = new WeakMap<LoadedGameGLBs, AssetStages>();
 
@@ -150,7 +143,7 @@ async function runBoundedQueue(
 /**
  * Stage 1 (Fast Core Boot): Loads ONLY the essential hero, core rigs, and first-wave Downtown
  * vehicles/characters so APEX, combat, zombies, and street traffic begin flowing immediately
- * without waiting on 30+ megabytes of secondary skyline/building/traffic variety GLBs!
+ * without waiting on secondary building and traffic assets.
  */
 export function loadCoreGLBAssets(
   onProgress?: (info: CoreGLBProgress) => void,
@@ -282,12 +275,6 @@ export function loadCoreGLBAssets(
           npcLineupTripo: null,
           michelleGltf: null,
           soldierGltf: null,
-          districtCoast: null,
-          districtUrban: null,
-          districtNewYork: null,
-          districtMelbourne: null,
-          districtSkyline: null,
-          districtEnergyPlant: null,
         };
         cachedCoreResolved = result;
         return result;
@@ -374,29 +361,16 @@ export function streamExtendedGLBAssets(
       ];
       await runBoundedQueue(waveBTasks, isMobile ? 1 : 2, delayMs);
     })();
-    const districts = Promise.all([street, architecture]).then(async () => {
-
-      // Wave C: Far horizon skyline districts
-      const waveCTasks: Array<() => Promise<void>> = [
-        async () => { glbs.districtCoast = await loadOptionalGlb('/assets/models/district_coast.glb'); },
-        async () => { glbs.districtUrban = await loadOptionalGlb('/assets/models/district_urban.glb'); },
-        async () => { glbs.districtNewYork = await loadOptionalGlb('/assets/models/district_new_york.glb'); },
-        async () => { glbs.districtMelbourne = await loadOptionalGlb('/assets/models/district_melbourne.glb'); },
-        async () => { glbs.districtSkyline = await loadOptionalGlb('/assets/models/district_skyline.glb'); },
-        async () => { glbs.districtEnergyPlant = await loadOptionalGlb('/assets/models/district_energy_plant.glb'); },
-        ...(isMobile
-          ? []
-          : [async () => { glbs.npcLineupTripo = await loadOptionalGlb('/assets/models/npc_lineup_tripo.glb'); }]),
-      ];
-      await runBoundedQueue(waveCTasks, isPhone ? 1 : isTablet ? 2 : 3, delayMs);
+    const lineup = Promise.all([street, architecture]).then(async () => {
+      if (!isMobile) glbs.npcLineupTripo = await loadOptionalGlb('/assets/models/npc_lineup_tripo.glb');
     });
-    stages = { street, architecture, districts };
+    stages = { street, architecture, lineup };
     streams.set(glbs, stages);
   }
 
   return Promise.all([
     stages.street.then(() => callbacks.onStreetFleetReady?.(glbs)),
     stages.architecture.then(() => callbacks.onArchitectureReady?.(glbs)),
-    stages.districts.then(() => callbacks.onDistrictsReady?.(glbs)),
+    stages.lineup,
   ]).then(() => undefined);
 }

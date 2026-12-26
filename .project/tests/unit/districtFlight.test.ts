@@ -1,0 +1,123 @@
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { flightFov, flightSpeed, flightStep } from '../../../src/engine/flight';
+import { createSpatialColliderSolver } from '../../../src/engine/viceCityWorld';
+import { buildDistrict, districtMaterials } from '../../../src/engine/world/buildDistrict';
+import { planDistrict } from '../../../src/engine/world/districtBlocks';
+import { BLOCK, DISTRICT_SITES, districtAt } from '../../../src/engine/world/importedDistricts';
+import { getGroundHeightAt } from '../../../src/engine/world/worldLayout';
+import { distanceToHighwayNetwork } from '../../../src/engine/world/transitNetwork';
+
+describe('Boosted flight', () => {
+  it('keeps the same top speed without a speed or zoom jump at the old boundaries', () => {
+    expect(flightSpeed(255, 0, false)).toBe(54);
+    expect(flightSpeed(0, 10, true)).toBe(175);
+    expect(flightSpeed(320, 0, true)).toBe(285);
+    expect(flightSpeed(35, 2300, true)).toBe(285);
+    expect(flightSpeed(141, 0, true) - flightSpeed(139, 0, true)).toBeLessThan(3);
+    expect(flightSpeed(0, 1801, true) - flightSpeed(0, 1799, true)).toBeLessThan(1);
+    expect(flightFov(0)).toBe(flightFov(54));
+    expect(flightFov(285)).toBe(70);
+  });
+
+  it('matches boost and braking distances at 20, 30, 60 and 144 fps', () => {
+    function trip(fps: number) {
+      const pos = new THREE.Vector3(), vel = new THREE.Vector3(), delta = new THREE.Vector3();
+      for (let i = 0; i < fps*2; i++) {
+        flightStep(vel,delta,1/fps,0,0,i<fps ? 1 : 0,0,0,285,i<fps);
+        pos.add(delta);
+      }
+      return pos.z;
+    }
+    const expected = trip(60);
+    expect(expected).toBeLessThan(-240);
+    for (const fps of [20,30,144]) expect(trip(fps)).toBeCloseTo(expected,7);
+  });
+
+  it('caps combined climb and forward input and keeps a hover stationary', () => {
+    const v = new THREE.Vector3(), d = new THREE.Vector3();
+    flightStep(v,d,.02,0,0,0,0,0,285,true);
+    expect(v.length()).toBe(0);
+    for(let i=0;i<100;i++) flightStep(v,d,.05,1,-.6,1,0,1,285,true);
+    expect(v.length()).toBeCloseTo(285,5);
+    expect(d.length()).toBeLessThanOrEqual(14.251);
+  });
+});
+
+describe('Playable outer districts', () => {
+  it('keeps lots on dry streets, out of travel lanes and away from interchanges', () => {
+    for (const spec of DISTRICT_SITES) {
+      const { plots } = planDistrict(spec);
+      expect(plots.length, spec.id).toBeGreaterThan(25);
+      const blocked = plots.filter(p =>
+        getGroundHeightAt(p.x,p.z) !== spec.streetY ||
+        districtAt(p.x,p.z)?.id !== spec.id ||
+        Math.abs(p.x - BLOCK * Math.round(p.x/BLOCK)) < p.width/2+14 ||
+        Math.abs(p.z - BLOCK * Math.round(p.z/BLOCK)) < p.depth/2+14 ||
+        distanceToHighwayNetwork(p.x,p.z) < Math.hypot(p.width,p.depth)/2 + 16);
+      expect(blocked, spec.id).toEqual([]);
+      if (spec.asset === 'urban') expect(plots.every(p=>p.floors<=3)).toBe(true);
+      if (['energyPlant','melbourne','newYork'].includes(spec.asset)) {
+        expect(plots.some(p=>p.crown), spec.id).toBe(true);
+      }
+    }
+  });
+
+  it('aligns actual facade geometry, accessible entrances, setbacks and roof landings', () => {
+    const spec = DISTRICT_SITES.find(s=>s.id==='skyline-south')!;
+    const world = createSpatialColliderSolver();
+    const city = buildDistrict(spec, world, districtMaterials(), true);
+    const faces = city.root.getObjectByName('Buildings') as THREE.InstancedMesh;
+    const matrix = new THREE.Matrix4();
+    let checked = 0;
+    for (let i=0; i<faces.count; i++) {
+      faces.getMatrixAt(i,matrix);
+      const a = matrix.elements;
+      if (Math.abs(a[13]-a[5]/2) > .001) continue;
+      const x = a[12]+spec.x, z = a[14]+spec.z;
+      const site = world.buildings.entrance(x, spec.streetY, z+a[10]/2+2)!;
+      expect(site.cx).toBe(x);
+      expect(site.bounds.maxZ).toBeCloseTo(z+a[10]/2);
+      expect(site.bounds.minX).toBeCloseTo(x-a[0]/2);
+      expect(world.querySupportFloorAt(site.roofX,site.roofZ,.42,site.roofY)).toBeCloseTo(site.roofY);
+      expect(world.queryBuildingAt(x, z, .42, spec.streetY)).toBeTruthy();
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(100);
+    expect(city.map.plots.length).toBe(checked);
+    for (const { x, z, width, depth } of city.map.plots) {
+      const site = world.buildings.nearby(x,z).find(s=>s.cx===x&&s.cz===z)!;
+      expect(site.bounds.maxX - site.bounds.minX).toBe(width);
+      expect(site.bounds.maxZ - site.bounds.minZ).toBe(depth);
+    }
+  });
+
+  it('installs the anti-aliased window grid and road markings on the shared materials', () => {
+    const kit = districtMaterials();
+    const shader = () => ({ ...THREE.ShaderLib.standard, uniforms: {} });
+    const facade = shader(), paving = shader();
+    kit.facade.onBeforeCompile(facade, {} as THREE.WebGLRenderer);
+    kit.paving.onBeforeCompile(paving, {} as THREE.WebGLRenderer);
+    expect(facade.uniforms).toHaveProperty('night');
+    expect(facade.vertexShader).toContain('attribute float style');
+    expect(facade.fragmentShader).toContain('fwidth(grid)');
+    expect(paving.fragmentShader).toContain('fwidth(p)');
+    expect(paving.fragmentShader).toContain('100.');
+  });
+
+  it('keeps actual streets open even in lower-density districts', () => {
+    const kit = districtMaterials();
+    for(const spec of DISTRICT_SITES.slice(0,6)) {
+      const world = createSpatialColliderSolver();
+      const {map} = buildDistrict(spec,world,kit,false);
+      for (const {x,z} of map.plots) {
+        const roof = world.buildings.nearby(x,z).find(b=>b.cx===x&&b.cz===z)!;
+        expect(world.querySupportFloorAt(roof.roofX,roof.roofZ,.42,roof.roofY+.1)).toBeCloseTo(roof.roofY);
+      }
+      for(let p=-300;p<=300;p+=10) {
+        expect(world.queryBuildingAt(spec.x+3,spec.z+p,.5,spec.streetY)).toBeNull();
+        expect(world.queryBuildingAt(spec.x+p,spec.z-3,.5,spec.streetY)).toBeNull();
+      }
+    }
+  });
+});

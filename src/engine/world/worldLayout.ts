@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DISTRICT_SITES, districtAt } from './importedDistricts';
 
 export interface WorldBounds {
   minX: number;
@@ -444,6 +445,27 @@ export function evalParkVertexHeight(zone: CityParkZone, x: number, z: number): 
  * Evaluates a single 40m grid vertex height across the North Continent, West Continent & Mount Vice Island.
  */
 export function evalWildernessVertexHeight(x: number, z: number): number {
+  const raw = naturalHeight(x, z);
+  let sum = 0, weight = 0;
+  for (const site of DISTRICT_SITES) {
+    const dx = Math.max(0, Math.abs(x - site.x) - site.half);
+    const dz = Math.max(0, Math.abs(z - site.z) - site.half);
+    if (dx >= 680 || dz >= 680) continue;
+    const edge = Math.hypot(dx, dz);
+    // Blend the graded terraces into the surrounding hills. Multiple nearby
+    // sites must share a slope, otherwise their boundary becomes a cliff.
+    if (edge >= 680 || (site.streetY < 1 && raw <= -0.55)) continue;
+    const grade = site.streetY - 0.26;
+    if (edge <= 160) return grade;
+    const influence = 1 - smoothRamp((edge - 160) / 520);
+    const w = influence / Math.max(1e-6, 1 - influence);
+    sum += w * grade;
+    weight += w;
+  }
+  return (raw + sum) / (1 + weight);
+}
+
+function naturalHeight(x: number, z: number): number {
   // --- A) Mount Vice Offshore Volcanic Mountain Island (East Atlantic: x = 3000..6280, z = -3840..-560) ---
   if (x >= 2960 && x <= 6320 && z >= -3880 && z <= -520) {
     // Keep the expanded Port Vice coastal harbor & resort town (`x = 3120..3880, z = -2360..-1080`) flat at y = 0
@@ -604,6 +626,9 @@ export function sampleCityParkHeight(x: number, z: number): number | null {
  * Optional `currentY` allows disambiguating ground-level canal cross-bridges below the elevated I-95 viaduct when provided.
  */
 export function getGroundHeightAt(x: number, z: number, currentY?: number): number {
+  const site = districtAt(x, z);
+  if (site) return site.streetY;
+
   // 1. I-395 MacArthur Elevated Bay Skyway (z = 360, half-width 13.5m, x = 330..1790)
   if (Math.abs(z - 360) <= 13.5 && x >= 330 && x <= 1790) {
     const deckY = 14.5;

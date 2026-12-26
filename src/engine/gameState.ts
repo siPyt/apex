@@ -34,6 +34,15 @@ export interface MinimapBlip {
     | 'zombie';
 }
 
+export interface DistrictMap {
+  x: number;
+  z: number;
+  half: number;
+  block: number;
+  plots: readonly { x: number; z: number; width: number; depth: number }[];
+  parks: readonly { x: number; z: number }[];
+}
+
 export interface FloorMap {
   cx: number;
   cz: number;
@@ -66,6 +75,7 @@ export interface TelemetrySnapshot {
   wantedLevel?: number;
   wantedEvading?: boolean;
   floorMap?: FloorMap;
+  districtMap?: DistrictMap;
   minimapBlips?: MinimapBlip[];
   activeZombieCount: number;
   endangeredCivilians: number;

@@ -439,6 +439,7 @@ export const App: React.FC = () => {
               wantedLevel={telemetry.wantedLevel ?? 0}
               wantedEvading={telemetry.wantedEvading ?? false}
               floorMap={telemetry.floorMap}
+              districtMap={telemetry.districtMap}
               blips={telemetry.minimapBlips ?? []}
               streetName={telemetry.streetName ?? 'Biscayne Blvd'}
             />

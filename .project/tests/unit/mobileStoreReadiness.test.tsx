@@ -110,6 +110,33 @@ describe('Mobile touch deck & contextual driving/interior controls', () => {
     expect(engine.triggerCarGrabOrThrow).toHaveBeenCalledTimes(2);
   });
 
+  it.each([true, false])('steers while boosting and releases only the matching touch on phone=%s', isMobilePhone => {
+    const engine = makeControlsMock();
+    const telemetry = { ...createInitialTelemetry(), isFlying: true };
+    const view = render(<MobileTouchDeck engine={engine} telemetry={telemetry} isMobilePhone={isMobilePhone} />);
+    const send = (label: string, type: string, id: number, clientX = 50) => {
+      const event = new MouseEvent(type, {bubbles: true, cancelable: true, clientX, clientY: 40});
+      Object.defineProperties(event, {pointerId: {value:id}, pointerType: {value:'touch'}});
+      screen.getByText(label).closest('button')!.dispatchEvent(event);
+    };
+    send('MACH','pointerdown',1);
+    send('MACH','pointermove',1,52);
+    expect(engine.rotateCameraByTouch).not.toHaveBeenCalled();
+    send('MACH','pointermove',1,74);
+    expect(engine.rotateCameraByTouch).toHaveBeenCalledWith(24,0);
+    send('MACH','pointerup',2);
+    expect(engine.setBoost).toHaveBeenLastCalledWith(true);
+    send('UP','pointerdown',3);
+    send('DOWN','pointerdown',4);
+    send('DOWN','pointercancel',4);
+    expect(engine.setMobileAscend).toHaveBeenLastCalledWith(1);
+    send('MACH','lostpointercapture',1);
+    expect(engine.setBoost).toHaveBeenLastCalledWith(false);
+    view.rerender(<MobileTouchDeck engine={engine} telemetry={{...telemetry,isFlying:false}} isMobilePhone={isMobilePhone} />);
+    expect(engine.setMobileAscend).toHaveBeenLastCalledWith(0);
+    view.unmount();
+  });
+
   it('switches the action dock into driving mode (DRIFT, HORN, TURBO, EXIT) inside a car', () => {
     const engine = makeControlsMock();
     const telemetry = {

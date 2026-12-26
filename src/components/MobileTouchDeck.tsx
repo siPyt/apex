@@ -40,6 +40,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
   const stickPointerId = useRef<number | null>(null);
   const stickRadius = useRef(46);
   const heldPointers = useRef(new Map<string, number>());
+  const boostLook = useRef<{ x: number; y: number; moving: boolean } | null>(null);
   const lookPointers = useRef(new Map<number, { x: number; y: number }>());
   const pinchLastDist = useRef<number | null>(null);
   const skipNextSingleLookDelta = useRef(false);
@@ -57,7 +58,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
   // Pointer events fire exactly once per press for touch, pen and mouse. (React registers touch
   // listeners as passive, so touch handlers can't cancel the follow-up click: every tap used to
   // fire twice — FLY toggled on and straight back off, LIFT grabbed then threw.)
-  const isPrimary = (e: React.PointerEvent) => e.pointerType !== 'mouse' || e.button === 0;
+  const isPrimary = (e: React.PointerEvent) => !paused && (e.pointerType !== 'mouse' || e.button === 0);
 
   const tryCapturePointer = (el: EventTarget & Element, pointerId: number) => {
     try {
@@ -78,36 +79,49 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
     },
   });
 
-  const hold = (slotKey: string, set: (active: boolean) => void, haptic = false) => ({
-    onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
-      if (!isPrimary(e)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      soundFX.unlock();
-      heldPointers.current.set(slotKey, e.pointerId);
-      tryCapturePointer(e.currentTarget, e.pointerId);
-      if (haptic) pulseHaptic(false);
-      set(true);
-    },
-    onPointerUp: (e: React.PointerEvent<HTMLButtonElement>) => {
-      const activeId = heldPointers.current.get(slotKey);
-      if (activeId !== undefined && activeId !== e.pointerId) return;
-      heldPointers.current.delete(slotKey);
-      set(false);
-    },
-    onPointerCancel: (e: React.PointerEvent<HTMLButtonElement>) => {
-      const activeId = heldPointers.current.get(slotKey);
-      if (activeId !== undefined && activeId !== e.pointerId) return;
-      heldPointers.current.delete(slotKey);
-      set(false);
-    },
-    onLostPointerCapture: (e: React.PointerEvent<HTMLButtonElement>) => {
-      const activeId = heldPointers.current.get(slotKey);
-      if (activeId !== undefined && activeId !== e.pointerId) return;
-      heldPointers.current.delete(slotKey);
-      set(false);
-    },
-  });
+  const hold = (slotKey: string, set: (active: boolean) => void, haptic = false) => {
+    const vertical = slotKey === 'fly-up' || slotKey === 'fly-down';
+    const release = (e: React.PointerEvent<HTMLButtonElement>) => {
+      const held = heldPointers.current;
+      if (!held.has(slotKey) || held.get(slotKey) !== e.pointerId) return;
+      held.delete(slotKey);
+      if (slotKey === 'mach') boostLook.current = null;
+      if (vertical) {
+        // Releasing one altitude button must not cancel the other thumb.
+        engine?.setMobileAscend(held.has('fly-up') ? 1 : held.has('fly-down') ? -1 : 0);
+      } else set(false);
+    };
+
+    return {
+      onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
+        if (!isPrimary(e) || heldPointers.current.has(slotKey)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        soundFX.unlock();
+        heldPointers.current.set(slotKey, e.pointerId);
+        tryCapturePointer(e.currentTarget, e.pointerId);
+        if (haptic) pulseHaptic(false);
+        if (slotKey === 'mach' && e.pointerType === 'touch') {
+          boostLook.current = { x: e.clientX, y: e.clientY, moving: false };
+        }
+        set(true);
+      },
+      onPointerMove: (e: React.PointerEvent<HTMLButtonElement>) => {
+        const look = boostLook.current;
+        if (slotKey !== 'mach' || !look || heldPointers.current.get(slotKey) !== e.pointerId) return;
+        // One thumb steers while holding MACH. Ignore small resting movements.
+        const dx = e.clientX - look.x, dy = e.clientY - look.y;
+        if (!look.moving && Math.hypot(dx, dy) < 7) return;
+        look.moving = true;
+        look.x = e.clientX;
+        look.y = e.clientY;
+        engine?.rotateCameraByTouch(Math.max(-72, Math.min(72, dx)), Math.max(-72, Math.min(72, dy)));
+      },
+      onPointerUp: release,
+      onPointerCancel: release,
+      onLostPointerCapture: release,
+    };
+  };
 
   const updateStick = (clientX: number, clientY: number) => {
     if (!stickOrigin.current) return;
@@ -135,7 +149,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
   };
 
   const handleStickStart = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (stickPointerId.current !== null || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (stickPointerId.current !== null || !isPrimary(e)) return;
     e.preventDefault();
     e.stopPropagation();
     soundFX.unlock();
@@ -176,7 +190,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
   };
 
   const handleLookStart = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (!isPrimary(e)) return;
     if (!Number.isFinite(e.clientX) || !Number.isFinite(e.clientY)) return;
     e.preventDefault();
     soundFX.unlock();
@@ -234,6 +248,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
     stickPointerId.current = null;
     stickOrigin.current = null;
     heldPointers.current.clear();
+    boostLook.current = null;
     lookPointers.current.clear();
     pinchLastDist.current = null;
     skipNextSingleLookDelta.current = false;
@@ -266,6 +281,26 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
   }, [engine]);
 
   const isDriving = Boolean(telemetry.drivingVehicleName);
+
+  const indoors = Boolean(telemetry.floorMap);
+  useEffect(() => {
+    // Removed buttons may never get pointerup. Keep movement and look active
+    // through takeoff, but release any button that no longer exists.
+    const held = heldPointers.current;
+    if (!telemetry.isFlying || indoors || isDriving) {
+      if (held.delete('fly-up')) engine?.setMobileAscend(0);
+      if (held.delete('fly-down')) engine?.setMobileAscend(0);
+    }
+    if (indoors || isDriving) {
+      if (held.delete('bolt')) engine?.setMobileFiring(false);
+      if (held.delete('mach')) engine?.setBoost(false);
+      boostLook.current = null;
+    }
+    if (!isDriving) {
+      if (held.delete('turbo')) engine?.setBoost(false);
+      if (held.delete('drift')) engine?.setMobileBrake?.(false);
+    }
+  }, [engine, telemetry.isFlying, isDriving, indoors]);
 
   if (isMobilePhone) {
     return (
