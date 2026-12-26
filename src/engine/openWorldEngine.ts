@@ -27,7 +27,6 @@ import {
   POLICE_SHOT_DAMAGE_FRACTION,
   isCivilianWithinRescueRange,
   findSegmentObstruction,
-  SUPER_PUNCH_COOLDOWN_SEC,
   ZOMBIE_FLIGHT_GRAVITY,
   computeImpactFlipRate,
   computeSuperPunchVelocity,
@@ -115,6 +114,8 @@ import {
 } from './locomotionMath';
 import { getCityDensityBudget } from './cityDensity';
 import { ApexCape } from './apexCape';
+import { CONTACT_PHASE, SuperPunch, samplePunch } from './superPunch';
+import { SuperPunchEffect } from './superPunchEffect';
 import { ApexGait } from './apexGait';
 import { CityInstanceVisibility } from './world/cityInstanceVisibility';
 import { BOOST_SPEED, JOG_SPEED, chaseYaw, driveSpeed, driveYawRate, groundStride } from './playerMotion';
@@ -511,8 +512,11 @@ export class ApexOpenWorldEngine {
   private heroHandOpenR = 0.38;
   private castAnimTimer = 0;
   private castHandSide = 1;
-  private punchAnimTimer = 0;
-  private punchHandSide = -1;
+  private readonly punch = new SuperPunch();
+  private readonly punchEffect = new SuperPunchEffect();
+  private readonly punchAim = new THREE.Vector3();
+  private readonly punchTarget = new THREE.Vector3();
+  private readonly knuckle = new THREE.Vector3();
   private punchFovKick = 0;
   private carImpactAudioCooldown = 0;
   private adaptiveDprScale = 1.0;
@@ -556,7 +560,6 @@ export class ApexOpenWorldEngine {
 
   private vitals: PlayerVitalState = createInitialPlayerState();
   private primaryCooldown = 0;
-  private punchCooldown = 0;
   private slamCooldown = 0;
   private zombieSpawnTimer = 0;
   private zombieGroanTimer = 3.2;
@@ -662,6 +665,7 @@ export class ApexOpenWorldEngine {
     this.frameCapMs = isTouchDevice ? 1000 / 60 : 0;
 
     this.scene = new THREE.Scene();
+    this.scene.add(this.punchEffect.mesh);
     this.scene.fog = new THREE.FogExp2(RECOMMENDED_FOG_HEX, RECOMMENDED_FOG_DENSITY);
 
     this.camera = new THREE.PerspectiveCamera(60, width / height, 0.55, 24000);
@@ -2208,6 +2212,7 @@ export class ApexOpenWorldEngine {
 
   private enterFloor(site: BuildingSite, level: number, street: THREE.Vector3): void {
     this.floor?.dispose();
+    this.cancelPunch();
     const floor = this.floor = new BuildingFloor(site, level, street);
     floor.setCollected(this.collectedSupplies.has(floor.key));
     this.scene.add(floor.root);
@@ -2471,6 +2476,7 @@ export class ApexOpenWorldEngine {
     chosen.isThrown = false;
     chosen.turnState = null;
     chosen.playerDriven = true;
+    this.cancelPunch();
     this.drivingVehicle = chosen;
     chosen.body.type = CANNON.Body.KINEMATIC;
     chosen.body.angularVelocity.setZero();
@@ -2800,14 +2806,24 @@ export class ApexOpenWorldEngine {
    * launches them across the avenue at the same 84 m/s ballistic speed as thrown cars.
    */
   public triggerPunch(): void {
-    if (this.paused || this.floor || this.drivingVehicle || this.heldVehicle || this.punchCooldown > 0) return;
-    this.punchCooldown = SUPER_PUNCH_COOLDOWN_SEC;
-    this.punchAnimTimer = 0.24;
-    this.punchHandSide = 1;
+    if (this.paused || !this.hero || this.floor || this.drivingVehicle || this.heldVehicle ||
+        this.isSlamming || this.liftPhase !== 'none' || !this.punch.start()) return;
+    this.punchAim.copy(this.getAimDirection());
+    this.prevPlayerYaw = this.playerYaw = Math.atan2(this.punchAim.x, this.punchAim.z);
+  }
 
-    const aimDir = this.getAimDirection();
-    const camFwdX = -Math.sin(this.camYaw);
-    const camFwdZ = -Math.cos(this.camYaw);
+  private cancelPunch(): void {
+    this.punch.cancel();
+    this.punchEffect.mesh.visible = false;
+    this.punchFovKick = 0;
+  }
+
+  /** Recheck live targets on extension, after the attacking player has moved. */
+  private resolvePunch(): boolean {
+    const aimDir = this.punchAim;
+    const length = Math.hypot(aimDir.x, aimDir.z) || 1;
+    const camFwdX = aimDir.x / length;
+    const camFwdZ = aimDir.z / length;
 
     let primaryTarget: ActiveZombie | null = null;
     let bestScore = Infinity;
@@ -2844,19 +2860,15 @@ export class ApexOpenWorldEngine {
         camFwdX,
         camFwdZ,
       );
-      const aimYaw = Math.atan2(-Math.sin(this.camYaw), -Math.cos(this.camYaw));
-      this.playerYaw = aimYaw;
-      this.prevPlayerYaw = aimYaw;
       if (carPunch.hit) {
+        this.punchTarget.set(probeX, this.playerPos.y + 1.25, probeZ);
         this.knockVehicleWithApexForce(carPunch.hit, camFwdX, camFwdZ, 23.5);
         soundFX.playSuperPunch(true);
         soundFX.playCarStrain();
-        this.punchFovKick = 1.8;
-        this.cameraShake = Math.max(this.cameraShake, 0.24);
-        return;
+        return true;
       }
       soundFX.playSuperPunch(false);
-      return;
+      return false;
     }
 
     const toPrimaryX = primaryTarget.x - this.playerPos.x;
@@ -2878,8 +2890,7 @@ export class ApexOpenWorldEngine {
       .slice(0, 3);
 
     soundFX.playSuperPunch(true);
-    this.punchFovKick = 2.2;
-    this.cameraShake = Math.max(this.cameraShake, 0.28);
+    this.punchTarget.set(primaryTarget.x, primaryTarget.y + 1.32, primaryTarget.z);
 
     for (const c of struck) {
       const z = c.z;
@@ -2896,8 +2907,9 @@ export class ApexOpenWorldEngine {
       z.deathFlightTimer = 4.5;
       z.cleanPunchFlight = true;
       this.damageZombie(z, Math.max(z.hp, z.maxHp) + 100, punchVel, false, true);
-      z.ragdollRollRate = this.punchHandSide * (2.1 + (z.id % 3) * 0.55);
+      z.ragdollRollRate = this.punch.hand * (2.1 + (z.id % 3) * 0.55);
     }
+    return true;
   }
 
   /** World position of the fist that is throwing the current bolt (alternates L/R). */
@@ -3043,6 +3055,7 @@ export class ApexOpenWorldEngine {
         );
       }
 
+      this.cancelPunch();
       this.heldVehicle = closest;
       closest.isHeld = true;
       closest.isThrown = false;
@@ -3143,6 +3156,7 @@ export class ApexOpenWorldEngine {
     this.slamCooldown = 2.5;
     if (this.playerPos.y < 6) this.playerPos.y += 9;
     this.isFlying = false;
+    this.cancelPunch();
     this.isSlamming = true;
     const diveSpeed = Math.min(220, 75 + this.playerPos.y * 0.25);
     this.playerVel.set(0, -diveSpeed, 0);
@@ -4435,6 +4449,8 @@ export class ApexOpenWorldEngine {
   /** Keep a material reference for each transient shader. Releasing the last
    * live spark, ring or tracer would otherwise evict its program mid-drive. */
   private queueEncounterMaterials(): void {
+    // Include the empty pressure-wave mesh in shader preparation before the first strike.
+    this.punchEffect.mesh.visible = true;
     if (!this.effectTemplates.children.length) {
       const map = this.ensureSparkTexture();
       // Match the instance-color shader variant used by BuildingFloor. Keep
@@ -5000,7 +5016,6 @@ export class ApexOpenWorldEngine {
 
   private updatePlayerAndFlight(dt: number): void {
     this.primaryCooldown = Math.max(0, this.primaryCooldown - dt);
-    this.punchCooldown = Math.max(0, this.punchCooldown - dt);
     this.slamCooldown = Math.max(0, this.slamCooldown - dt);
 
     this.vitals = regeneratePlayerVitals(this.vitals, dt, 10);
@@ -5316,8 +5331,8 @@ export class ApexOpenWorldEngine {
     }
 
     const liftLocked = this.liftPhase === 'reach' || this.liftPhase === 'press';
-    if (liftLocked) {
-      // Feet planted while hoisting: no turning to the camera mid-lift
+    if (liftLocked || (this.punch.active && this.punch.phase < 0.48)) {
+      // Hold the facing direction through the lift or strike.
     } else if (this.heldVehicle || this.mouseDown) {
       const aimYaw = Math.atan2(-Math.sin(this.camYaw), -Math.cos(this.camYaw));
       this.smoothRotatePlayerYaw(aimYaw, dt * 18);
@@ -5749,12 +5764,18 @@ export class ApexOpenWorldEngine {
   ): void {
     if (!this.hero) return;
     const gait = this.heroGait ??= new ApexGait(this.hero);
+    const contact = this.punch.advance(dt);
+    const connected = contact && this.resolvePunch();
+    const strike = this.punch.active ? samplePunch(this.punch.phase) : undefined;
+    if (connected) {
+      this.punchFovKick = 6;
+      this.cameraShake = Math.max(this.cameraShake, 0.15);
+    }
     this.hero.root.position.copy(this.playerPos);
     this.hero.root.rotation.y = this.playerYaw;
     this.hero.contactShadow.visible = this.isPlayerGrounded();
 
     this.castAnimTimer = Math.max(0, this.castAnimTimer - dt);
-    this.punchAnimTimer = Math.max(0, this.punchAnimTimer - dt);
 
     const totalSpeed = this.playerVel.length();
     const horizSpeed = this.isFlying
@@ -6011,21 +6032,17 @@ export class ApexOpenWorldEngine {
         Math.min(1, dt * 14),
       );
 
-      let appliedPitch = 0;
-      if (this.punchAnimTimer > 0) {
-        appliedPitch = 0;
-      } else {
-        const cruiseLean = isMoving
-          ? (boosting ? 0.18 : 0.09) * moveIntensity * loadFactor
-          : 0;
-        const accelTilt = this.heroAccelPitch * 0.075 * loadFactor;
-        const targetGroundLean = THREE.MathUtils.clamp(cruiseLean + accelTilt, -0.06, 0.25);
-        appliedPitch = THREE.MathUtils.lerp(
-          grounded ? THREE.MathUtils.clamp(prevPivotPitch, -0.20, 0.32) : prevPivotPitch,
-          targetGroundLean,
-          Math.min(1, dt * 10),
-        );
-      }
+      const sprint = THREE.MathUtils.smoothstep(horizSpeed, JOG_SPEED, 11);
+      const cruiseLean = isMoving ? (0.16 + sprint * 0.15) * moveIntensity * loadFactor : 0;
+      const accelTilt = this.heroAccelPitch * 0.12 * loadFactor;
+      const targetGroundLean = THREE.MathUtils.clamp(cruiseLean + accelTilt, -0.1, 0.38);
+      const runningPitch = THREE.MathUtils.damp(
+        grounded ? THREE.MathUtils.clamp(prevPivotPitch, -0.2, 0.38) : prevPivotPitch,
+        targetGroundLean, 12, dt,
+      );
+      const appliedPitch = strike
+        ? THREE.MathUtils.lerp(runningPitch, 0.055 + 0.145 * strike.shoulder, strike.weight)
+        : runningPitch;
       applyPivotPitchAndBank(appliedPitch, this.bankRoll);
 
       if (horizSpeed > 0.1 && grounded) {
@@ -6060,7 +6077,7 @@ export class ApexOpenWorldEngine {
       const right = sampleFeet
         ? this.getGroundSupportHeight(this.playerPos.x - lx, this.playerPos.z - lz) - floor : 0;
       gait.animate(dt, this.heroAnimPhase, horizSpeed, travelX, travelZ, this.elapsedTotal,
-        this.heroAirborneBlend, this.playerVel.y, impact, relHeadYaw, relHeadPitch, left, right);
+        this.heroAirborneBlend, this.playerVel.y, impact, relHeadYaw, relHeadPitch, left, right, strike, this.punch.hand);
 
       this.vaultTimer = Math.max(0, this.vaultTimer - dt);
       if (this.vaultTimer > 0) {
@@ -6075,12 +6092,13 @@ export class ApexOpenWorldEngine {
     // Realistic Single-Handed Car Lift, Overhead Balance & Overhand Hurl Biomechanics
     this.applyOneHandCarLiftPose(horizSpeed, relHeadYaw, relHeadPitch);
 
-    // Upper-Body Straight Upright Punch Overlay (delegated to calibrated bone-space solver)
-    if (!this.heldVehicle && this.liftPhase === 'none' && this.punchAnimTimer > 0) {
+    if (strike) {
       poseHeroStraightPunch(b, {
-        phase: 1 - this.punchAnimTimer / 0.24,
-        handSide: this.punchHandSide > 0 ? 1 : -1,
-        aimPitch: relHeadPitch,
+        phase: this.punch.phase,
+        handSide: this.punch.hand,
+        planted: !this.isFlying,
+        bodyPitch: this.heroPivotPitch,
+        aimPitch: this.isFlying ? -Math.asin(this.punchAim.y) : relHeadPitch,
         aimYaw: relHeadYaw,
         isFlying: this.isFlying,
         horizSpeed,
@@ -6161,7 +6179,7 @@ export class ApexOpenWorldEngine {
 
     // Dynamic anatomical hand & fist discipline (tight combat fist in punches/sprint/Mach, poised half-curl at rest, open palm in car lift)
     const clenchCombat =
-      this.punchAnimTimer > 0 ||
+      this.punch.active ||
       this.isSlamming ||
       this.castAnimTimer > 0 ||
       (this.isFlying && m > 0.32) ||
@@ -6181,8 +6199,15 @@ export class ApexOpenWorldEngine {
       this.hero.setHandOpen('right', this.heroHandOpenR);
     }
 
-    const punchWhip = this.punchAnimTimer > 0
-      ? Math.sin((1 - this.punchAnimTimer / 0.24) * Math.PI) * this.punchHandSide * 0.22 : 0;
+    if (strike && (contact || this.punch.phase < CONTACT_PHASE)) {
+      const hand = this.punch.hand === 1 ? this.hero.rightHand : this.hero.leftHand;
+      if (hand) hand.getWorldPosition(this.knuckle);
+      else this.knuckle.set(this.playerPos.x, this.playerPos.y + 1.4, this.playerPos.z);
+      this.knuckle.addScaledVector(this.punchAim, 0.105);
+      this.punchEffect.aim(this.knuckle, this.punchAim, connected ? this.punchTarget : undefined);
+    }
+    if (strike || this.punchEffect.mesh.visible) this.punchEffect.update(this.punch.phase, this.punch.hand);
+    const punchWhip = strike ? strike.shoulder * this.punch.hand * 0.47 : 0;
     const cape = this.capeDynamics ??= new ApexCape();
     cape.update(this.hero, dt, horizSpeed, this.playerVel.y, this.bankRoll, m, punchWhip,
       (1 - m) * Math.max(0, -relHeadPitch - 0.12));
@@ -6194,7 +6219,8 @@ export class ApexOpenWorldEngine {
 
     // Keep the idle light stable. Rapid flashes are reserved for active powers.
     const charged = this.castAnimTimer > 0 || this.heldVehicle !== null || this.isSlamming;
-    const pulse = charged ? 1.8 + 0.37 * Math.sin(this.elapsedTotal * 32) :
+    const pulse = strike ? 0.32 + 1.5 * strike.windup + 3.4 * strike.extension :
+      charged ? 1.8 + 0.37 * Math.sin(this.elapsedTotal * 32) :
       0.32 + 0.046 * Math.sin(this.elapsedTotal * 2);
     this.hero.auraLight.intensity = THREE.MathUtils.damp(
       this.hero.auraLight.intensity, pulse, 18, dt,
@@ -8835,7 +8861,7 @@ export class ApexOpenWorldEngine {
         this.camPitch = THREE.MathUtils.damp(this.camPitch, 0.14, 4.2, dt);
       }
     }
-    this.punchFovKick = THREE.MathUtils.lerp(this.punchFovKick, 0, Math.min(1, dt * 11));
+    this.punchFovKick = THREE.MathUtils.damp(this.punchFovKick, 0, 10, dt);
     const boosting =
       this.isBoosting || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
     const driveRatio = this.drivingVehicle ? THREE.MathUtils.clamp(Math.abs(this.drivingSpeed) / 36, 0, 1) : 0;
@@ -8852,7 +8878,7 @@ export class ApexOpenWorldEngine {
           : (this.isFlying || this.heldVehicle ? 60 : 51) + lookUpBlend * 6.5;
     const targetFov = baseFov + this.punchFovKick;
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 6, dt);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, this.punchFovKick > 1 ? 22 : 6, dt);
       this.camera.updateProjectionMatrix();
     }
 
@@ -9262,6 +9288,7 @@ export class ApexOpenWorldEngine {
     dom.removeEventListener('webglcontextlost', this.handleContextLost);
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.atmoController?.dispose?.();
+    this.punchEffect.dispose();
     this.disposeOwnedObject(this.rainLines);
     this.disposeOwnedObject(this.mothPoints);
     this.disposeOwnedObject(this.seagullInst);

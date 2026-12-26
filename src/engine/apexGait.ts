@@ -3,6 +3,7 @@ import {
   type ApexHeroRig, type CalibratedHumanSkeleton, aimCalibratedLimb, poseCalibratedBone,
 } from './imageCharacterForge';
 import { groundStride } from './playerMotion';
+import type { samplePunch } from './superPunch';
 
 const { clamp, damp, lerp, smoothstep } = MathUtils;
 const cycle = Math.PI * 2;
@@ -21,7 +22,7 @@ export function sampleFootStep(phase: number, speed: number, out: FootStep): Foo
   const run = smoothstep(speed, 1.45, 3.5);
   const sprint = smoothstep(speed, 3.65, 10);
   const stride = speed > 0 ? speed * cycle / groundStride(speed, 1) : 0;
-  const stance = Math.min(lerp(0.56, 0.32, run), 0.81 / Math.max(0.01, stride));
+  const stance = Math.min(lerp(0.56, 0.34, run), 0.85 / Math.max(0.01, stride));
   const span = stance * stride;
   const contact = span * 0.44;
   const heel = -lerp(0.21, 0.065, run);
@@ -34,12 +35,14 @@ export function sampleFootStep(phase: number, speed: number, out: FootStep): Foo
   } else {
     const t = (u - stance) / (1 - stance);
     const lift = Math.sin(Math.PI * t);
-    const fold = Math.sin(Math.PI * Math.pow(t, 0.68));
+    const fold = Math.sin(Math.PI * Math.pow(t, 0.74));
     const tangent = Math.min(1.55, stride * (1 - stance));
     out.travel = contact - span + span * t * t * (3 - 2 * t) -
       tangent * t * (1 - t) * (1 - 2 * t);
-    out.pitch = lerp(release, heel, smoothstep(t, 0.12, 0.88)) + 0.28 * run * lift;
-    out.height = 0.085 * lift * lift + (run * 0.22 + sprint * 0.095) * fold * fold;
+    // Fold the heel toward the hamstring first, then drive the knee through
+    // with the toes coming up before the foot sweeps back onto the ground.
+    out.pitch = lerp(release, heel, smoothstep(t, 0.12, 0.78)) + (0.36 * run + 0.12 * sprint) * lift;
+    out.height = (0.085 + sprint * 0.05) * lift * lift + (run * 0.29 + sprint * 0.087) * fold * fold;
   }
   // Rotation is about the ankle, so compensate for the heel and toe lever arms.
   out.height += Math.max(0, Math.sin(out.pitch) * (out.pitch > 0 ? 0.182 : -0.097)
@@ -119,6 +122,7 @@ export class ApexGait {
     dt: number, phase: number, speed: number, vx: number, vz: number, time: number,
     air: number, vertical: number, impact: number, yaw: number, pitch: number,
     leftFloor: number, rightFloor: number,
+    punch?: ReturnType<typeof samplePunch>, hand = 1,
   ) {
     const { root, bones, modelPivot } = this.hero;
     // Carry the last stride briefly into a sudden stop or a wall contact.
@@ -133,19 +137,27 @@ export class ApexGait {
       this.forward = damp(this.forward, (vx * sin + vz * cos) / speed, 18, dt);
     }
     const breath = Math.sin(time * 1.83) * (1 - w);
-    const drive = Math.cos(phase + 0.39) * w;
-    const stance = 0.5 + 0.5 * Math.cos(2 * phase - 1.38);
-    const sink = lerp(0.081 - 0.047 * stance, 0.016 + 0.086 * stance, run);
+    const drive = Math.cos(phase + 0.39 + run * 0.26 + sprint * 0.49) * w;
+    const stance = 0.5 + 0.5 * Math.cos(2 * phase - 1.38 + sprint * 0.67);
+    const sink = lerp(0.081 - 0.047 * stance, 0.006 + 0.102 * stance, run);
     const sway = 0.012 * Math.sin(time * 0.93) * (1 - w) + 0.027 * w * Math.sin(phase);
     modelPivot.position.x += sway;
     modelPivot.position.y -= lerp(0.009 - breath * 0.003, sink, w) + 0.16 * impact;
-    poseCalibratedBone(bones.hips, 0, drive * 0.028, -drive * 0.087);
+    let hipTurn = -drive * (0.087 + 0.038 * run);
+    const brace = punch ? punch.weight * (1 - air) * (1 - smoothstep(speed, 1.4, 3.6)) : 0;
+    if (punch) {
+      // Shift weight through the planted feet, without moving the collision body.
+      hipTurn = lerp(hipTurn, hand * 0.29 * punch.hip, punch.weight);
+      modelPivot.position.z += (0.165 * punch.hip - 0.045 * punch.windup) * (1 - air);
+      modelPivot.position.y -= (0.085 * punch.windup + 0.066 * punch.weight) * (1 - air);
+    }
+    poseCalibratedBone(bones.hips, 0, drive * 0.028, hipTurn);
     poseCalibratedBone(bones.spineLower, impact * 0.21, -sway * 0.4, drive * 0.06);
-    poseCalibratedBone(bones.spine, 0.022 + breath * 0.012 + impact * 0.22, 0, drive * 0.085);
-    poseCalibratedBone(bones.chest, 0.01 + breath * 0.014 + w * 0.024, 0, drive * 0.063);
+    poseCalibratedBone(bones.spine, 0.022 + breath * 0.012 + impact * 0.22, 0, drive * (0.085 + run * 0.05));
+    poseCalibratedBone(bones.chest, 0.01 + breath * 0.014 + w * 0.024, 0, drive * (0.063 + run * 0.065));
     poseCalibratedBone(bones.neck, -0.048 - impact * 0.15, 0, yaw * 0.28 - drive * 0.035);
-    poseCalibratedBone(bones.head, pitch - 0.07 - run * 0.085 - impact * 0.14, 0,
-      yaw * 0.72 - drive * 0.085 + Math.sin(time * 0.63) * (1 - w) * 0.041);
+    poseCalibratedBone(bones.head, pitch - 0.07 - run * 0.097 - sprint * 0.13 - impact * 0.14, 0,
+      yaw * 0.72 - drive * (0.085 + 0.076 * run) + Math.sin(time * 0.63) * (1 - w) * 0.041);
     this.poseArms(bones, drive, w, run, sprint, breath, air, impact);
 
     root.updateWorldMatrix(true, false);
@@ -166,7 +178,12 @@ export class ApexGait {
       );
       this.target.y += air * (left ? 0.06 + 0.32 * rise : 0.04 + 0.16 * rise);
       this.target.z += air * (left ? 0.115 : -0.16 - rise * 0.24);
-      this.solve(leg, step.pitch * w + air * (left ? 0.22 : 0.62));
+      const rear = leg.sign !== hand;
+      this.target.x += leg.sign * brace * 0.045;
+      this.target.z += brace * (rear ? -0.17 : 0.16);
+      const heelLift = rear && punch ? Math.max(0, punch.hip) * brace : 0;
+      this.target.y += heelLift * 0.075;
+      this.solve(leg, step.pitch * w + air * (left ? 0.22 : 0.62) + 0.46 * heelLift);
     }
   }
 
@@ -176,11 +193,14 @@ export class ApexGait {
   ) {
     for (let side = 1; side >= -1; side -= 2) {
       const left = side > 0;
-      const swing = -side * drive * (0.34 + run * 0.33 + sprint * 0.16);
-      const humerus = swing - 0.09 - run * 0.24 - impact * 0.35 - side * air * 0.42;
-      const forearm = humerus + 0.32 + w * 0.12 + run * 0.99 + air * 0.61 + breath * 0.032;
+      const armDrive = -side * drive;
+      const swing = armDrive * (0.34 + run * 0.48 + sprint * 0.2)
+        - Math.min(0, armDrive) * (run * 0.09 + sprint * 0.16);
+      const humerus = swing - 0.09 - run * 0.12 - impact * 0.35 - side * air * 0.42;
+      const forearm = humerus + 0.32 + w * 0.12 + run * 1.12 + run * 0.10 * swing +
+        air * 0.61 + breath * 0.032;
       poseCalibratedBone(left ? b.leftShoulder : b.rightShoulder, 0, side * breath * 0.016,
-        drive * 0.065);
+        drive * (0.065 + run * 0.074));
       aimCalibratedLimb(left ? b.leftArm : b.rightArm, b.modelRoot,
         side * (0.217 + air * 0.25), -Math.cos(humerus), Math.sin(humerus),
         0, Math.sin(humerus), Math.cos(humerus), 0, 0, 1);

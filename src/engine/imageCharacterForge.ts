@@ -1,3 +1,4 @@
+import { samplePunch } from './superPunch';
 import * as THREE from 'three';
 import { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -924,14 +925,13 @@ export interface HeroPunchParams {
   aimYaw: number;
   isFlying: boolean;
   horizSpeed: number;
+  /** Ground IK has already placed the feet and turned the pelvis. */
+  planted?: boolean;
+  /** Forward tilt of the whole character while lunging. */
+  bodyPitch?: number;
 }
 
-/**
- * Animates an authentic orthodox/southpaw rear cross directly in character (`modelRoot`) space:
- * grounded rear-foot pivot and forward pelvic drive lead shoulder X-factor whip, while keeping
- * spine and head strictly upright, driving a straight shoulder-line piston punch with terminal
- * inward fist pronation and rapid linear retraction before relaxing the guard.
- */
+/** Drive a cross through the shoulders and keep the guarding glove close to the chin. */
 export function poseHeroStraightPunch(
   bones: CalibratedHumanSkeleton,
   p: HeroPunchParams,
@@ -941,59 +941,28 @@ export function poseHeroStraightPunch(
   // In character +X=Left, -X=Right space, right side lies at -X (punchXSign=-1) and midline/left lies at +X.
   const punchXSign = side > 0 ? -1 : 1;
 
-  // Smooth clip entry & held guard envelope so retraction pulls straight back before arms lower to sides
-  const poseW =
-    THREE.MathUtils.smoothstep(phase, 0.0, 0.055) *
-    (phase <= 0.54 ? 1 : 1 - THREE.MathUtils.smoothstep(phase, 0.54, 1.0));
-
-  // Kinetic chain 1 (proximal): rear hip drives forward FIRST (0..0.18), holds impact (0.18..0.24), recoils cleanly
-  const hipDrive =
-    phase < 0.18
-      ? Math.sin((phase / 0.18) * Math.PI * 0.5)
-      : phase <= 0.24
-        ? 1
-        : Math.pow(Math.max(0, 1 - (phase - 0.24) / 0.54), 1.35);
-
-  // Kinetic chain 2 (X-factor whip): torso/shoulders lag (~0.03), snap past hips into impact (0.21..0.24), recoil briskly
-  const torsoWhip =
-    phase < 0.03
-      ? 0
-      : phase < 0.21
-        ? Math.sin(((phase - 0.03) / 0.18) * Math.PI * 0.5)
-        : phase <= 0.24
-          ? 1
-          : Math.pow(Math.max(0, 1 - (phase - 0.24) / 0.5), 1.4);
-
-  // Kinetic chain 3 (distal): ballistic straight extension (0.03..0.21) + immediate elastic snap-back (0.24..0.54)
-  const piston =
-    phase < 0.03
-      ? 0
-      : phase < 0.21
-        ? Math.pow(Math.sin(((phase - 0.03) / 0.18) * Math.PI * 0.5), 0.85)
-        : phase <= 0.24
-          ? 1
-          : phase < 0.54
-            ? Math.pow(Math.max(0, 1 - (phase - 0.24) / 0.3), 1.25)
-            : 0;
+  const { weight: poseW, hip: hipDrive, shoulder: torsoWhip, extension: piston, windup } = samplePunch(phase);
 
   // Terminal inward fist/forearm pronation (~75-85 deg) locking knuckles horizontal right at impact
   const pronate = THREE.MathUtils.smoothstep(piston, 0.36, 0.96);
-  const aimY = THREE.MathUtils.clamp(Math.sin(p.aimPitch * 0.55), -0.32, 0.32);
+  // Aim above the torso in local space when the whole rig tilts into flight.
+  const elevation = (p.bodyPitch ?? 0) - p.aimPitch * (p.isFlying ? 1 : 0.55);
+  const aimY = Math.sin(elevation);
+  const aimZ = Math.cos(elevation);
 
-  const hipsYaw = p.isFlying ? 0 : side * 0.22 * hipDrive;
-  // Unmanaged torso/clavicle bones aren't reset by animateHumanLocomotion, so scale directly from restQuat by poseW
+  const hipsYaw = p.isFlying ? 0 : side * 0.29 * hipDrive;
   const spineLowerYaw = side * 0.06 * torsoWhip * poseW;
-  const spineYaw = side * 0.15 * torsoWhip;
+  const spineYaw = side * 0.19 * torsoWhip;
   const chestYaw = side * 0.21 * torsoWhip * poseW;
   const totalTorsoYaw = hipsYaw * poseW + spineLowerYaw + spineYaw * poseW + chestYaw;
 
   if (!p.isFlying) {
-    blendPoseCalibratedBone(bones.hips, 0, 0, hipsYaw, poseW);
-    blendPoseCalibratedBone(bones.head, p.aimPitch, 0, p.aimYaw - totalTorsoYaw, poseW);
+    if (!p.planted) blendPoseCalibratedBone(bones.hips, 0, 0, hipsYaw, poseW);
+    blendPoseCalibratedBone(bones.head, p.aimPitch - (p.bodyPitch ?? 0), 0, p.aimYaw - totalTorsoYaw, poseW);
 
     // Grounded rear-foot push/pivot & planted lead brace when stationary or walking slowly (no squat/crouch)
     const legW = poseW * (1 - THREE.MathUtils.smoothstep(p.horizSpeed, 1.4, 3.6));
-    if (legW > 0.005) {
+    if (!p.planted && legW > 0.005) {
       const leadUpLeg = side > 0 ? bones.leftUpLeg : bones.rightUpLeg;
       const leadLeg = side > 0 ? bones.leftLeg : bones.rightLeg;
       const leadFoot = side > 0 ? bones.leftFoot : bones.rightFoot;
@@ -1012,14 +981,14 @@ export function poseHeroStraightPunch(
     }
   }
 
-  poseCalibratedBone(bones.spineLower, 0, 0, spineLowerYaw);
+  blendPoseCalibratedBone(bones.spineLower, 0, 0, spineLowerYaw, poseW);
   blendPoseCalibratedBone(bones.spine, 0, 0, spineYaw, poseW);
-  poseCalibratedBone(bones.chest, 0, 0, chestYaw);
+  blendPoseCalibratedBone(bones.chest, 0, 0, chestYaw, poseW);
 
   const punchShoulder = side > 0 ? bones.rightShoulder : bones.leftShoulder;
   const guardShoulder = side > 0 ? bones.leftShoulder : bones.rightShoulder;
-  poseCalibratedBone(punchShoulder, 0, 0, side * 0.20 * torsoWhip * poseW);
-  poseCalibratedBone(guardShoulder, 0, 0, -side * 0.08 * torsoWhip * poseW);
+  blendPoseCalibratedBone(punchShoulder, 0, 0, side * 0.26 * torsoWhip, poseW);
+  blendPoseCalibratedBone(guardShoulder, 0, 0, -side * 0.08 * torsoWhip, poseW);
 
   const punchUpper = side > 0 ? bones.rightArm : bones.leftArm;
   const punchFore = side > 0 ? bones.rightForeArm : bones.leftForeArm;
@@ -1029,17 +998,17 @@ export function poseHeroStraightPunch(
   const guardHand = side > 0 ? bones.leftHand : bones.rightHand;
 
   // Straight shoulder-height line from compact guard (piston=0) straight along centerline target (piston=1)
-  const uDx = THREE.MathUtils.lerp(punchXSign * 0.06, -punchXSign * 0.15, piston);
+  const uDx = THREE.MathUtils.lerp(punchXSign * (0.06 + 0.36 * windup), -punchXSign * 0.15, piston);
   const uDy = THREE.MathUtils.lerp(-0.76, -0.02 + aimY, piston);
-  const uDz = THREE.MathUtils.lerp(0.64, 0.988, piston);
+  const uDz = THREE.MathUtils.lerp(0.64 - 1.13 * windup, 0.988 * aimZ, piston);
   const fDx = THREE.MathUtils.lerp(-punchXSign * 0.22, -punchXSign * 0.16, piston);
-  const fDy = THREE.MathUtils.lerp(0.66 + aimY * 0.35, -0.01 + aimY, piston);
-  const fDz = THREE.MathUtils.lerp(0.71, 0.987, piston);
+  const fDy = THREE.MathUtils.lerp(0.66 - windup * 0.16 + aimY * 0.35, -0.01 + aimY, piston);
+  const fDz = THREE.MathUtils.lerp(0.71 + 0.2 * windup, 0.987 * aimZ, piston);
 
   // Thumb/crease inward pronation: midline direction is (-punchXSign, 0, 0)
   const uUpX = -punchXSign * 0.42 * pronate + punchXSign * 0.08 * (1 - pronate);
-  const uUpY = THREE.MathUtils.lerp(0.64, 0.88, piston);
-  const uUpZ = THREE.MathUtils.lerp(0.76, 0.2, piston);
+  const uUpY = THREE.MathUtils.lerp(0.64, 0.88 * aimZ, piston);
+  const uUpZ = THREE.MathUtils.lerp(0.76, 0.2 * aimZ - 0.88 * aimY, piston);
 
   const fUpX = -punchXSign * 0.94 * pronate;
   const fUpY = THREE.MathUtils.lerp(0.84, 0.18, pronate);

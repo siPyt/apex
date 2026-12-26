@@ -63,7 +63,7 @@ export class ApexCape {
 
     const fall = clamp(-vertical / 18, 0, 1);
     const running = smoothstep(speed, 0.35, 3.55);
-    const drag = Math.min(1.08, running * 0.66 + speed * 0.026 + fall * 0.54);
+    const drag = Math.min(1.08, running * 0.66 + speed * 0.026 + fall * 0.54 + Math.abs(punch) * 1.4);
     const lift = THREE.MathUtils.lerp(drag, 0.12, flight);
     const sway = clamp(-turn * 1.7 + punch, -0.52, 0.52);
     const attr = capeMesh.geometry.attributes.position;

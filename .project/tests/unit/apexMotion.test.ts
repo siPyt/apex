@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { ApexCape } from '../../../src/engine/apexCape';
 import { ApexGait, sampleFootStep } from '../../../src/engine/apexGait';
+import { samplePunch } from '../../../src/engine/superPunch';
 import { fitApexGeometry } from '../../../src/engine/apexSculpt';
 import type { ApexHeroRig } from '../../../src/engine/imageCharacterForge';
 import { groundStride, JOG_SPEED, BOOST_SPEED } from '../../../src/engine/playerMotion';
@@ -36,6 +37,29 @@ function testRig() {
 describe('Apex motion', () => {
   const step = (phase: number, speed: number) =>
     sampleFootStep(phase, speed, { travel: 0, height: 0, pitch: 0 });
+
+  it('folds the heel higher at speed and sweeps the foot back for touchdown', () => {
+    const anklePeak = (speed: number) =>
+      Math.max(...Array.from({ length: 120 }, (_, i) => step(i * Math.PI / 60, speed).height));
+    expect(anklePeak(BOOST_SPEED)).toBeGreaterThan(anklePeak(JOG_SPEED) + 0.1);
+    expect(anklePeak(JOG_SPEED)).toBeGreaterThan(anklePeak(1.4) + 0.15);
+    expect(step(6.17, JOG_SPEED).travel).toBeGreaterThan(step(0, JOG_SPEED).travel);
+  });
+
+  it('keeps the front foot planted while the rear heel lifts on a stationary cross', () => {
+    const { hero, ankle } = testRig();
+    const gait = new ApexGait(hero);
+    const strike = (hand: number) => {
+      hero.modelPivot.position.set(0, 0, 0);
+      gait.animate(1 / 60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, samplePunch(0.25), hand);
+      return ankle.getWorldPosition(new THREE.Vector3());
+    };
+    const front = strike(1);
+    const rear = strike(-1);
+    expect(front.y).toBeCloseTo(0.103, 3);
+    expect(rear.y).toBeGreaterThan(front.y + 0.055);
+    expect(front.z).toBeGreaterThan(rear.z + 0.26);
+  });
 
   it.each([1.4, JOG_SPEED, BOOST_SPEED])('matches the ground during contact at %f m/s', speed => {
     const advance = groundStride(speed, 1 / 120);
