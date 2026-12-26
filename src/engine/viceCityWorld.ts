@@ -3,13 +3,13 @@ import * as CANNON from 'cannon-es';
 import { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { buildSeatedCarDriver } from './imageCharacterForge';
 import { getSharedVehicleGeometries } from './world/vehicleModels';
+import { distantArmoredVehicle } from './world/tripoVehicles';
 import {
   isMobileTouchGpu,
   PREFERRED_TEXTURE_ANISOTROPY,
   sharedSunDirectionUniform,
   sharedWorldTimeUniform,
 } from './world/worldMaterials';
-import { getLeonidaSunDirection } from './hdriEnvironment';
 import {
   HORDE_SPAWN_CONFIGS,
   HordeSpawnConfig,
@@ -214,7 +214,6 @@ export interface AnimatedFlamingo {
 
 export interface ViceCityEnvironment {
   waterNormals: THREE.Texture;
-  cloudGroup: THREE.Group;
   yachts: THREE.Group[];
   skywayTrains: SkywayTrainActor[];
   cityDrones: AerialDroneActor[];
@@ -566,24 +565,7 @@ export function* buildViceCityWorldStages(
     return null;
   };
 
-  // 1. Soft Golden-Hour Solar Corona aligned with `LEONIDA_SUN_ELEVATION_DEG` (toned to 0.34 opacity â€” natural atmospheric glow)
-  const sunDir = getLeonidaSunDirection();
-  const flare0 = texLoader.load('/assets/textures/lensflare0.png');
-  const sunCorona = new THREE.Sprite(
-    new THREE.SpriteMaterial({
-      map: flare0,
-      color: 0xffe2be,
-      transparent: true,
-      opacity: 0.34,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }),
-  );
-  sunCorona.position.copy(sunDir).multiplyScalar(15500);
-  sunCorona.scale.set(1950, 1950, 1);
-  scene.add(sunCorona);
-
-  // 2. Infinite Ground Physics Plane
+  // Infinite Ground Physics Plane
   const groundBody = new CANNON.Body({ mass: 0, shape: new CANNON.Plane() });
   groundBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
   physicsWorld.addBody(groundBody);
@@ -772,7 +754,6 @@ export function* buildViceCityWorldStages(
 
   return {
     waterNormals,
-    cloudGroup: streetAtmosphere.cloudGroup,
     yachts: districtOut.yachts,
     skywayTrains: districtOut.skywayTrains,
     cityDrones: districtOut.cityDrones,
@@ -1366,9 +1347,11 @@ export function spawnSwatBearcatVehicle(
       obj.material = paintMat;
     }
   });
-  chassisGroup.add(apcClone);
-
   const roofY = Number.isFinite(postBox.max.y) ? postBox.max.y - postBox.min.y : 2.82;
+  const full = new THREE.Group();
+  full.add(apcClone);
+  const distant = distantArmoredVehicle(roofY);
+  chassisGroup.add(full, distant);
   const bracket = new THREE.Mesh(sharedSwatStrobeBracketGeo, sharedSwatStrobeBracketMat!);
   bracket.position.set(0, roofY + 0.025, 0.65);
   const leftStrobe = new THREE.Mesh(sharedSwatStrobeLampGeo!, sharedSwatRedStrobeMat!);
@@ -1388,7 +1371,7 @@ export function spawnSwatBearcatVehicle(
     paintMat,
   );
   turretShield.position.set(0, roofY + 0.28, 0.16);
-  chassisGroup.add(turretRing, turretShield);
+  full.add(turretRing, turretShield);
 
   const swatFloodMat = new THREE.MeshBasicMaterial({ color: 0xf4f9ff });
   const swatTailMat = new THREE.MeshBasicMaterial({ color: 0x680b18 });
@@ -1411,7 +1394,7 @@ export function spawnSwatBearcatVehicle(
       sharedSwatStrobeBracketMat!,
     );
     whipAnt.position.set(side * 0.88, roofY + 0.36, -2.15);
-    chassisGroup.add(grabRail, floodPod, brakeBar, whipAnt);
+    full.add(grabRail, floodPod, brakeBar, whipAnt);
   }
 
   const leftSignalMesh = new THREE.Mesh(sharedSpecialLightBox!, sharedSpecialTurnMat!);
@@ -1483,6 +1466,7 @@ export function spawnSwatBearcatVehicle(
     baseSpeed,
     halfHeight,
     vehicleKind: 'swat_apc',
+    trafficLod: { full, distant },
     turnGraceTimer: 0,
     policeStrobe: { left: leftStrobe, right: rightStrobe },
     chassisGroup,

@@ -2,6 +2,7 @@
 
 | Version | Date | Summary | Personas |
 | :--- | :--- | :--- | :--- |
+| `2026.12.26-00004` | 2026-12-26 | Cleared the skyline, switched to daylight on entry, detailed storefronts and interiors, and added repeatable civilian rescues with supply runs. Prepared additional shaders at load and reduced distant traffic and tower detail costs. | Expert Prompt Engineer, JavaScript Game Developer, Mobile Game Developer |
 | `2026.12.26-00003` | 2026-12-26 | Added building entrances, furnished floors, supply searches, floor maps and rooftop access. Staged scene preparation and kept lighting stable during vehicle entry. | Expert Prompt Engineer, JavaScript Game Developer, Mobile Game Developer |
 | `2026.12.26-00002` | 2026-12-26 | Refitted Apex’s suit and skeleton, added foot placement and cape motion, corrected infected limb weights, pursuit, pounce landings and claw timing, and reduced rendering work on desktop, phone and tablet. Updated the Apex Android wrapper to 9.7.1. All 150 tests passed and the web and Android debug builds succeeded. Followed the Universal Project Coding & Management Guide and TypeScript instructions. | `expert-prompt-engineer`, `javascript-game-developer` |
 | `2026.12.26-00001` | 2026-12-26 | Moved the opening to street level, reduced city rendering work, revised lighting and materials, and tuned movement, vehicle handling and chase camera. Followed the Universal Project Coding & Management Guide and TypeScript instructions. | `expert-prompt-engineer`, `javascript-game-developer` |

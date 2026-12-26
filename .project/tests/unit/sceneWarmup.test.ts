@@ -1,8 +1,30 @@
 import * as THREE from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { OpeningView, prepareOpeningView, waitForFirstDraw } from '../../../src/engine/sceneWarmup';
+import { OpeningView, prepareOpeningView, primeActorShadows, waitForFirstDraw } from '../../../src/engine/sceneWarmup';
 import { TerrainPatch } from '../../../src/engine/world/parksHillsAndMountains';
 import { setApexDriving } from '../../../src/engine/imageCharacterForge';
+
+it('submits one shadow caster per actor variant and restores its previous visibility settings', () => {
+  const scene = new THREE.Scene();
+  const main = new THREE.SkinnedMesh();
+  const duplicate = new THREE.SkinnedMesh();
+  const textured = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial({ map: new THREE.Texture() }));
+  const hidden = new THREE.SkinnedMesh();
+  hidden.visible = false;
+  textured.castShadow = true;
+  scene.add(main, duplicate, textured, hidden);
+  const restore = primeActorShadows(scene);
+  expect(main.castShadow).toBe(true);
+  expect(main.frustumCulled).toBe(false);
+  expect(duplicate.castShadow).toBe(false);
+  expect(textured.frustumCulled).toBe(false);
+  expect(hidden.castShadow).toBe(false);
+  restore();
+  expect(main.castShadow).toBe(false);
+  expect(main.frustumCulled).toBe(true);
+  expect(textured.castShadow).toBe(true);
+  expect(textured.frustumCulled).toBe(true);
+});
 
 afterEach(() => vi.unstubAllGlobals());
 

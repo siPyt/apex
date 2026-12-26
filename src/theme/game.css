@@ -118,6 +118,71 @@ button {
   overflow: hidden;
 }
 
+.dispatch-rescue {
+  --call-color: #ffb465;
+}
+
+.dispatch-supply,
+.dispatch-complete {
+  --call-color: #52efbf;
+}
+
+.dispatch-call {
+  display: flex;
+  flex-direction: column;
+  margin: 5px 0 1px;
+  padding: 2px 0 2px 9px;
+  border-left: 2px solid var(--call-color);
+  color: #f3f8ff;
+  font: 500 12px/1.45 system-ui, sans-serif;
+  text-shadow: 0 1px 3px #000b;
+}
+
+.dispatch-call strong {
+  color: var(--call-color);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.dispatch-marker {
+  position: fixed;
+  z-index: 7;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 7px 3px 4px;
+  transform: translate(-50%, -100%);
+  pointer-events: none;
+  background: #081220dc;
+  color: white;
+  font: 700 11px/1 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  border-radius: 5px;
+  box-shadow: 0 2px 5px #0005;
+}
+
+.dispatch-marker i {
+  width: 16px;
+  height: 16px;
+  text-align: center;
+  color: #081220;
+  background: var(--call-color);
+  border-radius: 3px;
+  font: 900 14px/16px system-ui, sans-serif;
+}
+
+ion-app[data-device-mode='phone'] .dispatch-call {
+  font-size: 9px;
+  line-height: 1.2;
+  margin-top: 2px;
+  padding-left: 5px;
+}
+
+ion-app[data-device-mode='phone'] .dispatch-call strong {
+  font-size: 8px;
+}
+
 .hud-top-row {
   display: flex;
   align-items: center;

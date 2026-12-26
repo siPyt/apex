@@ -310,7 +310,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
             className="mobile-util-btn mc-top-pill"
             {...press(() => engine?.cycleAtmosphereMode?.())}
           >
-            {(telemetry.atmosphereMode ?? 'sunset').toUpperCase()}
+            {(telemetry.atmosphereMode ?? 'noon').toUpperCase()}
           </button>
           <button
             type="button"
@@ -565,7 +565,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
           className="mobile-util-btn"
           {...press(() => engine?.cycleAtmosphereMode?.())}
         >
-          {(telemetry.atmosphereMode ?? 'sunset').toUpperCase()}
+          {(telemetry.atmosphereMode ?? 'noon').toUpperCase()}
         </button>
         <button
           type="button"

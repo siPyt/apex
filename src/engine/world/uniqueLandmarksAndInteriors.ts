@@ -1,3 +1,4 @@
+import { createStorefrontGlass } from './storefront';
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import type {
@@ -236,6 +237,7 @@ export function createLandmarkAndInteriorBuilder(
 
   const shellStuccoBoxes: BoxEntry[] = [];
   const shellStoneBoxes: BoxEntry[] = [];
+  const displayWindows: BoxEntry[] = [];
   const shellGlassBoxes: BoxEntry[] = [];
   const interiorFloorBoxes: BoxEntry[] = [];
   const interiorFurnitureBoxes: BoxEntry[] = [];
@@ -742,7 +744,7 @@ export function createLandmarkAndInteriorBuilder(
       const startX = spanCenterX - spanW * 0.5 + stepX * 0.5;
       for (let bi = 0; bi < count; bi++) {
         const bxPos = startX + bi * stepX;
-        shellGlassBoxes.push({
+        displayWindows.push({
           x: bxPos,
           y: wY,
           z: outerFaceZ + outNormalZ * 0.05,
@@ -792,7 +794,7 @@ export function createLandmarkAndInteriorBuilder(
       const startZ = spanCenterZ - spanD * 0.5 + stepZ * 0.5;
       for (let bi = 0; bi < count; bi++) {
         const bzPos = startZ + bi * stepZ;
-        shellGlassBoxes.push({
+        displayWindows.push({
           x: outerFaceX + outNormalX * 0.05,
           y: wY,
           z: bzPos,
@@ -1575,6 +1577,8 @@ export function createLandmarkAndInteriorBuilder(
       const coolMat = createWeatheredConcreteMaterial(texLoader, 0xbab5ac);
       coolMat.side = THREE.DoubleSide;
       const coolMesh = new THREE.Mesh(coolGeo, coolMat);
+      // This two-sided concrete program is unique to the power plant.
+      coolMesh.userData.prepareOnLoad = true;
       coolMesh.position.set(bx - 6.8, 0, bz - 6.8);
       coolMesh.castShadow = true;
       coolMesh.receiveShadow = true;
@@ -2168,6 +2172,7 @@ export function createLandmarkAndInteriorBuilder(
 
     buildBoxInst(shellStuccoBoxes, createArtDecoStuccoMaterial(texLoader), true);
     buildBoxInst(shellStoneBoxes, createWeatheredConcreteMaterial(texLoader, 0xffffff), true);
+    buildBoxInst(displayWindows, createStorefrontGlass(false), false);
     buildBoxInst(shellGlassBoxes, createUltraHDGlassTowerMaterial(texLoader), true);
     buildBoxInst(twistedPlates, createWeatheredConcreteMaterial(texLoader, 0xffffff), true);
     buildBoxInst(

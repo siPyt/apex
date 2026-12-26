@@ -1,3 +1,4 @@
+import type { DispatchCue } from './rescueDispatch';
 import { PlayerVitalState, createInitialPlayerState } from './combatMath';
 import type { QualityMode, QualityTier } from './qualityGovernor';
 import { CITY_PARK_ZONES } from './world/worldLayout';
@@ -28,6 +29,8 @@ export interface MinimapBlip {
     | 'lift'
     | 'exit'
     | 'supplies'
+    | 'rescue'
+    | 'supply'
     | 'zombie';
 }
 
@@ -39,7 +42,14 @@ export interface FloorMap {
   bays: number;
 }
 
+export interface DispatchStatus {
+  phase: DispatchCue['phase'];
+  instruction: string;
+  marker?: { x: number; y: number; distance: number; edge: boolean };
+}
+
 export interface TelemetrySnapshot {
+  dispatch?: DispatchStatus;
   vitals: PlayerVitalState;
   isLoadingAssets: boolean;
   isFlying: boolean;
@@ -229,7 +239,7 @@ export function createInitialTelemetry(): TelemetrySnapshot {
     playerX: 0,
     playerZ: 0,
     playerHeading: 0,
-    atmosphereMode: 'sunset',
+    atmosphereMode: 'noon',
     isRaining: false,
     qualityMode: 'auto',
     effectiveQualityTier: 'high',

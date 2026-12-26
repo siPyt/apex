@@ -59,7 +59,7 @@ describe('Mobile touch deck & contextual driving/interior controls', () => {
     fireEvent.pointerDown(screen.getByText('JUMP').closest('button')!, { pointerId: 1, pointerType: 'touch' });
     fireEvent.pointerDown(screen.getByText('DRIVE').closest('button')!, { pointerId: 2, pointerType: 'touch' });
     fireEvent.pointerDown(screen.getByText('USE').closest('button')!, { pointerId: 3, pointerType: 'touch' });
-    fireEvent.pointerDown(screen.getByText('SUNSET').closest('button')!, { pointerId: 4, pointerType: 'touch' });
+    fireEvent.pointerDown(screen.getByText('NOON').closest('button')!, { pointerId: 4, pointerType: 'touch' });
     fireEvent.pointerDown(screen.getByText('RAIN').closest('button')!, { pointerId: 5, pointerType: 'touch' });
     fireEvent.pointerDown(screen.getByText('SFX').closest('button')!, { pointerId: 6, pointerType: 'touch' });
 

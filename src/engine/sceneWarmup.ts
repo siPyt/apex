@@ -1,5 +1,31 @@
 import * as THREE from 'three';
 
+/** Shadow programs use the light's camera and a different material from the
+ * color pass. Submit one of each common actor variant behind the loading screen. */
+export function primeActorShadows(scene: THREE.Scene): () => void {
+  const variants = new Set<string>();
+  const changes: Array<{ mesh: THREE.Mesh; cast: boolean; cull: boolean }> = [];
+  scene.traverseVisible(mesh => {
+    if (!(mesh instanceof THREE.Mesh) || mesh instanceof THREE.InstancedMesh ||
+        Array.isArray(mesh.material) || !mesh.material.visible || mesh.customDepthMaterial) return;
+    const material = mesh.material;
+    if (!(mesh instanceof THREE.SkinnedMesh) && !material.map) return;
+    const variant = [mesh instanceof THREE.SkinnedMesh, material.side, !!material.map,
+      !!mesh.geometry.morphAttributes.position, material.alphaTest > 0].join('/');
+    if (variants.has(variant)) return;
+    variants.add(variant);
+    changes.push({ mesh, cast: mesh.castShadow, cull: mesh.frustumCulled });
+    mesh.castShadow = true;
+    mesh.frustumCulled = false;
+  });
+  return () => {
+    for (const { mesh, cast, cull } of changes) {
+      mesh.castShadow = cast;
+      mesh.frustumCulled = cull;
+    }
+  };
+}
+
 /** Compile the first view against the real scene lights without reparenting
  * meshes or compiling every distant building and hidden character variant. */
 export class OpeningView extends THREE.Group {

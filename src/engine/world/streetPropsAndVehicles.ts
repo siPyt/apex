@@ -214,7 +214,6 @@ export interface TrafficSignalNetwork {
 }
 
 export interface StreetAtmosphereBuildOutput {
-  cloudGroup: THREE.Group;
   trafficSignals: TrafficSignalNetwork;
 }
 
@@ -2117,89 +2116,6 @@ export function buildStreetPropsAndAtmosphere(
   });
   scene.add(bbInst);
 
-  // ============================================================================
-  // 6. TOWERING SOUTH-FLORIDA CUMULONIMBUS CLOUD TOWERS + GOLDEN-HOUR DECK (1 DRAW CALL!)
-  // ============================================================================
-  const cloudGroup = new THREE.Group();
-  interface CloudPuff {
-    x: number;
-    y: number;
-    z: number;
-    sx: number;
-    sy: number;
-    color: THREE.Color;
-  }
-  const clouds: CloudPuff[] = [];
-
-  // Natural humid South Florida golden-hour cumulus palette matching `RECOMMENDED_FOG_HEX = 0x9e8b84`
-  const cloudBaseTaupe = new THREE.Color(0x9e918c);
-  const cloudMidIvory = new THREE.Color(0xeddcd0);
-  const cloudTopGold = new THREE.Color(0xfff2de);
-
-  for (let t = 0; t < 16; t++) {
-    const ang = (t / 16) * Math.PI * 2 + 0.18;
-    const dist = 3400 + (t % 3) * 1150;
-    const baseCX = Math.cos(ang) * dist;
-    const baseCZ = Math.sin(ang) * dist;
-
-    for (let layer = 0; layer < 11; layer++) {
-      const frac = layer / 10;
-      const py = 430 + frac * 1920;
-      const anvilSpread = frac > 0.78 ? 1.0 + (frac - 0.78) * 3.2 : 1.0 - frac * 0.18;
-      const baseW = (440 + rand() * 210) * anvilSpread;
-      const baseH = 260 + rand() * 130;
-      const col = new THREE.Color().copy(
-        frac < 0.35
-          ? cloudBaseTaupe
-          : frac < 0.72
-            ? cloudMidIvory
-            : cloudTopGold,
-      );
-
-      clouds.push({
-        x: baseCX + (rand() - 0.5) * 260,
-        y: py,
-        z: baseCZ + (rand() - 0.5) * 260,
-        sx: baseW,
-        sy: baseH,
-        color: col,
-      });
-    }
-  }
-
-  for (let c = 0; c < 280; c++) {
-    const altBand = c % 3;
-    const cy = altBand === 0 ? 410 + rand() * 220 : altBand === 1 ? 680 + rand() * 340 : 1120 + rand() * 520;
-    const sc = 210 + rand() * 380;
-    const col = altBand === 0 ? cloudBaseTaupe : altBand === 1 ? cloudMidIvory : cloudTopGold;
-    clouds.push({
-      x: (rand() - 0.5) * 11500,
-      y: cy,
-      z: (rand() - 0.5) * 11500,
-      sx: sc * 1.85,
-      sy: sc * 0.72,
-      color: col,
-    });
-  }
-
-  const cloudInst = new THREE.InstancedMesh(
-    new THREE.PlaneGeometry(1, 1),
-    createBillboardCloudMaterial(),
-    clouds.length,
-  );
-  cloudInst.frustumCulled = false;
-  clouds.forEach((cp, idx) => {
-    dummy.position.set(cp.x, cp.y, cp.z);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(cp.sx, cp.sy, 1);
-    dummy.updateMatrix();
-    cloudInst.setMatrixAt(idx, dummy.matrix);
-    cloudInst.setColorAt(idx, cp.color);
-  });
-  if (cloudInst.instanceColor) cloudInst.instanceColor.needsUpdate = true;
-  cloudGroup.add(cloudInst);
-  scene.add(cloudGroup);
-
   // Heavy Throwable Sidewalk & Alley Props (shared mobile-friendly geometry & material pool across all instances!)
   const dumpTubGeo = new THREE.BoxGeometry(2.05, 1.24, 1.38);
   const dumpRibGeo = new THREE.BoxGeometry(2.11, 0.09, 0.07);
@@ -2349,5 +2265,5 @@ export function buildStreetPropsAndAtmosphere(
     }
   }
 
-  return { cloudGroup, trafficSignals };
+  return { trafficSignals };
 }

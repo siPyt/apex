@@ -159,6 +159,19 @@ export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = React.memo(({
       const b = blips[i];
       const bx = b.dx * pxPerM;
       const bz = b.dz * pxPerM;
+      if (b.kind === 'rescue' || b.kind === 'supply') {
+        const scale = floorMap ? 1 : Math.min(1, (RADAR_RADIUS_PX - 7) / Math.max(1, Math.hypot(bx, bz)));
+        ctx.save();
+        ctx.translate(bx * scale, bz * scale);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillStyle = b.kind === 'rescue' ? '#ffae56' : '#42f6c0';
+        ctx.strokeStyle = '#111b29';
+        ctx.lineWidth = 1.5;
+        ctx.fillRect(-4, -4, 8, 8);
+        ctx.strokeRect(-4, -4, 8, 8);
+        ctx.restore();
+        continue;
+      }
       if (bx * bx + bz * bz > (RADAR_RADIUS_PX + 12) ** 2) continue;
 
       const isSafeHarbor = b.kind === 'bank' || b.kind === 'hospital' || b.kind === 'city_hall';

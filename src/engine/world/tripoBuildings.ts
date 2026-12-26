@@ -1,3 +1,4 @@
+import { createStorefrontGlass, towerSign } from './storefront';
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -60,7 +61,7 @@ export function isTripoReservedBuildingBlock(bx: number, bz: number): boolean {
   return RESERVED_TRIPO_BLOCKS.has(`${bx}:${bz}`);
 }
 
-let sharedUntexturedCurtainGlassMat: THREE.MeshPhysicalMaterial | null = null;
+let sharedUntexturedCurtainGlassMat: THREE.MeshStandardMaterial | null = null;
 let sharedPlazaGeos: {
   unitBox: THREE.BoxGeometry;
   graniteApron: THREE.BoxGeometry;
@@ -99,6 +100,7 @@ let sharedPlazaMats: {
   planterStone: THREE.MeshStandardMaterial;
   hedgeGreen: THREE.MeshStandardMaterial;
   warmLantern: THREE.MeshBasicMaterial;
+  displayGlass: THREE.MeshStandardMaterial;
   lobbyGlass: THREE.MeshStandardMaterial;
   beaconRed: THREE.MeshBasicMaterial;
 } | null = null;
@@ -131,8 +133,8 @@ function ensurePlazaAssets(): void {
     hostMenuGlow: new THREE.BoxGeometry(0.58, 0.44, 0.06),
   };
   sharedPlazaMats = {
-    granite: new THREE.MeshStandardMaterial({ color: 0x373d47, roughness: 0.36, metalness: 0.22 }),
-    bronzeMetal: new THREE.MeshStandardMaterial({ color: 0x232933, roughness: 0.32, metalness: 0.78 }),
+    granite: new THREE.MeshStandardMaterial({ color: 0xaba399, roughness: 0.62, metalness: 0.06 }),
+    bronzeMetal: new THREE.MeshStandardMaterial({ color: 0x544e44, roughness: 0.38, metalness: 0.48 }),
     terracotta: new THREE.MeshStandardMaterial({ color: 0x9b7e67, roughness: 0.72, metalness: 0.05 }),
     steel: new THREE.MeshStandardMaterial({ color: 0x9aa4b4, roughness: 0.24, metalness: 0.86 }),
     tableWhite: new THREE.MeshStandardMaterial({ color: 0xf3f1eb, roughness: 0.42 }),
@@ -142,32 +144,22 @@ function ensurePlazaAssets(): void {
     planterStone: new THREE.MeshStandardMaterial({ color: 0x736f67, roughness: 0.8 }),
     hedgeGreen: new THREE.MeshStandardMaterial({ color: 0x2d5e35, roughness: 0.84 }),
     warmLantern: new THREE.MeshBasicMaterial({ color: 0xffe2a8 }),
-    lobbyGlass: new THREE.MeshStandardMaterial({
-      color: 0x385872,
-      emissive: 0xffdca8,
-      emissiveIntensity: 0.42,
-      roughness: 0.1,
-      metalness: 0.55,
-    }),
+    lobbyGlass: createStorefrontGlass(true),
+    displayGlass: createStorefrontGlass(false),
     beaconRed: new THREE.MeshBasicMaterial({ color: 0xff2626 }),
   };
 }
 
-/**
- * Architectural reflective curtain-wall glass & aluminum mullion shader for untextured 3D building geometry
- * (`glass_building_3.glb`), 100% GLSL ES 3.00 NaN-safe across Android/iOS GPUs.
- */
-function getCurtainWallGlassMaterial(): THREE.MeshPhysicalMaterial {
+/** Project mullions in meters so vertically scaled towers keep a consistent floor height. */
+function getCurtainWallGlassMaterial(): THREE.MeshStandardMaterial {
   if (sharedUntexturedCurtainGlassMat) return sharedUntexturedCurtainGlassMat;
-  const mat = new THREE.MeshPhysicalMaterial({
+  const mat = new THREE.MeshStandardMaterial({
     color: 0x467498,
     roughness: 0.11,
-    metalness: 0.68,
-    clearcoat: 0.94,
-    clearcoatRoughness: 0.06,
-    envMapIntensity: 1.78,
+    metalness: 0.38,
+    envMapIntensity: 1.1,
   });
-  mat.customProgramCacheKey = () => 'apex-curtainwall-glass-v3';
+  mat.customProgramCacheKey = () => 'apex-curtainwall-glass-v4';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uNightGlow = sharedCityNightGlowUniform;
     shader.vertexShader = shader.vertexShader
@@ -175,8 +167,11 @@ function getCurtainWallGlassMaterial(): THREE.MeshPhysicalMaterial {
       .replace(
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
-         vec4 cwWp = modelMatrix * vec4(transformed, 1.0);
-         vCwWorld = cwWp.xyz;
+         vec4 cwWp = vec4(transformed, 1.0);
+         #ifdef USE_INSTANCING
+           cwWp = instanceMatrix * cwWp;
+         #endif
+         vCwWorld = (modelMatrix * cwWp).xyz;
         `,
       );
     shader.fragmentShader = shader.fragmentShader
@@ -187,29 +182,29 @@ function getCurtainWallGlassMaterial(): THREE.MeshPhysicalMaterial {
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-         gCwWinEmissive = vec3(0.0);
-         float fy = fract(vCwWorld.y / 4.75);
-         float fx = fract((vCwWorld.x + vCwWorld.z) / 3.65);
-         float floorBand = abs(fy - 0.5);
-         float colBand = abs(fx - 0.5);
-         float spandrel = step(0.80, fy);
-         float isMullion = step(0.45, max(floorBand, colBand));
-         float cellSeed = fract(sin(floor(vCwWorld.y / 4.75) * 19.37 + floor((vCwWorld.x + vCwWorld.z) / 3.65) * 43.11) * 43758.5453);
-         vec3 skyGrad = mix(vec3(0.18, 0.34, 0.48), vec3(0.32, 0.52, 0.66), fy);
-         vec3 litOffice = mix(vec3(0.88, 0.74, 0.50), vec3(0.68, 0.80, 0.92), step(0.5, cellSeed));
-         float cwLitCutoff = clamp(0.64 - clamp(uNightGlow, 0.0, 1.0) * 0.28, 0.24, 0.68);
-         float isCwLit = step(cwLitCutoff, cellSeed) * (1.0 - spandrel) * (1.0 - isMullion);
-         vec3 glassTint = mix(skyGrad, litOffice, isCwLit * (0.28 + 0.58 * clamp(uNightGlow, 0.0, 1.0)));
-         glassTint = mix(glassTint, vec3(0.11, 0.16, 0.22), spandrel);
-         vec3 steelMullion = vec3(0.56, 0.61, 0.67);
-         diffuseColor.rgb = mix(glassTint, steelMullion, isMullion);
-         gCwWinEmissive = litOffice * isCwLit;
+         vec2 grid = vec2((vCwWorld.x + vCwWorld.z) / 2.85, (vCwWorld.y - 9.2) / 3.8);
+         vec2 uv = fract(grid);
+         vec2 filterWidth = max(vec2(.002), 0.55 * fwidth(grid));
+         vec2 edge = abs(uv - .5);
+         vec2 frames = smoothstep(vec2(.474,.456) - filterWidth, vec2(.474,.456) + filterWidth, edge);
+         float frame = max(frames.x, frames.y);
+         float shade = smoothstep(.77 - filterWidth.y, .77 + filterWidth.y, uv.y);
+         float seed = fract(sin(dot(floor(grid), vec2(17.17, 43.11))) * 43758.54);
+         float facing = abs(normalize(vViewPosition).x);
+         float reflectSky = smoothstep(12., 140., vCwWorld.y);
+         vec3 glassTint = mix(vec3(.046,.115,.168), vec3(.22,.42,.55), reflectSky);
+         glassTint *= (.72 + seed * .3 + .18 * facing) * (1. - shade * .58);
+         float metal = .5 + .22 * step(.5, uv.x);
+         diffuseColor.rgb = mix(glassTint, vec3(.44,.52,.57) * metal, frame);
+         float occupied = smoothstep(.58,.64,seed) * (1. - shade) * (1. - frame);
+         vec3 office = mix(vec3(.93,.64,.35), vec3(.56,.74,.88), step(.84, seed));
+         gCwWinEmissive = office * occupied * (.64 + .36 * uv.y);
         `,
       )
       .replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
-         totalEmissiveRadiance += gCwWinEmissive * mix(0.10, 0.72, clamp(uNightGlow, 0.0, 1.0));
+         totalEmissiveRadiance += gCwWinEmissive * mix(0.01, 0.84, clamp(uNightGlow, 0.0, 1.0));
         `,
       )
       .replace(
@@ -279,6 +274,41 @@ function batchPlazaFixtures(root: THREE.Group): void {
   }
 }
 
+/** Use stepped glass volumes on lightweight builds. The footprint and height
+ * come from the same model as the physics body, lift and roof landing. */
+function buildSteppedTower(root: THREE.Group, variant: number, w: number, d: number, base: number, h: number) {
+  const glass = getCurtainWallGlassMaterial();
+  const trim = sharedPlazaMats!.bronzeMetal;
+  const stone = sharedPlazaMats!.granite;
+  const cross = variant % 2 === 1;
+  const span = cross ? d : w, depth = cross ? w : d;
+  function volume(mat: THREE.Material, x: number, y: number, z: number, width: number, height: number, length: number) {
+    const part = new THREE.Mesh(sharedPlazaGeos!.unitBox, mat);
+    part.position.set(cross ? z : x, base + y, cross ? x : z);
+    part.scale.set(cross ? length : width, height, cross ? width : length);
+    part.receiveShadow = true;
+    root.add(part);
+  }
+  // A recessed core, two street wings and recessed mechanical bands.
+  const core = span * (0.57 + 0.055 * (variant % 4));
+  const wing = (span - core) / 2;
+  volume(glass, 0, h / 2, 0, core, h, depth);
+  for (const side of [-1, 1]) {
+    const x = side * (core + wing) / 2;
+    const height = Math.floor((0.63 + 0.07 * ((variant + side + 2) % 5)) * h / 3.8) * 3.8;
+    const length = depth * (variant % 3 === 0 ? 0.86 : 0.72);
+    volume(glass, x, height / 2, 0, wing, height, length);
+    volume(stone, x, height, 0, wing + 0.3, 0.65, length + 0.65);
+    for (const face of [-1, 1]) {
+      volume(stone, side * (core / 2 - 0.16), h / 2, face * depth / 2, 0.38, h, 0.4);
+      volume(trim, x, height * 0.5, face * length / 2, wing, 0.64, 0.25);
+    }
+  }
+  for (let level = 11 + variant % 6; level * 3.8 < h; level += 12) {
+    volume(trim, 0, level * 3.8, 0, core + 0.24, 0.76, depth + 0.32);
+  }
+}
+
 /**
  * Spawns one reserved Tripo3D skyscraper or human-scale restaurant block with a seamless plaza/patio
  * apron, outdoor café seating (on restaurants), perimeter bollards/planters, and solid colliders.
@@ -291,6 +321,7 @@ export function spawnSingleTripoBuildingPlot(
   physicsWorld: CANNON.World,
   getGroundHeightAt: (x: number, z: number, currentY?: number) => number,
   registerCollider: (b: BuildingCollider) => void,
+  lightweight = false,
 ): THREE.Group | null {
   const gltf = resolvePlotGltf(glbs, plot.asset);
   if (!gltf) return null;
@@ -302,8 +333,9 @@ export function spawnSingleTripoBuildingPlot(
   const srcD = srcBox.max.z - srcBox.min.z;
   if (srcW <= 1e-4 || srcH <= 1e-4 || srcD <= 1e-4) return null;
 
-  const clone = gltf.scene.clone(true);
-  clone.rotation.y = plot.yawRad;
+  const stepped = lightweight && plot.asset.type === 'glass';
+  const clone = stepped ? null : gltf.scene.clone(true);
+  if (clone) clone.rotation.y = plot.yawRad;
   const absCos = Math.abs(Math.cos(plot.yawRad));
   const absSin = Math.abs(Math.sin(plot.yawRad));
   const rawW = srcW * absCos + srcD * absSin;
@@ -327,7 +359,7 @@ export function spawnSingleTripoBuildingPlot(
     }
   }
 
-  clone.scale.set(horizScale, vertScale, horizScale);
+  clone?.scale.set(horizScale, vertScale, horizScale);
 
   const srcMidX = (srcBox.min.x + srcBox.max.x) * 0.5 * horizScale;
   const srcMidZ = (srcBox.min.z + srcBox.max.z) * 0.5 * horizScale;
@@ -357,15 +389,15 @@ export function spawnSingleTripoBuildingPlot(
   const totalStructH = isRestaurant ? finalH : podiumSeatY + finalH;
 
   // Seat bottom slightly inside the stone plaza slab or atop the 9.2m granite lobby podium so raw Tripo base fringe blends invisibly!
-  clone.position.set(-cx + bldgOffX, -scaledMinY + apronTopY + podiumSeatY - 0.04, -cz + bldgOffZ);
+  clone?.position.set(-cx + bldgOffX, -scaledMinY + apronTopY + podiumSeatY - 0.04, -cz + bldgOffZ);
 
-  clone.traverse((obj) => {
+  clone?.traverse((obj) => {
     if (!(obj instanceof THREE.Mesh)) return;
     obj.castShadow = finalH < 72;
     obj.receiveShadow = true;
     const base = Array.isArray(obj.material) ? obj.material[0] : obj.material;
     const std = base instanceof THREE.MeshStandardMaterial ? base : null;
-    if (!std || !std.map) {
+    if (!isRestaurant || !std || !std.map) {
       obj.material = getCurtainWallGlassMaterial();
       return;
     }
@@ -375,11 +407,8 @@ export function spawnSingleTripoBuildingPlot(
       for (const tex of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap]) {
         if (tex) tex.anisotropy = 4;
       }
-      m.envMapIntensity = !isRestaurant ? 1.68 : 1.36;
-      m.roughness = !isRestaurant
-        ? Math.min(0.38, Math.max(0.11, std.roughness * 0.68))
-        : Math.max(0.42, std.roughness * 0.92);
-      m.metalness = !isRestaurant ? Math.max(0.42, std.metalness) : std.metalness;
+      m.envMapIntensity = 1.36;
+      m.roughness = Math.max(0.42, std.roughness * 0.92);
       if (m.normalMap) {
         m.normalScale = new THREE.Vector2(1.45, 1.45);
       }
@@ -510,12 +539,26 @@ export function spawnSingleTripoBuildingPlot(
     podiumBody.castShadow = true;
     podiumBody.receiveShadow = true;
     const podiumPlinth = new THREE.Mesh(sharedPlazaGeos!.unitBox, sharedPlazaMats!.bronzeMetal);
-    podiumPlinth.scale.set(podiumSpanW + 0.44, 1.35, podiumSpanD + 0.44);
-    podiumPlinth.position.set(0, apronTopY + 0.675, 0);
+    podiumPlinth.scale.set(podiumSpanW + 0.44, 0.22, podiumSpanD + 0.44);
+    podiumPlinth.position.set(0, apronTopY + 0.11, 0);
     const podiumCornice = new THREE.Mesh(sharedPlazaGeos!.unitBox, sharedPlazaMats!.bronzeMetal);
     podiumCornice.scale.set(podiumSpanW + 1.05, 0.78, podiumSpanD + 1.05);
     podiumCornice.position.set(0, apronTopY + podiumH + 0.18, 0);
     root.add(podiumBody, podiumPlinth, podiumCornice);
+    const name = plot.id.replace(/-glass/g, '').replace(/-(se|ne|nnw)$/, '').replaceAll('-', ' ');
+    const sign = towerSign(name);
+    if (sign) {
+      for (const side of [-1, 1]) {
+        const front = new THREE.Mesh(sharedPlazaGeos!.unitBox, sign);
+        front.scale.set(9.8, 1.23, 0.1);
+        front.position.set(0, apronTopY + 7.93, side * (podiumSpanD / 2 + 0.12));
+        const flank = new THREE.Mesh(sharedPlazaGeos!.unitBox, sign);
+        flank.scale.copy(front.scale);
+        flank.rotation.y = Math.PI / 2;
+        flank.position.set(side * (podiumSpanW / 2 + 0.12), apronTopY + 7.93, 0);
+        root.add(front, flank);
+      }
+    }
 
     // 3D Corner Granite Piers & Intermediate Colonnade Pilasters + 6.8m Illuminated Glass Bays + 4-Sided Bronze Double-Door Vestibules!
     for (const sx of [-1, 1]) {
@@ -529,22 +572,25 @@ export function spawnSingleTripoBuildingPlot(
 
     for (const side of [-1, 1]) {
       // Projecting intermediate granite colonnade pilasters between glass bays on all 4 facades
-      for (const pilOff of [-5.3, 5.3]) {
+      for (const divider of [-1, 1]) {
         const pilZ = new THREE.Mesh(sharedPlazaGeos!.unitBox, sharedPlazaMats!.granite);
         pilZ.scale.set(0.92, podiumH, 0.52);
-        pilZ.position.set(pilOff, apronTopY + podiumH * 0.5, side * (podiumSpanD * 0.5 + 0.18));
+        pilZ.position.set(divider * podiumSpanW / 6, apronTopY + podiumH * 0.5, side * (podiumSpanD * 0.5 + 0.18));
         const pilX = new THREE.Mesh(sharedPlazaGeos!.unitBox, sharedPlazaMats!.granite);
         pilX.scale.set(0.52, podiumH, 0.92);
-        pilX.position.set(side * (podiumSpanW * 0.5 + 0.18), apronTopY + podiumH * 0.5, pilOff);
+        pilX.position.set(side * (podiumSpanW * 0.5 + 0.18), apronTopY + podiumH * 0.5, divider * podiumSpanD / 6);
         root.add(pilZ, pilX);
       }
 
       // 6.8m recessed illuminated lobby curtain-wall bays + center bronze double-door mullions & secondary street canopies on all 4 sides!
-      for (const bayOff of [-10.6, 0, 10.6]) {
-        const glassZ = new THREE.Mesh(sharedPlazaGeos!.podiumGlassBay, sharedPlazaMats!.lobbyGlass);
-        glassZ.position.set(bayOff, apronTopY + 3.9, side * (podiumSpanD * 0.5 + 0.04));
-        const glassX = new THREE.Mesh(sharedPlazaGeos!.podiumGlassBay, sharedPlazaMats!.lobbyGlass);
-        glassX.position.set(side * (podiumSpanW * 0.5 + 0.04), apronTopY + 3.9, bayOff);
+      for (const bay of [-1, 0, 1]) {
+        const glass = bay === 0 ? sharedPlazaMats!.lobbyGlass : sharedPlazaMats!.displayGlass;
+        const glassZ = new THREE.Mesh(sharedPlazaGeos!.podiumGlassBay, glass);
+        glassZ.scale.x = (podiumSpanW / 3 - 1.55) / 5.4;
+        glassZ.position.set(bay * podiumSpanW / 3, apronTopY + 3.62, side * (podiumSpanD * 0.5 + 0.04));
+        const glassX = new THREE.Mesh(sharedPlazaGeos!.podiumGlassBay, glass);
+        glassX.scale.x = (podiumSpanD / 3 - 1.55) / 5.4;
+        glassX.position.set(side * (podiumSpanW * 0.5 + 0.04), apronTopY + 3.62, bay * podiumSpanD / 3);
         glassX.rotation.y = Math.PI / 2;
         root.add(glassZ, glassX);
       }
@@ -642,8 +688,11 @@ export function spawnSingleTripoBuildingPlot(
     }
   }
 
+  if (stepped && plot.asset.type === 'glass') {
+    buildSteppedTower(root, plot.asset.index, finalW, finalD, apronTopY + podiumSeatY, finalH);
+  }
   batchPlazaFixtures(root);
-  root.add(clone);
+  if (clone) root.add(clone);
   scene.add(root);
 
   const worldCenterX = plot.bx + bldgOffX;

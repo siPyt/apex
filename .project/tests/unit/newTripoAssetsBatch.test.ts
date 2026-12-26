@@ -26,6 +26,7 @@ import {
 import {
   isTripoReservedBuildingBlock,
   spawnTripoArchitecturalBuildings,
+  spawnSingleTripoBuildingPlot,
   TRIPO_BUILDING_PLOTS,
 } from '../../../src/engine/world/tripoBuildings';
 import { getCustomNeighborhoodBlockInfo } from '../../../src/engine/world/neighborhoodsAndGates';
@@ -366,6 +367,12 @@ describe('Batch 2 & 3 Tripo3D SWAT officers, zombies, vehicles, glass skyscraper
     expect(spawned.length).toBe(TRIPO_BUILDING_PLOTS.length);
     expect(colliders.length).toBe(TRIPO_BUILDING_PLOTS.length);
     expect(physicsWorld.bodies.length).toBe(TRIPO_BUILDING_PLOTS.length);
+    const compactBounds: BuildingCollider[] = [];
+    const compact = spawnSingleTripoBuildingPlot(TRIPO_BUILDING_PLOTS[0], mockGlbs,
+      new THREE.Scene(), new CANNON.World(), () => 0, b => compactBounds.push(b), true);
+    expect(compactBounds[0]).toEqual(colliders[0]);
+    expect(compact?.children.some(obj => obj instanceof THREE.InstancedMesh &&
+      obj.material.customProgramCacheKey() === 'apex-curtainwall-glass-v4')).toBe(true);
 
     // Every building collider stays strictly inside its 42m x 42m block pad (never touching road lanes at +-27m..40m)
     colliders.forEach((c, i) => {

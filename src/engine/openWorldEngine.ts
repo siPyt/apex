@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
-import { prepareOpeningView, waitForFirstDraw } from './sceneWarmup';
+import { prepareOpeningView, primeActorShadows, waitForFirstDraw } from './sceneWarmup';
 import { doorway, indoorLanding, upperFloors, type BuildingSite } from './world/buildingAccess';
+import { RELIEF_BONUS, RescueDispatch } from './rescueDispatch';
 import { BuildingFloor, FLOOR_LAYER } from './world/buildingFloor';
+import { roomFinishes } from './world/roomFinishes';
 import { Capacitor } from '@capacitor/core';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -32,7 +34,7 @@ import {
   isZombieWithinPunchReach,
   resolveNearestFlatPitch,
 } from './combatMath';
-import { type MinimapBlip, TelemetrySnapshot, resolveDistrictName, resolveStreetName } from './gameState';
+import { type DispatchStatus, type MinimapBlip, TelemetrySnapshot, resolveDistrictName, resolveStreetName } from './gameState';
 import {
   ApexHeroRig,
   RealZombieRig,
@@ -327,6 +329,7 @@ interface ActiveCivilian {
   wallSteerZ?: number;
   grappleSlowTimer?: number;
   endangered: boolean;
+  underAttack: boolean;
   rescuedTimer: number;
 }
 
@@ -393,7 +396,7 @@ export class ApexOpenWorldEngine {
   private skyBounceLight!: THREE.DirectionalLight;
   private heroKeyLight!: THREE.PointLight;
   private atmoController!: LeonidaAtmosphereController;
-  private atmoMode: LeonidaAtmosphereMode = 'sunset';
+  private atmoMode: LeonidaAtmosphereMode = 'noon';
   private isRaining = false;
   private rainLines: THREE.LineSegments | null = null;
   private maxDeviceDpr = 1.35;
@@ -413,6 +416,7 @@ export class ApexOpenWorldEngine {
     leaper: [],
     brute: [],
   };
+  private readonly nextZombieVariant: Record<ZombieArchetype, number> = { sprinter: 0, leaper: 0, brute: 0 };
   private civilianRigPool: CivilianExactRig[] = [];
   private pendingSpawnQueue: Array<() => void> = [];
   private importedDistrictRoots: Array<{
@@ -448,6 +452,8 @@ export class ApexOpenWorldEngine {
   private prevStrideSin = 0;
   private currentInterior: InteriorZone | null = null;
   private floor: BuildingFloor | null = null;
+  private readonly dispatch = new RescueDispatch();
+  private readonly dispatchPoint = new THREE.Vector3();
   private readonly collectedSupplies = new Set<string>();
   private roofReturn?: { site: BuildingSite; street: THREE.Vector3 };
   private drivingVehicle: WorldVehicle | null = null;
@@ -1046,6 +1052,7 @@ export class ApexOpenWorldEngine {
           {
             onStreetFleetReady: (readyGlbs) => {
               if (this.disposed) return;
+              this.prepareStreamedZombies(readyGlbs);
               const copies = this.isPhoneDevice ? 1 : 2;
               const suvCopies = this.isPhoneDevice ? 1 : 3;
               const fleetUpgrades: Array<{
@@ -1125,6 +1132,7 @@ export class ApexOpenWorldEngine {
                   this.physicsWorld,
                   this.worldEnv.getGroundHeightAt,
                   this.worldEnv.registerCollider,
+                  this.qualityProfile.tier === 'low',
                 );
                 if (root && this.openingPhase === 'compiling') this.openingAdditions.push(root);
               });
@@ -1354,6 +1362,16 @@ export class ApexOpenWorldEngine {
           this.pendingSpawnQueue.push(() => this.spawnZombie('lone_prowler', 0));
         }
 
+        // Armored patrols add officers beyond the normal pedestrian budget.
+        // Assemble the reserve in separate loading tasks, before a vehicle
+        // can request two expensive skeleton bindings in a single frame.
+        const reserveSeeds = [7, 3, 6, 10, 4, 9];
+        for (const seed of reserveSeeds.slice(0, this.patrolReserveSize)) {
+          this.pendingSpawnQueue.push(() => {
+            const officer = this.createCivilianRig(seed, true);
+            this.releaseCivilianRig(officer);
+          });
+        }
         this.flamingos = spawnSouthBeachFlamingos(glbs.flamingo, this.scene);
 
         // End the initial batch here. Background districts may keep arriving.
@@ -2210,6 +2228,7 @@ export class ApexOpenWorldEngine {
   private takeSupplies(key: string): void {
     if (this.collectedSupplies.has(key)) return;
     this.collectedSupplies.add(key);
+    if (this.dispatch.collect(this.elapsedTotal)) this.vitals.score += RELIEF_BONUS;
     this.vitals.hp = Math.min(this.vitals.maxHp, this.vitals.hp + 35);
     this.vitals.energy = Math.min(100, this.vitals.energy + 40);
     this.vitals.wrath = Math.min(100, this.vitals.wrath + 15);
@@ -3271,6 +3290,10 @@ export class ApexOpenWorldEngine {
     }
   }
 
+  private get patrolReserveSize(): number {
+    return this.isPhoneDevice ? 2 : 6;
+  }
+
   private acquireCivilianRig(seed: number, isPolice: boolean): CivilianExactRig {
     const pooledIndex = this.civilianRigPool.findIndex(
       (candidate) => candidate.isPolice === isPolice,
@@ -3281,7 +3304,10 @@ export class ApexOpenWorldEngine {
       pooled.beaconMesh.visible = false;
       return pooled;
     }
+    return this.createCivilianRig(seed, isPolice);
+  }
 
+  private createCivilianRig(seed: number, isPolice: boolean): CivilianExactRig {
     if (isPolice) {
       const highAlert = this.vitals.threatLevel >= 2 || this.wantedLevel >= 2;
       const hasNewSwat = Boolean(
@@ -3614,6 +3640,30 @@ export class ApexOpenWorldEngine {
     this.civilianRigPool.push(rig);
   }
 
+  /** Secondary skins arrive after the first crowd has spawned. Put their first
+   * real rigs in the reuse pool and submit the meshes to the opening compiler. */
+  private prepareStreamedZombies(assets: LoadedGameGLBs): void {
+    const queue = (type: ZombieArchetype, create: () => RealZombieRig | null) => {
+      this.pendingSpawnQueue.push(() => {
+        if (this.disposed) return;
+        const rig = create();
+        if (!rig) return;
+        if (this.awaitingReadyRender) {
+          rig.root.traverseVisible(obj => {
+            if (obj instanceof THREE.Mesh) this.openingAdditions.push(obj);
+          });
+        }
+        this.scene.add(rig.root);
+        this.releaseZombieRig(type, rig);
+      });
+    };
+    const { zombieBruteTripo, zombieRiggedTripo, zombieStalkerTripo, zombieShamblerTripo } = assets;
+    if (zombieBruteTripo) queue('brute', () => buildRealZombie(assets.readyPlayer, 'brute', zombieBruteTripo));
+    if (zombieRiggedTripo) queue('sprinter', () => buildRealZombie(zombieRiggedTripo, 'sprinter'));
+    if (zombieStalkerTripo) queue('leaper', () => buildTripoZombie(zombieStalkerTripo, 'leaper', 'stalker'));
+    if (zombieShamblerTripo) queue('sprinter', () => buildTripoZombie(zombieShamblerTripo, 'sprinter', 'shambler'));
+  }
+
   private acquireZombieRig(archetype: ZombieArchetype): RealZombieRig {
     const pooled = this.zombieRigPool[archetype].pop();
     if (pooled) {
@@ -3624,7 +3674,9 @@ export class ApexOpenWorldEngine {
       this.setZombieBurn(pooled, 0);
       return pooled;
     }
-    const variantSeed = this.nextEntityId++;
+    // Entity IDs are shared with pedestrians. Stepping through each archetype
+    // independently exposes every loaded skin during the opening population.
+    const variantSeed = this.nextZombieVariant[archetype]++;
     const created = buildUserZombieGraphicRig(this.glbs!, archetype, variantSeed);
     this.scene.add(created.root);
     return created;
@@ -3755,6 +3807,7 @@ export class ApexOpenWorldEngine {
       recoilTimer: 0,
       aimPitch: 0,
       endangered: panicked,
+      underAttack: false,
       rescuedTimer: 0,
     });
   }
@@ -4218,20 +4271,26 @@ export class ApexOpenWorldEngine {
         );
       }
 
+      // Give the marked survivor priority when a crowd surrounds the same attacker.
+      let saved: ActiveCivilian | undefined;
       for (const civ of this.civilians) {
-        if (civ.rescuedTimer <= 0 && civ.endangered) {
-          if (Math.hypot(civ.x - z.x, civ.z - z.z) < 22) {
-            this.completeCivilianRescue(civ);
-            break;
-          }
+        if (civ.rescuedTimer > 0 || !civ.endangered || civ.deadTimer > 0 || civ.hp <= 0) continue;
+        const tracked = this.dispatch.tracking(civ.id);
+        if (Math.hypot(civ.x - z.x, civ.z - z.z) >= (tracked ? 28 : 22)) continue;
+        if (tracked) {
+          saved = civ;
+          break;
         }
+        saved ??= civ;
       }
+      if (saved) this.completeCivilianRescue(saved);
     }
   }
 
   private completeCivilianRescue(civ: ActiveCivilian): void {
     civ.endangered = false;
     civ.rescuedTimer = 4.5;
+    this.dispatch.rescued(civ.id);
     this.vitals = registerCivilianSaved(this.vitals);
     this.spawnShockwaveRing(new THREE.Vector3(civ.x, 0.25, civ.z), 0x00e5ff, 5.5, 0.45);
     this.spawnSparkBurst(new THREE.Vector3(civ.x, 1.5, civ.z), 0x80f8ff, 16);
@@ -4378,6 +4437,15 @@ export class ApexOpenWorldEngine {
   private queueEncounterMaterials(): void {
     if (!this.effectTemplates.children.length) {
       const map = this.ensureSparkTexture();
+      // Match the instance-color shader variant used by BuildingFloor. Keep
+      // one reference so changing floors doesn't evict the compiled programs.
+      const template = roomFinishes([], { cx: 0, cz: 0, halfWidth: 1, halfDepth: 1, bays: 1 });
+      for (const material of [template, new THREE.MeshBasicMaterial()]) {
+        const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(), material, 1);
+        mesh.setColorAt(0, new THREE.Color(0xffffff));
+        mesh.receiveShadow = true;
+        this.effectTemplates.add(mesh);
+      }
       this.effectTemplates.add(
         new THREE.Mesh(new THREE.RingGeometry(0.5, 1, 3),
           new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true })),
@@ -4390,16 +4458,24 @@ export class ApexOpenWorldEngine {
       );
     }
     this.openingAdditions.push(this.effectTemplates);
-    // Police and infected may start outside the opening frustum. Include one
-    // skinned draw per material type without making the rigs visible.
+    // Include equipment and clothing on actors outside the initial frustum.
     const seen = new Set<THREE.Material>();
-    this.scene.traverse(object => {
-      if (!(object instanceof THREE.SkinnedMesh)) return;
+    const addMaterial = (object: THREE.Object3D) => {
+      if (!(object instanceof THREE.Mesh)) return;
       const material = Array.isArray(object.material) ? object.material[0] : object.material;
       if (seen.has(material)) return;
       seen.add(material);
       this.openingAdditions.push(object);
-    });
+    };
+    for (const actor of this.civilians) actor.rig.root.traverse(addMaterial);
+    for (const rig of this.civilianRigPool) rig.root.traverse(addMaterial);
+    for (const actor of this.zombies) actor.rig.root.traverse(addMaterial);
+    const armor = this.vehicles.find(vehicle => vehicle.vehicleKind === 'swat_apc')?.trafficLod;
+    armor?.full.traverse(addMaterial);
+    armor?.distant.traverse(addMaterial);
+    for (const child of this.scene.children) {
+      if (child.userData.prepareOnLoad) addMaterial(child);
+    }
   }
 
   private spawnSparkBurst(center: THREE.Vector3, colorHex: number, count: number): void {
@@ -4784,7 +4860,6 @@ export class ApexOpenWorldEngine {
         r.rotation.y += dt * 36;
       }
     }
-    this.worldEnv.cloudGroup.position.x = Math.sin(this.elapsedTotal * 0.015) * 140;
     this.atmoController.stepAdaptation?.(
       dt,
       Boolean(this.currentInterior),
@@ -4845,6 +4920,37 @@ export class ApexOpenWorldEngine {
   };
 
   private renderFrame(rawDt: number): void {
+    if (!this.awaitingReadyRender || this.loadReadyEmitted) {
+      this.drawScene();
+      this.emitTelemetryIfDue(rawDt);
+      return;
+    }
+    this.presentOpeningFrame();
+  }
+
+  private presentOpeningFrame(): void {
+    const restore = primeActorShadows(this.scene);
+    this.renderer.shadowMap.needsUpdate = true;
+    try {
+      this.drawScene();
+    } finally {
+      restore();
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    this.openingPhase = 'presenting';
+    const work = this.openingWork = new AbortController();
+    void waitForFirstDraw(this.renderer.getContext() as WebGL2RenderingContext, work.signal)
+      .finally(() => {
+        if (work.signal.aborted) return;
+        this.clock.getDelta();
+        this.openingPhase = 'ready';
+        this.awaitingReadyRender = false;
+        this.loadReadyEmitted = true;
+        this.reportLoadProgress(1, 'LEONIDA READY', true);
+      });
+  }
+
+  private drawScene(): void {
     const useComposer = Boolean(this.composer) && this.qualityProfile.tier !== 'low';
     if (useComposer && this.composer) {
       if (this.colorGradePass?.uniforms?.['uSunScreen']) {
@@ -4879,21 +4985,6 @@ export class ApexOpenWorldEngine {
     } else {
       this.renderer.render(this.scene, this.camera);
     }
-    if (this.awaitingReadyRender && !this.loadReadyEmitted) {
-      this.openingPhase = 'presenting';
-      const work = this.openingWork = new AbortController();
-      void waitForFirstDraw(this.renderer.getContext() as WebGL2RenderingContext, work.signal)
-        .finally(() => {
-          if (work.signal.aborted) return;
-          this.clock.getDelta();
-          this.openingPhase = 'ready';
-          this.awaitingReadyRender = false;
-          this.loadReadyEmitted = true;
-          this.reportLoadProgress(1, 'LEONIDA READY', true);
-        });
-      return;
-    }
-    this.emitTelemetryIfDue(rawDt);
   }
 
   private updateFlamingos(dt: number): void {
@@ -6330,7 +6421,8 @@ export class ApexOpenWorldEngine {
       v.mesh.visible = Boolean(interactive || !low || distFromPlayer < (v.mesh.visible ? 145 : 130));
       if (v.trafficLod) {
         const { full, distant } = v.trafficLod;
-        const threshold = (v.mesh.userData.isTripoVehicle ? Math.max(22, detailRange) : detailRange)
+        const threshold = (v.mesh.userData.isTripoVehicle || v.vehicleKind === 'swat_apc'
+          ? Math.max(22, detailRange) : detailRange)
           + (full.visible ? 4 : 0);
         full.visible = Boolean(interactive || distFromPlayer < threshold);
         distant.visible = !full.visible;
@@ -7194,7 +7286,8 @@ export class ApexOpenWorldEngine {
           }
         }
 
-        civ.endangered = !civ.isPolice && (nearestZ !== null || civ.panicTimer > 0);
+        civ.underAttack = !civ.isPolice && nearestZ !== null;
+        civ.endangered = civ.underAttack || (!civ.isPolice && civ.panicTimer > 0);
         civ.rig.beaconMesh.visible = civ.endangered;
         civ.rig.beaconMesh.rotation.y += dt * 4;
         civ.rig.beaconMesh.position.y = 2.15 + Math.sin(this.elapsedTotal * 6) * 0.14;
@@ -7713,7 +7806,7 @@ export class ApexOpenWorldEngine {
     this.swatDeployCooldown = this.wantedLevel >= 2 ? 7.5 : 11.5;
 
     const budget = getCityDensityBudget(this.populationTier);
-    const swatOverflow = this.isPhoneDevice ? 2 : 6;
+    const swatOverflow = this.patrolReserveSize;
     const activePolice = this.civilians.filter((c) => c.isPolice && c.deadTimer <= 0).length;
     if (activePolice >= budget.policeOfficers + swatOverflow || this.civilians.length >= budget.pedestrians + swatOverflow) {
       return;
@@ -7814,6 +7907,7 @@ export class ApexOpenWorldEngine {
           recoilTimer: 0,
           aimPitch: 0,
           endangered: false,
+          underAttack: false,
           rescuedTimer: 0,
         });
       }
@@ -8941,6 +9035,29 @@ export class ApexOpenWorldEngine {
     }
   }
 
+  private dispatchStatus(blips: MinimapBlip[]): DispatchStatus | undefined {
+    const cue = this.dispatch.cue(this.elapsedTotal, this.playerPos, this.civilians,
+      this.worldEnv.buildings, this.collectedSupplies, this.floor, Boolean(this.currentInterior));
+    if (!cue) return undefined;
+    const { phase, instruction, destination } = cue;
+    if (!destination || phase === 'complete') return { phase, instruction };
+    const { x, z } = destination;
+    const y = destination.y ?? Math.max(0, this.worldEnv.getGroundHeightAt(x, z, 0));
+    blips.push({ dx: x - this.playerPos.x, dz: z - this.playerPos.z, kind: phase });
+    const point = this.dispatchPoint.set(x, y, z);
+    const distance = Math.round(this.playerPos.distanceTo(point));
+    if (distance < 2) return { phase, instruction };
+    point.y += this.floor ? 1.65 : 3.2;
+    point.applyMatrix4(this.camera.matrixWorldInverse);
+    // Pin behind-camera targets to the correct side instead of mirroring them.
+    if (point.z >= -0.1) point.set(point.x < 0 ? -1 : 1, 0, 0);
+    else point.applyMatrix4(this.camera.projectionMatrix);
+    const edge = Math.abs(point.x) > 0.88 || Math.abs(point.y) > 0.62;
+    const screenX = 50 + THREE.MathUtils.clamp(point.x, -0.88, 0.88) * 50;
+    const screenY = 50 - THREE.MathUtils.clamp(point.y, -0.62, 0.62) * 50;
+    return { phase, instruction, marker: { x: screenX, y: screenY, distance, edge } };
+  }
+
   private emitTelemetryIfDue(rawDt: number): void {
     // Include slow rendering during streaming. Otherwise a persistently overloaded
     // renderer never collects enough samples to leave High.
@@ -9065,6 +9182,7 @@ export class ApexOpenWorldEngine {
     }
     const alt = Math.round(this.playerPos.y);
     this.callbacks.onTelemetry({
+      dispatch: this.loadReadyEmitted ? this.dispatchStatus(minimapBlips) : undefined,
       vitals: { ...this.vitals },
       isLoadingAssets: this.glbs === null,
       isFlying: this.isFlying,
@@ -9109,6 +9227,7 @@ export class ApexOpenWorldEngine {
   private disposeOwnedObject(obj: THREE.Object3D | null | undefined): void {
     if (!obj) return;
     obj.parent?.remove(obj);
+    if (obj instanceof THREE.InstancedMesh) obj.dispose();
     if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Points) {
       obj.geometry?.dispose();
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];

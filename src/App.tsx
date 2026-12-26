@@ -358,7 +358,7 @@ export const App: React.FC = () => {
                 ? `${telemetry.drivingVehicleName} · ${telemetry.speedKmh} km/h`
                 : `${Math.round(telemetry.vitals.hp)} HP · ${Math.round(telemetry.vitals.energy)}⚡ · ${telemetry.speedKmh} km/h`}
               {' · '}
-              {(telemetry.atmosphereMode ?? 'sunset').toUpperCase()}
+              {(telemetry.atmosphereMode ?? 'noon').toUpperCase()}
               {telemetry.isRaining ? ' · RAIN' : ''} · {telemetry.fps} FPS ·{' '}
               {(telemetry.qualityMode ?? 'auto') === 'auto'
                 ? `AUTO·${(telemetry.effectiveQualityTier ?? 'high').toUpperCase()}`
@@ -381,7 +381,26 @@ export const App: React.FC = () => {
                       ? `[RMB] Punch · [V] Drive ${telemetry.nearbyDriveVehicleName} · [E] Lift · [T] Time`
                       : '[LMB] Bolt · [RMB] Punch · [E] Lift · [F] Fly · [V] Cars · [T] Time · [R] Rain'}
             </span>
+            {telemetry.dispatch && (
+              <div className={`dispatch-call dispatch-${telemetry.dispatch.phase}`}>
+                <strong>
+                  {telemetry.dispatch.phase === 'rescue' ? '01 / Civilian in danger'
+                    : telemetry.dispatch.phase === 'supply' ? '02 / Medical supplies' : 'Rescue complete'}
+                </strong>
+                <span>{telemetry.dispatch.instruction}</span>
+              </div>
+            )}
           </div>
+          )}
+          {loadState.ready && telemetry.dispatch?.marker && (
+            <div
+              className={`dispatch-marker dispatch-${telemetry.dispatch.phase}`}
+              style={{ left: `${telemetry.dispatch.marker.x}%`, top: `${telemetry.dispatch.marker.y}%` }}
+              aria-hidden="true"
+            >
+              <i>{telemetry.dispatch.marker.edge ? '↻' : '+'}</i>
+              {telemetry.dispatch.marker.distance} m
+            </div>
           )}
 
           {/* Desktop Top-Right Quick Actions (Guide & Pause for Mouse Users) */}

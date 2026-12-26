@@ -23,6 +23,10 @@ export interface BuildingSite {
   floors: number;
 }
 
+export function supplyKey(site: BuildingSite, level: number): string {
+  return `${site.cx}:${site.cz}:${level}`;
+}
+
 /** Walk-in buildings keep their existing ground floor, counter and express roof lift. */
 export function upperFloors(zone: InteriorZone): BuildingSite | null {
   const floors = Math.floor((zone.roofY - zone.floorY) / 4.2);
@@ -64,6 +68,34 @@ export class BuildingDirectory {
 
   nearby(x: number, z: number): BuildingSite[] {
     return this.cells.get(`${Math.floor(x / this.size)}:${Math.floor(z / this.size)}`) ?? [];
+  }
+
+  /** Pick a sidewalk that actually resolves to this building's ground floor. */
+  closestSupply(x: number, z: number, collected: ReadonlySet<string>) {
+    let best: { site: BuildingSite; x: number; z: number } | undefined;
+    let distance = 160;
+    const radius = Math.ceil(distance / this.size);
+    const seen = new Set<BuildingSite>();
+    for (let i = -radius; i <= radius; i++) {
+      for (let j = -radius; j <= radius; j++) {
+        for (const site of this.nearby(x + i * this.size, z + j * this.size)) {
+          if (seen.has(site)) continue;
+          seen.add(site);
+          const b = site.bounds;
+          if (b.disabled || collected.has(supplyKey(site, 0))) continue;
+          for (const [sx, sz] of [
+            [site.cx, b.minZ - 2.5], [site.cx, b.maxZ + 2.5],
+            [b.minX - 2.5, site.cz], [b.maxX + 2.5, site.cz],
+          ]) {
+            const d = Math.hypot(sx - x, sz - z);
+            if (d >= distance || this.entrance(sx, site.streetY, sz) !== site) continue;
+            distance = d;
+            best = { site, x: sx, z: sz };
+          }
+        }
+      }
+    }
+    return best;
   }
 
   /** Two streamed district meshes can overlap. Give already placed buildings

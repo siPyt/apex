@@ -1,7 +1,8 @@
 import * as THREE from 'three';
+import { roomFinishes } from './roomFinishes';
 import type { FloorMap } from '../gameState';
 import { createSpatialColliderSolver, type InteriorZone } from '../viceCityWorld';
-import type { BuildingSite, BuildingUse } from './buildingAccess';
+import { supplyKey, type BuildingSite, type BuildingUse } from './buildingAccess';
 
 export const FLOOR_LAYER = 1;
 const height = 3.65;
@@ -42,7 +43,7 @@ export class BuildingFloor {
     const d = this.halfD = THREE.MathUtils.clamp((bounds.maxZ - bounds.minZ) / 2 - 0.3, 5, 13);
     const floorY = streetY + level * 4.2;
     this.seed = Math.abs(Math.round(cx * 17 + cz * 31) + level * 7);
-    this.key = `${cx}:${cz}:${level}`;
+    this.key = supplyKey(site, level);
     this.map = { cx, cz, halfWidth: w, halfDepth: d, bays: Math.max(2, Math.floor(d / 3.4)) };
     this.zone = {
       minX: cx - w, maxX: cx + w, minZ: cz - d, maxZ: cz + d,
@@ -53,7 +54,7 @@ export class BuildingFloor {
     this.spawn = new THREE.Vector3(cx, floorY, cz + d - 2.65);
     this.supplies = new THREE.Vector3(cx + (this.seed % 2 ? -1 : 1) * (w - 1.25), floorY, cz - d + 1.25);
     this.buildRooms();
-    this.batch(this.parts, new THREE.MeshStandardMaterial({ roughness: 0.72 }));
+    this.batch(this.parts, roomFinishes(this.parts, this.map));
     this.batch(this.lights, new THREE.MeshBasicMaterial());
 
     const x = this.supplies.x - cx, z = this.supplies.z - cz;
@@ -101,11 +102,7 @@ export class BuildingFloor {
     const wood = 0x915c39, plaster = 0xddd3bf, metal = 0x252d36;
     this.part(0, -0.08, 0, w * 2, 0.16, d * 2, 0x58473f);
     this.part(0, height + 0.1, 0, w * 2, 0.2, d * 2, 0xe5dbcb);
-    const planks = Math.ceil(2 * d);
-    for (let i = 0; i < planks; i++) {
-      this.part(0, -0.006, -d + (i + 0.5) * 2 * d / planks, w * 2, 0.024, 2 * d / planks - 0.014,
-        i % 2 ? 0xb88961 : 0xad7c55);
-    }
+    this.part(0, -0.006, 0, w * 2, 0.024, d * 2, 0xb88961);
     this.part(0, 0.015, 0, 2.64, 0.02, d * 2 - 0.5, accent);
     for (const s of [-1, 1]) {
       this.part(s * 1.22, 0.031, 0, 0.035, 0.01, d * 2 - 0.65, 0xf4bc72);
@@ -153,6 +150,12 @@ export class BuildingFloor {
         this.part(x, 3.45, z, wing * 0.72, 0.08, 0.27, 0xffdc9e, false, true);
         this.part(s * 1.78, 1.82, start + 0.52, 0.28, height, 1.04, accent, true);
         this.part(s * 1.78, 3.32, z, 0.32, 0.66, span, accent);
+        this.part(s * 1.78, 0.16, start + 0.52, 0.34, 0.32, 1.12, metal);
+        this.part(s * 1.78, 0.34, start + 0.52, 0.35, 0.04, 1.13, 0xca9e59);
+        this.part(s * 1.61, 3.06, z, 0.08, 0.085, span, 0x734833);
+        this.part(s * 1.61, 3.14, z, 0.035, 0.036, span - 0.04, 0xffce85, false, true);
+        this.part(s * 1.61, 2.16, start + 0.52, 0.09, 0.64, 0.22, metal);
+        this.part(s * 1.55, 2.16, start + 0.52, 0.08, 0.46, 0.14, 0xffdc9e, false, true);
         // Keep a clear approach to the case even in a small garage or cafe.
         const hasCase = i === 0 && Math.sign(this.supplies.x - this.zone.cx) === s;
         if (hasCase && wing < 5.6) {

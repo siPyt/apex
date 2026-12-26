@@ -39,7 +39,10 @@ const trafficPaint = new THREE.MeshStandardMaterial({ vertexColors: true, roughn
 
 /** One shared, single-draw silhouette for each distant fleet model. */
 function trafficShape(spec: TripoVehicleSpec): THREE.Group {
-  const { key, targetWidthM: w, targetHeightM: h, targetLengthM: d } = spec;
+  const { key, targetHeightM: h } = spec;
+  // Leave room for both hubs and bumpers inside the full model's footprint.
+  const w = spec.targetWidthM - 0.14;
+  const d = spec.targetLengthM - 0.12;
   let geometry = trafficShapes.get(key);
   if (!geometry) {
     const parts: THREE.BufferGeometry[] = [];
@@ -57,13 +60,42 @@ function trafficShape(spec: TripoVehicleSpec): THREE.Group {
     const belt = h * (bus ? 0.49 : 0.61);
     const cabD = d * (bus ? 0.97 : 0.62);
     const cabZ = bus ? 0 : -d * 0.075;
-    add(new THREE.BoxGeometry(w, belt - 0.19, d), paint, 0, (belt + 0.19) / 2, 0);
-    add(new THREE.BoxGeometry(w * 0.93, h - belt, cabD), 0x263d4a, 0, (h + belt) / 2, cabZ);
-    add(new THREE.BoxGeometry(w * 0.95, 0.1, cabD), paint, 0, h - 0.05, cabZ);
+    const roofD = cabD * (bus ? 1 : 0.71);
+    const roofY = h - 0.09;
+    const glassH = roofY - belt;
+    const upper = new THREE.BoxGeometry(w * 0.96, glassH, cabD);
+    const vertices = upper.attributes.position;
+    // Sloped windscreens and a narrower roofline keep the outline at street distance.
+    for (let i = 0; i < vertices.count; i++) {
+      if (vertices.getY(i) > 0) {
+        vertices.setX(i, vertices.getX(i) * (bus ? 1 : 0.86));
+        vertices.setZ(i, vertices.getZ(i) * roofD / cabD);
+      }
+    }
+    upper.computeVertexNormals();
+    add(new THREE.BoxGeometry(w, belt - 0.23, d), paint, 0, (belt + 0.23) / 2, 0);
+    add(upper, 0x385665, 0, belt + glassH / 2, cabZ);
+    add(new THREE.BoxGeometry(w * (bus ? 1 : 0.85), 0.12, roofD), paint, 0, h - 0.06, cabZ);
+    const trim = bus ? 0xcfd8dd : 0x191e26;
+    const pillars = bus ? 8 : 2;
+    for (let i = 0; i < pillars; i++) {
+      const z = cabZ + (i / (pillars - 1) - 0.5) * roofD * (bus ? 0.98 : 0.57);
+      add(new THREE.BoxGeometry(w * 0.965, glassH, 0.105), trim, 0, belt + glassH / 2, z);
+    }
+    add(new THREE.BoxGeometry(w + 0.025, bus ? 0.26 : 0.052, d + 0.025),
+      bus ? 0xebe4d8 : 0xb3bfcb, 0, belt * 0.86, 0);
+    add(new THREE.BoxGeometry(w * 0.52, 0.24, 0.055), 0x10171e, 0, belt * 0.61, d / 2);
     for (const side of [-1, 1]) {
+      add(new THREE.BoxGeometry(w * 0.19, 0.17, 0.06), 0xfff3ca, side * w * 0.37, belt * 0.6, d / 2);
+      add(new THREE.BoxGeometry(w * 0.17, 0.22, 0.06), 0xe52523, side * w * 0.39, belt * 0.66, -d / 2);
+      add(new THREE.BoxGeometry(w, 0.16, 0.12), 0x343e46, 0, 0.33, side * d / 2);
       for (const axle of [-1, 1]) {
-        add(new THREE.CylinderGeometry(radius, radius, 0.23, 8).rotateZ(Math.PI / 2), 0x111418,
-          side * (w / 2 - 0.115), radius, axle * d * 0.32);
+        // Stand the tires proud of the body so they remain visible from the side.
+        const z = axle * d * 0.32;
+        add(new THREE.CylinderGeometry(radius, radius, 0.24, 10).rotateZ(Math.PI / 2),
+          0x111418, side * (w / 2 - 0.071), radius, z);
+        add(new THREE.CylinderGeometry(radius * 0.58, radius * 0.58, 0.04, 8).rotateZ(Math.PI / 2),
+          0xb2bdc7, side * (w / 2 + 0.05), radius, z);
       }
     }
     geometry = mergeGeometries(parts);
@@ -73,6 +105,14 @@ function trafficShape(spec: TripoVehicleSpec): THREE.Group {
   group.add(new THREE.Mesh(geometry, trafficPaint));
   group.visible = false;
   return group;
+}
+
+export function distantArmoredVehicle(roofHeight: number): THREE.Group {
+  const cruiser = TRIPO_VEHICLE_SPECS.swat_cruiser;
+  const distant = trafficShape(cruiser);
+  distant.scale.set(2.45 / cruiser.targetWidthM, roofHeight / cruiser.targetHeightM,
+    6.55 / cruiser.targetLengthM);
+  return distant;
 }
 
 export const TRIPO_VEHICLE_SPECS: Record<TripoVehiclePresetKey, TripoVehicleSpec> = {

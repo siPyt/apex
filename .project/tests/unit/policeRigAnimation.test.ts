@@ -597,6 +597,8 @@ describe('Police officer rigging, left-hand gun raise, and natural walk/run', ()
     );
     expect(apc.name).toBe('VCPD SWAT BearCat APC');
     expect(apc.vehicleKind).toBe('swat_apc');
+    expect(apc.trafficLod?.distant.children).toHaveLength(1);
+    expect(apc.trafficLod?.distant.visible).toBe(false);
     expect(apc.body.mass).toBe(3400);
     expect(apc.policeStrobe?.left).toBeDefined();
     expect(apc.policeStrobe?.right).toBeDefined();

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import { createCoastalSky } from './coastalSky';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import {
   setWorldCityNightGlow,
@@ -188,17 +188,14 @@ function buildSkyProbeTexture(
 }
 
 /**
- * Sets up Preetham atmospheric Sky, dynamic PMREM reflections, and switchable GTA 6
- * time-of-day + tropical rain lighting presets (`sunset` default, `night`, `noon`).
+ * Keep direct light, sky, reflections and visibility in sync across weather presets.
  */
 export function createLeonidaAtmosphereController(
   _renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
 ): LeonidaAtmosphereController {
-  const sky = new Sky();
-  sky.scale.setScalar(52000);
-  sky.frustumCulled = false;
-  scene.add(sky);
+  const sky = createCoastalSky();
+  scene.add(sky.mesh);
 
   const sunDirection = getLeonidaSunDirection();
   const bounceDirection = new THREE.Vector3();
@@ -238,17 +235,7 @@ export function createLeonidaAtmosphereController(
     setWorldSunDirection(sunDirection);
     bounceDirection.set(-sunDirection.x, 0.62, -sunDirection.z).normalize();
 
-    const skyUniforms = sky.material.uniforms;
-    skyUniforms['turbidity'].value = raining ? 9.5 : mode === 'sunset' ? 4.8 : mode === 'night' ? 2.2 : 3.2;
-    skyUniforms['rayleigh'].value = mode === 'night' ? 0.35 : mode === 'sunset' ? 2.15 : 1.65;
-    skyUniforms['mieCoefficient'].value = raining ? 0.012 : mode === 'sunset' ? 0.0046 : 0.0028;
-    skyUniforms['mieDirectionalG'].value = mode === 'sunset' ? 0.84 : 0.78;
-    skyUniforms['sunPosition'].value.copy(
-      mode === 'night'
-        ? getLeonidaSunDirection(new THREE.Vector3(), -2.5, azim)
-        : sunDirection,
-    );
-
+    sky.apply(mode, raining, sunDirection);
     const firstApply = lastEnvKey === '';
     if (mode === 'night') {
       targetSunColor.setHex(raining ? 0x86a4d4 : 0xb2d4ff);
@@ -263,7 +250,7 @@ export function createLeonidaAtmosphereController(
       targetScene.environmentIntensity = raining ? 0.68 : 0.72;
       baseExposure = 1.03;
       targetFogColor.setHex(raining ? 0x10192c : 0x152238);
-      targetFogDensity = raining ? 0.0028 : 0.0016;
+      targetFogDensity = raining ? 0.0011 : 0.0004;
     } else if (mode === 'noon') {
       targetSunColor.setHex(raining ? 0xd8e2ee : 0xfff6e8);
       targetSunIntensity = raining ? 0.85 : 3.85;
@@ -277,22 +264,22 @@ export function createLeonidaAtmosphereController(
       targetScene.environmentIntensity = raining ? 0.86 : 0.83;
       baseExposure = 0.94;
       targetFogColor.setHex(raining ? 0x768598 : 0xa4bed2);
-      targetFogDensity = raining ? 0.0025 : 0.0011;
+      targetFogDensity = raining ? 0.00085 : 0.00022;
     } else {
       // Low sun against cooler open-sky fill. Let occluded surfaces fall into shade.
-      targetSunColor.setHex(raining ? 0xd0d8e8 : 0xffb675);
-      targetSunIntensity = raining ? 0.65 : 4.3;
+      targetSunColor.setHex(raining ? 0xd0d8e8 : 0xffc897);
+      targetSunIntensity = raining ? 0.65 : 3.55;
       targetHemiColor.setHex(raining ? 0x9cb4d6 : 0xbad1ee);
       targetHemiGroundColor.setHex(0x9b8273);
-      targetHemiIntensity = raining ? 1.62 : 1.46;
+      targetHemiIntensity = raining ? 1.62 : 1.76;
       targetAmbientColor.setHex(0xdce8f8);
       targetAmbientIntensity = raining ? 0.38 : 0.24;
       targetBounceColor.setHex(0xffcfab);
       targetBounceIntensity = raining ? 0.24 : 0.34;
       targetScene.environmentIntensity = raining ? 0.85 : 0.74;
       baseExposure = raining ? 0.96 : 0.94;
-      targetFogColor.setHex(raining ? 0x647082 : 0xe9be9e);
-      targetFogDensity = raining ? 0.00265 : 0.00185;
+      targetFogColor.setHex(raining ? 0x647082 : 0xb4bace);
+      targetFogDensity = raining ? 0.0009 : 0.00029;
     }
 
     hemiLight.groundColor.copy(targetHemiGroundColor);
@@ -333,7 +320,7 @@ export function createLeonidaAtmosphereController(
       lastEnvKey = envKey;
       const old = envTexCache;
       const zenith = mode === 'night' ? 0x2c487c : raining ? 0x667c96 : mode === 'sunset' ? 0x5c86bd : 0x6898ce;
-      const horizon = mode === 'night' ? 0x4c6896 : raining ? 0x8b9cae : mode === 'sunset' ? 0xdca88c : 0xb8cce0;
+      const horizon = mode === 'night' ? 0x4c6896 : raining ? 0x8b9cae : mode === 'sunset' ? 0xccc1bf : 0xb8cce0;
       const ground = mode === 'night' ? 0x424e64 : 0x7a808a;
       const nextProbe = buildSkyProbeTexture(
         targetRenderer,
@@ -367,6 +354,7 @@ export function createLeonidaAtmosphereController(
     bounceLight?: THREE.DirectionalLight,
   ): void => {
     const k = Math.min(1, dt * 2.2);
+    sky.step(dt);
     sunLight.color.lerp(targetSunColor, k);
     sunLight.intensity = THREE.MathUtils.lerp(sunLight.intensity, targetSunIntensity, k);
     hemiLight.color.lerp(targetHemiColor, k);
@@ -403,13 +391,12 @@ export function createLeonidaAtmosphereController(
     }
     envTexCache?.dispose();
     envTexCache = null;
-    scene.remove(sky);
-    sky.geometry.dispose();
-    sky.material.dispose();
+    scene.remove(sky.mesh);
+    sky.dispose();
   };
 
   const controller: LeonidaAtmosphereController = {
-    mode: 'sunset',
+    mode: 'noon',
     raining: false,
     sunDirection,
     apply,
