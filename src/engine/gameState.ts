@@ -57,7 +57,14 @@ export interface DispatchStatus {
   marker?: { x: number; y: number; distance: number; edge: boolean };
 }
 
+export interface CombatImpact {
+  id: number;
+  move: 'Punch' | 'Bolt' | 'Slam' | 'Car';
+  hits: number;
+}
+
 export interface TelemetrySnapshot {
+  impact?: CombatImpact;
   dispatch?: DispatchStatus;
   vitals: PlayerVitalState;
   isLoadingAssets: boolean;

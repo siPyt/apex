@@ -54,6 +54,26 @@ describe('Rescue dispatch', () => {
     expect(cue()).toBeNull();
   });
 
+  it('routes back down to remaining supplies and marks the exit when a building is clear', () => {
+    const calls = new RescueDispatch();
+    const buildings = new BuildingDirectory();
+    buildings.add({ minX: 8, maxX: 22, minZ: -10, maxZ: 10, roofY: 14 }, { use: 'Hotel' });
+    const site = buildings.entrance(6, 0, 0)!;
+    const floor = new BuildingFloor(site, 2, new THREE.Vector3());
+    const collected = new Set([floor.key, supplyKey(site, 1)]);
+    calls.cue(0, player, [resident], buildings, collected, null, false);
+    calls.rescued(resident.id);
+    const route = () => {
+      const cue = calls.cue(3, player, [], buildings, collected, floor, true)!;
+      const point = cue.destination!;
+      return [cue.instruction, floor.action(new THREE.Vector3(point.x, point.y, point.z))];
+    };
+    expect(route()).toEqual(['Take the lift to floor 1', 'previous']);
+    collected.add(supplyKey(site, 0));
+    expect(route()).toEqual(['Building searched. Use the exit', 'street']);
+    floor.dispose();
+  });
+
   it('skips looted sites, finds an accessible entrance, marks a case and awards one bonus per call', () => {
     const calls = new RescueDispatch();
     const buildings = new BuildingDirectory();
@@ -80,7 +100,9 @@ describe('Rescue dispatch', () => {
     expect(cue(6, floor)?.destination).toBe(floor.supplies);
     expect(floor.action(floor.supplies)).toBe('supplies');
     collected.add(floor.key);
-    expect(cue(7, floor)?.destination).toBeUndefined();
+    const lift = cue(7, floor)!;
+    expect(lift.instruction).toContain('floor 2');
+    expect(floor.action(new THREE.Vector3(lift.destination!.x, 0, lift.destination!.z))).toBe('next');
     expect(calls.collect(8)).toBe(true);
     expect(calls.collect(9)).toBe(false);
     expect(cue(10)?.phase).toBe('complete');

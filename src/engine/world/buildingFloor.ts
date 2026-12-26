@@ -118,6 +118,21 @@ export class BuildingFloor {
       this.part(0, 2.87, s * (d - 0.18), 2.55, 0.12, 0.22,
         s === 1 ? 0x41ebf3 : 0xffb74b, false, true);
       this.sign(s === 1 ? 'EXIT' : 'LIFT', s);
+      if (s < 0) {
+        // Match the three walk-up lift controls. A bar above the arrow marks the roof.
+        for (const lane of [-1, 0, 1]) {
+          if (lane === -1 && this.level <= (this.site.lobby ? 1 : 0)) continue;
+          const roof = lane === 1 || this.level + 1 === this.site.floors && lane === 0;
+          const dir = lane < 0 ? -1 : 1;
+          const ink = roof ? 0x6df7ff : 0xffc36d;
+          this.part(lane, 2.11, -d + .26, .54, .75, .06, metal);
+          this.part(lane, 2.08, -d + .31, .06, .36, .04, ink, false, true);
+          for (let k = 0; k < 3; k++) {
+            this.part(lane, 2.08 + dir * (.22 - k * .06), -d + .31, .07 + k * .13, .06, .04, ink, false, true);
+          }
+          if (roof) this.part(lane, 2.4, -d + .31, .4, .05, .04, ink, false, true);
+        }
+      }
       for (let i = 0; i < bays; i++) {
         const start = -d + i * span, z = start + span / 2;
         const x = s * (w - wing / 2);
@@ -217,7 +232,34 @@ export class BuildingFloor {
     const steel = 0x303b46, wood = 0x76452e, linen = 0xffeedc;
     const furnitureX = x + side * 0.15;
     const variation = (this.seed + bay + side + 1) % 3;
-    if (use === 'Terminal') {
+    // Keep the same clear path around each arrangement, including the supply bay.
+    if (use === 'Offices' && variation === 2 && this.halfW >= 8) {
+      this.part(x, .76, z, 3.4, .12, 1.22, wood, true);
+      for (const end of [-1, 1]) {
+        this.part(x + end * 1.18, .38, z, .14, .76, 1.08, steel);
+        for (const row of [-1, 1]) {
+          this.part(x + end * .84, .31, z + row, .67, .6, .58, accent, true);
+          this.part(x + end * .84, .83, z + row * 1.26, .67, .72, .1, accent, true);
+          this.part(x + end * .84, .835, z + row * .39, .38, .03, .26, linen);
+        }
+      }
+      this.part(x, .91, z, .45, .18, .28, steel);
+      this.part(x, 2.92, z, 2.48, .09, .19, 0xffedc0, false, true);
+      for (const end of [-1, 1]) this.part(x + end, 3.3, z, .025, .7, .025, steel);
+    } else if (use === 'Cafe' && variation === 1) {
+      this.part(x, .51, z, 2.52, 1.02, .92, wood, true);
+      this.part(x, 1.06, z, 2.62, .09, 1.02, linen);
+      this.part(x + side * .56, 1.38, z, .89, .56, .56, steel);
+      this.part(x + side * .56, 1.66, z, .94, .07, .61, 0xba5435);
+      for (let cup = 0; cup < 3; cup++) {
+        this.part(x - side * (.22 + cup * .26), 1.2, z, .17, .2, .17, linen);
+      }
+      for (const k of [-1, 1]) {
+        this.part(x + k * .88, 2.94, z, .025, 1.42, .025, steel);
+        this.part(x + k * .88, 2.28, z, .52, .26, .52, accent);
+        this.part(x + k * .88, 2.12, z, .39, .07, .39, 0xffcf83, false, true);
+      }
+    } else if (use === 'Terminal') {
       // Airport gate benches and departure boards.
       for (const row of [-1, 1]) {
         this.part(x, 0.22, z + row, 3.4, 0.2, 0.5, steel, true);

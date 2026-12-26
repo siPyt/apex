@@ -40,7 +40,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
   const stickPointerId = useRef<number | null>(null);
   const stickRadius = useRef(46);
   const heldPointers = useRef(new Map<string, number>());
-  const boostLook = useRef<{ x: number; y: number; moving: boolean } | null>(null);
+  const buttonLooks = useRef(new Map<string, { x: number; y: number; moving: boolean }>());
   const lookPointers = useRef(new Map<number, { x: number; y: number }>());
   const pinchLastDist = useRef<number | null>(null);
   const skipNextSingleLookDelta = useRef(false);
@@ -85,7 +85,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
       const held = heldPointers.current;
       if (!held.has(slotKey) || held.get(slotKey) !== e.pointerId) return;
       held.delete(slotKey);
-      if (slotKey === 'mach') boostLook.current = null;
+      buttonLooks.current.delete(slotKey);
       if (vertical) {
         // Releasing one altitude button must not cancel the other thumb.
         engine?.setMobileAscend(held.has('fly-up') ? 1 : held.has('fly-down') ? -1 : 0);
@@ -101,15 +101,15 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
         heldPointers.current.set(slotKey, e.pointerId);
         tryCapturePointer(e.currentTarget, e.pointerId);
         if (haptic) pulseHaptic(false);
-        if (slotKey === 'mach' && e.pointerType === 'touch') {
-          boostLook.current = { x: e.clientX, y: e.clientY, moving: false };
+        if ((vertical || slotKey === 'bolt' || slotKey === 'mach') && e.pointerType === 'touch') {
+          buttonLooks.current.set(slotKey, { x: e.clientX, y: e.clientY, moving: false });
         }
         set(true);
       },
       onPointerMove: (e: React.PointerEvent<HTMLButtonElement>) => {
-        const look = boostLook.current;
-        if (slotKey !== 'mach' || !look || heldPointers.current.get(slotKey) !== e.pointerId) return;
-        // One thumb steers while holding MACH. Ignore small resting movements.
+        const look = buttonLooks.current.get(slotKey);
+        if (!look || heldPointers.current.get(slotKey) !== e.pointerId) return;
+        // A thumb on a held action can still aim. Ignore small resting movements.
         const dx = e.clientX - look.x, dy = e.clientY - look.y;
         if (!look.moving && Math.hypot(dx, dy) < 7) return;
         look.moving = true;
@@ -248,7 +248,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
     stickPointerId.current = null;
     stickOrigin.current = null;
     heldPointers.current.clear();
-    boostLook.current = null;
+    buttonLooks.current.clear();
     lookPointers.current.clear();
     pinchLastDist.current = null;
     skipNextSingleLookDelta.current = false;
@@ -288,13 +288,15 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
     // through takeoff, but release any button that no longer exists.
     const held = heldPointers.current;
     if (!telemetry.isFlying || indoors || isDriving) {
+      buttonLooks.current.delete('fly-up');
+      buttonLooks.current.delete('fly-down');
       if (held.delete('fly-up')) engine?.setMobileAscend(0);
       if (held.delete('fly-down')) engine?.setMobileAscend(0);
     }
     if (indoors || isDriving) {
       if (held.delete('bolt')) engine?.setMobileFiring(false);
       if (held.delete('mach')) engine?.setBoost(false);
-      boostLook.current = null;
+      buttonLooks.current.clear();
     }
     if (!isDriving) {
       if (held.delete('turbo')) engine?.setBoost(false);

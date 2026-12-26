@@ -56,6 +56,21 @@ function makeDummyVehicle(
 }
 
 describe('Bridge-safe vehicle turns, car collisions, roadkill, and calm sidewalk rules', () => {
+  it('avoids a second vehicle sweep for open pavement and stationary roof support', () => {
+    const car = makeDummyVehicle(1, 0, .65, 0, 0, 0);
+    let visits = 0;
+    const vehicles = [car];
+    Object.defineProperty(vehicles, 0, { get() { visits++; return car; } });
+    expect(resolveCharacterVsVehicles(30, 0, 0, .44, vehicles).hit).toBeNull();
+    expect(visits).toBe(1);
+    visits = 0;
+    expect(resolveCharacterVsVehicles(0, 1.3, 0, .44, vehicles).roofSupportY).toBeCloseTo(1.3);
+    expect(visits).toBe(1);
+    visits = 0;
+    expect(resolveCharacterVsVehicles(0, 0, 0, .44, vehicles).hit?.vehicle).toBe(car);
+    expect(visits).toBe(2);
+  });
+
   it('builds smooth curved 90° intersection turns and rejects turns off bridge railings into ocean water', () => {
     const cross = findCorridorAt('x', 0, 0)!;
     expect(cross).not.toBeNull();

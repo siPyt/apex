@@ -44,6 +44,7 @@ export function districtMaterials() {
     facade: districtFacade(),
     paving: districtPaving(),
     trim: new THREE.MeshStandardMaterial({roughness: 0.76, metalness: 0.07}),
+    lamps: new THREE.MeshBasicMaterial({ toneMapped: false }),
     lobby: createStorefrontGlass(true),
     residential: towerSign('Residences') ?? new THREE.MeshBasicMaterial(),
     commercial: towerSign('Exchange') ?? new THREE.MeshBasicMaterial(),
@@ -87,7 +88,7 @@ export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
   root.add(paving);
   const towers = new Instances(), roofs = new Instances(), trim = new Instances(), entrances = new Instances();
   const trees = new Instances(), trunks = new Instances(), fronds = new Instances();
-  const lawns = new Instances(), tanks = new Instances();
+  const lawns = new Instances(), tanks = new Instances(), lamps = new Instances();
   const signs = { commercial: new Instances(), residential: new Instances(), market: new Instances() };
   const {plots, parks} = planDistrict(spec,dense);
   const placed: typeof plots = [];
@@ -106,7 +107,13 @@ export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
         fronds.add(x+Math.cos(a)*1.45,h+.4*Math.sin(i),z-Math.sin(a)*1.45,
           2.35,.32,.7,i%2 ? 0x618532 : 0x427346,0,a,.5*Math.cos(i));
       }
-    } else trees.add(x,h,z,3.8,h*.68,3.5, h>5.3 ? 0x547445 : 0x324f35);
+    } else {
+      // Stagger the crowns so the street trees have individual silhouettes.
+      const lean = Math.cos(x + z) * 1.35;
+      trees.add(x,h,z,3.1,h*.63,3.1, h>5.3 ? 0x547445 : 0x324f35);
+      trees.add(x+lean,h*.81,z+1.45,2.38,h*.38,2.25,0x456835);
+      trees.add(x-lean,h*.92,z-1.5,2.35,h*.46,2.2,0x66894a);
+    }
   }
   for (const p of plots) {
     const x = p.x-spec.x, z = p.z-spec.z;
@@ -190,6 +197,13 @@ export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
     for (const sign of [-1,1]) {
       const face = z+sign*d/2;
       trim.add(x,3.28,face+sign*.96,market?w-.12:8.6,.28,2.15,awning);
+      if (market && p.floors === 1) {
+        // Cream canvas stripes and a hanging valance over each shopfront.
+        for (let stripe = -4; stripe <= 4; stripe++) {
+          trim.add(x + stripe * w / 9, 3.45, face + sign * .96, w / 18, .055, 2.15, ivory);
+          trim.add(x + stripe * w / 9, 3.18, face + sign * 2.05, w / 18, .27, .08, ivory);
+        }
+      }
       signage.add(x,3.57,face+sign*2.07,6.4,.8,1,0xffffff,0,sign>0 ? 0 : Math.PI);
       for(const side of [-1,1]) {
         trim.add(x+side*2.47,1.62,face+sign*.16,.29,3.24,.55,0xb3aea3);
@@ -211,11 +225,42 @@ export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
   for (const park of parks) {
     const x=park.x-spec.x, z=park.z-spec.z;
     const pool = spec.asset==='coast' && z<0;
+    // Face the benches toward the paved crossing, keeping both paths open.
+    for (const side of [-1, 1]) {
+      const bx = x + side * 3.1;
+      for (const dz of [-8, 8]) {
+        const bz = z + dz;
+        if (world.buildings.overlaps(spec.x+bx-1,spec.x+bx+1,spec.z+bz-2,spec.z+bz+2)) continue;
+        trim.add(bx,.48,bz,.68,.14,2.6,0x995d37);
+        for (const row of [.72,.96]) trim.add(bx+side*.32,row,bz,.11,.19,2.6,0xb47c4b);
+        for (const leg of [-.95,.95]) trim.add(bx+side*.16,.53,bz+leg,.36,.93,.11,0x314249);
+        world.registerCollider(bounds(bx,bz,.76,2.6,1.06));
+      }
+    }
     for(const i of [-1,1]) for(const j of [-1,1]) {
       lawns.add(x+i*20,.04,z+j*20,36,.08,36,pool ? 0x438c97 : 0x719359);
       tree(x+i*37,z+j*36,palms);
       tree(x+i*12,z+j*37,palms);
       if(!pool) tree(x+i*28,z+j*13,false);
+    }
+  }
+  // Two opposing street lamps per block share the street detail range.
+  // Keep them outside both the driving lanes and the building entrance paths.
+  const radius = half - 22;
+  for (let x = -radius; x < radius; x += BLOCK) {
+    for (let z = -radius; z < radius; z += BLOCK) {
+      for (const side of [-1, 1]) {
+        const px = x + BLOCK / 2 + side * 40;
+        const pz = z + BLOCK / 2 - side * 32;
+        const pole = bounds(px,pz,.28,.28,6.45);
+        if (world.buildings.overlaps(pole.minX,pole.maxX,pole.minZ,pole.maxZ)) continue;
+        world.registerCollider(pole);
+        trim.add(px,3.2,pz,.16,6.4,.16,0x32404a);
+        trim.add(px,.5,pz,.3,1,.3,0x27323c);
+        trim.add(px+side*.94,6.39,pz,2.04,.15,.19,0x354452);
+        trim.add(px+side*1.96,6.39,pz,1.06,.2,.49,0x43505a);
+        lamps.add(px+side*1.96,6.24,pz,.96,.12,.43,palms ? 0xffdda7 : 0xffedcc);
+      }
     }
   }
   if (market) {
@@ -240,6 +285,7 @@ export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
   lawns.draw(mid,new THREE.BoxGeometry(),materials.trim,'Gardens');
   tanks.draw(mid,new THREE.CylinderGeometry(1,1,1,12),materials.trim,'Tanks');
   trim.draw(street,new THREE.BoxGeometry(),materials.trim,'Awnings and balconies');
+  lamps.draw(street,new THREE.BoxGeometry(),materials.lamps,'Street lights');
   entrances.draw(street,new THREE.BoxGeometry(),materials.lobby,'Street entrances');
   for (const type of ['commercial','residential','market'] as const)
     signs[type].draw(street,new THREE.PlaneGeometry(),materials[type],'Entrance signs');

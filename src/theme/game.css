@@ -87,6 +87,39 @@ button {
   box-shadow: 0 0 12px rgba(255, 190, 40, 0.45);
 }
 
+.combat-contact {
+  position: absolute;
+  inset: -6px;
+  color: #c2faff;
+  text-shadow: 0 1px 3px #061122, 0 0 5px #021724;
+  animation: contact-feedback 540ms ease-out both;
+}
+.combat-contact::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: repeating-conic-gradient(from 41deg, currentColor 0 8deg, transparent 8deg 90deg);
+  mask-image: radial-gradient(circle, transparent 10px, black 11px 17px, transparent 18px);
+}
+.combat-contact span {
+  position: absolute;
+  top: calc(100% + 3px);
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font: 800 11px var(--font-hud);
+  text-transform: uppercase;
+  letter-spacing: .08em;
+}
+@keyframes contact-feedback {
+  from { opacity: 1; transform: scale(1.24); }
+  20%, 65% { opacity: 1; transform: scale(1); }
+  to { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .combat-contact { animation: none; }
+}
+
 .aim-reticle::after {
   content: '';
   position: absolute;

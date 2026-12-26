@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VisibleChildrenGroup } from './cityInstanceVisibility';
 import * as CANNON from 'cannon-es';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -475,9 +476,9 @@ export function spawnTripoWorldVehicle(
 ): WorldVehicle {
   ensureSharedLightAssets();
   const spec = TRIPO_VEHICLE_SPECS[presetKey];
-  const mesh = new THREE.Group();
+  const mesh = new VisibleChildrenGroup();
   mesh.userData.isTripoVehicle = true;
-  const chassisGroup = new THREE.Group();
+  const chassisGroup = new VisibleChildrenGroup();
 
   const modelClone = vehicleGltf.scene.clone(true);
   if (Math.abs(spec.modelYawRad) >= 1e-5) {

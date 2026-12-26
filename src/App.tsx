@@ -336,7 +336,15 @@ export const App: React.FC = () => {
           {loadState.ready && dmgOpacity > 0 && (
             <div className="damage-vignette" style={{ opacity: dmgOpacity }} />
           )}
-          {loadState.ready && !telemetry.floorMap && <div className="aim-reticle" aria-hidden="true" />}
+          {loadState.ready && !telemetry.floorMap && (
+            <div className="aim-reticle" aria-hidden="true">
+              {telemetry.impact && (
+                <span key={telemetry.impact.id} className="combat-contact">
+                  <span>{telemetry.impact.move}{telemetry.impact.hits > 1 && ` \u00d7${telemetry.impact.hits}`}</span>
+                </span>
+              )}
+            </div>
+          )}
           {loadState.ready && (
           <div className="hud-corner-strip">
             <div className="hud-top-row">

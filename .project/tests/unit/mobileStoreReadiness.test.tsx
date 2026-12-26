@@ -127,6 +127,18 @@ describe('Mobile touch deck & contextual driving/interior controls', () => {
     send('MACH','pointerup',2);
     expect(engine.setBoost).toHaveBeenLastCalledWith(true);
     send('UP','pointerdown',3);
+    send('UP','pointermove',3,65);
+    expect(engine.rotateCameraByTouch).toHaveBeenLastCalledWith(15,0);
+    send('BOLT','pointerdown',5);
+    send('BOLT','pointermove',5,21);
+    expect(engine.rotateCameraByTouch).toHaveBeenLastCalledWith(-29,0);
+    expect(engine.setMobileFiring).toHaveBeenLastCalledWith(true);
+    send('BOLT','pointercancel',5);
+    send('BOLT','pointermove',5,80);
+    expect(engine.setMobileFiring).toHaveBeenLastCalledWith(false);
+    expect(engine.rotateCameraByTouch).toHaveBeenCalledTimes(3);
+    send('MACH','pointermove',1,90);
+    expect(engine.rotateCameraByTouch).toHaveBeenLastCalledWith(16,0);
     send('DOWN','pointerdown',4);
     send('DOWN','pointercancel',4);
     expect(engine.setMobileAscend).toHaveBeenLastCalledWith(1);

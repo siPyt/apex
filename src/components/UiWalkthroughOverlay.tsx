@@ -93,7 +93,7 @@ export function getWalkthroughSteps(deviceMode: WalkthroughDeviceMode): readonly
           { badge: 'HOLD DOWN', action: 'Dive Back Toward Street Level' },
           { badge: 'HOLD MACH', action: 'Supersonic Flight & Sprint Boost' },
         ],
-        tip: 'Keep your left thumb on the stick. Hold MACH and drag to steer with your right thumb. Release to slow down.',
+        tip: 'Move with the left stick. Drag on MACH, UP or DOWN to steer, or drag on BOLT to aim while firing.',
       },
       {
         id: 'vehicles-interiors',

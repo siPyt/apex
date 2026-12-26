@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 
-// Only used for pooled pedestrian and infected rigs. Three normally updates
-// every bone even when the entire character is hidden.
-export class VisibleActors extends THREE.Group {
+// Pooled rigs and alternate car bodies would otherwise update every bone
+// and wheel in Three even while their entire branch is hidden.
+export class VisibleChildrenGroup extends THREE.Group {
   override updateMatrixWorld(): void {
     if (!this.visible) return;
     this.updateWorldMatrix(false, false);
@@ -12,6 +12,8 @@ export class VisibleActors extends THREE.Group {
     }
   }
 }
+
+const identity = new THREE.Matrix4();
 
 type Stream = {
   source: THREE.InstancedBufferAttribute;
@@ -99,13 +101,14 @@ class VisibleBatch {
     let count = 0;
     const streetRange = detail <= 0.5 && eye.y < 130 ? 520 + Math.max(0, eye.y - 12) * 32 : Infinity;
     const localBounds = source.geometry.boundingSphere!;
+    const localIsWorld = source.matrix.equals(identity);
     const detailRange = source.userData.detailRange as number | undefined;
     const casterRange = (64 + Math.min(120, localBounds.radius * 4)) * detail;
     for (let i = 0; i < source.count; i++) {
       const slot = i * 4;
       if (rebuild) {
         source.getMatrixAt(i, matrix);
-        matrix.premultiply(source.matrix);
+        if (!localIsWorld) matrix.premultiply(source.matrix);
         bounds.copy(localBounds).applyMatrix4(matrix);
         if (cache) {
           bounds.center.toArray(cache, slot);

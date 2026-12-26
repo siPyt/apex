@@ -33,7 +33,7 @@ import {
   isZombieWithinPunchReach,
   resolveNearestFlatPitch,
 } from './combatMath';
-import { type DispatchStatus, type MinimapBlip, TelemetrySnapshot, resolveDistrictName, resolveStreetName } from './gameState';
+import { type CombatImpact, type DispatchStatus, type MinimapBlip, TelemetrySnapshot, resolveDistrictName, resolveStreetName } from './gameState';
 import {
   ApexHeroRig,
   RealZombieRig,
@@ -119,7 +119,7 @@ import { ApexCape } from './apexCape';
 import { CONTACT_PHASE, SuperPunch, samplePunch } from './superPunch';
 import { SuperPunchEffect } from './superPunchEffect';
 import { ApexGait } from './apexGait';
-import { CityInstanceVisibility, VisibleActors } from './world/cityInstanceVisibility';
+import { CityInstanceVisibility, VisibleChildrenGroup } from './world/cityInstanceVisibility';
 import { BOOST_SPEED, JOG_SPEED, chaseYaw, driveSpeed, driveYawRate, groundStride } from './playerMotion';
 import {
   findCorridorAt,
@@ -370,7 +370,7 @@ export class ApexOpenWorldEngine {
   private callbacks: EngineCallbacks;
 
   private scene!: THREE.Scene;
-  private readonly actors = new VisibleActors();
+  private readonly actors = new VisibleChildrenGroup();
   private camera!: THREE.PerspectiveCamera;
   private cityVisibility!: CityInstanceVisibility;
   private populationTier: DeviceFormFactor = 'desktop';
@@ -502,6 +502,8 @@ export class ApexOpenWorldEngine {
   private heroHandOpenR = 0.38;
   private castAnimTimer = 0;
   private castHandSide = 1;
+  private impact?: CombatImpact;
+  private impactUntil = 0;
   private readonly punch = new SuperPunch();
   private readonly punchEffect = new SuperPunchEffect();
   private readonly punchAim = new THREE.Vector3();
@@ -2804,6 +2806,7 @@ export class ApexOpenWorldEngine {
       }
       current = nextCandidate;
     }
+    this.confirmImpact('Bolt', hitSet.size);
   }
 
   /**
@@ -2824,6 +2827,13 @@ export class ApexOpenWorldEngine {
   }
 
   /** Recheck live targets on extension, after the attacking player has moved. */
+  // One confirmation per attack, even if a chain hits several targets.
+  private confirmImpact(move: CombatImpact['move'], hits: number): void {
+    if (!hits) return;
+    this.impact = { id: (this.impact?.id ?? 0) + 1, move, hits };
+    this.impactUntil = this.elapsedTotal + 0.55;
+  }
+
   private resolvePunch(): boolean {
     const aimDir = this.punchAim;
     const length = Math.hypot(aimDir.x, aimDir.z) || 1;
@@ -2867,6 +2877,7 @@ export class ApexOpenWorldEngine {
       );
       if (carPunch.hit) {
         this.punchTarget.set(probeX, this.playerPos.y + 1.25, probeZ);
+        this.confirmImpact('Car', 1);
         this.knockVehicleWithApexForce(carPunch.hit, camFwdX, camFwdZ, 23.5);
         soundFX.playSuperPunch(true);
         soundFX.playCarStrain();
@@ -2895,6 +2906,7 @@ export class ApexOpenWorldEngine {
       .slice(0, 3);
 
     soundFX.playSuperPunch(true);
+    this.confirmImpact('Punch', struck.length);
     this.punchTarget.set(primaryTarget.x, primaryTarget.y + 1.32, primaryTarget.z);
 
     for (const c of struck) {
@@ -3216,6 +3228,7 @@ export class ApexOpenWorldEngine {
       );
     }
 
+    let hits = 0;
     for (const z of this.zombies) {
       if (z.hp <= 0) continue;
       const dist = Math.hypot(z.x - center.x, z.z - center.z);
@@ -3231,8 +3244,10 @@ export class ApexOpenWorldEngine {
           .multiplyScalar(impact.impulse)
           .setY(18);
         this.damageZombie(z, impact.damage, dir);
+        hits++;
       }
     }
+    this.confirmImpact('Slam', hits);
   }
 
   private detonateVehicle(v: WorldVehicle): void {
@@ -3449,7 +3464,8 @@ export class ApexOpenWorldEngine {
       const edge = Math.max(dx,dz) - district.footprint / 2;
       district.root.visible = edge < range + (district.root.visible ? 350 : 0);
       district.mid.visible = edge < (district.mid.visible ? 2100 : 1900);
-      district.street.visible = edge < (district.street.visible ? 420 : 330);
+      const aboveStreet = this.playerPos.y - district.root.position.y;
+      district.street.visible = Math.max(edge, aboveStreet) < (district.street.visible ? 420 : 330);
     }
   }
 
@@ -9039,6 +9055,7 @@ export class ApexOpenWorldEngine {
     }
     const alt = Math.round(this.playerPos.y);
     this.callbacks.onTelemetry({
+      impact: this.elapsedTotal < this.impactUntil ? this.impact : undefined,
       dispatch: this.loadReadyEmitted ? this.dispatchStatus(minimapBlips) : undefined,
       vitals: { ...this.vitals },
       isLoadingAssets: this.glbs === null,

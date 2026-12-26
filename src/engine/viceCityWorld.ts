@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { VisibleChildrenGroup } from './world/cityInstanceVisibility';
 import * as CANNON from 'cannon-es';
 import { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { buildSeatedCarDriver } from './imageCharacterForge';
@@ -868,8 +869,8 @@ export function spawnFerrariVehicle(
 
   ensureSpecialVehicleLightingAssets();
   const preset = EXOTIC_CAR_PRESETS[id % EXOTIC_CAR_PRESETS.length];
-  const mesh = new THREE.Group();
-  const chassisGroup = new THREE.Group();
+  const mesh = new VisibleChildrenGroup();
+  const chassisGroup = new VisibleChildrenGroup();
 
   const aoMesh = new THREE.Mesh(ferrariAOGeo, sharedFerrariAOMat);
   aoMesh.position.y = 0.03;
@@ -1322,8 +1323,8 @@ export function spawnSwatBearcatVehicle(
   }
 
   ensureSpecialVehicleLightingAssets();
-  const mesh = new THREE.Group();
-  const chassisGroup = new THREE.Group();
+  const mesh = new VisibleChildrenGroup();
+  const chassisGroup = new VisibleChildrenGroup();
   const aoMesh = new THREE.Mesh(sharedSwatAOGeo, sharedFerrariAOMat);
   aoMesh.position.y = 0.032;
   mesh.add(aoMesh);

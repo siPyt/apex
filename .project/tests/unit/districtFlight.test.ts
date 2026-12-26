@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { VisibleActors } from '../../../src/engine/world/cityInstanceVisibility';
+import { VisibleChildrenGroup } from '../../../src/engine/world/cityInstanceVisibility';
 import { flightFov, flightSpeed, flightStep } from '../../../src/engine/flight';
 import { createSpatialColliderSolver } from '../../../src/engine/viceCityWorld';
 import { buildDistrict, districtMaterials } from '../../../src/engine/world/buildDistrict';
@@ -10,7 +10,7 @@ import { getGroundHeightAt } from '../../../src/engine/world/worldLayout';
 import { distanceToHighwayNetwork } from '../../../src/engine/world/transitNetwork';
 
 it('skips hidden rigs and applies parent and bone movement when they return', () => {
-  const layer = new VisibleActors();
+  const layer = new VisibleChildrenGroup();
   const root = new THREE.Group();
   const bone = new THREE.Object3D();
   root.add(bone);
@@ -133,6 +133,23 @@ describe('Playable outer districts', () => {
     expect(facade.fragmentShader).toContain('fwidth(grid)');
     expect(paving.fragmentShader).toContain('fwidth(p)');
     expect(paving.fragmentShader).toContain('100.');
+  });
+
+  it('sets street lights along the curb with supports outside the driving lanes', () => {
+    const spec = DISTRICT_SITES.find(s => s.id === 'skyline-south')!;
+    const world = createSpatialColliderSolver();
+    const city = buildDistrict(spec, world, districtMaterials(), true);
+    const lights = city.street.getObjectByName('Street lights') as THREE.InstancedMesh;
+    const transform = new THREE.Matrix4();
+    expect(lights.count).toBeGreaterThan(0);
+    for (let i = 0; i < lights.count; i++) {
+      lights.getMatrixAt(i, transform);
+      const x = transform.elements[12], z = transform.elements[14];
+      const road = BLOCK * Math.round(x / BLOCK);
+      const pole = road + Math.sign(x - road) * 10;
+      expect(world.queryBuildingAt(spec.x + pole, spec.z + z, .2, spec.streetY)).toBeTruthy();
+      expect(world.queryBuildingAt(spec.x + road, spec.z + z, .5, spec.streetY)).toBeNull();
+    }
   });
 
   it('keeps actual streets open even in lower-density districts', () => {

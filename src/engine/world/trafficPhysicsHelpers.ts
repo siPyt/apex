@@ -629,6 +629,8 @@ export function resolveCharacterVsVehicles(
         };
       }
     }
+    // A second sweep is useful only after a contact displaced the character.
+    if (!primaryHit) break;
   }
 
   return {

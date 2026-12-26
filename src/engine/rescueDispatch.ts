@@ -1,4 +1,4 @@
-import type { BuildingDirectory } from './world/buildingAccess';
+import { supplyKey, type BuildingDirectory } from './world/buildingAccess';
 import type { BuildingFloor } from './world/buildingFloor';
 
 export const RELIEF_BONUS = 2500;
@@ -59,11 +59,25 @@ export class RescueDispatch {
     if (now - this.completedAt < 18) return null;
     if (this.needsSupplies) {
       if (floor) {
-        if (collected.has(floor.key)) return { phase: 'supply', instruction: 'Find an unsearched floor' };
+        if (collected.has(floor.key)) {
+          // Direct the player to the appropriate side of the lift doors.
+          const { site, zone, level } = floor;
+          const first = site.lobby ? 1 : 0;
+          for (let step = 1; step < site.floors; step++) {
+            for (const dir of [1, -1]) {
+              const target = level + step * dir;
+              if (target < first || target >= site.floors || collected.has(supplyKey(site, target))) continue;
+              return { phase: 'supply', instruction: `Take the lift to floor ${target + 1}`,
+                destination: { x: zone.cx + (dir < 0 ? -1 : 0), y: zone.floorY, z: zone.minZ + 1.3 } };
+            }
+          }
+          return { phase: 'supply', instruction: 'Building searched. Use the exit',
+            destination: { x: zone.cx, y: zone.floorY, z: zone.maxZ - 1.4 } };
+        }
         return { phase: 'supply', instruction: 'Collect the green case', destination: floor.supplies };
       }
       if (inside) return { phase: 'supply', instruction: 'Search for supplies' };
-      if (this.route && (this.route.site.bounds.disabled ||
+      if (this.route && (this.route.site.bounds.disabled || collected.has(supplyKey(this.route.site, 0)) ||
           Math.hypot(player.x - this.route.x, player.z - this.route.z) > 195)) {
         this.route = undefined;
         this.retryAt = 0;
