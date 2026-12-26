@@ -3,7 +3,7 @@ import type { DispatchCue } from './rescueDispatch';
 import { PlayerVitalState, createInitialPlayerState } from './combatMath';
 import type { QualityMode, QualityTier } from './qualityGovernor';
 import { CITY_PARK_ZONES } from './world/worldLayout';
-import { resolveImportedDistrictName } from './world/importedDistricts';
+import { districtAt, resolveImportedDistrictName } from './world/importedDistricts';
 import { resolveHillsideDistrictName } from './world/hillsideSuburbs';
 
 export interface CharacterCustomSkin {
@@ -135,7 +135,8 @@ export const DEFAULT_CHARACTER_SKINS: CharacterCustomSkin[] = [
 export function resolveDistrictName(x: number, z: number, altitude = 0): string {
   if (altitude > 2200) return 'UPPER STRATOSPHERE // LEONIDA';
 
-  const importedDistrict = altitude <= 340 ? resolveImportedDistrictName(x, z) : null;
+  const site = districtAt(x, z);
+  const importedDistrict = altitude <= (site?.streetY ?? 0) + 340 ? resolveImportedDistrictName(x, z) : null;
   if (importedDistrict) return importedDistrict;
 
   if (altitude <= 215) {

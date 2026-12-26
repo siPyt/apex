@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { prepareOpeningView, primeActorShadows, waitForFirstDraw } from './sceneWarmup';
-import { advanceExposure, infectionCity, outbreakSites, outbreakStatus, OUTBREAK_RULES, type Difficulty, type Resident } from './outbreak';
+import { advanceExposure, infectionCity, openingStreet, outbreakSites, outbreakStatus, OUTBREAK_RULES, type Difficulty, type Resident } from './outbreak';
 import { RuinedCity } from './world/ruinedCity';
 import { renderDirectScene } from './renderScene';
 import { doorway, indoorLanding, upperFloors, type BuildingSite } from './world/buildingAccess';
@@ -928,17 +928,9 @@ export class ApexOpenWorldEngine {
     this.lightning = new GrittyLightningSystem(this.scene);
     const sites = outbreakSites(this.difficulty, this.outbreakRoll);
     if (this.difficulty === 'easy') {
-      // Start facing the single outbreak, even when it is across the map.
-      const origin = sites[0];
-      for (const [dx, dz] of [[0, 46], [46, 0], [0, -46], [-46, 0], [0, 26], [26, 0]]) {
-        const x = origin.x + dx, z = origin.z + dz;
-        const y = this.worldEnv.getGroundHeightAt(x, z, 0);
-        if (y < -.04 || this.worldEnv.queryBuildingAt(x, z, .8, y)) continue;
-        this.playerPos.set(x, y, z);
-        this.camYaw = Math.atan2(dx, dz);
-        this.playerYaw = this.camYaw + Math.PI;
-        break;
-      }
+      // Centre initial traffic and pedestrian selection on this district.
+      // Resolve the exact street after the district colliders are ready.
+      this.playerPos.set(sites[0].x, 0, sites[0].z + 46);
     }
     const spawnGround = this.worldEnv.getGroundHeightAt(
       this.playerPos.x,
@@ -3496,7 +3488,7 @@ export class ApexOpenWorldEngine {
     exactX?: number,
     exactZ?: number,
     panicked = false,
-    residentId?: number,
+    resident?: Resident,
   ): void {
     if (this.apocalypse) return;
     const maxCivs = getCityDensityBudget(this.populationTier).pedestrians;
@@ -3569,7 +3561,7 @@ export class ApexOpenWorldEngine {
       if (!foundLand) return;
     }
 
-    const id = residentId ?? this.nextEntityId++;
+    const id = resident?.id ?? this.nextEntityId++;
     const maxPolice = getCityDensityBudget(this.populationTier).policeOfficers;
     const activePolice = this.civilians.filter(
       (civilian) => civilian.isPolice && civilian.deadTimer <= 0,
@@ -3578,7 +3570,7 @@ export class ApexOpenWorldEngine {
       maxPolice,
       Math.ceil((this.civilians.length + 1) * 0.18),
     );
-    const isPolice = !panicked && activePolice < desiredPolice;
+    const isPolice = resident?.pursuit?.police ?? (!panicked && activePolice < desiredPolice);
     const rig = this.acquireCivilianRig(id, isPolice);
     const groundY = Math.max(0, this.worldEnv.getGroundHeightAt(cx, cz, 0));
     rig.root.position.set(cx, groundY, cz);
@@ -3594,10 +3586,10 @@ export class ApexOpenWorldEngine {
       targetDirZ: initDirZ,
       speed: panicked ? 5.6 : 1.35 + Math.random() * 0.9,
       currentSpeed: panicked ? 4.4 : 1.15,
-      heading: Math.atan2(initDirX, initDirZ),
+      heading: resident?.pursuit?.heading ?? Math.atan2(initDirX, initDirZ),
       wanderTimer: 3 + Math.random() * 5,
       pauseTimer: panicked ? 0 : Math.random() < 0.16 ? Math.random() * 0.7 : 0,
-      hp: isPolice ? 8 : 3,
+      hp: resident?.pursuit?.hp ?? (isPolice ? 8 : 3),
       panicTimer: panicked ? 6.0 : 0,
       deadTimer: 0,
       deadY: 0,
@@ -3650,6 +3642,16 @@ export class ApexOpenWorldEngine {
         };
         if (this.clearStrikePath(attacker, resident)) this.residents.push(resident);
       }
+    }
+    if (this.difficulty === 'easy') {
+      const start = openingStreet(this.worldEnv, this.zombies);
+      if (!start) return;
+      this.playerPos.set(start.x, start.y, start.z);
+      this.camYaw = start.yaw;
+      this.prevPlayerYaw = this.playerYaw = start.yaw + Math.PI;
+      // Give even a quiet intersection a real rescue opportunity. The
+      // person can still flee, be rescued or be protected by police.
+      this.spawnSidewalkCivilian(start.civilian.x, start.civilian.z, true);
     }
   }
 
@@ -3733,6 +3735,50 @@ export class ApexOpenWorldEngine {
     return (x - this.playerPos.x) ** 2 + (z - this.playerPos.z) ** 2 <= this.zombieRange ** 2;
   }
 
+  /** Do not erase an attack just because Apex crossed the pedestrian
+   * draw distance. Transfer a single living person per pursuing zombie. */
+  private retainPursuit(civ: ActiveCivilian): void {
+    if (civ.deadTimer > 0 || civ.rescuedTimer > 0 || civ.hp <= 0) return;
+    let attacker: ActiveZombie | undefined;
+    let nearest = 16 ** 2;
+    for (const z of this.zombies) {
+      if (z.hp <= 0 || z.ragdollTimer > 0 || z.isLeapingAirborne || (z.getUpTimer ?? 0) > 0) continue;
+      const contact = z.biteTargetId === civ.id;
+      if (!contact && (!civ.underAttack || z.biteTargetId != null)) continue;
+      const d = (z.x-civ.x)**2 + (z.z-civ.z)**2;
+      if (d >= nearest || this.residents.some(r => r.attacker === z.id)) continue;
+      attacker = z;
+      nearest = d;
+      if (contact) break;
+    }
+    if (!attacker) return;
+    const now = this.elapsedTotal;
+    const striking = attacker.biteTargetId === civ.id && this.canReachVictim(attacker, civ);
+    this.residents.push({
+      id: civ.id, x: civ.x, z: civ.z, attacker: attacker.id,
+      deadline: striking ? now : now + Math.max(0,attacker.attackTimer),
+      strikeAt: striking ? now + Math.max(0,attacker.clawTimer - attacker.clawDuration*.54) : undefined,
+      pursuit: { hp: civ.hp, heading: civ.heading, police: civ.isPolice, lastStep: now },
+    });
+  }
+
+  private stepDistantPursuit(attacker: ZombieState, person: Resident) {
+    if (!person.pursuit) return;
+    const dt = Math.min(.35, this.elapsedTotal - person.pursuit.lastStep);
+    person.pursuit.lastStep = this.elapsedTotal;
+    const dx = person.x - attacker.x, dz = person.z - attacker.z;
+    const distance = Math.hypot(dx,dz);
+    if (distance <= 1.45 || distance > 38 || dt <= 0) return;
+    const step = Math.min(distance-1.35, dt*attacker.speed) / distance;
+    const next = this.worldEnv.resolveCharacterWallStep(attacker.x, attacker.z,
+      attacker.x + step*dx, attacker.z + step*dz, .55, attacker.y);
+    const y = this.worldEnv.getGroundHeightAt(next.x, next.z, attacker.y);
+    if (y < -.04 || Math.abs(y-attacker.y) > .8) return;
+    attacker.x = next.x;
+    attacker.y = y;
+    attacker.z = next.z;
+  }
+
   private updateDistantAttacks(): void {
     if (!this.residents.length || this.elapsedTotal < this.nextExposureCheck) return;
     this.nextExposureCheck = this.elapsedTotal + .3;
@@ -3749,14 +3795,19 @@ export class ApexOpenWorldEngine {
         if (this.zombies.some(z => z.id === person.attacker && z.hp > 0) || attacker) {
           if (Math.hypot(person.x-this.playerPos.x, person.z-this.playerPos.z) > this.civilianRange ||
               this.civilians.length >= capacity || this.floor) continue;
-          this.spawnSidewalkCivilian(person.x, person.z, true, person.id);
+          this.spawnSidewalkCivilian(person.x, person.z, true, person);
         }
       } else {
         if (this.elapsedTotal < person.deadline) continue;
-        if (!advanceExposure(person, this.elapsedTotal, attacker.hp > 0 &&
-            this.clearStrikePath(attacker, person))) continue;
+        if (attacker.hp <= 0 || attacker.ragdollTimer > 0 || attacker.isLeapingAirborne) {
+          person.strikeAt = undefined;
+          continue;
+        }
+        this.stepDistantPursuit(attacker, person);
+        if (!advanceExposure(person, this.elapsedTotal, this.clearStrikePath(attacker, person))) continue;
         const y = this.worldEnv.getGroundHeightAt(person.x, person.z, 0);
-        this.spawnZombie(attacker.role, attacker.hordeId, { x: person.x, y, z: person.z }, person.id, true);
+        this.spawnZombie(attacker.role, attacker.hordeId,
+          { x: person.x, y, z: person.z, yaw: person.pursuit?.heading }, person.id, true);
       }
       this.residents.splice(i, 1);
     }
@@ -7019,6 +7070,7 @@ export class ApexOpenWorldEngine {
 
       const distPlayer = Math.hypot(civ.x - this.playerPos.x, civ.z - this.playerPos.z);
       if (distPlayer > civCullDist) {
+        this.retainPursuit(civ);
         this.releaseCivilianRig(civ.rig);
         this.civilians.splice(i, 1);
         continue;

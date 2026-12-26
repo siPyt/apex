@@ -119,7 +119,7 @@ describe('Human infection and persistent street hordes', () => {
     const { engine, zombie } = scene;
     const victim = {
       id: 70, x: 0, z: -15, heading: 1.5, hp: 3, isPolice: false,
-      deadTimer: 0, rescuedTimer: 0, panicTimer: 0, rig: {},
+      deadTimer: 0, rescuedTimer: 0, panicTimer: 0, underAttack: false, rig: {},
     };
     Object.assign(engine, {
       glbs: Object.fromEntries(ZOMBIE_MODELS.map(key => [key, {}])),
@@ -191,6 +191,55 @@ describe('Human infection and persistent street hordes', () => {
     expect(engine.releaseCivilianRig).toHaveBeenCalledTimes(2);
   });
 
+  it('carries a real pursuit across a fast departure and resolves only one bite', () => {
+    const { engine, zombie, victim } = exposure();
+    Object.assign(engine, {populationTier:'phone',residents:[],infections:0,nextExposureCheck:0});
+    Object.assign(victim,{underAttack:true,z:zombie.z+6});
+    engine.retainPursuit(victim);
+    engine.retainPursuit(victim);
+    expect(engine.residents).toHaveLength(1);
+    expect(engine.residents[0]).toMatchObject({id:victim.id,attacker:zombie.id,pursuit:{hp:3,heading:1.5}});
+    engine.playerPos.x = 800;
+    engine.civilians = [];
+    engine.zombies = [];
+    engine.distantZombies = [zombie];
+    for (let i=0; i<12; i++) {
+      engine.elapsedTotal += .31;
+      engine.updateDistantAttacks();
+    }
+    expect(engine.infections).toBe(1);
+    expect(engine.residents).toHaveLength(0);
+    expect(engine.distantZombies[1]).toMatchObject({id:victim.id,turned:true,z:victim.z,facingYaw:victim.heading});
+  });
+
+  it('keeps the person safe when the path becomes blocked after departure', () => {
+    const { engine, zombie, victim } = exposure();
+    Object.assign(engine, {populationTier:'phone',residents:[],infections:0,nextExposureCheck:0});
+    Object.assign(zombie,{biteTargetId:victim.id,clawTimer:.5});
+    engine.retainPursuit(victim);
+    expect(engine.residents[0].strikeAt).toBeGreaterThan(0);
+    engine.worldEnv.queryBuildingAt = () => ({roofY:10});
+    engine.zombies = [];
+    engine.distantZombies = [zombie];
+    engine.playerPos.x = 800;
+    engine.elapsedTotal += .5;
+    engine.updateDistantAttacks();
+    expect(engine.residents[0].strikeAt).toBeUndefined();
+    expect(engine.infections).toBe(0);
+  });
+
+  it.each(['rescued','dead','knockback','escaping'])('does not invent an offscreen bite after %s', reason => {
+    const { engine, zombie, victim } = exposure();
+    engine.residents = [];
+    victim.underAttack = true;
+    if (reason === 'rescued') victim.rescuedTimer = 2;
+    if (reason === 'dead') victim.hp = 0;
+    if (reason === 'knockback') zombie.ragdollTimer = 1;
+    if (reason === 'escaping') victim.x = 19;
+    engine.retainPursuit(victim);
+    expect(engine.residents).toHaveLength(0);
+  });
+
   it('hands a remote strike to the street AI without duplicating its victim', () => {
     const { engine, zombie } = exposure();
     engine.civilians = [];
@@ -206,7 +255,7 @@ describe('Human infection and persistent street hordes', () => {
     engine.playerPos.x = 70;
     engine.elapsedTotal++;
     engine.updateDistantAttacks();
-    expect(engine.spawnSidewalkCivilian).toHaveBeenCalledWith(0,-15,true,92);
+    expect(engine.spawnSidewalkCivilian).toHaveBeenCalledWith(0,-15,true,expect.objectContaining({id:92}));
     expect(engine.residents).toHaveLength(0);
     expect(engine.zombies).toHaveLength(1);
   });

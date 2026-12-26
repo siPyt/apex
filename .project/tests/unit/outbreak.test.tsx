@@ -1,9 +1,11 @@
+import { DISTRICT_SITES } from '../../../src/engine/world/importedDistricts';
+import { resolveDistrictName } from '../../../src/engine/gameState';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { DifficultyMenu, OutbreakHud } from '../../../src/components/DifficultyMenu';
 import {
-  advanceExposure, CITIES, infectionCity, DIFFICULTIES, outbreakSites, outbreakStatus, OUTBREAK_RULES, type Resident,
+  advanceExposure, CITIES, infectionCity, DIFFICULTIES, openingStreet, outbreakSites, outbreakStatus, OUTBREAK_RULES, type Resident,
 } from '../../../src/engine/outbreak';
 import { HORDE_SPAWN_CONFIGS } from '../../../src/engine/world/worldLayout';
 import { BuildingDirectory } from '../../../src/engine/world/buildingAccess';
@@ -16,6 +18,21 @@ describe('Choosing a campaign', () => {
     const draws = CITIES.map((_,i) => outbreakSites('easy', (i+.5)/CITIES.length));
     expect(draws.every(sites => sites.length === 1)).toBe(true);
     expect(draws.flat().map(site => site.district)).toEqual([...new Set(HORDE_SPAWN_CONFIGS.map(s => s.district))]);
+  });
+
+  it('uses another street if a wall, water or a ledge cuts off the nearest approach', () => {
+    const world = {
+      getGroundHeightAt: (x: number,z: number) => z < -2 ? -1 : x > 3 ? 15 : 0,
+      queryBuildingAt: (_x: number,z: number) => z === 12 ? {minX:-2,maxX:2,minZ:11,maxZ:13,roofY:19} : null,
+    };
+    expect(openingStreet(world,[{x:0,z:0}])).toMatchObject({x:-44,z:0,y:0, civilian:{z:0}});
+    expect(openingStreet({...world,getGroundHeightAt:()=>-4},[{x:0,z:0}])).toBeUndefined();
+  });
+
+  it('uses the city name at street level in every high-elevation district', () => {
+    for (const site of DISTRICT_SITES) {
+      expect(resolveDistrictName(site.x,site.z,site.streetY)).toBe(site.telemetryName);
+    }
   });
 
   it('alternates distinct cities for Medium and fills every city for Hard', () => {

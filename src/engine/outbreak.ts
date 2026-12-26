@@ -1,3 +1,4 @@
+import type { ViceCityEnvironment } from './viceCityWorld';
 import { HORDE_SPAWN_CONFIGS, type HordeSpawnConfig } from './world/worldLayout';
 
 export const DIFFICULTIES = ['easy', 'medium', 'hard', 'apocalypse'] as const;
@@ -26,6 +27,34 @@ export function outbreakSites(mode: Difficulty, roll = Math.random()): readonly 
 }
 
 interface Location { x: number; z: number }
+type Streets = Pick<ViceCityEnvironment, 'getGroundHeightAt' | 'queryBuildingAt'>;
+
+/** Pick a walkable line to a real member of the opening pack. The nominal
+ * centre can be inside a station, a plaza or even an airport terminal. */
+export function openingStreet(world: Streets, pack: readonly Location[]) {
+  for (const distance of [44, 32, 22, 14]) {
+    for (const { x, z } of pack) {
+      for (const [dx,dz] of [[0,1],[1,0],[0,-1],[-1,0],[.6,.8],[-.8,.6],[-.6,-.8],[.8,-.6]]) {
+        let y = world.getGroundHeightAt(x,z,0);
+        let clear = true;
+        for (let m=1; m<=distance; m++) {
+          const px = x + dx*m, pz = z + dz*m;
+          const floor = world.getGroundHeightAt(px,pz,0);
+          if (floor < -.04 || Math.abs(floor-y) > .65 || world.queryBuildingAt(px,pz,.65,floor)) {
+            clear = false;
+            break;
+          }
+          y = floor;
+        }
+        if (clear) return {
+          x: x+dx*distance, y: Math.max(0,y), z: z+dz*distance, yaw: Math.atan2(dx,dz),
+          civilian: {x: x+dx*distance*.32, z: z+dz*distance*.32},
+        };
+      }
+    }
+  }
+}
+
 interface Infected extends Location { hp: number; hordeId: number; y: number; city?: string }
 
 // A bite across a district boundary starts a new outbreak there. Keep the
@@ -86,6 +115,8 @@ export interface Resident extends Location {
   attacker: number;
   deadline: number;
   strikeAt?: number;
+  // Only present when a real pursuit leaves the active street.
+  pursuit?: { hp: number; heading: number; police: boolean; lastStep: number };
 }
 
 export function advanceExposure(resident: Resident, now: number, inReach: boolean) {
