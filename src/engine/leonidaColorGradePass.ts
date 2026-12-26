@@ -91,7 +91,7 @@ export function createLeonidaColorGradePass(
 
         // 1b. Natural eye-adapted skylight shadow fill so shaded building alleys, curbs & facades stay readable
         float shadowWeight = 1.0 - smoothstep(0.02, 0.44, lC);
-        col += (vec3(0.022, 0.026, 0.034) + col * 0.46) * shadowWeight;
+        col += (vec3(0.012, 0.014, 0.018) + col * 0.07) * shadowWeight;
 
         // 1c. Screen-Space Crepuscular Sunbeams (God Rays) & Golden Horizon Scatter around skyscrapers & palms
         if (uSunScreen.z > 0.005 && uQualityLevel > 0.5) {
@@ -133,7 +133,7 @@ export function createLeonidaColorGradePass(
               }
               shaftAccum /= 3.0;
             }
-            float beamStrength = shaftAccum * radialFalloff * uSunScreen.z * 0.21;
+            float beamStrength = shaftAccum * radialFalloff * uSunScreen.z * 0.065;
             // Subtle horizontal anamorphic lens warmth when facing the sun directly
             float anamorphicDy = toSun.y * 8.5;
             float anamorphic = exp(-anamorphicDy * anamorphicDy - toSun.x * toSun.x * 1.4) * uSunScreen.z * 0.055;
@@ -158,7 +158,7 @@ export function createLeonidaColorGradePass(
         float maxC = max(col.r, max(col.g, col.b));
         float minC = min(col.r, min(col.g, col.b));
         float sat = maxC - minC;
-        col = mix(vec3(getLuma(col)), col, 1.0 + 0.09 * (1.0 - sat) - 0.10 * smoothstep(0.55, 0.95, sat));
+        col = mix(vec3(getLuma(col)), col, 0.96 - 0.12 * smoothstep(0.35, 0.85, sat));
 
         // 6. Gentle optical lens vignette that keeps lower/outer street shadows clear
         vec2 d = vUv - 0.5;

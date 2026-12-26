@@ -169,17 +169,7 @@ export function createUltraHDCityGridPBR(): {
     size - (halfRoadPx + 18) * 2,
   );
 
-  // Crisp concrete sidewalk expansion joints
-  ctx.strokeStyle = 'rgba(32, 30, 27, 0.44)';
-  ctx.lineWidth = 2;
-  for (let p = halfRoadPx; p <= size - halfRoadPx; p += slabPx) {
-    ctx.beginPath();
-    ctx.moveTo(p, halfRoadPx);
-    ctx.lineTo(p, size - halfRoadPx);
-    ctx.moveTo(halfRoadPx, p);
-    ctx.lineTo(size - halfRoadPx, p);
-    ctx.stroke();
-  }
+  // Expansion joints are drawn once in world space, alongside the normal detail.
 
   // 3. Inner building plaza foundation (honed architectural warm limestone/concrete #75726b)
   ctx.fillStyle = '#75726b';
@@ -192,16 +182,6 @@ export function createUltraHDCityGridPBR(): {
       ctx.fillStyle = `rgb(${117 + d},${114 + d},${107 + d})`;
       ctx.fillRect(px, py, 56, 56);
     }
-  }
-  ctx.strokeStyle = 'rgba(34, 32, 29, 0.32)';
-  ctx.lineWidth = 2;
-  for (let p = padStart; p <= size - padStart; p += 56) {
-    ctx.beginPath();
-    ctx.moveTo(p, padStart);
-    ctx.lineTo(p, size - padStart);
-    ctx.moveTo(padStart, p);
-    ctx.lineTo(size - padStart, p);
-    ctx.stroke();
   }
 
   // Dark Ambient-Occlusion grime ring around building foundation perimeter (grounds buildings onto plazas/sidewalks!)
@@ -600,11 +580,11 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
            vec2 slabId = floor(vWorldRoadXZ / tileScale);
            vec2 slabF = fract(vWorldRoadXZ / tileScale);
            float slabTone = 0.94 + (roadHash21(slabId) - 0.5) * 0.11;
-           float jointLine = 1.0 - 0.38 * max(
-             1.0 - smoothstep(0.0, 0.028, min(slabF.x, 1.0 - slabF.x)),
-             1.0 - smoothstep(0.0, 0.028, min(slabF.y, 1.0 - slabF.y))
-           );
-           vec3 concreteCol = gridSample.rgb * concreteGrain * slabTone * jointLine;
+           vec2 jointDist = min(slabF, 1.0 - slabF) * tileScale;
+           float seam = min(jointDist.x, jointDist.y);
+           float jointLine = 0.58 + 0.42 * smoothstep(0.0, 0.014, seam);
+           float staining = mix(0.83, 1.04, smoothstep(0.0, 0.26, seam + stoneLuma * 0.35));
+           vec3 concreteCol = gridSample.rgb * concreteGrain * slabTone * jointLine * staining;
            // Tactile ADA corner curb ramp detectable warning mat at crosswalk approaches
            bool inCornerApron = (ax > 13.2 && ax < 14.3 && az > 13.2 && az < 14.3);
            if (inCornerApron) {
@@ -620,7 +600,8 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
          } else {
            // Sun-bleached Florida limestone-aggregate asphalt (clear & readable inside building shadows)
            float fineTooth = roadHash21(floor(vWorldRoadXZ * 22.0));
-           vec3 rawAsphalt = mix(vec3(0.180, 0.188, 0.200), vec3(0.282, 0.292, 0.306), clamp(stoneLuma * 2.1, 0.0, 1.0));
+           vec3 rawAsphalt = mix(vec3(0.046, 0.049, 0.054), vec3(0.158, 0.160, 0.164),
+             clamp(stoneLuma * 3.4, 0.0, 1.0));
            rawAsphalt *= mix(0.92, 1.12, microRoughSample) * (0.95 + fineTooth * 0.10);
 
            // Clean directional tire-wear tracks & subtle curbside parking-stall oil patina
@@ -731,8 +712,8 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
          if (nInSidewalk) {
            float tileScale = (nAx > 18.75 && nAz > 18.75) ? 2.25 : 1.25;
            vec2 slabF = fract(vWorldRoadXZ / tileScale);
-           bumpXZ.x += (step(slabF.x, 0.03) - step(0.97, slabF.x)) * 0.44;
-           bumpXZ.y += (step(slabF.y, 0.03) - step(0.97, slabF.y)) * 0.44;
+           vec2 joint = (0.5 - abs(slabF - 0.5)) * tileScale;
+           bumpXZ += sign(0.5 - slabF) * (1.0 - smoothstep(0.0, 0.012, joint)) * 0.23;
            if (nAx > 13.2 && nAx < 14.3 && nAz > 13.2 && nAz < 14.3) {
              // Tactile ADA truncated dome warning bump grid
              vec2 domeF = fract(vWorldRoadXZ * 11.0) - 0.5;
@@ -1990,7 +1971,8 @@ export function createGroundContactShadowMaterial(mode: 'vehicle' | 'building' =
   const c = document.createElement('canvas');
   c.width = s;
   c.height = s;
-  const ctx = c.getContext('2d')!;
+  const ctx = c.getContext('2d');
+  if (!ctx) return new THREE.MeshBasicMaterial({ visible: false });
   const img = ctx.createImageData(s, s);
 
   for (let y = 0; y < s; y++) {
@@ -2006,7 +1988,7 @@ export function createGroundContactShadowMaterial(mode: 'vehicle' | 'building' =
         const qy = Math.max(0, ry - 0.58) / 0.42;
         const dist = Math.hypot(qx, qy);
         const core = Math.max(0, 1 - dist);
-        alpha = Math.pow(core, 1.75) * 0.52;
+          alpha = Math.pow(core, 1.35) * 0.78;
       } else {
         // Subtle architectural building footprint perimeter AO seam (never blackens shaded sidewalks)
         const rx = Math.abs(nx);

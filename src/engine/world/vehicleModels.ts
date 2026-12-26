@@ -4,7 +4,11 @@ import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { buildSeatedCarDriver } from '../imageCharacterForge';
 import type { WorldVehicle } from '../viceCityWorld';
 import { getGroundHeightAt } from './worldLayout';
-import { isMobileTouchGpu, PREFERRED_TEXTURE_ANISOTROPY } from './worldMaterials';
+import {
+  createGroundContactShadowMaterial,
+  isMobileTouchGpu,
+  PREFERRED_TEXTURE_ANISOTROPY,
+} from './worldMaterials';
 
 export type ParkedVehicleKind =
   | 'sedan'
@@ -650,7 +654,8 @@ export function buildSculptedWheelGeometry(caliperStyle: 'performance' | 'standa
     const isTreadBand = rad >= 0.96;
     for (let s = 0; s < segs; s++) {
       const ang = (s / segs) * Math.PI * 2;
-      const treadMod = isTreadBand ? (s % 2 === 0 ? 1.24 : 0.74) : 1.0;
+      // Vertex colours are linear. Tyre rubber reflects much less than alloy.
+      const treadMod = rad >= 0.72 ? (isTreadBand && s % 2 === 0 ? 0.085 : 0.064) : 0.68;
       pushVert(px, Math.cos(ang) * rad, Math.sin(ang) * rad, cr * treadMod, cg * treadMod, cb * treadMod);
     }
   }
@@ -679,7 +684,7 @@ export function buildSculptedWheelGeometry(caliperStyle: 'performance' | 'standa
     const ringStart = positions.length / 3;
     for (let s = 0; s < segs; s++) {
       const ang = (s / segs) * Math.PI * 2;
-      const slotTint = s % 3 === 0 ? 0.54 : 0.72;
+      const slotTint = s % 3 === 0 ? 0.075 : 0.14;
       pushVert(discX, Math.cos(ang) * 0.54, Math.sin(ang) * 0.54, slotTint, slotTint + 0.02, slotTint + 0.05);
     }
     for (let s = 0; s < segs; s++) {
@@ -734,8 +739,8 @@ export function buildSculptedWheelGeometry(caliperStyle: 'performance' | 'standa
         const i1 = pushVert(hubX, ch * 0.15 + sh * wH, sh * 0.15 - ch * wH, 0.80, 0.83, 0.88);
         const i2 = pushVert(rimX, cr * 0.63 + sr * wR, sr * 0.63 - cr * wR, 0.78, 0.81, 0.86);
         const i3 = pushVert(rimX, cr * 0.63 - sr * wR, sr * 0.63 + cr * wR, 0.90, 0.93, 0.97);
-        if (side > 0) indices.push(i0, i2, i1, i0, i3, i2);
-        else indices.push(i0, i1, i2, i0, i2, i3);
+        if (side > 0) indices.push(i0, i1, i2, i0, i2, i3);
+        else indices.push(i0, i2, i1, i0, i3, i2);
       }
     }
   }
@@ -1796,39 +1801,11 @@ export function spawnSculptedDrivingVehicle(
   const mesh = new THREE.Group();
   let aoGeo = cachedTrafficAOGeoMap.get(kind);
   if (!aoGeo) {
-    aoGeo = new THREE.PlaneGeometry(spec.width * 1.12, spec.length * 1.04);
+    aoGeo = new THREE.PlaneGeometry(spec.width * 1.48, spec.length * 1.24);
     aoGeo.rotateX(-Math.PI / 2);
     cachedTrafficAOGeoMap.set(kind, aoGeo);
   }
-  if (!cachedTrafficAOMat) {
-    const c = document.createElement('canvas');
-    c.width = 128;
-    c.height = 256;
-    const ctx = c.getContext('2d');
-    if (ctx) {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, 128, 256);
-      const g = ctx.createRadialGradient(64, 128, 12, 64, 128, 64);
-      g.addColorStop(0, 'rgba(0,0,0,0.60)');
-      g.addColorStop(0.7, 'rgba(0,0,0,0.26)');
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.save();
-      ctx.setTransform(1, 0, 0, 2, 0, -128);
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 64, 128, 128);
-      ctx.restore();
-    }
-    cachedTrafficAOMat = new THREE.MeshBasicMaterial({
-      map: new THREE.CanvasTexture(c),
-      blending: THREE.MultiplyBlending,
-      premultipliedAlpha: true,
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
-  }
+  cachedTrafficAOMat ??= createGroundContactShadowMaterial('vehicle');
   const aoMesh = new THREE.Mesh(aoGeo, cachedTrafficAOMat);
   aoMesh.position.y = 0.032;
   mesh.add(aoMesh);

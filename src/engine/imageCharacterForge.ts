@@ -4800,7 +4800,7 @@ export function buildApexHero(
         ? 0.068
         : 0.038;
 
-  const capeGeo = new THREE.PlaneGeometry(0.86, capeLen, 16, 26);
+  const capeGeo = new THREE.PlaneGeometry(0.86, capeLen, 32, 26);
   capeGeo.translate(0, -capeLen * 0.5, 0); // y runs from 0.0 (neck collar) down to -capeLen (hem)!
   const posAttr = capeGeo.attributes.position;
   for (let i = 0; i < posAttr.count; i++) {
@@ -4833,14 +4833,14 @@ export function buildApexHero(
 
   const capeMesh = new THREE.Mesh(
     capeGeo,
-    // Heavy matte black woven cloth: low reflectance so neither face picks up a tan sunset sheen
+    // Charcoal cloth keeps enough diffuse response to read folds in shadow.
     new THREE.MeshPhysicalMaterial({
-      color: 0x08090b,
+      color: 0x303645,
       normalMap: carbonNorm,
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughness: 0.86,
+      normalScale: new THREE.Vector2(0.25, 0.25),
+      roughness: 0.74,
       metalness: 0.0,
-      specularIntensity: 0.4,
+      specularIntensity: 0.68,
       side: THREE.DoubleSide,
     }),
   );

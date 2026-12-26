@@ -389,13 +389,15 @@ describe('GTA 6 realism upgrades — traffic signals, car suspension/lights, spa
       }
     }
 
-    // Translucent low-E glass balcony railings exist in the scene
+    // Balcony rails remain translucent without triggering a second opaque city pass.
     const hasTranslucentBalconyGlass = scene.children.some(
       (obj) =>
         obj instanceof THREE.InstancedMesh &&
         obj.material instanceof THREE.MeshPhysicalMaterial &&
         obj.material.transparent &&
-        obj.material.transmission > 0.3,
+        obj.geometry instanceof THREE.CylinderGeometry &&
+        obj.material.opacity > 0 && obj.material.opacity < 1 &&
+        !obj.material.depthWrite && obj.material.transmission === 0,
     );
     expect(hasTranslucentBalconyGlass).toBe(true);
 

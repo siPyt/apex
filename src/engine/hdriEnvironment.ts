@@ -7,8 +7,8 @@ import {
   setWorldSunDirection,
 } from './world/worldMaterials';
 
-export const LEONIDA_SUN_ELEVATION_DEG = 29.0;
-export const LEONIDA_SUN_AZIMUTH_DEG = 136;
+export const LEONIDA_SUN_ELEVATION_DEG = 15;
+export const LEONIDA_SUN_AZIMUTH_DEG = 151;
 
 export type LeonidaAtmosphereMode = 'sunset' | 'night' | 'noon';
 
@@ -252,47 +252,47 @@ export function createLeonidaAtmosphereController(
     const firstApply = lastEnvKey === '';
     if (mode === 'night') {
       targetSunColor.setHex(raining ? 0x86a4d4 : 0xb2d4ff);
-      targetSunIntensity = raining ? 0.88 : 1.18;
+      targetSunIntensity = raining ? 0.28 : 0.58;
       targetHemiColor.setHex(0x7ca2dc);
       targetHemiGroundColor.setHex(0x52607a);
-      targetHemiIntensity = raining ? 1.44 : 1.54;
+      targetHemiIntensity = raining ? 0.74 : 0.82;
       targetAmbientColor.setHex(0x9ab6e0);
-      targetAmbientIntensity = raining ? 0.76 : 0.80;
+      targetAmbientIntensity = 0.32;
       targetBounceColor.setHex(0x88aae0);
-      targetBounceIntensity = raining ? 0.58 : 0.66;
-      targetScene.environmentIntensity = raining ? 0.94 : 1.06;
-      baseExposure = 1.28;
+      targetBounceIntensity = 0.28;
+      targetScene.environmentIntensity = raining ? 0.68 : 0.72;
+      baseExposure = 1.03;
       targetFogColor.setHex(raining ? 0x10192c : 0x152238);
-      targetFogDensity = raining ? 0.00095 : 0.00060;
+      targetFogDensity = raining ? 0.0028 : 0.0016;
     } else if (mode === 'noon') {
       targetSunColor.setHex(raining ? 0xd8e2ee : 0xfff6e8);
-      targetSunIntensity = raining ? 1.44 : 2.16;
+      targetSunIntensity = raining ? 0.85 : 3.85;
       targetHemiColor.setHex(raining ? 0xb4cae2 : 0xd8ecff);
       targetHemiGroundColor.setHex(0x989186);
       targetHemiIntensity = raining ? 1.74 : 1.88;
       targetAmbientColor.setHex(0xe6f0fc);
-      targetAmbientIntensity = raining ? 0.92 : 0.90;
+      targetAmbientIntensity = raining ? 0.46 : 0.32;
       targetBounceColor.setHex(0xd2e6ff);
-      targetBounceIntensity = raining ? 0.76 : 0.88;
-      targetScene.environmentIntensity = raining ? 1.04 : 1.18;
-      baseExposure = 1.06;
+      targetBounceIntensity = raining ? 0.42 : 0.35;
+      targetScene.environmentIntensity = raining ? 0.86 : 0.83;
+      baseExposure = 0.94;
       targetFogColor.setHex(raining ? 0x768598 : 0xa4bed2);
-      targetFogDensity = raining ? 0.00078 : 0.00038;
+      targetFogDensity = raining ? 0.0025 : 0.0011;
     } else {
-      // Rich Vice City Golden Afternoon / Sunset with bright Florida skylight & warm concrete shadow bounce
-      targetSunColor.setHex(raining ? 0xd0d8e8 : 0xffd2a6);
-      targetSunIntensity = raining ? 1.38 : 2.04;
-      targetHemiColor.setHex(raining ? 0x9cb4d6 : 0xb8d8ff);
-      targetHemiGroundColor.setHex(0x8f8578);
-      targetHemiIntensity = raining ? 1.70 : 1.76;
+      // Low sun against cooler open-sky fill. Let occluded surfaces fall into shade.
+      targetSunColor.setHex(raining ? 0xd0d8e8 : 0xffb675);
+      targetSunIntensity = raining ? 0.65 : 4.3;
+      targetHemiColor.setHex(raining ? 0x9cb4d6 : 0xbad1ee);
+      targetHemiGroundColor.setHex(0x9b8273);
+      targetHemiIntensity = raining ? 1.62 : 1.46;
       targetAmbientColor.setHex(0xdce8f8);
-      targetAmbientIntensity = raining ? 0.92 : 0.88;
-      targetBounceColor.setHex(0xc4deff);
-      targetBounceIntensity = raining ? 0.74 : 0.84;
-      targetScene.environmentIntensity = raining ? 1.02 : 1.16;
-      baseExposure = raining ? 1.12 : 1.08;
-      targetFogColor.setHex(raining ? 0x647082 : 0x948386);
-      targetFogDensity = raining ? 0.00084 : 0.00046;
+      targetAmbientIntensity = raining ? 0.38 : 0.24;
+      targetBounceColor.setHex(0xffcfab);
+      targetBounceIntensity = raining ? 0.24 : 0.34;
+      targetScene.environmentIntensity = raining ? 0.85 : 0.74;
+      baseExposure = raining ? 0.96 : 0.94;
+      targetFogColor.setHex(raining ? 0x647082 : 0xe9be9e);
+      targetFogDensity = raining ? 0.00265 : 0.00185;
     }
 
     hemiLight.groundColor.copy(targetHemiGroundColor);
@@ -300,8 +300,8 @@ export function createLeonidaAtmosphereController(
       bounceLight.position.copy(bounceDirection).multiplyScalar(160);
     }
 
-    targetWetness = raining ? 0.96 : mode === 'night' ? 0.42 : mode === 'sunset' ? 0.24 : 0.12;
-    targetNightGlow = mode === 'night' ? 1.0 : raining ? 0.68 : mode === 'sunset' ? 0.48 : 0.03;
+    targetWetness = raining ? 0.96 : mode === 'night' ? 0.32 : 0.06;
+    targetNightGlow = mode === 'night' ? 1.0 : raining ? 0.48 : mode === 'sunset' ? 0.18 : 0.03;
 
     if (firstApply) {
       sunLight.color.copy(targetSunColor);
@@ -450,7 +450,7 @@ export function createUltraHDSharpenPass(
           1 / Math.max(1, height * dpr),
         ),
       },
-      uSharpness: { value: 0.36 },
+      uSharpness: { value: 0.19 },
     },
     vertexShader: `
       varying vec2 vUv;

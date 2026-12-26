@@ -2195,7 +2195,9 @@ export function buildDiverseBuildingsAndNeighborhoods(
       color: 0x8cc2dc,
       roughness: 0.08,
       metalness: 0.16,
-      transmission: 0.42,
+      // Tinted balcony rails only need alpha blending. Physical transmission
+      // would redraw the entire opaque city into a refraction texture.
+      depthWrite: false,
       transparent: true,
       opacity: 0.68,
       clearcoat: 1.0,

@@ -1,0 +1,164 @@
+import * as THREE from 'three';
+
+type Stream = {
+  source: THREE.InstancedBufferAttribute;
+  target: THREE.InstancedBufferAttribute;
+  version: number;
+};
+
+/**
+ * The simulation owns stable slots (e.g. the wheels and paint of a parked car).
+ * Keep those slots intact and pack a separate, short draw list for the renderer.
+ * A zero scale hides a slot visually but still costs every vertex of its geometry.
+ */
+class VisibleBatch {
+  readonly mesh: THREE.InstancedMesh;
+  private readonly streams: Stream[] = [];
+  private readonly matrix = new THREE.Matrix4();
+  private readonly bounds = new THREE.Sphere();
+  private readonly moving: boolean;
+  private readonly ownsGeometry: boolean;
+  private previousCount = -1;
+
+  constructor(private readonly source: THREE.InstancedMesh) {
+    const { geometry, material, instanceMatrix, instanceColor } = source;
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+    const attributes = Object.entries(geometry.attributes).filter(
+      ([, attr]) => attr instanceof THREE.InstancedBufferAttribute,
+    );
+    this.ownsGeometry = attributes.length > 0;
+    const drawGeometry = this.ownsGeometry ? geometry.clone() : geometry;
+    this.mesh = new THREE.InstancedMesh(drawGeometry, material, instanceMatrix.count);
+    this.mesh.name = source.name;
+    this.mesh.renderOrder = source.renderOrder;
+    this.mesh.castShadow = source.castShadow;
+    this.mesh.receiveShadow = source.receiveShadow;
+    this.mesh.frustumCulled = false;
+    this.mesh.matrixAutoUpdate = false;
+    this.moving = instanceMatrix.usage === THREE.DynamicDrawUsage;
+    this.addStream(instanceMatrix, this.mesh.instanceMatrix);
+    if (instanceColor) {
+      this.mesh.instanceColor = new THREE.InstancedBufferAttribute(
+        new Float32Array(instanceColor.array.length), instanceColor.itemSize,
+      );
+      this.addStream(instanceColor, this.mesh.instanceColor);
+    }
+    // The crowd shader indexes gait phase and clothing colours by instance ID.
+    for (const [name, attribute] of attributes) {
+      this.addStream(
+        attribute as THREE.InstancedBufferAttribute,
+        drawGeometry.getAttribute(name) as THREE.InstancedBufferAttribute,
+      );
+    }
+  }
+
+  private addStream(
+    source: THREE.InstancedBufferAttribute,
+    target: THREE.InstancedBufferAttribute,
+  ): void {
+    target.setUsage(THREE.DynamicDrawUsage);
+    this.streams.push({ source, target, version: -1 });
+  }
+
+  update(eye: THREE.Vector3, frustum: THREE.Frustum, refresh: boolean): void {
+    const { source, mesh, matrix, bounds } = this;
+    if (source.matrixAutoUpdate) source.updateMatrix();
+    if (!mesh.matrix.equals(source.matrix)) {
+      mesh.matrix.copy(source.matrix);
+      mesh.matrixWorldNeedsUpdate = true;
+      refresh = true;
+    }
+    if (
+      !refresh && this.previousCount === source.count &&
+      this.streams.every(s => s.version === s.source.version)
+    ) {
+      mesh.visible = source.visible && mesh.count > 0;
+      return;
+    }
+
+    this.previousCount = source.count;
+    let count = 0;
+    const localBounds = source.geometry.boundingSphere!;
+    for (let i = 0; i < source.count; i++) {
+      source.getMatrixAt(i, matrix);
+      matrix.premultiply(source.matrix);
+      bounds.copy(localBounds).applyMatrix4(matrix);
+      if (bounds.radius <= 0) continue;
+
+      const distanceSq = bounds.center.distanceToSquared(eye);
+      // Preserve the distant skyline and large spans. Small street detail and
+      // moving traffic have a shorter range, even when viewed from a rooftop.
+      const range = this.moving ? 360 : 200 + bounds.radius * 105;
+      if (distanceSq > range * range) continue;
+      // Keep nearby off-camera casters in the sun pass. Pad the frustum so the
+      // cached static list also covers small camera movements between refreshes.
+      bounds.radius += 14 + Math.sqrt(distanceSq) * 0.16;
+      if (!(mesh.castShadow && distanceSq < 220 * 220) && !frustum.intersectsSphere(bounds)) {
+        continue;
+      }
+      for (const stream of this.streams) {
+        const { itemSize, array } = stream.source;
+        const output = stream.target.array;
+        for (let k = 0; k < itemSize; k++) output[count * itemSize + k] = array[i * itemSize + k];
+      }
+      count++;
+    }
+
+    mesh.count = count;
+    mesh.visible = source.visible && count > 0;
+    for (const stream of this.streams) {
+      stream.version = stream.source.version;
+      if (!count) continue;
+      stream.target.clearUpdateRanges();
+      stream.target.addUpdateRange(0, count * stream.target.itemSize);
+      stream.target.needsUpdate = true;
+    }
+  }
+
+  dispose(): void {
+    this.mesh.dispose();
+    if (this.ownsGeometry) this.mesh.geometry.dispose();
+  }
+}
+
+/** Only root-level world batches use metre coordinates in the scene's reference frame. */
+export class CityInstanceVisibility {
+  private readonly batches: VisibleBatch[] = [];
+  private readonly frustum = new THREE.Frustum();
+  private readonly matrix = new THREE.Matrix4();
+  private readonly lastEye = new THREE.Vector3(Infinity, 0, 0);
+  private readonly lastRotation = new THREE.Quaternion();
+  private readonly lastProjection = new THREE.Matrix4();
+
+  constructor(scene: THREE.Scene) {
+    for (const source of [...scene.children]) {
+      if (!(source instanceof THREE.InstancedMesh) || source.children.length) continue;
+      const vertices = source.geometry.index ?? source.geometry.attributes.position;
+      if (source.count < 64 || source.count * vertices.count < 18000) continue;
+      const batch = new VisibleBatch(source);
+      scene.remove(source);
+      scene.add(batch.mesh);
+      this.batches.push(batch);
+    }
+  }
+
+  update(camera: THREE.PerspectiveCamera): void {
+    camera.updateMatrixWorld();
+    this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this.frustum.setFromProjectionMatrix(this.matrix);
+    const refresh =
+      this.lastEye.distanceToSquared(camera.position) > 100 ||
+      this.lastRotation.angleTo(camera.quaternion) > 0.12 ||
+      !this.lastProjection.equals(camera.projectionMatrix);
+    if (refresh) {
+      this.lastEye.copy(camera.position);
+      this.lastRotation.copy(camera.quaternion);
+      this.lastProjection.copy(camera.projectionMatrix);
+    }
+    for (const batch of this.batches) batch.update(camera.position, this.frustum, refresh);
+  }
+
+  dispose(): void {
+    for (const batch of this.batches) batch.dispose();
+  }
+}

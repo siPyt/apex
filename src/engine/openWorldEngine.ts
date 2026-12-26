@@ -105,6 +105,8 @@ import {
   zombieCadenceStep,
 } from './locomotionMath';
 import { getCityDensityBudget } from './cityDensity';
+import { CityInstanceVisibility } from './world/cityInstanceVisibility';
+import { BOOST_SPEED, JOG_SPEED, chaseYaw, driveSpeed, driveYawRate, groundStride } from './playerMotion';
 import {
   findCorridorAt,
   findCrossRoadForTurn,
@@ -207,10 +209,10 @@ const LIFT_PRESS_TIME = 0.62; // Leg drive -> shoulder rack -> one-arm overhead 
 const LIFT_WINDUP_TIME = 0.24; // Elbow cocks back behind head, torso arches
 const LIFT_FOLLOW_TIME = 0.34; // Release + follow-through
 const DOWNTOWN_LEONIDA_SPAWN = {
-  x: 0,
-  z: 16,
-  playerYaw: Math.PI,
-  cameraYaw: 0,
+  x: 64.35,
+  z: -65.7,
+  playerYaw: Math.PI - 0.53,
+  cameraYaw: -0.53,
 } as const;
 
 type ZombieBehaviorRole = 'roving_horde' | 'lone_prowler';
@@ -355,6 +357,7 @@ export class ApexOpenWorldEngine {
 
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
+  private cityVisibility!: CityInstanceVisibility;
   private renderer!: THREE.WebGLRenderer;
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
@@ -428,6 +431,7 @@ export class ApexOpenWorldEngine {
   private drivingVehicle: WorldVehicle | null = null;
   private drivingSpeed = 0;
   private drivingSteer = 0;
+  private freeLookTime = 0;
   private hornFlashTimer = 0;
   private wantedHeat = 0;
   private wantedLevel = 0;
@@ -490,8 +494,7 @@ export class ApexOpenWorldEngine {
   private playerVel = new THREE.Vector3();
   private playerYaw: number = DOWNTOWN_LEONIDA_SPAWN.playerYaw;
   private camYaw: number = DOWNTOWN_LEONIDA_SPAWN.cameraYaw;
-  // Slight upward street-canyon horizon gaze at spawn so colossal Downtown skyscrapers tower dramatically overhead
-  private camPitch = -0.055;
+  private camPitch = 0.09;
   private camZoom = 1.0;
   private cameraShake = 0;
 
@@ -853,6 +856,7 @@ export class ApexOpenWorldEngine {
 
   private initWorldAndEntities(): void {
     this.worldEnv = buildViceCityWorld(this.scene, this.physicsWorld, this.formFactor);
+    this.cityVisibility = new CityInstanceVisibility(this.scene);
     this.parkedAssetGrid.clear();
     this.liftableAssetGrid.clear();
     for (const a of this.worldEnv.liftableAssets) {
@@ -894,6 +898,7 @@ export class ApexOpenWorldEngine {
     const spawnGround = this.worldEnv.getGroundHeightAt(
       DOWNTOWN_LEONIDA_SPAWN.x,
       DOWNTOWN_LEONIDA_SPAWN.z,
+      0, // Street elevation, even at crossings with an elevated expressway.
     );
     const spawnDeck = this.worldEnv.queryBuildingAt(
       DOWNTOWN_LEONIDA_SPAWN.x,
@@ -1559,9 +1564,10 @@ export class ApexOpenWorldEngine {
   private handleMouseMove = (e: MouseEvent): void => {
     if (this.isMobileDevice || this.paused) return;
     if (document.pointerLockElement === this.renderer.domElement) {
+      if (e.movementX || e.movementY) this.freeLookTime = 1.45;
       this.camYaw -= e.movementX * 0.0028;
       this.camPitch = THREE.MathUtils.clamp(
-        this.camPitch - e.movementY * 0.0025,
+        this.camPitch + e.movementY * 0.0025,
         -1.46,
         1.46,
       );
@@ -1570,10 +1576,11 @@ export class ApexOpenWorldEngine {
     if (!this.isDraggingLook) return;
     const dx = e.clientX - this.lastPointerX;
     const dy = e.clientY - this.lastPointerY;
+    if (dx || dy) this.freeLookTime = 1.45;
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
     this.camYaw -= dx * 0.0052;
-    this.camPitch = THREE.MathUtils.clamp(this.camPitch - dy * 0.0042, -1.46, 1.46);
+    this.camPitch = THREE.MathUtils.clamp(this.camPitch + dy * 0.0042, -1.46, 1.46);
   };
 
   private handleMouseUp = (): void => {
@@ -1596,6 +1603,7 @@ export class ApexOpenWorldEngine {
     if (this.paused || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
     const clampedDx = THREE.MathUtils.clamp(dx, -72, 72);
     const clampedDy = THREE.MathUtils.clamp(dy, -72, 72);
+    if (clampedDx || clampedDy) this.freeLookTime = 1.45;
     const sensScale = this.formFactor === 'tablet' ? 0.88 : 1.0;
     this.camYaw -= clampedDx * 0.0054 * sensScale;
     this.camPitch = THREE.MathUtils.clamp(this.camPitch + clampedDy * 0.0046 * sensScale, -1.46, 1.46);
@@ -2180,6 +2188,8 @@ export class ApexOpenWorldEngine {
     if (!v) return;
     this.drivingVehicle = null;
     v.playerDriven = false;
+    v.body.type = CANNON.Body.DYNAMIC;
+    v.body.wakeUp();
     v.hasDriver = false;
     v.driverMesh.visible = false;
     this.drivingSpeed = 0;
@@ -2256,6 +2266,9 @@ export class ApexOpenWorldEngine {
     chosen.turnState = null;
     chosen.playerDriven = true;
     this.drivingVehicle = chosen;
+    chosen.body.type = CANNON.Body.KINEMATIC;
+    chosen.body.angularVelocity.setZero();
+    this.freeLookTime = 0;
     this.drivingSpeed = Math.hypot(chosen.body.velocity.x, chosen.body.velocity.z) * 0.65;
     this.drivingSteer = 0;
     this.isFlying = false;
@@ -2280,29 +2293,18 @@ export class ApexOpenWorldEngine {
 
     this.hornFlashTimer = Math.max(0, this.hornFlashTimer - dt);
     const handbrake = this.keys.has('Space') || this.mobileBrake;
-    const maxFwd = boostRequested ? 40 : 28;
-    const maxRev = -12;
-
-    if (moveForward > 0.05) {
-      const accel = (boostRequested ? 24 : 15) * moveForward;
-      this.drivingSpeed = Math.min(maxFwd, this.drivingSpeed + accel * dt);
-    } else if (moveForward < -0.05) {
-      const decel = this.drivingSpeed > 1 ? 30 : 12;
-      this.drivingSpeed = Math.max(maxRev, this.drivingSpeed + decel * moveForward * dt);
-    } else {
-      this.drivingSpeed = THREE.MathUtils.lerp(this.drivingSpeed, 0, Math.min(1, dt * (handbrake ? 5.2 : 1.6)));
-    }
-    if (handbrake) {
-      this.drivingSpeed = THREE.MathUtils.lerp(this.drivingSpeed, 0, Math.min(1, dt * 3.8));
-    }
+    const { halfW, halfH, halfL } = getVehicleHalfExtents(v);
+    const length = 2 * halfL;
+    this.drivingSpeed = driveSpeed(
+      this.drivingSpeed, moveForward, boostRequested, handbrake, length, dt,
+    );
 
     const shapedRight = this.isMobileDevice
       ? Math.sign(moveRight) * Math.pow(Math.abs(moveRight), 1.18)
       : moveRight;
-    const steerTarget = -shapedRight * (handbrake ? 1.15 : 0.78);
-    this.drivingSteer = THREE.MathUtils.lerp(this.drivingSteer, steerTarget, Math.min(1, dt * 8.5));
+    const returnRate = Math.abs(moveRight) < 0.05 ? 10 : 5.8;
+    this.drivingSteer = THREE.MathUtils.damp(this.drivingSteer, -shapedRight, returnRate, dt);
     const speedFactor = THREE.MathUtils.clamp(Math.abs(this.drivingSpeed) / 7, 0, 1);
-    const revSign = this.drivingSpeed >= -0.4 ? 1 : -1;
 
     this.tmpDriveQuat.set(
       v.body.quaternion.x,
@@ -2311,11 +2313,11 @@ export class ApexOpenWorldEngine {
       v.body.quaternion.w,
     );
     const e = this.tmpDriveEuler.setFromQuaternion(this.tmpDriveQuat, 'YXZ');
-    const newYaw = e.y + this.drivingSteer * 2.1 * speedFactor * revSign * dt;
+    const yawRate = driveYawRate(this.drivingSpeed, this.drivingSteer, length, handbrake);
+    const newYaw = e.y + yawRate * dt;
     const fwdX = Math.sin(newYaw);
     const fwdZ = Math.cos(newYaw);
 
-    const { halfW, halfH, halfL } = getVehicleHalfExtents(v);
     const nextX = THREE.MathUtils.clamp(
       v.body.position.x + fwdX * this.drivingSpeed * dt,
       -WORLD_BOUNDS.clampExtent,
@@ -2364,11 +2366,14 @@ export class ApexOpenWorldEngine {
       }
     }
     v.body.position.y = THREE.MathUtils.lerp(v.body.position.y, groundY + halfH + 0.04, Math.min(1, dt * 20));
-    v.body.velocity.set(fwdX * this.drivingSpeed, 0, fwdZ * this.drivingSpeed);
+    // The wall sweeps above already moved the chassis. Cannon also advances
+    // kinematic bodies, so publish velocity only after the physics step.
+    v.body.velocity.setZero();
+    v.body.aabbNeedsUpdate = true;
 
     const aheadY = Math.max(-0.1, this.worldEnv.getGroundHeightAt(nextX + fwdX * 2.8, nextZ + fwdZ * 2.8, groundY));
     const slopePitch = -Math.atan2(aheadY - groundY, 2.8);
-    v.body.quaternion.setFromEuler(slopePitch, newYaw, 0);
+    v.body.quaternion.setFromEuler(slopePitch, newYaw, 0, 'YXZ');
 
     // Visual lighting, steering wheels, suspension lean & drift smoke
     if (v.taillightMat) {
@@ -2388,7 +2393,7 @@ export class ApexOpenWorldEngine {
     );
     v.suspRoll = THREE.MathUtils.lerp(
       v.suspRoll ?? 0,
-      this.drivingSteer * 0.085 * speedFactor * revSign,
+      THREE.MathUtils.clamp(yawRate * this.drivingSpeed * 0.006, -0.085, 0.085),
       Math.min(1, dt * 10),
     );
     if (v.chassisGroup) {
@@ -2400,7 +2405,10 @@ export class ApexOpenWorldEngine {
       v.driverMesh.rotation.z = -this.drivingSteer * 0.08 * speedFactor;
     }
     if (v.frontWheelPivots) {
-      for (const fp of v.frontWheelPivots) fp.rotation.y = this.drivingSteer * 0.45;
+      const wheelAngle = Math.abs(this.drivingSpeed) > 0.5
+        ? Math.atan(yawRate * length * 0.59 / this.drivingSpeed)
+        : this.drivingSteer * 0.56;
+      for (const fp of v.frontWheelPivots) fp.rotation.y = wheelAngle;
     }
     for (const w of v.wheels) {
       w.rotation.x += this.drivingSpeed * dt * 2.2 * ((w.userData.spinSign as number | undefined) ?? 1);
@@ -4408,6 +4416,7 @@ export class ApexOpenWorldEngine {
 
     this.updatePlayerAndFlight(dt);
     this.physicsWorld.step(1 / 60, dt, this.isMobileDevice ? 2 : 3);
+    this.drivingVehicle?.body.velocity.set(this.playerVel.x, 0, this.playerVel.z);
     this.updateVehicles(dt);
     this.worldEnv.trafficSignals.update(dt);
     const bgStride = this.qualityProfile.ambientStepStride;
@@ -4447,6 +4456,7 @@ export class ApexOpenWorldEngine {
     this.updateVFX(dt);
     this.lightning.update(dt);
     this.updateCamera(dt);
+    this.cityVisibility.update(this.camera);
     this.updateImportedDistrictVisibility(dt);
 
     this.worldEnv.waterNormals.offset.x += dt * 0.022;
@@ -4660,7 +4670,7 @@ export class ApexOpenWorldEngine {
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveRight -= 1;
 
     const len = Math.hypot(moveForward, moveRight);
-    if (len > 1) {
+    if (len > 1 && !this.drivingVehicle) {
       moveForward /= len;
       moveRight /= len;
     }
@@ -4672,11 +4682,11 @@ export class ApexOpenWorldEngine {
     if (this.drivingVehicle) {
       this.updateDrivenVehicleControls(dt, moveForward, moveRight, boostRequested);
       const v = this.drivingVehicle;
+      if (!v) return;
       this.updateSunShadowTarget();
       if (this.wantedLevel > 0) {
         this.updateWantedHeatState(dt);
       }
-      this.lastFrameSpeedKmh = Math.round(Math.hypot(v.body.velocity.x, v.body.velocity.z) * 3.6);
       return;
     }
 
@@ -4707,18 +4717,19 @@ export class ApexOpenWorldEngine {
         const camFwdZ = -Math.cos(this.camYaw);
         const camRightX = Math.cos(this.camYaw);
         const camRightZ = -Math.sin(this.camYaw);
-        const runSpeed = boostRequested ? 19.0 : 8.2;
-
-        this.playerVel.x = THREE.MathUtils.lerp(
-          this.playerVel.x,
-          (camFwdX * moveForward + camRightX * moveRight) * runSpeed,
-          dt * 10,
+        const runSpeed = boostRequested ? BOOST_SPEED : JOG_SPEED;
+        const next = approachPlanarVelocity(
+          this.playerVel,
+          {
+            x: (camFwdX * moveForward + camRightX * moveRight) * runSpeed,
+            z: (camFwdZ * moveForward + camRightZ * moveRight) * runSpeed,
+          },
+          boostRequested ? 48 : 12.5,
+          Math.max(17, Math.hypot(this.playerVel.x, this.playerVel.z) * 5),
+          dt,
         );
-        this.playerVel.z = THREE.MathUtils.lerp(
-          this.playerVel.z,
-          (camFwdZ * moveForward + camRightZ * moveRight) * runSpeed,
-          dt * 10,
-        );
+        this.playerVel.x = next.x;
+        this.playerVel.z = next.z;
 
         if (this.keys.has('Space') && groundedNow) {
           this.playerVel.y = 14.2;
@@ -4752,7 +4763,7 @@ export class ApexOpenWorldEngine {
     const wishDirZ = wishMag > 0.02 ? rawWishZ / wishMag : 0;
     const wishSpeed = this.isFlying
       ? Math.hypot(this.playerVel.x, this.playerVel.z)
-      : wishMag * (boostRequested ? 19.0 : 8.2);
+      : wishMag * (boostRequested ? BOOST_SPEED : JOG_SPEED);
 
     const playerRadius = 0.42;
     const totalMoveDist = Math.hypot(nextX - this.playerPos.x, nextZ - this.playerPos.z);
@@ -4914,7 +4925,7 @@ export class ApexOpenWorldEngine {
     } else if (this.heldVehicle || this.mouseDown) {
       const aimYaw = Math.atan2(-Math.sin(this.camYaw), -Math.cos(this.camYaw));
       this.smoothRotatePlayerYaw(aimYaw, dt * 18);
-    } else if (Math.hypot(this.playerVel.x, this.playerVel.z) > 2.0) {
+    } else if (Math.hypot(this.playerVel.x, this.playerVel.z) > 0.2) {
       const moveYaw = Math.atan2(this.playerVel.x, this.playerVel.z);
       this.smoothRotatePlayerYaw(moveYaw, dt * 12);
     }
@@ -5571,9 +5582,7 @@ export class ApexOpenWorldEngine {
       // Grounded gritty combat stance, dynamic acceleration/braking weight shift, corner banking & jump suspension!
       this.machPoseBlend = 0;
       const loadFactor = this.heldVehicle ? 0.78 : 1.0;
-      const moveIntensity =
-        THREE.MathUtils.clamp(horizSpeed / (boosting ? 26 : 16), 0, 1) *
-        (boosting ? 1.0 : 0.76);
+      const moveIntensity = Math.min(1, horizSpeed / JOG_SPEED * 0.78);
       const rawAccel = (horizSpeed - this.prevHorizSpeed) / Math.max(0.008, dt);
       this.prevHorizSpeed = horizSpeed;
       this.heroAccelPitch = THREE.MathUtils.lerp(
@@ -5605,11 +5614,10 @@ export class ApexOpenWorldEngine {
       }
       applyPivotPitchAndBank(appliedPitch, this.bankRoll);
 
-      if (isMoving || horizSpeed > 0.8) {
-        this.heroAnimPhase += dt * (4.3 + horizSpeed * 0.42);
+      if (horizSpeed > 0.1 && grounded) {
+        this.heroAnimPhase += groundStride(horizSpeed, dt);
         const sNow = Math.sin(this.heroAnimPhase);
         if (
-          this.isPlayerGrounded() &&
           ((this.prevStrideSin <= 0 && sNow > 0) || (this.prevStrideSin >= 0 && sNow < 0))
         ) {
           soundFX.playFootstep(
@@ -5645,7 +5653,7 @@ export class ApexOpenWorldEngine {
       animateHumanLocomotion(
         b,
         this.heroAnimPhase,
-        horizSpeed > 0.8 ? Math.max(0.25, moveIntensity) : 0,
+        moveIntensity,
         false,
         this.elapsedTotal,
         relHeadYaw,
@@ -5836,6 +5844,7 @@ export class ApexOpenWorldEngine {
     );
     const fallBillow = THREE.MathUtils.clamp(-this.playerVel.y * 0.022, -0.04, 0.38) * (1 - m * 0.8);
     const capeAttr = this.hero.capeMesh.geometry.attributes.position as THREE.BufferAttribute;
+    const capeUV = this.hero.capeMesh.geometry.attributes.uv;
     const base = this.hero.capeBasePositions;
     const capeLen = this.hero.capeLength || 1.48;
     // Tighten flutter amplitude into a sleek laminar slipstream during fast horizontal flight so the cape NEVER clips through APEX's back/legs!
@@ -5863,7 +5872,10 @@ export class ApexOpenWorldEngine {
         fallBillow * dQuad * 0.6;
       const billowY = by + fallBillow * dQuad * 0.36;
       // Preserve tailored neck-to-trap drape contour `bz` as the forward ceiling so collar hugs neck while lower cloth never pokes through back/traps!
-      const safeZ = Math.min(bz - 0.004 * dCollar, bz + waveZ + trail);
+      const across = capeUV.getX(i);
+      const gather = Math.sin(across * 27 + 1.6 * dCollar + 0.4 * waveX);
+      const fold = (0.032 + 0.026 * gather) * THREE.MathUtils.smoothstep(dCollar, 0, 0.32);
+      const safeZ = Math.min(bz - 0.004 * dCollar, bz + waveZ + trail) - fold;
       capeAttr.setXYZ(i, bx + waveX, Math.min(0, billowY), safeZ);
     }
     capeAttr.needsUpdate = true;
@@ -6643,6 +6655,14 @@ export class ApexOpenWorldEngine {
     // Sync visual car meshes cleanly after final collision resolution
     for (const v of this.vehicles) {
       if (v.isHeld) continue;
+      if (v === this.drivingVehicle) {
+        const { position, velocity } = v.body;
+        this.playerPos.x = position.x;
+        this.playerPos.z = position.z;
+        this.drivingSpeed = velocity.x * Math.sin(this.playerYaw) +
+          velocity.z * Math.cos(this.playerYaw);
+        this.lastFrameSpeedKmh = Math.round(Math.abs(this.drivingSpeed) * 3.6);
+      }
       const shape = v.body.shapes[0];
       const halfH = shape instanceof CANNON.Box ? shape.halfExtents.y : (v.halfHeight ?? 0.58);
       v.mesh.quaternion.set(
@@ -8468,6 +8488,13 @@ export class ApexOpenWorldEngine {
   }
 
   private updateCamera(dt: number): void {
+    if (this.drivingVehicle) {
+      this.freeLookTime = Math.max(0, this.freeLookTime - dt);
+      if (!this.freeLookTime) {
+        this.camYaw = chaseYaw(this.camYaw, this.playerYaw, this.drivingSpeed, dt);
+        this.camPitch = THREE.MathUtils.damp(this.camPitch, 0.14, 4.2, dt);
+      }
+    }
     this.punchFovKick = THREE.MathUtils.lerp(this.punchFovKick, 0, Math.min(1, dt * 11));
     const boosting =
       this.isBoosting || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
@@ -8477,20 +8504,20 @@ export class ApexOpenWorldEngine {
         ? THREE.MathUtils.clamp((-this.camPitch - 0.06) / 1.15, 0, 1)
         : 0;
     const baseFov = this.drivingVehicle
-      ? 62 + driveRatio * 14
+      ? 53 + driveRatio * 10
       : boosting && this.isFlying
         ? 82
         : boosting && !this.isFlying
-          ? 67
-          : 60 + lookUpBlend * 6.5;
+          ? 61
+          : (this.isFlying || this.heldVehicle ? 60 : 51) + lookUpBlend * 6.5;
     const targetFov = baseFov + this.punchFovKick;
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
-      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, dt * 6);
+      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 6, dt);
       this.camera.updateProjectionMatrix();
     }
 
     // Subtle over-the-right-shoulder framing on foot so HERO doesn't block center crosshair!
-    const targetShoulder = !this.isFlying && !this.heldVehicle && !this.drivingVehicle ? 0.46 : 0.0;
+    const targetShoulder = !this.isFlying && !this.heldVehicle && !this.drivingVehicle ? 0.68 : 0;
     this.shoulderOffset = THREE.MathUtils.lerp(this.shoulderOffset, targetShoulder, Math.min(1, dt * 8));
     const rightX = Math.cos(this.camYaw) * this.shoulderOffset;
     const rightZ = -Math.sin(this.camYaw) * this.shoulderOffset;
@@ -8521,7 +8548,7 @@ export class ApexOpenWorldEngine {
     const baseFollow = this.heldVehicle
       ? 7.4 + heldExtraDist
       : this.drivingVehicle
-        ? 6.3 + driveExtraDist
+        ? 7.2 + driveExtraDist + driveRatio * 0.85
         : this.isFlying
           ? 6.6
           : this.currentInterior
@@ -8570,10 +8597,10 @@ export class ApexOpenWorldEngine {
       rawCamY,
       rawCamZ,
     );
-    this.camOcclusionFrac =
-      safeFrac < this.camOcclusionFrac
-        ? THREE.MathUtils.lerp(this.camOcclusionFrac, safeFrac, Math.min(1, dt * 28))
-        : THREE.MathUtils.lerp(this.camOcclusionFrac, safeFrac, Math.min(1, dt * 8));
+    this.camOcclusionFrac = Math.min(
+      safeFrac,
+      THREE.MathUtils.damp(this.camOcclusionFrac, safeFrac, 6, dt),
+    );
 
     const desiredCamPos = this.tmpDesiredCamPos.set(
       anchorX + (rawCamX - anchorX) * this.camOcclusionFrac,
@@ -8843,6 +8870,7 @@ export class ApexOpenWorldEngine {
     this.disposeOwnedObject(this.contrailLeft);
     this.disposeOwnedObject(this.contrailRight);
     this.lightning?.dispose();
+    this.cityVisibility.dispose();
     this.composer?.dispose();
     this.flameTexture?.dispose();
     this.sparkTexture?.dispose();
