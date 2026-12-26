@@ -130,14 +130,16 @@ export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
     if (podium) {
       towers.add(x,podium/2,z,w,podium,d,p.style ? 0xb6a89d : 0xadbcc0,2);
       world.registerCollider({...bounds(x,z,tw,td,top),minY:spec.streetY+podium});
-      roofs.add(x,podium-.26,z,w+.6,.52,d+.6,ivory);
+      // Recess each trim slab below the walkable surface so the top faces
+      // do not fight for the same depth when viewed from a moving camera.
+      roofs.add(x,podium-.58,z,w+.6,.52,d+.6,ivory);
     }
     towers.add(x,(top+podium)/2,z,tw,top-podium,td,p.tint,p.style);
     // Keep the lift landing beside the core, clear of roof equipment and masts.
     world.registerCollider({...plot,roofY:spec.streetY+(podium||top),access:{
       use:p.use,streetY:spec.streetY,topY:spec.streetY+top+(market ? 2.12 : 0),roofX:p.x,roofZ:p.z+td*.36,
     }});
-    roofs.add(x,top-.27,z,tw+.45,.54,td+.45,p.style===0 ? roofMetal : ivory);
+    roofs.add(x,top-.62,z,tw+.45,.54,td+.45,p.style===0 ? roofMetal : ivory);
     if (p.crown || (spec.asset==='newYork' && p.floors>26)) {
       const spire = p.crown==='spire', blue = p.crown==='pyramid';
       const side = Math.min(tw,td);
@@ -170,7 +172,7 @@ export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
       const rw = Math.min(13,tw*.33), rd = Math.min(11,td*.25);
       roofs.add(x,top+rh/2,z-td*.13,rw,rh,rd,p.style===0 ? 0x80969d : 0xb0aaa0);
       world.registerCollider({...bounds(x,z-td*.13,rw,rd,top+rh),minY:spec.streetY+top});
-      roofs.add(x,top+rh-.14,z-td*.13,rw+.42,.28,rd+.42,roofMetal);
+      roofs.add(x,top+rh-.39,z-td*.13,rw+.42,.28,rd+.42,roofMetal);
       for(let j=-1; j<=1; j++) {
         trim.add(x+j*rw*.25,top+rh+.26,z-td*.13,rw*.2,.52,rd*.66,0x424f54);
       }

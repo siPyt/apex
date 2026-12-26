@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
+import { VisibleActors } from '../../../src/engine/world/cityInstanceVisibility';
 import { flightFov, flightSpeed, flightStep } from '../../../src/engine/flight';
 import { createSpatialColliderSolver } from '../../../src/engine/viceCityWorld';
 import { buildDistrict, districtMaterials } from '../../../src/engine/world/buildDistrict';
@@ -7,6 +8,23 @@ import { planDistrict } from '../../../src/engine/world/districtBlocks';
 import { BLOCK, DISTRICT_SITES, districtAt } from '../../../src/engine/world/importedDistricts';
 import { getGroundHeightAt } from '../../../src/engine/world/worldLayout';
 import { distanceToHighwayNetwork } from '../../../src/engine/world/transitNetwork';
+
+it('skips hidden rigs and applies parent and bone movement when they return', () => {
+  const layer = new VisibleActors();
+  const root = new THREE.Group();
+  const bone = new THREE.Object3D();
+  root.add(bone);
+  layer.add(root);
+  root.visible = false;
+  layer.position.x = 5;
+  bone.position.z = 7;
+  layer.updateMatrixWorld();
+  expect(bone.matrixWorld.elements[14]).toBe(0);
+  root.visible = true;
+  layer.updateMatrixWorld();
+  expect(bone.matrixWorld.elements[14]).toBe(7);
+  expect(bone.matrixWorld.elements[12]).toBe(5);
+});
 
 describe('Boosted flight', () => {
   it('keeps the same top speed without a speed or zoom jump at the old boundaries', () => {
@@ -85,6 +103,16 @@ describe('Playable outer districts', () => {
     }
     expect(checked).toBeGreaterThan(100);
     expect(city.map.plots.length).toBe(checked);
+    const trim = city.root.getObjectByName('Rooftops') as THREE.InstancedMesh;
+    // A cap exactly on the roof flickers at high altitude.
+    for (let i=0; i<trim.count; i++) {
+      trim.getMatrixAt(i,matrix);
+      const a = matrix.elements;
+      const y = a[13] + a[5] / 2;
+      const x = a[12]+spec.x, z = a[14]+spec.z;
+      const roof = world.buildings.nearby(x,z).find(s=>s.cx===x&&s.cz===z);
+      if (roof) expect(y).toBeLessThan(roof.roofY - roof.streetY - .2);
+    }
     for (const { x, z, width, depth } of city.map.plots) {
       const site = world.buildings.nearby(x,z).find(s=>s.cx===x&&s.cz===z)!;
       expect(site.bounds.maxX - site.bounds.minX).toBe(width);

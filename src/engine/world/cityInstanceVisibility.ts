@@ -1,5 +1,18 @@
 import * as THREE from 'three';
 
+// Only used for pooled pedestrian and infected rigs. Three normally updates
+// every bone even when the entire character is hidden.
+export class VisibleActors extends THREE.Group {
+  override updateMatrixWorld(): void {
+    if (!this.visible) return;
+    this.updateWorldMatrix(false, false);
+    for (const root of this.children) {
+      // Refresh the full hierarchy on reentry, including a changed parent.
+      if (root.visible) root.updateMatrixWorld(true);
+    }
+  }
+}
+
 type Stream = {
   source: THREE.InstancedBufferAttribute;
   target: THREE.InstancedBufferAttribute;

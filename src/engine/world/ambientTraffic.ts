@@ -258,6 +258,7 @@ export function buildAmbientCityTraffic(
 
   const dummy = new THREE.Object3D();
   const lightDummy = new THREE.Object3D();
+  const lightScale = new THREE.Vector3(0.28, 0.085, 0.06);
   const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
   const pos = new THREE.Vector3();
   const dirVec = new THREE.Vector3();
@@ -435,8 +436,7 @@ export function buildAmbientCityTraffic(
       const pitch = -Math.asin(THREE.MathUtils.clamp(dirVec.y * car.dir, -0.35, 0.35));
 
       dummy.position.copy(pos);
-      dummy.rotation.order = 'YXZ';
-      dummy.rotation.set(pitch, yaw, 0);
+      dummy.rotation.set(pitch, yaw, 0, 'YXZ');
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       bodyInst.setMatrixAt(car.slotInKind, dummy.matrix);
@@ -448,13 +448,12 @@ export function buildAmbientCityTraffic(
       const trackScaleX = (spec.width * 0.468) / 0.86;
       const wheelScale = spec.wheelR / 0.36;
       const wheelSpin = (car.distance / spec.wheelR) * car.dir;
+      lightDummy.rotation.set(pitch + wheelSpin, yaw, 0, 'YXZ');
+      lightDummy.scale.set(trackScaleX, wheelScale, wheelScale);
       for (let wi = 0; wi < 2; wi++) {
         const zOff = wi === 0 ? wheelBaseZ : -wheelBaseZ;
-        lightOffset.set(0, spec.wheelR, zOff).applyEuler(dummy.rotation).add(pos);
+        lightOffset.set(0, spec.wheelR, zOff).applyMatrix4(dummy.matrix);
         lightDummy.position.copy(lightOffset);
-        lightDummy.rotation.order = 'YXZ';
-        lightDummy.rotation.set(pitch + wheelSpin, yaw, 0);
-        lightDummy.scale.set(trackScaleX, wheelScale, wheelScale);
         lightDummy.updateMatrix();
         wheelInst.setMatrixAt(i * 2 + wi, lightDummy.matrix);
       }
@@ -474,19 +473,13 @@ export function buildAmbientCityTraffic(
       const halfW = car.kind === 'sedan' ? 0.56 : spec.width * 0.275;
       const halfL = spec.length * 0.477;
 
-      const lightSpecs: ReadonlyArray<readonly [number, number, number]> = [
-        [-halfW, headY, halfL],
-        [halfW, headY, halfL],
-        [-halfW, tailY, -halfL],
-        [halfW, tailY, -halfL],
-      ];
+      lightDummy.matrix.copy(dummy.matrix).scale(lightScale);
       for (let li = 0; li < 4; li++) {
-        const [ox, oy, oz] = lightSpecs[li];
-        lightOffset.set(ox, oy, oz).applyEuler(dummy.rotation).add(pos);
-        lightDummy.position.copy(lightOffset);
-        lightDummy.rotation.copy(dummy.rotation);
-        lightDummy.scale.set(0.28, 0.085, 0.06);
-        lightDummy.updateMatrix();
+        const ox = li % 2 === 0 ? -halfW : halfW;
+        const oy = li < 2 ? headY : tailY;
+        const oz = li < 2 ? halfL : -halfL;
+        lightOffset.set(ox, oy, oz).applyMatrix4(dummy.matrix);
+        lightDummy.matrix.setPosition(lightOffset);
         lightInst.setMatrixAt(i * 4 + li, lightDummy.matrix);
       }
     }

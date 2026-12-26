@@ -119,7 +119,7 @@ import { ApexCape } from './apexCape';
 import { CONTACT_PHASE, SuperPunch, samplePunch } from './superPunch';
 import { SuperPunchEffect } from './superPunchEffect';
 import { ApexGait } from './apexGait';
-import { CityInstanceVisibility } from './world/cityInstanceVisibility';
+import { CityInstanceVisibility, VisibleActors } from './world/cityInstanceVisibility';
 import { BOOST_SPEED, JOG_SPEED, chaseYaw, driveSpeed, driveYawRate, groundStride } from './playerMotion';
 import {
   findCorridorAt,
@@ -370,6 +370,7 @@ export class ApexOpenWorldEngine {
   private callbacks: EngineCallbacks;
 
   private scene!: THREE.Scene;
+  private readonly actors = new VisibleActors();
   private camera!: THREE.PerspectiveCamera;
   private cityVisibility!: CityInstanceVisibility;
   private populationTier: DeviceFormFactor = 'desktop';
@@ -656,6 +657,7 @@ export class ApexOpenWorldEngine {
     this.frameCapMs = isTouchDevice ? 1000 / 60 : 0;
 
     this.scene = new THREE.Scene();
+    this.scene.add(this.actors);
     this.scene.add(this.punchEffect.mesh);
     this.scene.fog = new THREE.FogExp2(RECOMMENDED_FOG_HEX, RECOMMENDED_FOG_DENSITY);
 
@@ -3348,7 +3350,7 @@ export class ApexOpenWorldEngine {
             undefined,
             true,
           );
-          this.scene.add(created.root);
+          this.actors.add(created.root);
           return created;
         }
         if (swatSlot === 1 && this.glbs!.swatOfficerCarbineTripo) {
@@ -3360,7 +3362,7 @@ export class ApexOpenWorldEngine {
             true,
             'carbine_ready',
           );
-          this.scene.add(created.root);
+          this.actors.add(created.root);
           return created;
         }
         if (swatSlot === 2 && this.glbs!.swatAgentTripo) {
@@ -3371,7 +3373,7 @@ export class ApexOpenWorldEngine {
             undefined,
             true,
           );
-          this.scene.add(created.root);
+          this.actors.add(created.root);
           return created;
         }
         if (swatSlot === 3 && this.glbs!.scifiSoldierTripo) {
@@ -3382,7 +3384,7 @@ export class ApexOpenWorldEngine {
             undefined,
             true,
           );
-          this.scene.add(created.root);
+          this.actors.add(created.root);
           return created;
         }
         if (this.glbs!.swatOfficerRigged && !this.glbs!.soldierGltf) {
@@ -3393,7 +3395,7 @@ export class ApexOpenWorldEngine {
             undefined,
             true,
           );
-          this.scene.add(created.root);
+          this.actors.add(created.root);
           return created;
         }
         if (this.glbs!.soldierGltf) {
@@ -3404,7 +3406,7 @@ export class ApexOpenWorldEngine {
             undefined,
             true,
           );
-          this.scene.add(created.root);
+          this.actors.add(created.root);
           return created;
         }
       }
@@ -3416,7 +3418,7 @@ export class ApexOpenWorldEngine {
         undefined,
         true,
       );
-      this.scene.add(created.root);
+      this.actors.add(created.root);
       return created;
     }
 
@@ -3430,7 +3432,7 @@ export class ApexOpenWorldEngine {
       undefined,
       false,
     );
-    this.scene.add(created.root);
+    this.actors.add(created.root);
     return created;
   }
 
@@ -3484,7 +3486,7 @@ export class ApexOpenWorldEngine {
             if (obj instanceof THREE.Mesh) this.openingAdditions.push(obj);
           });
         }
-        this.scene.add(rig.root);
+        this.actors.add(rig.root);
         this.releaseZombieRig(type, rig);
       });
     };
@@ -3509,7 +3511,7 @@ export class ApexOpenWorldEngine {
     // independently exposes every loaded skin during the opening population.
     const variantSeed = this.nextZombieVariant[archetype]++;
     const created = buildUserZombieGraphicRig(this.glbs!, archetype, variantSeed);
-    this.scene.add(created.root);
+    this.actors.add(created.root);
     return created;
   }
 

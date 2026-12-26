@@ -1064,6 +1064,7 @@ function makeMovingVehicles(
 }
 
 const wheelDummy = new THREE.Object3D();
+const lightScale = new THREE.Vector3(0.28, 0.085, 0.06);
 const lightOffsetTmp = new THREE.Vector3();
 
 function updateMovingVehicles(
@@ -1127,8 +1128,7 @@ function updateMovingVehicles(
       (vehicle.direction < 0 ? Math.PI : 0);
     const pitch = -Math.asin(THREE.MathUtils.clamp(sampled.direction.y * vehicle.direction, -0.35, 0.35));
     dummy.position.copy(sampled.position);
-    dummy.rotation.order = 'YXZ';
-    dummy.rotation.set(pitch, yaw, 0);
+    dummy.rotation.set(pitch, yaw, 0, 'YXZ');
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     mesh.setMatrixAt(i, dummy.matrix);
@@ -1136,27 +1136,24 @@ function updateMovingVehicles(
     if (trimMesh) trimMesh.setMatrixAt(i, dummy.matrix);
     if (wheelMesh) {
       const wheelSpin = (vehicle.distance / muscleSpec.wheelR) * vehicle.direction;
+      wheelDummy.rotation.set(pitch + wheelSpin, yaw, 0, 'YXZ');
+      wheelDummy.scale.set(1, 1, 1);
       for (let wi = 0; wi < 2; wi++) {
         const zOff = wi === 0 ? axleZ : -axleZ;
-        lightOffsetTmp.set(0, muscleSpec.wheelR, zOff).applyEuler(dummy.rotation).add(sampled.position);
+        lightOffsetTmp.set(0, muscleSpec.wheelR, zOff).applyMatrix4(dummy.matrix);
         wheelDummy.position.copy(lightOffsetTmp);
-        wheelDummy.rotation.order = 'YXZ';
-        wheelDummy.rotation.set(pitch + wheelSpin, yaw, 0);
-        wheelDummy.scale.set(1, 1, 1);
         wheelDummy.updateMatrix();
         wheelMesh.setMatrixAt(i * 2 + wi, wheelDummy.matrix);
       }
     }
     if (lightMesh) {
+      wheelDummy.matrix.copy(dummy.matrix).scale(lightScale);
       for (let li = 0; li < 4; li++) {
         const ox = li % 2 === 0 ? -hwHalfW : hwHalfW;
         const oy = li < 2 ? 0.68 : 0.82;
         const oz = li < 2 ? hwHalfL : -hwHalfL;
-        lightOffsetTmp.set(ox, oy, oz).applyEuler(dummy.rotation).add(sampled.position);
-        wheelDummy.position.copy(lightOffsetTmp);
-        wheelDummy.rotation.copy(dummy.rotation);
-        wheelDummy.scale.set(0.28, 0.085, 0.06);
-        wheelDummy.updateMatrix();
+        lightOffsetTmp.set(ox, oy, oz).applyMatrix4(dummy.matrix);
+        wheelDummy.matrix.setPosition(lightOffsetTmp);
         lightMesh.setMatrixAt(i * 4 + li, wheelDummy.matrix);
       }
     }
