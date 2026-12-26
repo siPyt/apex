@@ -1,3 +1,4 @@
+import { DistrictDamage } from './world/districtDamage';
 import { CitySunMap } from './world/citySunMap';
 import * as THREE from 'three';
 import { VisibleChildrenGroup } from './world/cityInstanceVisibility';
@@ -215,6 +216,7 @@ export interface AnimatedFlamingo {
 }
 
 export interface ViceCityEnvironment {
+  damage?: DistrictDamage;
   waterNormals: THREE.Texture;
   yachts: THREE.Group[];
   skywayTrains: SkywayTrainActor[];
@@ -688,6 +690,7 @@ export function* buildViceCityWorldStages(
 
   // 5. Build All Landmasses, Bridges, Highways, Supertalls, Art-Deco Hotels, Suburbs, Port & Marina
   const streetSun = new CitySunMap(5600, isMobileTouchGpu() ? 1024 : 1536);
+  const damage = abandoned ? undefined : new DistrictDamage();
   const districtOut = buildLandmarksAndDistricts(
     scene,
     physicsWorld,
@@ -699,6 +702,7 @@ export function* buildViceCityWorldStages(
     registerInterior,
     streetSun,
     abandoned,
+    damage?.texture,
   );
   yield 'FURNISHING STREETS';
 
@@ -764,6 +768,7 @@ export function* buildViceCityWorldStages(
 
   return {
     waterNormals,
+    damage,
     streetSun,
     interiors,
     yachts: districtOut.yachts,

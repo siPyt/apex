@@ -7,7 +7,7 @@ import { planDistrict } from './districtBlocks';
 import { districtFacade, districtGarden, districtPaving, PARK_TREES } from './districtMaterials';
 import { createStorefrontGlass, towerSign } from './storefront';
 
-type DistrictWorld = Pick<ViceCityEnvironment, 'registerCollider' | 'buildings'>;
+type DistrictWorld = Pick<ViceCityEnvironment, 'registerCollider' | 'buildings' | 'damage'>;
 
 /** Collect parts at build time. A whole district shares draw calls by material and range. */
 class Instances {
@@ -363,7 +363,7 @@ export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
   }
   sunMap.bake(massing);
   const facade = districtFacade(sunMap);
-  if (abandoned) scorchFacade(facade);
+  if (abandoned || world.damage) scorchFacade(facade, world.damage?.texture);
   towers.draw(root,new THREE.BoxGeometry(),facade,'Buildings',true,true);
   roofs.draw(mid,new THREE.BoxGeometry(),materials.trim,'Rooftops',true);
   lawns.draw(mid,new THREE.BoxGeometry(),districtGarden(sunMap),'Gardens');

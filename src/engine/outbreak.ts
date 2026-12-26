@@ -5,10 +5,10 @@ export const DIFFICULTIES = ['easy', 'medium', 'hard', 'apocalypse'] as const;
 export type Difficulty = typeof DIFFICULTIES[number];
 
 export const OUTBREAK_RULES = {
-  easy:       { label: 'Easy',       group: 2,  threat: 1, exposureSeconds: 75 },
-  medium:     { label: 'Medium',     group: 4,  threat: 2, exposureSeconds: 55 },
-  hard:       { label: 'Hard',       group: 6,  threat: 3, exposureSeconds: 35 },
-  apocalypse: { label: 'Apocalypse', group: 12, threat: 5, exposureSeconds: 0 },
+  easy:       { label: 'Easy',       group: 2,  threat: 1, exposureSeconds: 75, warningSeconds: 30, ruinSeconds: 480 },
+  medium:     { label: 'Medium',     group: 4,  threat: 2, exposureSeconds: 55, warningSeconds: 22, ruinSeconds: 360 },
+  hard:       { label: 'Hard',       group: 6,  threat: 3, exposureSeconds: 35, warningSeconds: 14, ruinSeconds: 240 },
+  apocalypse: { label: 'Apocalypse',            threat: 5, exposureSeconds: 0 },
 } as const;
 
 // The map has several starting intersections in Downtown and South Beach.
@@ -57,33 +57,42 @@ export function openingStreet(world: Streets, pack: readonly Location[]) {
 
 interface Infected extends Location { hp: number; hordeId: number; y: number; city?: string }
 
-// A bite across a district boundary starts a new outbreak there. Keep the
-// attacker's pack for steering, and count the victim's city for containment.
-export function infectionCity(x: number, z: number, hordeId: number) {
-  let district = districtByPack.get(hordeId);
-  let best = 600 ** 2;
+export function nearestHordeSite(x: number, z: number) {
+  let closest = HORDE_SPAWN_CONFIGS[0];
+  let best = Infinity;
   for (const site of HORDE_SPAWN_CONFIGS) {
     const d = (site.x-x)**2 + (site.z-z)**2;
     if (d < best) {
-      district = site.district;
+      closest = site;
       best = d;
     }
   }
-  return district;
+  return closest;
+}
+
+// A bite across a district boundary starts a new outbreak there. Keep the
+// attacker's pack for steering, and count the victim's city for containment.
+export function infectionCity(x: number, z: number, hordeId: number) {
+  const site = nearestHordeSite(x, z);
+  return (site.x-x)**2 + (site.z-z)**2 < 600 ** 2 ? site.district : districtByPack.get(hordeId);
 }
 
 export interface OutbreakStatus {
   mode: Difficulty;
   active: number;
   remaining: number;
+  initialPopulation?: number;
+  carrierSeconds?: number;
   turned: number;
-  target?: { city: string; distance: number; bearing: number };
+  target?: { city: string; distance: number; bearing: number; damage?: number };
 }
 
 /** Include dormant survivors. Crossing a streaming boundary must never
  * count as saving a city. The nearest actual zombie guides the next trip. */
 export function outbreakStatus(mode: Difficulty, player: Location, yaw: number, turned: number,
-  active: readonly Infected[], distant: readonly Infected[]): OutbreakStatus {
+  active: readonly Infected[], distant: readonly Infected[],
+  options: { initialPopulation?: number; carrierSeconds?: number; damage?: { at(x: number, z: number): number } } = {},
+): OutbreakStatus {
   const affected = new Set<string>();
   let remaining = 0, best = Infinity;
   let nearest: Infected | undefined;
@@ -99,9 +108,11 @@ export function outbreakStatus(mode: Difficulty, player: Location, yaw: number, 
   }
   return {
     mode, remaining, active: affected.size, turned,
+    initialPopulation: options.initialPopulation, carrierSeconds: options.carrierSeconds,
     target: nearest && {
       city: nearest.city ?? districtByPack.get(nearest.hordeId) ?? 'Leonida',
       distance: Math.round(Math.sqrt(best)),
+      damage: options.damage?.at(nearest.x, nearest.z),
       bearing: Math.atan2(nearest.x - player.x, player.z - nearest.z) + yaw,
     },
   };

@@ -13,7 +13,7 @@ const descriptions: Record<Difficulty, string> = {
   easy: 'One random city. Stop the first outbreak.',
   medium: 'Every other city starts infected.',
   hard: 'Every city starts infected. Bites spread faster.',
-  apocalypse: 'Ruined cities. Only Apex and the undead remain.',
+  apocalypse: 'Clear the ruined cities. Zombies stay dead.',
 };
 
 // Schematic positions separate the closely spaced central neighborhoods.
@@ -97,7 +97,7 @@ export function DifficultyMenu({ initial, onStart, onCancel }: {
 }
 
 export function OutbreakHud({ status }: { status: OutbreakStatus }) {
-  const { active, mode, remaining, target } = status;
+  const { active, mode, remaining, target, carrierSeconds } = status;
   const km = (target?.distance ?? 0) / 1000;
   return <div className="outbreak-hud">
     <strong>{OUTBREAK_RULES[mode].label}</strong>
@@ -107,6 +107,9 @@ export function OutbreakHud({ status }: { status: OutbreakStatus }) {
         <i aria-hidden="true" style={{ transform: `rotate(${target.bearing}rad)` }}>&#8593;</i>
         {km >= 1 ? km.toFixed(1) + ' km' : target.distance + ' m'}
       </span>
-    </> : <span>{mode === 'apocalypse' ? 'All hordes cleared' : 'All cities safe'}</span>}
+      {!!target.damage && <span className="outbreak-damage">{Math.round(100 * target.damage)}% damage</span>}
+    </> : carrierSeconds !== undefined
+      ? <span className="outbreak-damage">Carrier turns in {carrierSeconds}s</span>
+      : <span>{mode === 'apocalypse' ? 'All hordes cleared' : 'Outbreak contained'}</span>}
   </div>;
 }

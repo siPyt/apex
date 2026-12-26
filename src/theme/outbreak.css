@@ -136,6 +136,7 @@
 .outbreak-hud { display: flex; gap: .85em; align-items: center; font: 600 12px var(--font-hud); color: #e1eefa; }
 .outbreak-hud strong { color: #62e9fc; text-transform: uppercase; }
 .outbreak-range { display: flex; gap: .3em; align-items: center; color: #ffbf8a; }
+.outbreak-damage { color: #ffb48d; white-space: nowrap; }
 .outbreak-range i { font: bold 1.25em/1 var(--font-hud); }
 .outbreak-summary { color: #bfd3df; font: 500 12px var(--font-hud); display: grid; gap: 4px; margin: 0 0 12px; }
 .outbreak-summary .outbreak-hud { justify-content: center; }

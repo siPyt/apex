@@ -5,10 +5,10 @@ import type { BuildingSite } from './buildingAccess';
 
 // Fractures follow the actual wall in world space, including upper setbacks.
 // Preserve the existing glass, shadow and day/night shader hooks.
-export function scorchFacade(material: THREE.Material) {
+export function scorchFacade(material: THREE.Material, damageMap?: THREE.DataTexture) {
   const compile = material.onBeforeCompile;
   const key = material.customProgramCacheKey();
-  material.customProgramCacheKey = () => key + '-scorched';
+  material.customProgramCacheKey = () => key + (damageMap ? '-district-damage' : '-scorched');
   material.onBeforeCompile = function(shader, renderer) {
     compile.call(this, shader, renderer);
     const varying = 'varying vec3 damagePoint;\n';
@@ -20,20 +20,30 @@ export function scorchFacade(material: THREE.Material) {
       #endif
       damagePoint = (modelMatrix * hitPos).xyz;
     `);
-    shader.fragmentShader = varying + noise + shader.fragmentShader.replace('#include <opaque_fragment>', `
+    if (damageMap) shader.uniforms.districtDamage = { value: damageMap };
+    const sampler = damageMap ? 'uniform sampler2D districtDamage;\n' : '';
+    const severity = damageMap
+      ? 'texture2D(districtDamage, .5 + sign(damagePoint.xz) * sqrt(abs(damagePoint.xz)) * .005).r'
+      : '1.';
+    shader.fragmentShader = sampler + varying + noise + shader.fragmentShader.replace('#include <opaque_fragment>', `
       {
-      vec2 wallUV = vec2(damagePoint.x + damagePoint.z, damagePoint.y);
-      vec2 bay = wallUV / vec2(2.4, 4.);
-      float soot = burnNoise(wallUV * vec2(.044,.073))
-        + .23 * burnNoise(wallUV * .56) + .13 * burnNoise(wallUV * 4.);
-      float gap = burnHash(floor(bay));
-      float broken = smoothstep(.59,.78,soot + gap*.18);
-      vec2 rim = abs(fract(bay) - .5);
-      float burnCavity = smoothstep(.025, .075, .5 - max(rim.x,rim.y)) * broken;
-      outgoingLight *= mix(vec3(.61,.55,.52),vec3(.069,.052,.045),broken);
-      outgoingLight = mix(outgoingLight, vec3(.006,.004,.003), burnCavity);
-      float ember = smoothstep(.76,.98,soot) * step(.48, gap) * burnCavity;
-      outgoingLight += vec3(2.65,.31,.018) * ember * pow(1.-fract(bay.y),2.);
+        float damageLevel = ${severity};
+        if (damageLevel > 0.) {
+          vec3 pristine = outgoingLight;
+          vec2 wallUV = vec2(damagePoint.x + damagePoint.z, damagePoint.y);
+          vec2 bay = wallUV / vec2(2.4, 4.);
+          float soot = burnNoise(wallUV * vec2(.044,.073))
+            + .23 * burnNoise(wallUV * .56) + .13 * burnNoise(wallUV * 4.);
+          float gap = burnHash(floor(bay));
+          float broken = smoothstep(.59,.78,soot + gap*.18);
+          vec2 rim = abs(fract(bay) - .5);
+          float burnCavity = smoothstep(.025, .075, .5 - max(rim.x,rim.y)) * broken;
+          outgoingLight *= mix(vec3(.61,.55,.52),vec3(.069,.052,.045),broken);
+          outgoingLight = mix(outgoingLight, vec3(.006,.004,.003), burnCavity);
+          float ember = smoothstep(.76,.98,soot) * step(.48, gap) * burnCavity;
+          outgoingLight += vec3(2.65,.31,.018) * ember * pow(1.-fract(bay.y),2.);
+          outgoingLight = mix(pristine, outgoingLight, damageLevel);
+        }
       }
       #include <opaque_fragment>
     `);
@@ -106,10 +116,11 @@ export class RuinedCity {
   private readonly color = new THREE.Color();
   private lastX = Infinity;
   private lastZ = Infinity;
+  private revision = -1;
 
   private readonly damaged = new Map<THREE.Material, THREE.Material>();
 
-  constructor(private readonly world: Pick<ViceCityEnvironment, 'buildings' | 'getGroundHeightAt' | 'queryBuildingAt'>,
+  constructor(private readonly world: Pick<ViceCityEnvironment, 'damage' | 'buildings' | 'getGroundHeightAt' | 'queryBuildingAt'>,
     private readonly mobile: boolean) {
     this.root.name = 'Burned street blocks';
     this.root.add(this.rubble, this.fires);
@@ -132,7 +143,7 @@ export class RuinedCity {
         charred = source.clone();
         charred.onBeforeCompile = source.onBeforeCompile;
         charred.customProgramCacheKey = source.customProgramCacheKey;
-        scorchFacade(charred);
+        scorchFacade(charred, this.world.damage?.texture);
         this.damaged.set(source, charred);
       }
       part.material = charred;
@@ -142,7 +153,11 @@ export class RuinedCity {
 
   update(player: { x: number; z: number }, seconds: number) {
     this.fires.material.uniforms.seconds.value = seconds;
-    if ((player.x-this.lastX)**2 + (player.z-this.lastZ)**2 < 48**2) return;
+    const { damage } = this.world;
+    if (damage && damage.revision === 0) return;
+    const revision = damage?.revision ?? 0;
+    if (this.revision === revision && (player.x-this.lastX)**2 + (player.z-this.lastZ)**2 < 48**2) return;
+    this.revision = revision;
     this.lastX = player.x;
     this.lastZ = player.z;
     const range = this.mobile ? 240 : 400;
@@ -160,7 +175,10 @@ export class RuinedCity {
     // the centre lanes open and reject placements inside a wall or water.
     for (const origin of HORDE_SPAWN_CONFIGS) {
       if ((origin.x-player.x)**2 + (origin.z-player.z)**2 > range**2) continue;
+      const level = damage?.at(origin.x,origin.z) ?? 1;
+      if (level < .35) continue;
       for (const side of [-1, 1]) {
+        if (side > 0 && level < .7) continue;
         const x = origin.x + side*7.7, z = origin.z + side*12;
         const y = this.world.getGroundHeightAt(x,z,0);
         if (y < -.04 || this.world.queryBuildingAt(x,z,1.6,y)) continue;
@@ -168,7 +186,10 @@ export class RuinedCity {
       }
     }
     const sorted = [...visible].sort((a,b) => distance(a)-distance(b));
-    for (const site of sorted.slice(0, this.mobile ? 52 : 118)) this.damage(site);
+    for (const site of sorted.slice(0, this.mobile ? 52 : 118)) {
+      const level = damage?.at(site.cx,site.cz) ?? 1;
+      if (level > 0) this.damage(site, level);
+    }
     this.rubble.instanceMatrix.needsUpdate = this.fires.instanceMatrix.needsUpdate = true;
     if (this.rubble.instanceColor) this.rubble.instanceColor.needsUpdate = true;
   }
@@ -199,7 +220,7 @@ export class RuinedCity {
     }
   }
 
-  private damage(site: BuildingSite) {
+  private damage(site: BuildingSite, level: number) {
     const { bounds: b, streetY, cx, cz } = site;
     let seed = Math.round(cx * 367 + cz * 977);
     const roll = () => ((seed = Math.imul(seed, 1664525) + 1013904223 | 0) >>> 0) / 4294967296;
@@ -214,13 +235,18 @@ export class RuinedCity {
       this.rubble.setColorAt(this.rubble.count++,this.color.setHex(color));
     };
     const concrete = [0x484340,0x70675f,0x29272a,0x908677];
+    // Keep the random sequence stable so a growing debris pile never
+    // moves its exposed frame or shifts a fire to a different building.
+    const pieces = Math.ceil(18 * level);
     for (let i=0; i<18; i++) {
       const size = .16 + roll() ** 2 * 1.6;
       const angle = roll()*Math.PI*1.5 - Math.PI*.25;
       const r = .5 + roll()*3.8;
-      box(x+sx*Math.cos(angle)*r,streetY+.10+size*.12,z+sz*Math.sin(angle)*r,
-        size*1.6,size*.63,size,concrete[i%4],roll()*Math.PI,roll()*.9-.45);
+      const yaw = roll()*Math.PI, tilt = roll()*.9-.45;
+      if (i < pieces) box(x+sx*Math.cos(angle)*r,streetY+.10+size*.12,z+sz*Math.sin(angle)*r,
+        size*1.6,size*.63,size,concrete[i%4],yaw,tilt);
     }
+    if (level < .5) return;
     // A broken lintel, snapped reinforcing bars and a buckled steel frame.
     box(x,streetY+1,z+sz*.85,4.3,.49,1.1,0x635d59,0,-sx*.51);
     for (let j=0;j<4;j++) {
@@ -228,7 +254,7 @@ export class RuinedCity {
         0x55322a,.2,roll()*1.1-.55);
     }
     box(x+sx*.72,streetY+2,z,.35,5.4,.38,0x292427,-.4, -sx*.68);
-    if (roll() < .38 && this.fires.count < this.fires.instanceMatrix.count) {
+    if (level >= .65 && roll() < .38 && this.fires.count < this.fires.instanceMatrix.count) {
       const scale = .68 + roll()*1.25;
       this.matrix.makeScale(scale,scale,scale).setPosition(x+sx*1.65,streetY+.15,z+sz*1.35);
       this.fires.setMatrixAt(this.fires.count++,this.matrix);
@@ -237,6 +263,7 @@ export class RuinedCity {
 
   dispose() {
     this.root.removeFromParent();
+    this.world.damage?.texture.dispose();
     for (const material of this.damaged.values()) material.dispose();
     this.damaged.clear();
     for (const mesh of [this.rubble, this.fires]) {

@@ -88,11 +88,24 @@ describe('City containment', () => {
     expect(infectionCity(12300,11500,first.hordeId)).toBe(CITIES[0].district);
   });
 
+  it('distinguishes a carrier warning from a full clear and shows damage near a horde', () => {
+    const warning = outbreakStatus('medium',player,0,0,[],[],{carrierSeconds:22});
+    const {rerender} = render(<OutbreakHud status={warning}/>);
+    expect(screen.getByText('Carrier turns in 22s')).toBeTruthy();
+    expect(screen.queryByText('Outbreak contained')).toBeNull();
+    const infected = outbreakStatus('medium',player,0,1,[first],[],{damage:{at:()=>.5}});
+    rerender(<OutbreakHud status={infected}/>);
+    expect(screen.getByText('50% damage')).toBeTruthy();
+    const apocalypse = outbreakStatus('apocalypse',player,0,0,[first],[second],{initialPopulation:470});
+    rerender(<OutbreakHud status={apocalypse}/>);
+    expect(screen.getByText('2 left')).toBeTruthy();
+  });
+
   it('finishes only after the last living infected is gone', () => {
     const status = outbreakStatus('easy',player,0,0,[{...first,hp:0}],[]);
     expect(status.target).toBeUndefined();
     const {rerender} = render(<OutbreakHud status={status}/>);
-    expect(screen.getByText('All cities safe')).toBeTruthy();
+    expect(screen.getByText('Outbreak contained')).toBeTruthy();
     rerender(<OutbreakHud status={{...status,mode:'apocalypse'}}/>);
     expect(screen.getByText('All hordes cleared')).toBeTruthy();
   });

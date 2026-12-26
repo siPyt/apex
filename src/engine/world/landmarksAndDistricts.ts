@@ -107,6 +107,7 @@ export function buildLandmarksAndDistricts(
   registerInterior?: (zone: import('../viceCityWorld').InteriorZone) => void,
   skyline?: CitySunMap,
   abandoned = false,
+  damageMap?: THREE.DataTexture,
 ): DistrictBuildOutput {
   const dummy = new THREE.Object3D();
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
@@ -1561,9 +1562,9 @@ export function buildLandmarksAndDistricts(
 
   // Render Curtain-Wall Skyscrapers (Travertine/Bronze Podiums + Combined Shaft/Top Glass + Parapet Coping + Spires + Helipads)
   const glassMat = createUltraHDGlassTowerMaterial(texLoader);
-  if (abandoned) scorchFacade(glassMat);
+  if (abandoned || damageMap) scorchFacade(glassMat, damageMap);
   const podiumMat = createArchitecturalPodiumMaterial(texLoader);
-  if (abandoned) scorchFacade(podiumMat);
+  if (abandoned || damageMap) scorchFacade(podiumMat, damageMap);
 
   const podiumInst = new THREE.InstancedMesh(unitBox, podiumMat, glassTowers.length);
   // Pack BOTH main shafts AND upper setback tiers into ONE glass InstancedMesh (saves a full draw call!)
@@ -2349,7 +2350,7 @@ export function buildLandmarksAndDistricts(
 
   // Render Sun-Drenched Art-Deco Hotels, Rounded Corner Rotundas, Little Havana Storefronts & Star Island Villas
   const decoMat = createArtDecoStuccoMaterial(texLoader);
-  if (abandoned) scorchFacade(decoMat);
+  if (abandoned || damageMap) scorchFacade(decoMat, damageMap);
   const decoExtraFins = decoBlocks.filter((d) => d.hasFinTower).length;
   const decoInst = new THREE.InstancedMesh(unitBox, decoMat, decoBlocks.length + decoExtraFins);
   decoInst.castShadow = true;
@@ -2537,7 +2538,7 @@ export function buildLandmarksAndDistricts(
 
   // Render Human-Scale Suburban Houses (Walls + Pitched Terracotta/Shingle Hip Roofs + Footprint AO)
   const houseWallMat = createSuburbanHouseMaterial(texLoader);
-  if (abandoned) scorchFacade(houseWallMat);
+  if (abandoned || damageMap) scorchFacade(houseWallMat, damageMap);
   const houseWallInst = new THREE.InstancedMesh(unitBox, houseWallMat, suburbanHouses.length);
   houseWallInst.castShadow = true;
   houseWallInst.receiveShadow = true;

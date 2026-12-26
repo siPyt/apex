@@ -280,6 +280,131 @@ describe('Human infection and persistent street hordes', () => {
     expect(engine.zombies).toHaveLength(0);
   });
 
+  function containment(mode: string) {
+    const { engine, victim, zombie } = exposure();
+    Object.assign(engine, {
+      zombies: [], difficulty: mode, infections: 0, loadReadyEmitted: true,
+      callbacks: { onAnnouncement: vi.fn() }, dispatch: { rescued: vi.fn() },
+    });
+    engine.updateCarrierRisk();
+    return { engine, victim, zombie };
+  }
+
+  it.each([['easy',30],['medium',22],['hard',14]] as const)(
+    'warns on %s for %i seconds before turning the same civilian in place', (mode, grace) => {
+      const { engine, victim } = containment(mode);
+      expect(engine.carrier).toBeUndefined();
+      expect(engine.nextCarrierCheck).toBeGreaterThan(0);
+      engine.elapsedTotal = engine.nextCarrierCheck;
+      engine.updateCarrierRisk();
+      expect(engine.callbacks.onAnnouncement).toHaveBeenCalledOnce();
+      expect(engine.carrier.person).toBe(victim);
+      expect(engine.carrier.turnsAt).toBe(engine.elapsedTotal + grace);
+      engine.elapsedTotal += grace - .1;
+      engine.updateCarrierRisk();
+      expect(engine.zombies).toHaveLength(0);
+      engine.elapsedTotal += .2;
+      engine.updateCarrierRisk();
+      expect(engine.civilians).toHaveLength(0);
+      expect(engine.zombies).toHaveLength(1);
+      expect(engine.zombies[0]).toMatchObject({id:victim.id,x:victim.x,z:victim.z,turned:true});
+      expect(ZOMBIE_MODELS).toContain(engine.zombies[0].model);
+      expect(engine.infections).toBe(1);
+      expect(engine.carrier).toBeUndefined();
+      engine.elapsedTotal += 1000;
+      engine.updateCarrierRisk();
+      expect(engine.nextCarrierCheck).toBeUndefined();
+    });
+
+  it('allows a carrier rescue within seven metres, but never through a wall', () => {
+    const { engine, victim } = containment('easy');
+    engine.elapsedTotal = engine.nextCarrierCheck;
+    engine.updateCarrierRisk();
+    engine.playerPos.z = -10;
+    engine.worldEnv.queryBuildingAt = () => ({roofY:4});
+    engine.updateCarrierRisk();
+    expect(engine.carrier.person).toBe(victim);
+    engine.worldEnv.queryBuildingAt = () => null;
+    engine.updateCarrierRisk();
+    expect(engine.carrier).toBeUndefined();
+    expect(engine.vitals.civiliansSaved).toBe(1);
+    expect(victim.rescuedTimer).toBeGreaterThan(0);
+    engine.elapsedTotal += 100;
+    engine.updateCarrierRisk();
+    expect(engine.zombies).toHaveLength(0);
+  });
+
+  it('preserves a warned carrier who turns after Apex flies away', () => {
+    const { engine, victim } = containment('easy');
+    engine.elapsedTotal = engine.nextCarrierCheck;
+    engine.updateCarrierRisk();
+    engine.playerPos.x = 1800;
+    engine.elapsedTotal = engine.carrier.turnsAt;
+    engine.updateCarrierRisk();
+    expect(engine.distantZombies).toHaveLength(1);
+    expect(engine.zombies).toHaveLength(0);
+    engine.playerPos.x = 0;
+    engine.restoreNearbyZombies();
+    expect(engine.zombies[0].id).toBe(victim.id);
+    expect(engine.distantZombies).toHaveLength(0);
+  });
+
+  it.each(['apocalypse','no people','police','rescued','dead','distant outbreak'])(
+    'prevents a new carrier with %s', reason => {
+      const { engine, victim, zombie } = containment(reason === 'apocalypse' ? reason : 'easy');
+      if (reason === 'no people') engine.civilians = [];
+      if (reason === 'police') victim.isPolice = true;
+      if (reason === 'rescued') victim.rescuedTimer = 1;
+      if (reason === 'dead') victim.hp = 0;
+      if (reason === 'distant outbreak') engine.distantZombies = [zombie];
+      for (const t of [300,600,900]) {
+        engine.elapsedTotal = t;
+        engine.updateCarrierRisk();
+      }
+      expect(engine.carrier).toBeUndefined();
+      expect(engine.callbacks.onAnnouncement).not.toHaveBeenCalled();
+      expect(engine.infections).toBe(0);
+    });
+
+  it('keeps the same finite roster across a flyover and rejects all additions after a clear', () => {
+    const { engine } = encounter(10);
+    Object.assign(engine, {
+      zombies: [], populationTier: 'phone', isMobileDevice: true, difficulty: 'apocalypse',
+      playerPos: new Vector3(10000,0,10000), pendingSpawnQueue: [], residents: [],
+      releaseZombieRig: vi.fn(),
+    });
+    engine.queueApocalypseHordes();
+    for (const seed of engine.pendingSpawnQueue) seed();
+    engine.loadReadyEmitted = true;
+    expect(engine.distantZombies).toHaveLength(470);
+    const ids = new Set(engine.distantZombies.map((z: {id: number}) => z.id));
+    const eliminated = new Set<number>();
+    engine.playerPos.set(80,0,-207);
+    engine.restoreNearbyZombies();
+    expect(engine.zombies).toHaveLength(3);
+    engine.restoreNearbyZombies();
+    expect(engine.zombies).toHaveLength(6);
+    for (let trip = 0; trip < 60; trip++) {
+      const next = engine.distantZombies[0];
+      if (next) engine.playerPos.set(next.x,0,next.z);
+      engine.restoreNearbyZombies();
+      for (const zombie of engine.zombies) {
+        eliminated.add(zombie.id);
+        zombie.hp = 0;
+      }
+      engine.updateRovingHordesAndZombies(1/60);
+      if (!engine.distantZombies.length && !engine.zombies.length) break;
+    }
+    expect(eliminated).toEqual(ids);
+    engine.spawnZombie('roving_horde', 33, engine.playerPos);
+    engine.spawnZombie('roving_horde', 33, engine.playerPos, 42);
+    engine.playerPos.set(80,0,-96);
+    engine.updateRovingHordesAndZombies(1);
+    expect(engine.zombies).toHaveLength(0);
+    expect(engine.distantZombies).toHaveLength(0);
+    expect(engine.residents).toHaveLength(0);
+  });
+
   it('does not add people or police heat in Apocalypse', () => {
     const { engine } = exposure();
     engine.difficulty = 'apocalypse';

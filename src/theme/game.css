@@ -179,6 +179,7 @@ button {
 }
 
 .dispatch-marker {
+  white-space: nowrap;
   position: fixed;
   z-index: 7;
   display: flex;

@@ -539,6 +539,13 @@ export const App: React.FC = () => {
                   <div className="outbreak-summary">
                     <OutbreakHud status={telemetry.outbreak} />
                     {telemetry.outbreak.target && <span>Nearest outbreak &middot; {telemetry.outbreak.target.city}</span>}
+                    {run?.mode !== 'apocalypse' && <span>{telemetry.outbreak.carrierSeconds !== undefined
+                      ? 'Reach the marked civilian within 7 m before they turn.'
+                      : telemetry.outbreak.remaining ? 'Clear each neighborhood to stop further damage.'
+                        : 'Watch for carriers among the survivors.'}</span>}
+                    {telemetry.outbreak.initialPopulation !== undefined && (
+                      <span>{telemetry.outbreak.initialPopulation - telemetry.outbreak.remaining} of {telemetry.outbreak.initialPopulation} eliminated &middot; No respawns</span>
+                    )}
                     {run?.mode !== 'apocalypse' && <span>{telemetry.vitals.civiliansSaved} rescued &middot; {telemetry.outbreak.turned} turned &middot; {telemetry.outbreak.remaining} infected</span>}
                   </div>
                 )}

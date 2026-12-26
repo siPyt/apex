@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { prepareOpeningView, primeActorShadows, waitForFirstDraw } from './sceneWarmup';
-import { advanceExposure, infectionCity, openingStreet, outbreakSites, outbreakStatus, OUTBREAK_RULES, type Difficulty, type Resident } from './outbreak';
+import { apocalypseHordes, easyPopulation } from './apocalypse';
+import { advanceExposure, infectionCity, nearestHordeSite, openingStreet, outbreakSites, outbreakStatus, OUTBREAK_RULES, type Difficulty, type Resident } from './outbreak';
 import { RuinedCity } from './world/ruinedCity';
 import { renderDirectScene } from './renderScene';
 import { doorway, indoorLanding, upperFloors, type BuildingSite } from './world/buildingAccess';
-import { RELIEF_BONUS, RescueDispatch } from './rescueDispatch';
+import { RELIEF_BONUS, RescueDispatch, type DispatchCue } from './rescueDispatch';
 import { BuildingFloor, FLOOR_LAYER } from './world/buildingFloor';
 import { roomFinishes } from './world/roomFinishes';
 import { Capacitor } from '@capacitor/core';
@@ -378,6 +379,8 @@ export class ApexOpenWorldEngine {
   private readonly residents: Resident[] = [];
   private nextExposureCheck = 0;
   private infections = 0;
+  private carrier?: { person: ActiveCivilian; turnsAt: number };
+  private nextCarrierCheck?: number;
   private get apocalypse() { return this.difficulty === 'apocalypse'; }
   private rovingHordes: RovingHordeDirector[] = [];
   private civilians: ActiveCivilian[] = [];
@@ -888,10 +891,8 @@ export class ApexOpenWorldEngine {
 
   private initWorldAndEntities(): void {
     this.cityVisibility = new CityInstanceVisibility(this.scene);
-    if (this.apocalypse) {
-      this.ruins = new RuinedCity(this.worldEnv, this.isMobileDevice);
-      this.scene.add(this.ruins.root);
-    }
+    this.ruins = new RuinedCity(this.worldEnv, this.isMobileDevice);
+    this.scene.add(this.ruins.root);
     this.parkedAssetGrid.clear();
     this.liftableAssetGrid.clear();
     for (const a of this.worldEnv.liftableAssets) {
@@ -1293,8 +1294,12 @@ export class ApexOpenWorldEngine {
           this.pendingSpawnQueue.push(() => this.spawnSidewalkCivilian());
         }
         // Establish every pack once, before play starts, including distant districts.
-        for (const horde of this.rovingHordes) {
-          this.pendingSpawnQueue.push(() => this.seedHorde(horde));
+        if (this.apocalypse) {
+          this.queueApocalypseHordes();
+        } else {
+          for (const horde of this.rovingHordes) {
+            this.pendingSpawnQueue.push(() => this.seedHorde(horde));
+          }
         }
 
         this.pendingSpawnQueue.push(...remainingCars);
@@ -3617,7 +3622,25 @@ export class ApexOpenWorldEngine {
     return this.isPhoneDevice ? 130 : this.formFactor === 'tablet' ? 190 : 240;
   }
 
+  private queueApocalypseHordes(): void {
+    const population = easyPopulation(this.populationTier);
+    const roster = apocalypseHordes(this.worldEnv, population);
+    const batchSize = 24;
+    // The iterator checks the streets only when the collision data is ready.
+    // Let the loading queue slice rig creation across frames.
+    for (let start = 0; start < population; start += batchSize) {
+      this.pendingSpawnQueue.push(() => {
+        for (let i = 0; i < batchSize; i++) {
+          const next = roster.next();
+          if (next.done) break;
+          this.spawnZombie('roving_horde', next.value.hordeId, next.value);
+        }
+      });
+    }
+  }
+
   private seedHorde(horde: RovingHordeDirector): void {
+    if (this.difficulty === 'apocalypse') return;
     const rules = OUTBREAK_RULES[this.difficulty];
     const count = Math.max(2, rules.group - (this.isPhoneDevice ? 2 : this.isMobileDevice ? 1 : 0));
     // Fixed street positions belong to the map, independent of Apex's route.
@@ -3655,7 +3678,7 @@ export class ApexOpenWorldEngine {
     }
   }
 
-  /** The only sources are the opening population and a confirmed hit on a human. */
+  /** After startup every new zombie inherits the identity of a human. */
   private spawnZombie(
     role: ZombieBehaviorRole,
     hordeId: number,
@@ -3665,6 +3688,8 @@ export class ApexOpenWorldEngine {
   ): ZombieState | undefined {
     if (!this.glbs) return;
     const turned = victimId !== undefined;
+    if (this.loadReadyEmitted && !turned) return;
+    if (this.apocalypse && turned) return;
     const { x: sx, y: sy, z: sz } = exactPos;
     const id = victimId ?? this.nextEntityId++;
     const archetype = pickZombieArchetype(this.vitals.threatLevel, Math.random());
@@ -3828,12 +3853,23 @@ export class ApexOpenWorldEngine {
     this.lastOutbreakX = x;
     this.lastOutbreakZ = z;
     const rangeSq = this.zombieRange ** 2;
-    for (let i = this.distantZombies.length - 1; i >= 0; i--) {
-      const state = this.distantZombies[i];
-      if ((state.x - x) ** 2 + (state.z - z) ** 2 > rangeSq) continue;
-      this.distantZombies.splice(i, 1);
-      this.activateZombie(state);
+    // Compact in one pass. Flying into a large pack should not bind every
+    // skeleton in a single frame. Always bring close threats back immediately.
+    let retained = 0;
+    let budget = this.apocalypse ? (this.isMobileDevice ? 3 : 5) : Infinity;
+    for (const state of this.distantZombies) {
+      const distanceSq = (state.x - x) ** 2 + (state.z - z) ** 2;
+      if (distanceSq <= rangeSq) {
+        if (budget > 0 || distanceSq <= 60 ** 2) {
+          this.activateZombie(state);
+          budget--;
+          continue;
+        }
+        this.lastOutbreakX = Infinity; // Finish this pack even if Apex stops.
+      }
+      this.distantZombies[retained++] = state;
     }
+    this.distantZombies.length = retained;
   }
 
   private canReachVictim(z: ActiveZombie, civ: ActiveCivilian): boolean {
@@ -3853,9 +3889,59 @@ export class ApexOpenWorldEngine {
     }, .25);
   }
 
-  private convertCivilianToZombie(civ: ActiveCivilian, attacker: ActiveZombie): void {
+  /** A quiet world can still have a carrier. Mark a real, living pedestrian
+   * and keep that person simulated until rescue, death or transformation. */
+  private updateCarrierRisk(): void {
+    if (this.difficulty === 'apocalypse') return;
+    const now = this.elapsedTotal;
+    if (this.carrier) {
+      const { person, turnsAt } = this.carrier;
+      if (person.hp <= 0 || person.deadTimer > 0 || person.rescuedTimer > 0 ||
+          !this.civilians.includes(person)) {
+        this.carrier = undefined;
+        return;
+      }
+      if (now >= turnsAt) {
+        this.convertCivilianToZombie(person);
+        this.carrier = undefined;
+        return;
+      }
+      const y = this.worldEnv.getGroundHeightAt(person.x, person.z, 0);
+      const hero = this.playerPos;
+      if (!this.floor && !this.currentInterior &&
+          isCivilianWithinRescueRange(person.x, y, person.z, hero.x, hero.y, hero.z, 7) &&
+          !findSegmentObstruction(hero.x, hero.y+1, hero.z, person.x, y+1, person.z,
+            (x, height, z) => !!this.worldEnv.queryBuildingAt(x, z, .1, height), .35)) {
+        this.completeCivilianRescue(person);
+        this.carrier = undefined;
+      }
+      return;
+    }
+
+    if (this.distantZombies.length || this.zombies.some(z => z.hp > 0)) {
+      this.nextCarrierCheck = undefined;
+      return;
+    }
+    const rules = OUTBREAK_RULES[this.difficulty];
+    this.nextCarrierCheck ??= now + rules.exposureSeconds * (1 + Math.random() * .5);
+    if (now < this.nextCarrierCheck || this.floor || this.currentInterior) return;
+    this.nextCarrierCheck = now + 3;
+    const candidates = this.civilians.filter(person => {
+      if (person.isPolice || person.deadTimer > 0 || person.rescuedTimer > 0 || person.hp <= 0) return false;
+      const d = Math.hypot(this.playerPos.x-person.x, this.playerPos.z-person.z);
+      return d >= 15 && d <= 95;
+    });
+    if (!candidates.length) return;
+    const person = candidates[Math.floor(Math.random() * candidates.length)];
+    this.nextCarrierCheck = undefined;
+    this.carrier = { person, turnsAt: now + rules.warningSeconds };
+    this.callbacks.onAnnouncement('CARRIER DETECTED', 'Reach the marked civilian within 7 m to stop the infection.');
+  }
+
+  private convertCivilianToZombie(civ: ActiveCivilian, attacker?: ActiveZombie): void {
+    if (this.apocalypse || (!attacker && this.carrier?.person !== civ)) return;
     const idx = this.civilians.indexOf(civ);
-    if (idx < 0 || civ.rescuedTimer > 0 || civ.deadTimer > 0 || civ.hp <= 0 || attacker.hp <= 0) return;
+    if (idx < 0 || civ.rescuedTimer > 0 || civ.deadTimer > 0 || civ.hp <= 0 || (attacker && attacker.hp <= 0)) return;
     const standY = Math.max(0, this.worldEnv.getGroundHeightAt(civ.x, civ.z, 0));
     const cx = civ.x;
     const cz = civ.z;
@@ -3864,9 +3950,13 @@ export class ApexOpenWorldEngine {
       if (zom.biteTargetId === civ.id) zom.biteTargetId = null;
     }
     // Keep the victim's identity, stance and position through the change.
-    this.spawnZombie(attacker.role, attacker.hordeId, { x: cx, y: standY, z: cz, yaw }, civ.id);
+    const role = attacker?.role ?? 'lone_prowler';
+    const hordeId = attacker?.hordeId ?? nearestHordeSite(cx, cz).id;
+    const distant = !this.withinZombieRange(cx, cz);
+    this.spawnZombie(role, hordeId, { x: cx, y: standY, z: cz, yaw }, civ.id, distant);
     this.releaseCivilianRig(civ.rig);
     this.civilians.splice(idx, 1);
+    if (distant) return;
 
     this.spawnBloodBurst(new THREE.Vector3(cx, standY + 1.1, cz), 22);
     this.spawnShockwaveRing(new THREE.Vector3(cx, standY + 0.12, cz), 0x991b1b, 3.8, 0.36);
@@ -4632,7 +4722,11 @@ export class ApexOpenWorldEngine {
     setWorldWindStrength(this.isRaining ? 1.85 : 0.72);
 
     this.updatePlayerAndFlight(dt);
-    if (this.loadReadyEmitted && !this.apocalypse) this.updateDistantAttacks();
+    if (this.loadReadyEmitted && this.difficulty !== 'apocalypse') {
+      this.updateDistantAttacks();
+      this.updateCarrierRisk();
+      this.worldEnv.damage?.update(this.difficulty, dt, this.zombies, this.distantZombies);
+    }
     this.ruins?.update(this.playerPos, this.elapsedTotal);
     if (this.floor) {
       // Street actors cannot target a player behind the exterior shell.
@@ -7069,7 +7163,7 @@ export class ApexOpenWorldEngine {
       const civ = this.civilians[i];
 
       const distPlayer = Math.hypot(civ.x - this.playerPos.x, civ.z - this.playerPos.z);
-      if (distPlayer > civCullDist) {
+      if (distPlayer > civCullDist && civ !== this.carrier?.person) {
         this.retainPursuit(civ);
         this.releaseCivilianRig(civ.rig);
         this.civilians.splice(i, 1);
@@ -7221,7 +7315,7 @@ export class ApexOpenWorldEngine {
         }
 
         civ.underAttack = !civ.isPolice && nearestZ !== null;
-        civ.endangered = civ.underAttack || (!civ.isPolice && civ.panicTimer > 0);
+        civ.endangered = civ === this.carrier?.person || civ.underAttack || (!civ.isPolice && civ.panicTimer > 0);
         civ.rig.beaconMesh.visible = civ.endangered;
         civ.rig.beaconMesh.rotation.y += dt * 4;
         civ.rig.beaconMesh.position.y = 2.15 + Math.sin(this.elapsedTotal * 6) * 0.14;
@@ -7926,6 +8020,8 @@ export class ApexOpenWorldEngine {
   }
 
   private updateRovingHordesAndZombies(rawStepDt: number): void {
+    if (this.apocalypse && !this.zombies.length && !this.distantZombies.length) return;
+    const pursuitRange = this.apocalypse ? 95 : 40;
     this.restoreNearbyZombies();
     for (const horde of this.rovingHordes) {
       const distHero = Math.hypot(
@@ -7933,7 +8029,8 @@ export class ApexOpenWorldEngine {
         this.playerPos.z - horde.z,
       );
       if (distHero > this.zombieRange) continue;
-      if (distHero < 42 && this.playerPos.y < 18) {
+      if (distHero < pursuitRange + 2 && this.playerPos.y < 18 +
+          (this.apocalypse ? this.worldEnv.getGroundHeightAt(horde.x, horde.z, 0) : 0)) {
         const dx = this.playerPos.x - horde.x;
         const dz = this.playerPos.z - horde.z;
         const d = Math.hypot(dx, dz) || 1;
@@ -8131,7 +8228,7 @@ export class ApexOpenWorldEngine {
 
         const heroInRange =
           this.playerPos.y < groundFloor + 12 &&
-          (z.role === 'roving_horde' ? distToHero2D < 40 : distToHero2D < 24);
+          (z.role === 'roving_horde' ? distToHero2D < pursuitRange : distToHero2D < 24);
 
         // Moving cars knock zombies back cleanly without killing them!
         for (const v of this.vehicles) {
@@ -8925,7 +9022,11 @@ export class ApexOpenWorldEngine {
   }
 
   private dispatchStatus(blips: MinimapBlip[]): DispatchStatus | undefined {
-    const cue = this.dispatch.cue(this.elapsedTotal, this.playerPos, this.civilians,
+    const cue: DispatchCue | null = this.carrier ? {
+      phase: 'rescue',
+      instruction: 'Get within 7 m to stop the infection',
+      destination: this.carrier.person,
+    } : this.dispatch.cue(this.elapsedTotal, this.playerPos, this.civilians,
       this.worldEnv.buildings, this.collectedSupplies, this.floor, Boolean(this.currentInterior));
     if (!cue) return undefined;
     const { phase, instruction, destination } = cue;
@@ -9076,7 +9177,12 @@ export class ApexOpenWorldEngine {
     this.callbacks.onTelemetry({
       impact: this.elapsedTotal < this.impactUntil ? this.impact : undefined,
       outbreak: outbreakStatus(this.difficulty, this.playerPos, this.camYaw,
-        this.infections, this.zombies, this.distantZombies),
+        this.infections, this.zombies, this.distantZombies,
+        {
+          initialPopulation: this.apocalypse ? easyPopulation(this.populationTier) : undefined,
+          carrierSeconds: this.carrier && Math.max(1, Math.ceil(this.carrier.turnsAt - this.elapsedTotal - 1e-6)),
+          damage: this.worldEnv?.damage,
+        }),
       dispatch: this.loadReadyEmitted && !this.apocalypse ? this.dispatchStatus(minimapBlips) : undefined,
       vitals: { ...this.vitals },
       isLoadingAssets: this.glbs === null,
