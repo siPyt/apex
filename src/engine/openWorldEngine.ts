@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { prepareOpeningView, primeActorShadows, waitForFirstDraw } from './sceneWarmup';
-import { apocalypseHordes, easyPopulation } from './apocalypse';
-import { advanceExposure, infectionCity, nearestHordeSite, openingStreet, outbreakSites, outbreakStatus, OUTBREAK_RULES, type Difficulty, type Resident } from './outbreak';
+import { apocalypseHordes, apocalypseStreets, easyPopulation } from './apocalypse';
+import { advanceExposure, infectionCity, nearestHordeSite, openingStreet, streetPositions, outbreakSites, outbreakStatus, OUTBREAK_RULES, type Difficulty, type Resident } from './outbreak';
 import { RuinedCity } from './world/ruinedCity';
 import { renderDirectScene } from './renderScene';
 import { doorway, indoorLanding, upperFloors, type BuildingSite } from './world/buildingAccess';
@@ -948,7 +948,7 @@ export class ApexOpenWorldEngine {
     this.prevPlayerYaw = this.playerYaw;
     this.wasGrounded = true;
 
-    this.rovingHordes = sites.map((c) => {
+    this.rovingHordes = this.apocalypse ? [] : sites.map((c) => {
       const directionLength = Math.hypot(c.dirX, c.dirZ) || 1;
       return {
         id: c.id,
@@ -1298,7 +1298,7 @@ export class ApexOpenWorldEngine {
           this.queueApocalypseHordes();
         } else {
           for (const horde of this.rovingHordes) {
-            this.pendingSpawnQueue.push(() => this.seedHorde(horde));
+            this.queueHorde(horde);
           }
         }
 
@@ -3624,10 +3624,14 @@ export class ApexOpenWorldEngine {
 
   private queueApocalypseHordes(): void {
     const population = easyPopulation(this.populationTier);
-    const roster = apocalypseHordes(this.worldEnv, population);
     const batchSize = 24;
-    // The iterator checks the streets only when the collision data is ready.
-    // Let the loading queue slice rig creation across frames.
+    let roster: ReturnType<typeof apocalypseHordes>;
+    // Resolve the extra streets only once the district colliders are ready.
+    this.pendingSpawnQueue.push(() => {
+      const sites = apocalypseStreets(this.worldEnv);
+      this.rovingHordes = sites.map(site => ({ ...site }));
+      roster = apocalypseHordes(this.worldEnv, population, sites);
+    });
     for (let start = 0; start < population; start += batchSize) {
       this.pendingSpawnQueue.push(() => {
         for (let i = 0; i < batchSize; i++) {
@@ -3639,42 +3643,41 @@ export class ApexOpenWorldEngine {
     }
   }
 
-  private seedHorde(horde: RovingHordeDirector): void {
+  private queueHorde(horde: RovingHordeDirector): void {
     if (this.difficulty === 'apocalypse') return;
     const rules = OUTBREAK_RULES[this.difficulty];
-    const count = Math.max(2, rules.group - (this.isPhoneDevice ? 2 : this.isMobileDevice ? 1 : 0));
-    // Fixed street positions belong to the map, independent of Apex's route.
-    // Try the two axes of the intersection first, then its open approaches.
-    let placed = 0;
-    for (let n = 0; n < 48 && placed < count; n++) {
-      const angle = (n % 4) * Math.PI / 2 + Math.floor(n / 4) * .13;
-      const radius = 3.5 + 2.7 * Math.floor(n / 4);
-      const x = horde.x + Math.cos(angle) * radius;
-      const z = horde.z + Math.sin(angle) * radius;
-      const y = this.worldEnv.getGroundHeightAt(x, z, 0);
-      if (y < -.04 || this.worldEnv.queryBuildingAt(x, z, .65, y)) continue;
-      const attacker = this.spawnZombie('roving_horde', horde.id, { x, y, z });
-      placed++;
-      if (attacker && rules.exposureSeconds && !this.withinZombieRange(x, z)) {
-        // Each remote street starts with a finite population. Reserve their
-        // identities now, before the clock starts. No periodic replacements.
-        const resident = {
-          id: this.nextEntityId++, attacker: attacker.id,
-          x: x + Math.cos(angle) * 1.3, z: z + Math.sin(angle) * 1.3,
-          deadline: (placed + Math.random() * .65) * rules.exposureSeconds,
-        };
-        if (this.clearStrikePath(attacker, resident)) this.residents.push(resident);
-      }
+    const positions = streetPositions(this.worldEnv, horde);
+    // Chunk nearby skeleton bindings just like the larger Apocalypse packs.
+    const batch = this.withinZombieRange(horde.x,horde.z) ? 4 : rules.group;
+    for (let start = 0; start < rules.group; start += batch) {
+      this.pendingSpawnQueue.push(() => {
+        for (let i = start; i < Math.min(start + batch, rules.group); i++) {
+          const next = positions.next();
+          if (next.done) break;
+          const { x, z } = next.value;
+          const attacker = this.spawnZombie('roving_horde', horde.id, next.value);
+          if (!attacker || this.withinZombieRange(x, z)) continue;
+          // Reserve real residents who can be bitten on remote streets. Spread
+          // their encounters over time, with several contacts per large pack.
+          const angle = Math.atan2(z - horde.z, x - horde.x);
+          const resident = {
+            id: this.nextEntityId++, attacker: attacker.id,
+            x: x + Math.cos(angle) * 1.3, z: z + Math.sin(angle) * 1.3,
+            deadline: (1 + Math.floor(i / 4) + Math.random() * .9) * rules.exposureSeconds,
+          };
+          if (this.clearStrikePath(attacker, resident)) this.residents.push(resident);
+        }
+      });
     }
     if (this.difficulty === 'easy') {
-      const start = openingStreet(this.worldEnv, this.zombies);
-      if (!start) return;
-      this.playerPos.set(start.x, start.y, start.z);
-      this.camYaw = start.yaw;
-      this.prevPlayerYaw = this.playerYaw = start.yaw + Math.PI;
-      // Give even a quiet intersection a real rescue opportunity. The
-      // person can still flee, be rescued or be protected by police.
-      this.spawnSidewalkCivilian(start.civilian.x, start.civilian.z, true);
+      this.pendingSpawnQueue.push(() => {
+        const start = openingStreet(this.worldEnv, this.zombies);
+        if (!start) return;
+        this.playerPos.set(start.x, start.y, start.z);
+        this.camYaw = start.yaw;
+        this.prevPlayerYaw = this.playerYaw = start.yaw + Math.PI;
+        this.spawnSidewalkCivilian(start.civilian.x, start.civilian.z, true);
+      });
     }
   }
 
@@ -3682,7 +3685,7 @@ export class ApexOpenWorldEngine {
   private spawnZombie(
     role: ZombieBehaviorRole,
     hordeId: number,
-    exactPos: { x: number; y: number; z: number; yaw?: number },
+    exactPos: { x: number; y: number; z: number; yaw?: number; district?: string },
     victimId?: number,
     offscreen = false,
   ): ZombieState | undefined {
@@ -3706,7 +3709,7 @@ export class ApexOpenWorldEngine {
       archetype,
       role,
       hordeId,
-      city: turned ? infectionCity(sx, sz, hordeId) : undefined,
+      city: turned ? infectionCity(sx, sz, hordeId) : exactPos.district,
       hordeOffsetX: Math.cos(angle) * radius,
       hordeOffsetZ: Math.sin(angle) * radius,
       wanderAngle: Math.random() * Math.PI * 2,
@@ -3856,7 +3859,7 @@ export class ApexOpenWorldEngine {
     // Compact in one pass. Flying into a large pack should not bind every
     // skeleton in a single frame. Always bring close threats back immediately.
     let retained = 0;
-    let budget = this.apocalypse ? (this.isMobileDevice ? 3 : 5) : Infinity;
+    let budget = this.isMobileDevice ? 3 : 5;
     for (const state of this.distantZombies) {
       const distanceSq = (state.x - x) ** 2 + (state.z - z) ** 2;
       if (distanceSq <= rangeSq) {
@@ -8084,7 +8087,9 @@ export class ApexOpenWorldEngine {
     const zombieCullDist = this.zombieRange + 40;
     // Reserve space before initiating an attack. Never delete a living
     // zombie or lose a victim to make room at the device limit.
-    const infectionLimit = this.isPhoneDevice ? 30 : this.formFactor === 'tablet' ? 54 : 72;
+    // A full Hard pack must still be able to bite civilians on a phone.
+    const infectionLimit = OUTBREAK_RULES.hard.group +
+      (this.isPhoneDevice ? 32 : this.populationTier === 'tablet' ? 56 : 88);
     let pendingBites = 0;
     for (const z of this.zombies) if (z.biteTargetId != null) pendingBites++;
     for (let i = this.zombies.length - 1; i >= 0; i--) {

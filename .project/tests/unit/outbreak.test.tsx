@@ -96,7 +96,8 @@ describe('City containment', () => {
     const infected = outbreakStatus('medium',player,0,1,[first],[],{damage:{at:()=>.5}});
     rerender(<OutbreakHud status={infected}/>);
     expect(screen.getByText('50% damage')).toBeTruthy();
-    const apocalypse = outbreakStatus('apocalypse',player,0,0,[first],[second],{initialPopulation:470});
+    expect(screen.getByText('1 infected in 1 city')).toBeTruthy();
+    const apocalypse = outbreakStatus('apocalypse',player,0,0,[first],[second],{initialPopulation:1000});
     rerender(<OutbreakHud status={apocalypse}/>);
     expect(screen.getByText('2 left')).toBeTruthy();
   });

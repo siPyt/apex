@@ -12,6 +12,8 @@ export interface CityDensityBudget {
   metroTrains: number;
 }
 
+// Including pedestrians, drivers and the opening Easy pack, these crowds
+// give the three worlds 1,000, 2,000 and 4,000 non-player characters.
 const CITY_DENSITY_BUDGETS: Record<DeviceTier, CityDensityBudget> = {
   phone: {
     roadVehicles: 24,
@@ -20,7 +22,7 @@ const CITY_DENSITY_BUDGETS: Record<DeviceTier, CityDensityBudget> = {
     initialPedestrians: 14,
     policeOfficers: 5,
     ambientVehicles: 400,
-    ambientPedestrians: 420,
+    ambientPedestrians: 940,
     highwayVehicles: 320,
     metroTrains: 12,
   },
@@ -31,7 +33,7 @@ const CITY_DENSITY_BUDGETS: Record<DeviceTier, CityDensityBudget> = {
     initialPedestrians: 28,
     policeOfficers: 7,
     ambientVehicles: 780,
-    ambientPedestrians: 820,
+    ambientPedestrians: 1896,
     highwayVehicles: 680,
     metroTrains: 18,
   },
@@ -42,7 +44,7 @@ const CITY_DENSITY_BUDGETS: Record<DeviceTier, CityDensityBudget> = {
     initialPedestrians: 52,
     policeOfficers: 10,
     ambientVehicles: 1450,
-    ambientPedestrians: 1550,
+    ambientPedestrians: 3828,
     highwayVehicles: 1500,
     metroTrains: 28,
   },

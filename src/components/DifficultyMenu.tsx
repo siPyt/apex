@@ -10,9 +10,9 @@ export interface Run {
 }
 
 const descriptions: Record<Difficulty, string> = {
-  easy: 'One random city. Stop the first outbreak.',
-  medium: 'Every other city starts infected.',
-  hard: 'Every city starts infected. Bites spread faster.',
+  easy: `${OUTBREAK_RULES.easy.group} zombies in one random city.`,
+  medium: `${OUTBREAK_RULES.medium.group} zombies in every other city.`,
+  hard: `${OUTBREAK_RULES.hard.group} zombies in every city. Faster spread.`,
   apocalypse: 'Clear the ruined cities. Zombies stay dead.',
 };
 
@@ -99,10 +99,11 @@ export function DifficultyMenu({ initial, onStart, onCancel }: {
 export function OutbreakHud({ status }: { status: OutbreakStatus }) {
   const { active, mode, remaining, target, carrierSeconds } = status;
   const km = (target?.distance ?? 0) / 1000;
+  const count = remaining.toLocaleString('en-US');
   return <div className="outbreak-hud">
     <strong>{OUTBREAK_RULES[mode].label}</strong>
     {target ? <>
-      <span>{mode === 'apocalypse' ? `${remaining} left` : `${active} ${active === 1 ? 'city' : 'cities'} at risk`}</span>
+      <span>{mode === 'apocalypse' ? `${count} left` : `${count} infected in ${active} ${active === 1 ? 'city' : 'cities'}`}</span>
       <span className="outbreak-range" title={target.city}>
         <i aria-hidden="true" style={{ transform: `rotate(${target.bearing}rad)` }}>&#8593;</i>
         {km >= 1 ? km.toFixed(1) + ' km' : target.distance + ' m'}

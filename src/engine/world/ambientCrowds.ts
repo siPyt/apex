@@ -465,12 +465,13 @@ export function buildAmbientCityCrowds(
 
   const dummy = new THREE.Object3D();
   const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
-  let frameParity = 0;
+  // Keep the local crowd smooth while sharing distant walkers across four updates.
+  let distantBatch = 0;
 
   const stepAndRender = (dt: number, px: number, py: number, pz: number) => {
     timeUniform.value += dt;
     const isInitPass = dt === 0;
-    if (!isInitPass) frameParity ^= 1;
+    if (!isInitPass) distantBatch = (distantBatch + 1) & 3;
     // Within 34m, foreground skinned Tripo/ReadyPlayerMe NPCs & police own the street view
     const hideRadiusSq = py < 95 ? 34 * 34 : 0;
     const nearUpdateRadiusSq = 420 * 420;
@@ -481,8 +482,8 @@ export function buildAmbientCityCrowds(
       const preDx = w.x - px;
       const preDz = w.z - pz;
       const isFar = !isInitPass && preDx * preDx + preDz * preDz > nearUpdateRadiusSq;
-      if (isFar && (i & 1) !== frameParity) continue;
-      const stepDt = isFar ? dt * 2 : dt;
+      if (isFar && (i & 3) !== distantBatch) continue;
+      const stepDt = isFar ? dt * 4 : dt;
 
       if (w.panicTimer > 0) {
         w.panicTimer = Math.max(0, w.panicTimer - stepDt);

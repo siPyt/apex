@@ -546,7 +546,7 @@ export const App: React.FC = () => {
                     {telemetry.outbreak.initialPopulation !== undefined && (
                       <span>{telemetry.outbreak.initialPopulation - telemetry.outbreak.remaining} of {telemetry.outbreak.initialPopulation} eliminated &middot; No respawns</span>
                     )}
-                    {run?.mode !== 'apocalypse' && <span>{telemetry.vitals.civiliansSaved} rescued &middot; {telemetry.outbreak.turned} turned &middot; {telemetry.outbreak.remaining} infected</span>}
+                    {run?.mode !== 'apocalypse' && <span>{telemetry.vitals.civiliansSaved} rescued &middot; {telemetry.outbreak.turned} turned</span>}
                   </div>
                 )}
                 <div className="pause-quality-block" role="group" aria-label="Graphics Quality">

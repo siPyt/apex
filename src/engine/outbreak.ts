@@ -5,9 +5,9 @@ export const DIFFICULTIES = ['easy', 'medium', 'hard', 'apocalypse'] as const;
 export type Difficulty = typeof DIFFICULTIES[number];
 
 export const OUTBREAK_RULES = {
-  easy:       { label: 'Easy',       group: 2,  threat: 1, exposureSeconds: 75, warningSeconds: 30, ruinSeconds: 480 },
-  medium:     { label: 'Medium',     group: 4,  threat: 2, exposureSeconds: 55, warningSeconds: 22, ruinSeconds: 360 },
-  hard:       { label: 'Hard',       group: 6,  threat: 3, exposureSeconds: 35, warningSeconds: 14, ruinSeconds: 240 },
+  easy:       { label: 'Easy',       group: 12, threat: 1, exposureSeconds: 75, warningSeconds: 30, ruinSeconds: 480 },
+  medium:     { label: 'Medium',     group: 24, threat: 2, exposureSeconds: 55, warningSeconds: 22, ruinSeconds: 360 },
+  hard:       { label: 'Hard',       group: 40, threat: 3, exposureSeconds: 35, warningSeconds: 14, ruinSeconds: 240 },
   apocalypse: { label: 'Apocalypse',            threat: 5, exposureSeconds: 0 },
 } as const;
 
@@ -28,6 +28,21 @@ export function outbreakSites(mode: Difficulty, roll = Math.random()): readonly 
 
 interface Location { x: number; z: number }
 type Streets = Pick<ViceCityEnvironment, 'getGroundHeightAt' | 'queryBuildingAt'>;
+
+export function* streetPositions(world: Streets, site: Pick<HordeSpawnConfig, 'id' | 'x' | 'z'>) {
+  // A sunflower spiral keeps bodies separated and reaches streets beyond
+  // obstructed intersections, including the airport terminal.
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  for (let i = 1; i <= 2400; i++) {
+    const radius = 1.75 * Math.sqrt(i);
+    const angle = i * goldenAngle + site.id;
+    const x = site.x + radius * Math.cos(angle);
+    const z = site.z + radius * Math.sin(angle);
+    const y = world.getGroundHeightAt(x, z, 0);
+    if (y < -.04 || world.queryBuildingAt(x, z, .8, y)) continue;
+    yield { hordeId: site.id, x, y, z };
+  }
+}
 
 /** Pick a walkable line to a real member of the opening pack. The nominal
  * centre can be inside a station, a plaza or even an airport terminal. */
