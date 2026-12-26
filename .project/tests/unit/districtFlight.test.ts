@@ -135,6 +135,28 @@ describe('Playable outer districts', () => {
     expect(paving.fragmentShader).toContain('100.');
   });
 
+  it('keeps the center of each landing pad clear and its lights in the rooftop group', () => {
+    const spec = DISTRICT_SITES.find(s => s.id === 'skyline-south')!;
+    const world = createSpatialColliderSolver();
+    const city = buildDistrict(spec, world, districtMaterials(), true);
+    const lights = city.mid.getObjectByName('Landing lights') as THREE.InstancedMesh;
+    const faces = city.root.getObjectByName('Buildings') as THREE.InstancedMesh;
+    const m = new THREE.Matrix4();
+    let pads = 0;
+    for (let i = 0; i < faces.count; i++) {
+      if (faces.geometry.getAttribute('roofType').getX(i) !== 1) continue;
+      pads++;
+      faces.getMatrixAt(i, m);
+      const a = m.elements;
+      const top = spec.streetY + a[13] + a[5] / 2;
+      expect(world.querySupportFloorAt(spec.x + a[12], spec.z + a[14], .42, top + .1)).toBeCloseTo(top, 3);
+      // The topmost collider on a vertical approach must be the deck itself.
+      expect(world.queryBuildingAt(spec.x + a[12], spec.z + a[14], .42)?.roofY).toBeCloseTo(top, 3);
+    }
+    expect(pads).toBeGreaterThan(0);
+    expect(lights.count).toBe(4 * pads);
+  });
+
   it('sets street lights along the curb with supports outside the driving lanes', () => {
     const spec = DISTRICT_SITES.find(s => s.id === 'skyline-south')!;
     const world = createSpatialColliderSolver();

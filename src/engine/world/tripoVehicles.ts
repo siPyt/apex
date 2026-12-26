@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { VisibleChildrenGroup } from './cityInstanceVisibility';
 import * as CANNON from 'cannon-es';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { getSharedVehicleGeometries, getSharedMergedVehicleDetailGeometry, getVehicleMetricSpec } from './vehicleModels';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { getGroundHeightAt } from './worldLayout';
 import { isMobileTouchGpu, PREFERRED_TEXTURE_ANISOTROPY } from './worldMaterials';
@@ -36,74 +37,67 @@ export interface TripoVehicleSpec {
 }
 
 const trafficShapes = new Map<TripoVehiclePresetKey, THREE.BufferGeometry>();
-const trafficPaint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
+const trafficPaint = new THREE.MeshStandardMaterial({
+  vertexColors: true, roughness: .34, metalness: .29,
+});
 
-/** One shared, single-draw silhouette for each distant fleet model. */
+/** Reuse the street fleet's contoured panels, inset windows, mirrors and
+ * grilles. Combine them with lighter wheels once for each traffic preset. */
 function trafficShape(spec: TripoVehicleSpec): THREE.Group {
-  const { key, targetHeightM: h } = spec;
-  // Leave room for both hubs and bumpers inside the full model's footprint.
-  const w = spec.targetWidthM - 0.14;
-  const d = spec.targetLengthM - 0.12;
+  const { key } = spec;
   let geometry = trafficShapes.get(key);
   if (!geometry) {
+    const kind = key.endsWith('bus') ? 'bus' : key === 'swat_cruiser' ? 'police'
+      : key.endsWith('suv') ? 'suv' : 'sedan';
+    const metric = getVehicleMetricSpec(kind);
+    const { bodyGeo, glassGeo } = getSharedVehicleGeometries(kind);
+    const paint = key === 'blue_city_bus' ? 0x267cb8 : key === 'hyundai_i10' ? 0xc53a29 :
+      key === 'mercedes_suv' || key === 'tofas_kartal' ? 0xc5c6bb : 0x272e3b;
     const parts: THREE.BufferGeometry[] = [];
-    const add = (geo: THREE.BufferGeometry, color: number, x: number, y: number, z: number) => {
-      const tint = new THREE.Color(color);
-      const colors = new Float32Array(geo.attributes.position.count * 3);
-      for (let i = 0; i < colors.length; i += 3) tint.toArray(colors, i);
-      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-      parts.push(geo.translate(x, y, z));
-    };
-    const bus = key.endsWith('bus');
-    const paint = key === 'blue_city_bus' ? 0x216da7 : key === 'hyundai_i10' ? 0xb33e33 :
-      key === 'mercedes_suv' || key === 'tofas_kartal' ? 0xbfc1bd : 0x202630;
-    const radius = bus ? 0.52 : 0.34;
-    const belt = h * (bus ? 0.49 : 0.61);
-    const cabD = d * (bus ? 0.97 : 0.62);
-    const cabZ = bus ? 0 : -d * 0.075;
-    const roofD = cabD * (bus ? 1 : 0.71);
-    const roofY = h - 0.09;
-    const glassH = roofY - belt;
-    const upper = new THREE.BoxGeometry(w * 0.96, glassH, cabD);
-    const vertices = upper.attributes.position;
-    // Sloped windscreens and a narrower roofline keep the outline at street distance.
-    for (let i = 0; i < vertices.count; i++) {
-      if (vertices.getY(i) > 0) {
-        vertices.setX(i, vertices.getX(i) * (bus ? 1 : 0.86));
-        vertices.setZ(i, vertices.getZ(i) * roofD / cabD);
+    function add(part: THREE.BufferGeometry, tint: number) {
+      const color = new THREE.Color(tint);
+      const count = part.attributes.position.count;
+      const original = part.attributes.color;
+      const values = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        values[i*3] = color.r * (original?.getX(i) ?? 1);
+        values[i*3+1] = color.g * (original?.getY(i) ?? 1);
+        values[i*3+2] = color.b * (original?.getZ(i) ?? 1);
       }
+      part.setAttribute('color', new THREE.BufferAttribute(values, 3));
+      part.deleteAttribute('uv');
+      parts.push(part);
     }
-    upper.computeVertexNormals();
-    add(new THREE.BoxGeometry(w, belt - 0.23, d), paint, 0, (belt + 0.23) / 2, 0);
-    add(upper, 0x385665, 0, belt + glassH / 2, cabZ);
-    add(new THREE.BoxGeometry(w * (bus ? 1 : 0.85), 0.12, roofD), paint, 0, h - 0.06, cabZ);
-    const trim = bus ? 0xcfd8dd : 0x191e26;
-    const pillars = bus ? 8 : 2;
-    for (let i = 0; i < pillars; i++) {
-      const z = cabZ + (i / (pillars - 1) - 0.5) * roofD * (bus ? 0.98 : 0.57);
-      add(new THREE.BoxGeometry(w * 0.965, glassH, 0.105), trim, 0, belt + glassH / 2, z);
-    }
-    add(new THREE.BoxGeometry(w + 0.025, bus ? 0.26 : 0.052, d + 0.025),
-      bus ? 0xebe4d8 : 0xb3bfcb, 0, belt * 0.86, 0);
-    add(new THREE.BoxGeometry(w * 0.52, 0.24, 0.055), 0x10171e, 0, belt * 0.61, d / 2);
+    add(bodyGeo.clone(), paint);
+    add(glassGeo.clone(), 0x6698b2);
+    add(getSharedMergedVehicleDetailGeometry(kind).clone(), 0xffffff);
+    const r = metric.wheelR;
     for (const side of [-1, 1]) {
-      add(new THREE.BoxGeometry(w * 0.19, 0.17, 0.06), 0xfff3ca, side * w * 0.37, belt * 0.6, d / 2);
-      add(new THREE.BoxGeometry(w * 0.17, 0.22, 0.06), 0xe52523, side * w * 0.39, belt * 0.66, -d / 2);
-      add(new THREE.BoxGeometry(w, 0.16, 0.12), 0x343e46, 0, 0.33, side * d / 2);
       for (const axle of [-1, 1]) {
-        // Stand the tires proud of the body so they remain visible from the side.
-        const z = axle * d * 0.32;
-        add(new THREE.CylinderGeometry(radius, radius, 0.24, 10).rotateZ(Math.PI / 2),
-          0x111418, side * (w / 2 - 0.071), radius, z);
-        add(new THREE.CylinderGeometry(radius * 0.58, radius * 0.58, 0.04, 8).rotateZ(Math.PI / 2),
-          0xb2bdc7, side * (w / 2 + 0.05), radius, z);
+        const z = axle * metric.length * metric.wheelBaseFrac;
+        const outer = metric.width * .495;
+        const tire = (radius: number, depth: number, edge: number) =>
+          new THREE.CylinderGeometry(radius, radius, depth, 14).rotateZ(Math.PI / 2)
+            .translate(side * (outer + edge - depth/2), r, z);
+        add(tire(r, metric.wheelW, 0), 0x12151a);
+        add(tire(r*.65, .05, .012), 0x9da8b4);
+        add(tire(r*.45, .04, .016), 0x363d4a);
+        add(tire(r*.21, .035, .021), 0xd8dce3);
       }
     }
     geometry = mergeGeometries(parts);
+    for (const part of parts) part.dispose();
+    geometry.computeBoundingBox();
+    const bounds = geometry.boundingBox!;
+    const size = bounds.getSize(new THREE.Vector3());
+    geometry.translate(-(bounds.min.x+bounds.max.x)/2, -bounds.min.y, -(bounds.min.z+bounds.max.z)/2);
+    geometry.scale(spec.targetWidthM/size.x, spec.targetHeightM/size.y, spec.targetLengthM/size.z);
     trafficShapes.set(key, geometry);
   }
   const group = new THREE.Group();
-  group.add(new THREE.Mesh(geometry, trafficPaint));
+  const body = new THREE.Mesh(geometry, trafficPaint);
+  body.castShadow = body.receiveShadow = true;
+  group.add(body);
   group.visible = false;
   return group;
 }

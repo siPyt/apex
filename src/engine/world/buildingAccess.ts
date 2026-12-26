@@ -27,6 +27,33 @@ export function supplyKey(site: BuildingSite, level: number): string {
   return `${site.cx}:${site.cz}:${level}`;
 }
 
+/** Cache candidates for indoor movement, walk-up prompts and the 165m radar.
+ * Register in construction order to preserve precedence where two rooms meet. */
+export class InteriorIndex {
+  private readonly cells = new Map<string, InteriorZone[]>();
+  private readonly empty: readonly InteriorZone[] = [];
+  private readonly size = 128;
+
+  add(zone: InteriorZone) {
+    const fromX = Math.min(zone.minX - 165, (zone.roofX ?? zone.cx) - 12);
+    const fromZ = Math.min(zone.minZ - 165, (zone.roofZ ?? zone.cz) - 12);
+    const toX = Math.max(zone.maxX + 165, (zone.roofX ?? zone.cx) + 12);
+    const toZ = Math.max(zone.maxZ + 165, (zone.roofZ ?? zone.cz) + 12);
+    for (let x = Math.floor(fromX / this.size); x <= Math.floor(toX / this.size); x++) {
+      for (let z = Math.floor(fromZ / this.size); z <= Math.floor(toZ / this.size); z++) {
+        const key = x + ':' + z;
+        const list = this.cells.get(key);
+        if (list) list.push(zone);
+        else this.cells.set(key, [zone]);
+      }
+    }
+  }
+
+  nearby(x: number, z: number) {
+    return this.cells.get(Math.floor(x / this.size) + ':' + Math.floor(z / this.size)) ?? this.empty;
+  }
+}
+
 /** Walk-in buildings keep their existing ground floor, counter and express roof lift. */
 export function upperFloors(zone: InteriorZone): BuildingSite | null {
   const floors = Math.floor((zone.roofY - zone.floorY) / 4.2);
@@ -68,6 +95,17 @@ export class BuildingDirectory {
 
   nearby(x: number, z: number): BuildingSite[] {
     return this.cells.get(`${Math.floor(x / this.size)}:${Math.floor(z / this.size)}`) ?? [];
+  }
+
+  *streetBuildings() {
+    const seen = new Set<BuildingSite>();
+    for (const cell of this.cells.values()) {
+      for (const site of cell) {
+        if (site.bounds.disabled || seen.has(site)) continue;
+        seen.add(site);
+        yield site.bounds;
+      }
+    }
   }
 
   /** Pick a sidewalk that actually resolves to this building's ground floor. */

@@ -1,3 +1,4 @@
+import { shadeCitySurface, type CitySunMap } from './citySunMap';
 import * as THREE from 'three';
 
 export function isMobileTouchGpu(): boolean {
@@ -351,7 +352,7 @@ export function createUltraHDCityGridPBR(): {
   return { albedo, roughness };
 }
 
-const sharedRoadWetnessUniform = { value: 0.28 };
+export const sharedRoadWetnessUniform = { value: 0.28 };
 export const sharedWorldTimeUniform = { value: 0.0 };
 export const sharedWindStrengthUniform = { value: 0.72 };
 export const sharedCityNightGlowUniform = { value: 0.48 };
@@ -391,7 +392,7 @@ export function setWorldSunDirection(dir: THREE.Vector3): void {
  * Preserves crisp photographic stone/concrete grain AND world-space normal bump across ALL roads,
  * curbs, sidewalks, and building plazas with gutter & perimeter Ambient Occlusion!
  */
-export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): THREE.MeshPhysicalMaterial {
+export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader, skyline?: CitySunMap): THREE.MeshPhysicalMaterial {
   const { diff: asphaltDiff, nor: asphaltNor, rough: asphaltRough } = getSharedDetailMaps(texLoader);
   const { albedo: roadOverlay, roughness: puddleRoughness } = createUltraHDCityGridPBR();
 
@@ -784,6 +785,8 @@ export function createWorldSpaceRoadMaterial(texLoader: THREE.TextureLoader): TH
          reflectedLight.indirectSpecular += citySheenCol * wetGlaze;
         `,
       );
+    if (skyline) shadeCitySurface(shader, skyline, 'vec3(vWorldRoadXZ.x, 0., vWorldRoadXZ.y)',
+      sharedSunDirectionUniform, sharedRoadWetnessUniform, sharedCityNightGlowUniform);
   };
 
   return mat;

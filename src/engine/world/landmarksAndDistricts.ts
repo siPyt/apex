@@ -1,3 +1,4 @@
+import type { CitySunMap } from './citySunMap';
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import type {
@@ -103,6 +104,7 @@ export function buildLandmarksAndDistricts(
   liftableAssets: LiftableWorldAsset[],
   rand: () => number,
   registerInterior?: (zone: import('../viceCityWorld').InteriorZone) => void,
+  skyline?: CitySunMap,
 ): DistrictBuildOutput {
   const dummy = new THREE.Object3D();
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
@@ -110,7 +112,7 @@ export function buildLandmarksAndDistricts(
   // ============================================================================
   // 1. MERGED WORLD-SPACE ASPHALT LANDMASSES (1 DRAW CALL FOR ALL 5 ISLANDS!)
   // ============================================================================
-  const roadMat = createWorldSpaceRoadMaterial(texLoader);
+  const roadMat = createWorldSpaceRoadMaterial(texLoader, skyline);
   const landGeos: THREE.BufferGeometry[] = [
     // East Vice Peninsula (Downtown, Midtown, North Beach, Ocean Drive, West Industrial, Vice Port)
     makeHorizontalRect(-358, 0, -240, 1400, 4480),

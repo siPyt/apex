@@ -1,3 +1,4 @@
+import { CitySunMap } from './world/citySunMap';
 import * as THREE from 'three';
 import { VisibleChildrenGroup } from './world/cityInstanceVisibility';
 import * as CANNON from 'cannon-es';
@@ -53,7 +54,7 @@ export {
 export type { WorldBounds, HordeSpawnConfig };
 
 import type { InteriorTheme } from './world/uniqueLandmarksAndInteriors';
-import { BuildingDirectory, type BuildingAccess } from './world/buildingAccess';
+import { BuildingDirectory, InteriorIndex, type BuildingAccess } from './world/buildingAccess';
 
 export interface InteriorZone {
   minX: number;
@@ -225,7 +226,9 @@ export interface ViceCityEnvironment {
   destructibles: DestructibleProp[];
   liftableAssets: LiftableWorldAsset[];
   interiorZones: InteriorZone[];
+  interiors: InteriorIndex;
   buildings: BuildingDirectory;
+  streetSun: CitySunMap;
   roadAvenuesX: number[];
   roadAvenuesZ: number[];
   queryBuildingAt: (x: number, z: number, pad?: number, actorFootY?: number) => BuildingCollider | null;
@@ -544,14 +547,15 @@ export function* buildViceCityWorldStages(
   const destructibles: DestructibleProp[] = [];
   const liftableAssets: LiftableWorldAsset[] = [];
   const interiorZones: InteriorZone[] = [];
+  const interiors = new InteriorIndex();
 
   const registerInterior = (z: InteriorZone) => {
     interiorZones.push(z);
+    interiors.add(z);
   };
 
   const queryInteriorAt = (x: number, y: number, z: number): InteriorZone | null => {
-    for (let i = 0; i < interiorZones.length; i++) {
-      const zone = interiorZones[i];
+    for (const zone of interiors.nearby(x, z)) {
       if (
         y >= zone.floorY - 0.5 &&
         y < zone.ceilY - 0.1 &&
@@ -682,6 +686,7 @@ export function* buildViceCityWorldStages(
   yield 'BUILDING CITY DISTRICTS';
 
   // 5. Build All Landmasses, Bridges, Highways, Supertalls, Art-Deco Hotels, Suburbs, Port & Marina
+  const streetSun = new CitySunMap(5600, isMobileTouchGpu() ? 1024 : 1536);
   const districtOut = buildLandmarksAndDistricts(
     scene,
     physicsWorld,
@@ -691,6 +696,7 @@ export function* buildViceCityWorldStages(
     liftableAssets,
     rand,
     registerInterior,
+    streetSun,
   );
   yield 'FURNISHING STREETS';
 
@@ -755,6 +761,8 @@ export function* buildViceCityWorldStages(
 
   return {
     waterNormals,
+    streetSun,
+    interiors,
     yachts: districtOut.yachts,
     skywayTrains: districtOut.skywayTrains,
     cityDrones: districtOut.cityDrones,

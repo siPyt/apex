@@ -1,3 +1,4 @@
+import { SUN_BEARING, HIGH_SUN, LOW_SUN } from './world/citySunMap';
 import * as THREE from 'three';
 import { createCoastalSky } from './coastalSky';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
@@ -7,8 +8,8 @@ import {
   setWorldSunDirection,
 } from './world/worldMaterials';
 
-export const LEONIDA_SUN_ELEVATION_DEG = 15;
-export const LEONIDA_SUN_AZIMUTH_DEG = 151;
+export const LEONIDA_SUN_ELEVATION_DEG = LOW_SUN;
+export const LEONIDA_SUN_AZIMUTH_DEG = SUN_BEARING;
 
 export type LeonidaAtmosphereMode = 'sunset' | 'night' | 'noon';
 
@@ -229,7 +230,7 @@ export function createLeonidaAtmosphereController(
     ambientLight?: THREE.AmbientLight,
     bounceLight?: THREE.DirectionalLight,
   ): THREE.Vector3 => {
-    const elev = mode === 'noon' ? 48.0 : mode === 'night' ? 18.0 : LEONIDA_SUN_ELEVATION_DEG;
+    const elev = mode === 'noon' ? HIGH_SUN : mode === 'night' ? 18.0 : LEONIDA_SUN_ELEVATION_DEG;
     const azim = mode === 'night' ? 155 : LEONIDA_SUN_AZIMUTH_DEG;
     getLeonidaSunDirection(sunDirection, elev, azim);
     setWorldSunDirection(sunDirection);

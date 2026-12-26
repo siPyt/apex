@@ -3632,6 +3632,7 @@ function mountTripoGlbOnApexSkeleton(
   cloned: THREE.Object3D,
   skeleton: THREE.Skeleton,
   options: TripoHumanMountOptions = {},
+  prepared?: THREE.BufferGeometry[],
 ): boolean {
   const tripoScene = tripoGltf.scene.clone(true);
   tripoScene.updateMatrixWorld(true);
@@ -3851,9 +3852,7 @@ function mountTripoGlbOnApexSkeleton(
   let mountedCount = 0;
   const invCloneMat = new THREE.Matrix4().copy(cloned.matrixWorld).invert();
 
-  tripoScene.traverse((obj) => {
-    if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
-    if (options.meshName && obj.name !== options.meshName) return;
+  const prepareGeometry = (obj: THREE.Mesh) => {
     const g = obj.geometry.clone();
     g.applyMatrix4(obj.matrixWorld);
 
@@ -4164,6 +4163,17 @@ function mountTripoGlbOnApexSkeleton(
     g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
     g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
     g.computeVertexNormals();
+    return g;
+  };
+
+  let part = 0;
+  tripoScene.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || !obj.geometry) return;
+    if (options.meshName && obj.name !== options.meshName) return;
+    const index = part++;
+    const g = prepared?.[index] ?? prepareGeometry(obj);
+    if (!g) return;
+    if (prepared) prepared[index] = g;
 
     // Clone material, boost PBR grazing rim/micro-relief so dark armor & uniforms show crisp muscle/fold detail in shade,
     // and scrub any red Batman chest insignia (`|x| < 0.15, y ∈ [1.18, 1.46], z > 0.03`) into dark gunmetal!
@@ -5127,6 +5137,10 @@ const hpBgMat = new THREE.MeshBasicMaterial({ color: 0x090910, side: THREE.Doubl
  * Builds an upright, anatomically realistic 35,000-triangle Vicious Zombie (`readyplayer.me.glb`)
  * driven by our calibrated bone-space quaternion solver + animated snarling jaw morphs!
  */
+// A sculpt can be worn by several sizes of infected. Only the immutable
+// mesh data is shared. Each spawn binds its own bones and damage material.
+const infectedMeshes = new WeakMap<GLTF, WeakMap<GLTF, THREE.BufferGeometry[]>>();
+
 export function buildRealZombie(
   readyPlayerGltf: GLTF,
   archetype: ZombieArchetype,
@@ -5327,7 +5341,18 @@ export function buildRealZombie(
 
   const mountedHead = cloned.getObjectByName('Wolf3D_Head') as THREE.SkinnedMesh | null;
   if (tripoGltf && mountedHead?.skeleton) {
-    const mounted = mountTripoGlbOnApexSkeleton(tripoGltf, cloned, mountedHead.skeleton);
+    let skins = infectedMeshes.get(readyPlayerGltf);
+    if (!skins) infectedMeshes.set(readyPlayerGltf, skins = new WeakMap());
+    let parts = skins.get(tripoGltf);
+    if (!parts) skins.set(tripoGltf, parts = []);
+    // Compute weights in the source rig's bind space, before applying the
+    // character's height and build. Traversal order is fixed for a given GLB.
+    const size = cloned.scale.clone();
+    cloned.scale.setScalar(1);
+    cloned.updateMatrixWorld(true);
+    const mounted = mountTripoGlbOnApexSkeleton(tripoGltf, cloned, mountedHead.skeleton, {}, parts);
+    cloned.scale.copy(size);
+    cloned.updateMatrixWorld(true);
     if (mounted) {
       bones = calibrateHumanSkeleton(cloned);
       cloned.traverse((obj) => {

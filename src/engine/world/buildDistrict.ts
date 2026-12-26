@@ -1,8 +1,9 @@
+import { CitySunMap, type Massing } from './citySunMap';
 import * as THREE from 'three';
 import type { ViceCityEnvironment } from '../viceCityWorld';
 import { BLOCK, districtRadius, type ImportedDistrictSpec } from './importedDistricts';
 import { planDistrict } from './districtBlocks';
-import { districtFacade, districtPaving } from './districtMaterials';
+import { districtFacade, districtGarden, districtPaving, PARK_TREES } from './districtMaterials';
 import { createStorefrontGlass, towerSign } from './storefront';
 
 type DistrictWorld = Pick<ViceCityEnvironment, 'registerCollider' | 'buildings'>;
@@ -12,20 +13,25 @@ class Instances {
   private readonly transforms: THREE.Matrix4[] = [];
   private readonly colors: number[] = [];
   private readonly styles: number[] = [];
+  private readonly roofTypes: number[] = [];
 
   add(x: number, y: number, z: number, w: number, h: number, d: number, color: number,
-    style = 0, yaw = 0, tilt = 0) {
+    style = 0, yaw = 0, tilt = 0, roofType = 0) {
     const matrix = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(0, yaw, tilt, 'YXZ'));
     matrix.scale(new THREE.Vector3(w,h,d)).setPosition(x,y,z);
     this.transforms.push(matrix);
     this.colors.push(color);
     this.styles.push(style);
+    this.roofTypes.push(roofType);
   }
 
   draw(group: THREE.Group, geometry: THREE.BufferGeometry, material: THREE.Material,
     name: string, cast = false, facade = false) {
     if (!this.transforms.length) return;
-    if (facade) geometry.setAttribute('style', new THREE.InstancedBufferAttribute(new Float32Array(this.styles),1));
+    if (facade) {
+      geometry.setAttribute('style', new THREE.InstancedBufferAttribute(new Float32Array(this.styles),1));
+      geometry.setAttribute('roofType', new THREE.InstancedBufferAttribute(new Float32Array(this.roofTypes),1));
+    }
     const mesh = new THREE.InstancedMesh(geometry,material,this.transforms.length);
     mesh.name = name;
     const color = new THREE.Color();
@@ -46,11 +52,36 @@ export function districtMaterials() {
     trim: new THREE.MeshStandardMaterial({roughness: 0.76, metalness: 0.07}),
     lamps: new THREE.MeshBasicMaterial({ toneMapped: false }),
     lobby: createStorefrontGlass(true),
+    displays: createStorefrontGlass(false),
+    cafe: towerSign('Casa Palma') ?? new THREE.MeshBasicMaterial(),
+    hotel: towerSign('The Mariner') ?? new THREE.MeshBasicMaterial(),
+    workshop: towerSign('Foundry') ?? new THREE.MeshBasicMaterial(),
     residential: towerSign('Residences') ?? new THREE.MeshBasicMaterial(),
     commercial: towerSign('Exchange') ?? new THREE.MeshBasicMaterial(),
     market: towerSign('Market') ?? new THREE.MeshBasicMaterial(),
+    canopy: new THREE.MeshLambertMaterial({vertexColors:true}),
     leaves: new THREE.MeshLambertMaterial({side: THREE.DoubleSide}),
   };
+}
+
+/** Perturb each unique position consistently so adjacent faces stay joined.
+ * Keep the smooth normals and shade the lower branches inside the crown. */
+function canopyGeometry(dense: boolean) {
+  const geometry = new THREE.IcosahedronGeometry(1, dense ? 1 : 0);
+  const points = geometry.getAttribute('position');
+  const colors = new Float32Array(points.count*3);
+  for (let i=0; i<points.count; i++) {
+    const x = points.getX(i), y = points.getY(i), z = points.getZ(i);
+    const edge = Math.sin(x*16 + z*3) * Math.cos(y*12 - z*7);
+    const r = 1 + .15*edge + .085*Math.sin(z*13+y*6);
+    points.setXYZ(i,x*r,y*r,z*r);
+    const light = .77 + .39*y + .18*edge;
+    colors[3*i] = light*(1+.17*y);
+    colors[3*i+1] = light;
+    colors[3*i+2] = light*.9;
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors,3));
+  return geometry;
 }
 
 function coolingTower(x: number, z: number, radius: number, height: number, root: THREE.Group,
@@ -83,13 +114,20 @@ export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
   root.add(mid,street);
   const half = districtRadius(spec) + 22;
   const base = new THREE.BoxGeometry(half*2, 2, half*2).translate(0,-1,0);
-  const paving = new THREE.Mesh(base,materials.paving);
+  const sunMap = new CitySunMap(half * 2, dense ? 448 : 256);
+  const massing: Massing[] = [];
+  const paving = new THREE.Mesh(base, districtPaving(sunMap));
   paving.receiveShadow = true;
   root.add(paving);
   const towers = new Instances(), roofs = new Instances(), trim = new Instances(), entrances = new Instances();
   const trees = new Instances(), trunks = new Instances(), fronds = new Instances();
   const lawns = new Instances(), tanks = new Instances(), lamps = new Instances();
-  const signs = { commercial: new Instances(), residential: new Instances(), market: new Instances() };
+  const roofLights = new Instances();
+  const displays = new Instances();
+  const signs = {
+    commercial: new Instances(), residential: new Instances(), market: new Instances(),
+    hotel: new Instances(), cafe: new Instances(), workshop: new Instances(),
+  };
   const {plots, parks} = planDistrict(spec,dense);
   const placed: typeof plots = [];
   const market = spec.asset === 'urban';
@@ -110,7 +148,7 @@ export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
     } else {
       // Stagger the crowns so the street trees have individual silhouettes.
       const lean = Math.cos(x + z) * 1.35;
-      trees.add(x,h,z,3.1,h*.63,3.1, h>5.3 ? 0x547445 : 0x324f35);
+      trees.add(x,h,z,3.1,h*.63,3.1, h>5.3 ? 0x547445 : 0x324f35,0,lean);
       trees.add(x+lean,h*.81,z+1.45,2.38,h*.38,2.25,0x456835);
       trees.add(x-lean,h*.92,z-1.5,2.35,h*.46,2.2,0x66894a);
     }
@@ -121,6 +159,9 @@ export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
     const plot = bounds(x,z,w,d,top);
     if (world.buildings.overlaps(plot.minX,plot.maxX,plot.minZ,plot.maxZ)) continue;
     placed.push(p);
+    const inset = p.setback;
+    if (p.podium) massing.push({ minX: x-w/2, maxX: x+w/2, minZ: z-d/2, maxZ: z+d/2, roofY: p.podium*4.2 });
+    massing.push({ minX: x-w/2+inset, maxX: x+w/2-inset, minZ: z-d/2+inset, maxZ: z+d/2-inset, roofY: top });
     if (p.crown === 'plant') {
       const r = Math.min(w,d)/2;
       coolingTower(x,z,r,top,root,materials.trim);
@@ -141,7 +182,12 @@ export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
       // do not fight for the same depth when viewed from a moving camera.
       roofs.add(x,podium-.58,z,w+.6,.52,d+.6,ivory);
     }
-    towers.add(x,(top+podium)/2,z,tw,top-podium,td,p.tint,p.style);
+    const variant = Math.abs(Math.floor(x*2 + z*3 + p.floors*7)) % 7;
+    const pad = !p.crown && !market && p.floors >= 9 && Math.min(tw,td) >= 23 &&
+      !(spec.asset === 'newYork' && p.floors > 26) && variant <= 1;
+    const terrace = !market && !p.crown && !pad && Math.min(tw,td) >= 18 &&
+      (p.use === 'Hotel' || p.use === 'Apartments' || variant === 4);
+    towers.add(x,(top+podium)/2,z,tw,top-podium,td,p.tint,p.style,0,0,pad ? 1 : terrace ? 2 : 0);
     // Keep the lift landing beside the core, clear of roof equipment and masts.
     world.registerCollider({...plot,roofY:spec.streetY+(podium||top),access:{
       use:p.use,streetY:spec.streetY,topY:spec.streetY+top+(market ? 2.12 : 0),roofX:p.x,roofZ:p.z+td*.36,
@@ -165,6 +211,26 @@ export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
           roofs.add(x+side*tw*.49,(top+podium)/2,z+sign*td*.49,1.6,top-podium,1.6,0xabc3cf);
         }
       }
+    } else if (pad) {
+      // Keep the entire landing circle unobstructed. Perimeter lights are
+      // recessed into the deck, beyond the roof lift and the circle.
+      for (const a of [-1, 1]) for (const b of [-1, 1]) {
+        roofLights.add(x+a*tw*.42,top+.06,z+b*td*.42,.45,.12,.45,0xff613e);
+      }
+    } else if (terrace) {
+      for (const side of [-1, 1]) {
+        const px = x + side * tw * .35;
+        const pz = z - td * .14;
+        const length = td * .49;
+        roofs.add(px,top+.31,pz,2,.62,length,0xd4c4a8);
+        roofs.add(px,top+.87,pz,1.8,.66,length-.22,0x487346);
+        world.registerCollider({...bounds(px,pz,2,length,top+1.2),minY:spec.streetY+top});
+        for (const row of [-1, 1]) {
+          const seatZ = pz+row*length*.26;
+          trim.add(px-side*1.47,top+.27,seatZ,.77,.54,2.35,0x9e6a42);
+          world.registerCollider({...bounds(px-side*1.47,seatZ,.77,2.35,top+.54),minY:spec.streetY+top});
+        }
+      }
     } else if (market) {
       // Paired eaves and a shallow ridged metal roof over each street shop.
       for (const dir of [-1,1]) {
@@ -175,13 +241,14 @@ export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
         world.registerCollider({...roof,minY:spec.streetY+top});
       }
     } else {
-      const rh = p.floors > 14 ? 4.8 : 2.6;
+      const rh = (p.floors > 14 ? 3.2 : 1.8) + variant*.33;
       const rw = Math.min(13,tw*.33), rd = Math.min(11,td*.25);
-      roofs.add(x,top+rh/2,z-td*.13,rw,rh,rd,p.style===0 ? 0x80969d : 0xb0aaa0);
-      world.registerCollider({...bounds(x,z-td*.13,rw,rd,top+rh),minY:spec.streetY+top});
-      roofs.add(x,top+rh-.39,z-td*.13,rw+.42,.28,rd+.42,roofMetal);
+      const coreX = x + (variant % 3 - 1) * tw * .2;
+      roofs.add(coreX,top+rh/2,z-td*.13,rw,rh,rd,p.style===0 ? 0x80969d : 0xb0aaa0);
+      world.registerCollider({...bounds(coreX,z-td*.13,rw,rd,top+rh),minY:spec.streetY+top});
+      roofs.add(coreX,top+rh-.39,z-td*.13,rw+.42,.28,rd+.42,roofMetal);
       for(let j=-1; j<=1; j++) {
-        trim.add(x+j*rw*.25,top+rh+.26,z-td*.13,rw*.2,.52,rd*.66,0x424f54);
+        trim.add(coreX+j*rw*.25,top+rh+.26,z-td*.13,rw*.2,.52,rd*.66,0x424f54);
       }
     }
     if(p.floors>10 && p.style!==0) {
@@ -191,8 +258,9 @@ export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
       for(const sign of [-1,1]) for(const i of [-.38, .38])
         trim.add(x+i*tw,(top+podium)/2,z+sign*td*.5,.46,top-podium,.84,0xb4c6cf);
     }
-    const signage = p.use==='Apartments' || p.use==='Hotel' ? signs.residential :
-      p.use==='Cafe' || market ? signs.market : signs.commercial;
+    const signage = p.use === 'Apartments' ? signs.residential : p.use === 'Hotel' ? signs.hotel :
+      p.use === 'Workshop' ? signs.workshop : p.use === 'Cafe' ?
+        (variant < 4 ? signs.market : signs.cafe) : signs.commercial;
     const awning = market ? (p.floors===1 ? 0xb04230 : 0x306661) : palms ? 0x328985 : 0x304450;
     for (const sign of [-1,1]) {
       const face = z+sign*d/2;
@@ -210,8 +278,17 @@ export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
       }
       trim.add(x,3.12,face+sign*1.93,market?w-.15:8.4,.085,.1,0xfadc9c);
       entrances.add(x,1.54,face+sign*.055,4.6,3.08,.095,0xffffff);
-      if (market) {
-        for (const offset of [-6.5,6.5]) entrances.add(x+offset,1.51,face+sign*.05,5.6,2.95,.09,0xffffff);
+      // Glazed display bays flank each actual entrance. Leave the middle
+      // five metres open to foot traffic, even on compact market lots.
+      const count = Math.max(1, Math.floor((w-6)/12));
+      const bayWidth = (w/2-3.05)/count;
+      for (const side of [-1,1]) {
+        for (let i=0; i<count; i++) {
+          const px = x + side * (2.78 + (i+.5)*bayWidth);
+          displays.add(px,1.58,face+sign*.14,bayWidth-.16,2.79,1,0xffffff,0,sign>0 ? 0 : Math.PI);
+          trim.add(px, .14, face+sign*.13, bayWidth, .28, .35, roofMetal);
+          trim.add(px+side*bayWidth*.5,1.63,face+sign*.11,.19,3.26,.38,0x475159);
+        }
       }
     }
     if (palms && p.width > 28) {
@@ -239,9 +316,12 @@ export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
     }
     for(const i of [-1,1]) for(const j of [-1,1]) {
       lawns.add(x+i*20,.04,z+j*20,36,.08,36,pool ? 0x438c97 : 0x719359);
-      tree(x+i*37,z+j*36,palms);
-      tree(x+i*12,z+j*37,palms);
-      if(!pool) tree(x+i*28,z+j*13,false);
+      for (let n=0; n<PARK_TREES.length; n++) {
+        const lawnTree = n === PARK_TREES.length-1;
+        if (pool && lawnTree) continue;
+        const [dx,dz] = PARK_TREES[n];
+        tree(x+i*dx,z+j*dz,!lawnTree && palms);
+      }
     }
   }
   // Two opposing street lamps per block share the street detail range.
@@ -280,18 +360,21 @@ export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
     g.setAttribute('position',new THREE.Float32BufferAttribute(cablePoints,3));
     street.add(new THREE.LineSegments(g,new THREE.LineBasicMaterial({color:0x352e2a})));
   }
-  towers.draw(root,new THREE.BoxGeometry(),materials.facade,'Buildings',true,true);
+  sunMap.bake(massing);
+  towers.draw(root,new THREE.BoxGeometry(),districtFacade(sunMap),'Buildings',true,true);
   roofs.draw(mid,new THREE.BoxGeometry(),materials.trim,'Rooftops',true);
-  lawns.draw(mid,new THREE.BoxGeometry(),materials.trim,'Gardens');
+  lawns.draw(mid,new THREE.BoxGeometry(),districtGarden(sunMap),'Gardens');
   tanks.draw(mid,new THREE.CylinderGeometry(1,1,1,12),materials.trim,'Tanks');
   trim.draw(street,new THREE.BoxGeometry(),materials.trim,'Awnings and balconies');
+  roofLights.draw(mid,new THREE.BoxGeometry(),materials.lamps,'Landing lights');
   lamps.draw(street,new THREE.BoxGeometry(),materials.lamps,'Street lights');
   entrances.draw(street,new THREE.BoxGeometry(),materials.lobby,'Street entrances');
-  for (const type of ['commercial','residential','market'] as const)
+  displays.draw(street,new THREE.PlaneGeometry(),materials.displays,'Shop windows');
+  for (const type of ['commercial','residential','market','hotel','cafe','workshop'] as const)
     signs[type].draw(street,new THREE.PlaneGeometry(),materials[type],'Entrance signs');
-  trunks.draw(mid,new THREE.BoxGeometry(),materials.trim,'Tree trunks');
-  trees.draw(mid,new THREE.IcosahedronGeometry(1,0),materials.leaves,'Trees');
+  trunks.draw(mid,new THREE.CylinderGeometry(.36,.68,1,6,1,true),materials.trim,'Tree trunks');
+  trees.draw(mid,canopyGeometry(dense),materials.canopy,'Trees');
   fronds.draw(mid,new THREE.OctahedronGeometry(1),materials.leaves,'Palms');
   const map = {x:spec.x, z:spec.z, half, block:BLOCK, plots:placed, parks};
-  return {root,mid,street,map,x:spec.x,z:spec.z,footprint:half*2};
+  return {root,mid,street,map,sunMap,x:spec.x,z:spec.z,footprint:half*2};
 }

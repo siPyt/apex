@@ -120,6 +120,7 @@ import { CONTACT_PHASE, SuperPunch, samplePunch } from './superPunch';
 import { SuperPunchEffect } from './superPunchEffect';
 import { ApexGait } from './apexGait';
 import { CityInstanceVisibility, VisibleChildrenGroup } from './world/cityInstanceVisibility';
+import { FollowMotion, cameraKick, groundFov } from './followMotion';
 import { BOOST_SPEED, JOG_SPEED, chaseYaw, driveSpeed, driveYawRate, groundStride } from './playerMotion';
 import {
   findCorridorAt,
@@ -428,7 +429,6 @@ export class ApexOpenWorldEngine {
   private parkedAssetGrid = new Map<number, LiftableWorldAsset[]>();
   private liftableAssetGrid = new Map<number, LiftableWorldAsset[]>();
   private destructibleGrid = new Map<number, DestructibleProp[]>();
-  private walkInDoors: DestructibleProp[] = [];
   private resizeObserver: ResizeObserver | null = null;
   private animTick = 0;
 
@@ -521,6 +521,10 @@ export class ApexOpenWorldEngine {
   private camPitch = 0.09;
   private camZoom = 1.0;
   private cameraShake = 0;
+  private readonly follow = new FollowMotion();
+  private streetElapsed = 0;
+  private readonly reduceMotion = typeof window !== 'undefined' &&
+    !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
   private isFlying = false;
   private heroPivotPitch = 0;
@@ -937,11 +941,7 @@ export class ApexOpenWorldEngine {
       bucket.push(a);
     }
     this.destructibleGrid.clear();
-    this.walkInDoors = [];
     for (const d of this.worldEnv.destructibles) {
-      if (d.kind === 'glass_door' || d.kind === 'door' || d.kind === 'rollup_door') {
-        this.walkInDoors.push(d);
-      }
       const gx = Math.floor(d.x / 32);
       const gz = Math.floor(d.z / 32);
       const key = ((gx + 2048) << 12) ^ (gz + 2048);
@@ -1149,7 +1149,10 @@ export class ApexOpenWorldEngine {
                 if (root && this.openingPhase === 'compiling') this.openingAdditions.push(root);
               });
             }
-            this.pendingSpawnQueue.push(() => { this.buildingsPlaced = true; });
+            this.pendingSpawnQueue.push(() => {
+              this.worldEnv.streetSun.bake(this.worldEnv.buildings.streetBuildings());
+              this.buildingsPlaced = true;
+            });
           },
         },
         this.populationTier,
@@ -2179,8 +2182,7 @@ export class ApexOpenWorldEngine {
       return { kind: 'enter', site, prompt: `[Q] Enter ${site.use}` };
     }
     let facade: InteriorZone | undefined;
-    for (let i = 0; i < this.worldEnv.interiorZones.length; i++) {
-      const z = this.worldEnv.interiorZones[i];
+    for (const z of this.worldEnv.interiors.nearby(x, playerZ)) {
       if (!this.isFlying && Math.abs(y - z.floorY) < 1.2 &&
           x > z.minX - 5 && x < z.maxX + 5 && playerZ > z.minZ - 5 && playerZ < z.maxZ + 5) {
         const door = doorway(z);
@@ -4652,8 +4654,17 @@ export class ApexOpenWorldEngine {
     this.camera.updateMatrixWorld();
     this.actorProjection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
     this.actorFrustum.setFromProjectionMatrix(this.actorProjection);
-    this.updateCivilians(dt);
-    this.updateRovingHordesAndZombies(dt);
+    // No character rig is visible from this height. Keep the simulation
+    // clock advancing and resume full rate well before a boosted descent.
+    const highAboveCity = aboveTraffic && this.loadReadyEmitted &&
+      this.playerPos.y - (districtAt(this.playerPos.x, this.playerPos.z)?.streetY ?? 0) > 260 &&
+      !this.zombies.some(z => (z.deathFlightTimer ?? 0) > 0);
+    this.streetElapsed += dt;
+    if (!highAboveCity || this.streetElapsed >= .06) {
+      this.updateCivilians(this.streetElapsed);
+      this.updateRovingHordesAndZombies(this.streetElapsed);
+      this.streetElapsed = 0;
+    }
     this.updateFlamingos(dt);
     this.updateVFX(dt);
     this.lightning.update(dt);
@@ -4858,6 +4869,24 @@ export class ApexOpenWorldEngine {
     }
   }
 
+  private openNearbyDoors(): void {
+    const { x, y, z } = this.playerPos;
+    for (let gx = Math.floor((x-3.4)/32); gx <= Math.floor((x+3.4)/32); gx++) {
+      for (let gz = Math.floor((z-3.4)/32); gz <= Math.floor((z+3.4)/32); gz++) {
+        const props = this.destructibleGrid.get(((gx+2048)<<12) ^ (gz+2048));
+        if (!props) continue;
+        for (const prop of props) {
+          if (prop.broken || y > prop.collider.roofY + .6) continue;
+          if (prop.kind !== 'glass_door' && prop.kind !== 'door' && prop.kind !== 'rollup_door') continue;
+          if ((prop.x-x)**2 + (prop.z-z)**2 >= 11.5) continue;
+          prop.broken = true;
+          prop.collider.disabled = true;
+          prop.hideInstance();
+        }
+      }
+    }
+  }
+
   private updatePlayerAndFlight(dt: number): void {
     this.primaryCooldown = Math.max(0, this.primaryCooldown - dt);
     this.slamCooldown = Math.max(0, this.slamCooldown - dt);
@@ -4900,17 +4929,7 @@ export class ApexOpenWorldEngine {
     }
 
     // Automatically swing open walk-in doors (storefronts, hotel lobbies, clubs, banks, hospitals) on approach.
-    if (!this.floor) for (const prop of this.walkInDoors) {
-      if (prop.broken) continue;
-      if (this.playerPos.y > prop.collider.roofY + 0.6) continue;
-      const dx = prop.x - this.playerPos.x;
-      const dz = prop.z - this.playerPos.z;
-      if (dx * dx + dz * dz < 11.5) {
-        prop.broken = true;
-        prop.collider.disabled = true;
-        prop.hideInstance();
-      }
-    }
+    if (!this.floor) this.openNearbyDoors();
 
     let moveForward = -this.mobileMove.y;
     let moveRight = this.mobileMove.x;
@@ -5612,7 +5631,7 @@ export class ApexOpenWorldEngine {
     const connected = contact && this.resolvePunch();
     const strike = this.punch.active ? samplePunch(this.punch.phase) : undefined;
     if (connected) {
-      this.punchFovKick = 6;
+      this.punchFovKick = this.reduceMotion ? 0 : 4.2;
       this.cameraShake = Math.max(this.cameraShake, 0.15);
     }
     this.hero.root.position.copy(this.playerPos);
@@ -5647,11 +5666,7 @@ export class ApexOpenWorldEngine {
         ? THREE.MathUtils.smoothstep(totalSpeed, 22, 52) * 0.72 +
           THREE.MathUtils.smoothstep(totalSpeed, 55, 125) * 0.28
         : 0.0;
-    this.machPoseBlend = THREE.MathUtils.lerp(
-      this.machPoseBlend,
-      aeroCruiseTarget,
-      Math.min(1, dt * 6.5),
-    );
+    this.machPoseBlend = THREE.MathUtils.damp(this.machPoseBlend, aeroCruiseTarget, 7, dt);
     const m = this.machPoseBlend;
 
     // Smooth banking roll when turning in flight or sprinting sharply
@@ -5663,7 +5678,7 @@ export class ApexOpenWorldEngine {
     const targetBank = this.isFlying
       ? THREE.MathUtils.clamp(turnRate * 0.15 * Math.min(1, 0.35 + totalSpeed / 28), -0.58, 0.58)
       : THREE.MathUtils.clamp(turnRate * 0.045 * Math.min(1, horizSpeed / 14), -0.16, 0.16);
-    this.bankRoll = THREE.MathUtils.lerp(this.bankRoll, targetBank, Math.min(1, dt * 8));
+    this.bankRoll = THREE.MathUtils.damp(this.bankRoll, targetBank, 8.5, dt);
 
     const applyPivotPitchAndBank = (pitchRad: number, bankRad: number): void => {
       this.heroPivotPitch = pitchRad;
@@ -8709,8 +8724,15 @@ export class ApexOpenWorldEngine {
       }
     }
     this.punchFovKick = THREE.MathUtils.damp(this.punchFovKick, 0, 10, dt);
-    const boosting =
-      this.isBoosting || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    const horizontalSpeed = Math.hypot(this.playerVel.x, this.playerVel.z);
+    const onFoot = !this.drivingVehicle && !this.isFlying && !this.heldVehicle && !this.floor;
+    const landing = this.landingTimer > 0 ? this.landingImpact * Math.sin(this.landingTimer * Math.PI / .24) : 0;
+    this.follow.step(dt, horizontalSpeed, this.heroAnimPhase, this.bankRoll,
+      onFoot && this.wasGrounded && !this.reduceMotion, this.isFlying, this.reduceMotion ? 0 : landing,
+      this.drivingVehicle?.suspRoll ?? 0);
+    const recoil = cameraKick(this.elapsedTotal, this.reduceMotion ? 0 : this.cameraShake,
+      this.punch.hand * this.punchFovKick / 4.2);
+    this.cameraShake = Math.max(0, Math.min(1, this.cameraShake) - dt * 2.8);
     const driveRatio = this.drivingVehicle ? THREE.MathUtils.clamp(Math.abs(this.drivingSpeed) / 36, 0, 1) : 0;
     const lookUpBlend =
       !this.isFlying && !this.drivingVehicle
@@ -8720,9 +8742,7 @@ export class ApexOpenWorldEngine {
       ? 53 + driveRatio * 10
       : this.isFlying
         ? flightFov(this.playerVel.length())
-        : boosting
-          ? 61
-          : (this.heldVehicle ? 60 : 51) + lookUpBlend * 6.5;
+        : this.heldVehicle ? 60 + lookUpBlend * 6.5 : groundFov(horizontalSpeed, lookUpBlend);
     const targetFov = baseFov + this.punchFovKick;
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, this.punchFovKick > 1 ? 22 : 6, dt);
@@ -8730,9 +8750,10 @@ export class ApexOpenWorldEngine {
     }
 
     // Subtle over-the-right-shoulder framing on foot so HERO doesn't block center crosshair!
-    const targetShoulder = this.floor ? 0.25 :
-      !this.isFlying && !this.heldVehicle && !this.drivingVehicle ? 0.68 : 0;
-    this.shoulderOffset = THREE.MathUtils.lerp(this.shoulderOffset, targetShoulder, Math.min(1, dt * 8));
+    const targetShoulder = this.floor ? .25 : this.drivingVehicle || this.heldVehicle ? 0 :
+      this.isFlying ? .59 : .68;
+    const lead = this.reduceMotion ? 0 : this.follow.lead;
+    this.shoulderOffset = THREE.MathUtils.damp(this.shoulderOffset, targetShoulder + lead, 8.5, dt);
     const rightX = Math.cos(this.camYaw) * this.shoulderOffset;
     const rightZ = -Math.sin(this.camYaw) * this.shoulderOffset;
 
@@ -8769,7 +8790,7 @@ export class ApexOpenWorldEngine {
             ? 3.35
             : 4.5;
     this.cameraDistance = THREE.MathUtils.damp(this.cameraDistance, baseFollow * this.camZoom, 10, dt);
-    const followDist = this.cameraDistance;
+    const followDist = this.cameraDistance + recoil.pull;
     const closeBlend = 1 - THREE.MathUtils.smoothstep(this.camZoom, 0.42, 0.85);
     const heightOffset = this.heldVehicle
       ? 2.32 + heldExtraDist * 0.24 + heldExtraHeight * 1.15
@@ -8785,7 +8806,7 @@ export class ApexOpenWorldEngine {
     this.cameraHeight = THREE.MathUtils.damp(this.cameraHeight, heightOffset, 12, dt);
     this.cameraLookHeight = THREE.MathUtils.damp(this.cameraLookHeight, lookAnchorY, 12, dt);
     const anchorX = this.playerPos.x + rightX;
-    const anchorY = this.playerPos.y + this.cameraHeight;
+    const anchorY = this.playerPos.y + this.cameraHeight + this.follow.lift;
     const anchorZ = this.playerPos.z + rightZ;
     const space = this.floor?.grid ?? this.worldEnv;
     const camFloorSupport = space.querySupportFloorAt(
@@ -8799,12 +8820,12 @@ export class ApexOpenWorldEngine {
       camFloorSupport ?? -Infinity,
     );
     const horizDist = followDist * (Math.cos(this.camPitch) + lookUpBlend * 0.44);
-    const rawCamX = anchorX + Math.sin(this.camYaw) * horizDist;
+    const rawCamX = anchorX + Math.sin(this.camYaw) * horizDist + Math.cos(this.camYaw) * recoil.side;
     const rawCamY = Math.min(this.floor ? this.floor.zone.ceilY - 0.25 : Infinity, Math.max(
       camMinGround + 0.44,
-      anchorY + Math.sin(this.camPitch) * followDist,
+      anchorY + Math.sin(this.camPitch) * followDist + recoil.lift,
     ));
-    const rawCamZ = anchorZ + Math.cos(this.camYaw) * horizDist;
+    const rawCamZ = anchorZ + Math.cos(this.camYaw) * horizDist - Math.sin(this.camYaw) * recoil.side;
 
     // Spring-arm camera obstruction check so walking through narrow alleys & interiors never clips inside walls!
     const safeFrac = space.queryCameraSafeFraction(
@@ -8832,13 +8853,6 @@ export class ApexOpenWorldEngine {
       desiredCamPos.y = Math.min(ceilY - 0.2, desiredCamPos.y);
     }
 
-    if (this.cameraShake > 0.01) {
-      desiredCamPos.x += (Math.random() - 0.5) * this.cameraShake;
-      desiredCamPos.y += (Math.random() - 0.5) * this.cameraShake;
-      desiredCamPos.z += (Math.random() - 0.5) * this.cameraShake;
-      this.cameraShake = Math.max(0, this.cameraShake - dt * 2.8);
-    }
-
     // Lock camera directly to the spring-arm position (zero decoupled lerp lag vs lookTarget -> zero character jitter!)
     this.camera.position.copy(desiredCamPos);
 
@@ -8853,10 +8867,11 @@ export class ApexOpenWorldEngine {
     }
     const lookTarget = this.tmpLookTarget.set(
       anchorX - Math.sin(this.camYaw) * Math.cos(this.camPitch) * 12,
-      this.playerPos.y + this.cameraLookHeight - Math.sin(this.camPitch) * 12,
+      this.playerPos.y + this.cameraLookHeight + this.follow.lift * .55 - Math.sin(this.camPitch) * 12,
       anchorZ - Math.cos(this.camYaw) * Math.cos(this.camPitch) * 12,
     );
     this.camera.lookAt(lookTarget);
+    if (!this.reduceMotion) this.camera.rotateZ(this.follow.roll);
   }
 
   private lastFrameSpeedKmh = 0;
@@ -9013,8 +9028,8 @@ export class ApexOpenWorldEngine {
           dx: site.cx - this.playerPos.x, dz: site.cz - this.playerPos.z, kind: 'lobby',
         });
       }
-      for (let i = 0; i < this.worldEnv.interiorZones.length && minimapBlips.length < 18; i++) {
-        const z = this.worldEnv.interiorZones[i];
+      for (const z of this.worldEnv.interiors.nearby(this.playerPos.x, this.playerPos.z)) {
+        if (minimapBlips.length >= 18) break;
         const door = doorway(z);
         const dx = door.x - this.playerPos.x;
         const dz = door.z - this.playerPos.z;
@@ -9149,7 +9164,9 @@ export class ApexOpenWorldEngine {
     this.disposeOwnedObject(this.contrailLeft);
     this.disposeOwnedObject(this.contrailRight);
     this.lightning?.dispose();
-    for (const {root} of this.importedDistrictRoots) {
+    this.worldEnv?.streetSun.texture.dispose();
+    for (const {root, sunMap} of this.importedDistrictRoots) {
+      sunMap.texture.dispose();
       root.traverse(part => {
         if (part instanceof THREE.InstancedMesh) part.dispose();
         if (part instanceof THREE.Mesh || part instanceof THREE.Line) {

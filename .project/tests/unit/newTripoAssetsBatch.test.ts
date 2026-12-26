@@ -9,6 +9,7 @@ import {
   animateHumanLocomotion,
   buildApexHero,
   buildRealisticCivilian,
+  buildRealZombie,
   poseCalibratedBone,
 } from '../../../src/engine/imageCharacterForge';
 import {
@@ -268,6 +269,25 @@ describe('Batch 2 & 3 Tripo3D SWAT officers, zombies, vehicles, glass skyscraper
     expect(shambler!.tripo.bones.lUpperArm.rotation.z).toBeLessThan(-0.2);
   });
 
+  it('shares prepared infected geometry across builds while keeping poses independent', () => {
+    const rpm = makeReadyPlayerMock();
+    const scene = new THREE.Group();
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(.94, 1.86, .42, 6, 18, 4), new THREE.MeshStandardMaterial()));
+    const skin = {scene} as GLTF;
+    const mesh = (rig: ReturnType<typeof buildRealZombie>) =>
+      rig.shadowMeshes.find(m => m.userData.tripoHuman) as THREE.SkinnedMesh;
+    const brute = mesh(buildRealZombie(rpm, 'brute', skin));
+    const runner = mesh(buildRealZombie(rpm, 'sprinter', skin, 3));
+    expect(runner.geometry).toBe(brute.geometry);
+    expect(runner.material).not.toBe(brute.material);
+    expect(runner.skeleton).not.toBe(brute.skeleton);
+    expect(runner.parent!.scale.y).toBeLessThan(brute.parent!.scale.y);
+    const rest = runner.skeleton.bones[0].quaternion.clone();
+    brute.skeleton.bones[0].rotateY(.7);
+    expect(runner.skeleton.bones[0].quaternion.equals(rest)).toBe(true);
+    expect(mesh(buildRealZombie(makeReadyPlayerMock(), 'brute', skin)).geometry).not.toBe(brute.geometry);
+  });
+
   it('spawns all 7 new Tripo3D vehicles aligned along +Z, grounded at Y=0, with accurate physics bodies', () => {
     const rpm = makeReadyPlayerMock();
     const vehicleFiles: Record<TripoVehiclePresetKey, string> = {
@@ -302,6 +322,13 @@ describe('Batch 2 & 3 Tripo3D SWAT officers, zombies, vehicles, glass skyscraper
       v.mesh.updateMatrixWorld(true);
       expect(v.trafficLod?.distant.children).toHaveLength(1);
       expect(v.trafficLod?.distant.visible).toBe(false);
+      const proxy = v.trafficLod!.distant.children[0] as THREE.Mesh;
+      proxy.geometry.computeBoundingBox();
+      const dims = proxy.geometry.boundingBox!.getSize(new THREE.Vector3());
+      expect(proxy.geometry.boundingBox!.min.y).toBeCloseTo(0, 4);
+      expect(dims.x).toBeCloseTo(TRIPO_VEHICLE_SPECS[key].targetWidthM, 4);
+      expect(dims.z).toBeCloseTo(TRIPO_VEHICLE_SPECS[key].targetLengthM, 4);
+      expect(dims.y).toBeCloseTo(TRIPO_VEHICLE_SPECS[key].targetHeightM, 4);
       const box = new THREE.Box3().setFromObject(v.chassisGroup!);
       const lenZ = box.max.z - box.min.z;
       const widthX = box.max.x - box.min.x;
