@@ -97,6 +97,39 @@ describe('Street rendering', () => {
     lists.dispose();
   });
 
+  it('packs nearby walkers with their original attributes and clears stale slots on travel', () => {
+    const scene = new THREE.Scene();
+    const geometry = new THREE.BoxGeometry();
+    const phases = new THREE.InstancedBufferAttribute(new Float32Array(600), 1);
+    geometry.setAttribute('phase', phases);
+    const source = new THREE.InstancedMesh(geometry, new THREE.MeshBasicMaterial(), 600);
+    source.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    const slots: number[] = [540, 22];
+    source.userData.drawSlots = slots;
+    for (const index of slots) {
+      phases.setX(index, index);
+      source.setMatrixAt(index, new THREE.Matrix4().makeTranslation(0,0,-20));
+    }
+    scene.add(source);
+    const lists = new CityInstanceVisibility(scene);
+    const camera = new THREE.PerspectiveCamera();
+    const mesh = scene.children[0] as THREE.InstancedMesh;
+    lists.update(camera);
+    const visible = mesh.geometry.getAttribute('phase');
+    expect(mesh.count).toBe(2);
+    expect([visible.getX(0),visible.getX(1)]).toEqual([540,22]);
+    slots.length = 0;
+    source.instanceMatrix.needsUpdate = true;
+    lists.update(camera);
+    expect(mesh.count).toBe(0);
+    slots.push(22);
+    source.instanceMatrix.needsUpdate = true;
+    lists.update(camera);
+    expect(mesh.count).toBe(1);
+    expect(visible.getX(0)).toBe(22);
+    lists.dispose();
+  });
+
   it('refreshes a moving batch when its positions change without camera movement', () => {
     const scene = new THREE.Scene();
     const source = new THREE.InstancedMesh(

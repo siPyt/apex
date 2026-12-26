@@ -367,7 +367,7 @@ describe('Human infection and persistent street hordes', () => {
       expect(engine.infections).toBe(0);
     });
 
-  it.each([['easy', 1, 12], ['medium', 15, 24], ['hard', 29, 40]] as const)(
+  it.each([['easy', 1, 48], ['medium', 15, 96], ['hard', 29, 160]] as const)(
     'keeps the full %s population on phones across %i outbreaks of %i', (mode, sites, count) => {
       const { engine } = encounter(10);
       const origins = outbreakSites(mode, 0);
@@ -380,12 +380,12 @@ describe('Human infection and persistent street hordes', () => {
         Math.hypot(x-airport.x,z-airport.z) < 42 ? {roofY: 18} : null;
       for (const origin of origins) engine.queueHorde(origin);
       for (const seed of engine.pendingSpawnQueue) seed();
-      const seeded = engine.distantZombies as {id:number; hordeId:number; x:number; z:number}[];
+      const seeded = engine.distantZombies as {id:number; city:string; x:number; z:number}[];
       expect(origins).toHaveLength(sites);
       expect(seeded).toHaveLength(sites * count);
       expect(new Set(seeded.map(z => z.id)).size).toBe(seeded.length);
       for (const site of origins) {
-        expect(seeded.filter(z => z.hordeId === site.id)).toHaveLength(count);
+        expect(seeded.filter(z => z.city === site.district)).toHaveLength(count);
       }
       expect(seeded.every(z => !engine.worldEnv.queryBuildingAt(z.x,z.z))).toBe(true);
     });
@@ -400,7 +400,7 @@ describe('Human infection and persistent street hordes', () => {
     engine.queueApocalypseHordes();
     for (const seed of engine.pendingSpawnQueue) seed();
     engine.loadReadyEmitted = true;
-    expect(engine.distantZombies).toHaveLength(1000);
+    expect(engine.distantZombies).toHaveLength(4000);
     const ids = new Set(engine.distantZombies.map((z: {id: number}) => z.id));
     const eliminated = new Set<number>();
     engine.playerPos.set(80,0,-207);
@@ -408,7 +408,7 @@ describe('Human infection and persistent street hordes', () => {
     expect(engine.zombies).toHaveLength(3);
     engine.restoreNearbyZombies();
     expect(engine.zombies).toHaveLength(6);
-    for (let trip = 0; trip < 160; trip++) {
+    for (let trip = 0; trip < 500; trip++) {
       const next = engine.distantZombies[0];
       if (next) engine.playerPos.set(next.x,0,next.z);
       engine.restoreNearbyZombies();

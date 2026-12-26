@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import { DifficultyMenu, OutbreakHud } from '../../../src/components/DifficultyMenu';
 import {
-  advanceExposure, CITIES, infectionCity, DIFFICULTIES, openingStreet, outbreakSites, outbreakStatus, OUTBREAK_RULES, type Resident,
+  advanceExposure, cityHordePositions, CITIES, infectionCity, DIFFICULTIES, openingStreet, outbreakSites, outbreakStatus, OUTBREAK_RULES, type Resident,
 } from '../../../src/engine/outbreak';
 import { HORDE_SPAWN_CONFIGS } from '../../../src/engine/world/worldLayout';
 import { BuildingDirectory } from '../../../src/engine/world/buildingAccess';
@@ -18,6 +18,18 @@ describe('Choosing a campaign', () => {
     const draws = CITIES.map((_,i) => outbreakSites('easy', (i+.5)/CITIES.length));
     expect(draws.every(sites => sites.length === 1)).toBe(true);
     expect(draws.flat().map(site => site.district)).toEqual([...new Set(HORDE_SPAWN_CONFIGS.map(s => s.district))]);
+  });
+
+  it('keeps the full Hard outbreak on a small island when both flanking roads are underwater', () => {
+    const city = CITIES[0];
+    const directors = [city];
+    const positions = cityHordePositions({
+      getGroundHeightAt: (x,z) => Math.hypot(x-city.x,z-city.z) > 100 ? -1 : 0,
+      queryBuildingAt: () => null,
+    },city,OUTBREAK_RULES.hard.flanks,directors);
+    const ids = Array.from({length:160}, () => positions.next().value?.hordeId);
+    expect(new Set(ids)).toEqual(new Set([city.id]));
+    expect(directors).toHaveLength(1);
   });
 
   it('uses another street if a wall, water or a ledge cuts off the nearest approach', () => {
@@ -97,7 +109,7 @@ describe('City containment', () => {
     rerender(<OutbreakHud status={infected}/>);
     expect(screen.getByText('50% damage')).toBeTruthy();
     expect(screen.getByText('1 infected in 1 city')).toBeTruthy();
-    const apocalypse = outbreakStatus('apocalypse',player,0,0,[first],[second],{initialPopulation:1000});
+    const apocalypse = outbreakStatus('apocalypse',player,0,0,[first],[second],{initialPopulation:4000});
     rerender(<OutbreakHud status={apocalypse}/>);
     expect(screen.getByText('2 left')).toBeTruthy();
   });

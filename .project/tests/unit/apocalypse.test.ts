@@ -5,7 +5,7 @@ import { CITIES, nearestHordeSite, outbreakSites } from '../../../src/engine/out
 const streets = { getGroundHeightAt: () => 0, queryBuildingAt: () => null };
 
 describe('Apocalypse population', () => {
-  it.each([['phone',1000], ['tablet',2000], ['desktop',4000]] as const)(
+  it.each([['phone',4000], ['tablet',8000], ['desktop',16000]] as const)(
     'gives the %s world one zombie per starting Easy character', (tier, count) => {
       expect(easyPopulation(tier)).toBe(count);
       const all = [...apocalypseHordes(streets, easyPopulation(tier))];
@@ -14,14 +14,15 @@ describe('Apocalypse population', () => {
       expect(new Set(all.map(z => z.hordeId))).toEqual(new Set(apocalypseStreets(streets).map(h => h.id)));
     });
 
-  it('expands each city onto two separate streets within its own boundaries', () => {
+  it('spreads 364 packs over separate streets within their city boundaries', () => {
     const base = outbreakSites('apocalypse');
     const sites = apocalypseStreets(streets);
-    expect(sites.length).toBe(base.length + CITIES.length * 2);
+    expect(sites).toHaveLength(364);
+    for (const city of CITIES) expect(sites.some(site => site !== city && site.district === city.district)).toBe(true);
     expect(new Set(sites.map(h => h.id)).size).toBe(sites.length);
     for (const pack of sites.slice(base.length)) {
       expect(nearestHordeSite(pack.x, pack.z).district).toBe(pack.district);
-      expect(sites.every(h => h === pack || Math.hypot(h.x-pack.x,h.z-pack.z) >= 190)).toBe(true);
+      expect(sites.every(h => h === pack || Math.hypot(h.x-pack.x,h.z-pack.z) >= 245)).toBe(true);
     }
   });
 
@@ -31,8 +32,8 @@ describe('Apocalypse population', () => {
       getGroundHeightAt: x => x < -8100 ? -1 : 0,
       queryBuildingAt: (x,z) => Math.hypot(x-terminal.x, z-terminal.z) < 42
         ? { minX: -1900, maxX: -1780, minZ: 2100, maxZ: 2220, roofY: 12 } : null,
-    }, 4000)];
-    expect(all).toHaveLength(4000);
+    }, 16000)];
+    expect(all).toHaveLength(16000);
     expect(all.every(z => z.x >= -8100)).toBe(true);
     const airport = all.filter(z => z.hordeId === terminal.id);
     expect(airport.length).toBeGreaterThan(48);

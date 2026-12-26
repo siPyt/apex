@@ -5,9 +5,9 @@ export const DIFFICULTIES = ['easy', 'medium', 'hard', 'apocalypse'] as const;
 export type Difficulty = typeof DIFFICULTIES[number];
 
 export const OUTBREAK_RULES = {
-  easy:       { label: 'Easy',       group: 12, threat: 1, exposureSeconds: 75, warningSeconds: 30, ruinSeconds: 480 },
-  medium:     { label: 'Medium',     group: 24, threat: 2, exposureSeconds: 55, warningSeconds: 22, ruinSeconds: 360 },
-  hard:       { label: 'Hard',       group: 40, threat: 3, exposureSeconds: 35, warningSeconds: 14, ruinSeconds: 240 },
+  easy:       { label: 'Easy',       group: 48,  flanks: 0, threat: 1, exposureSeconds: 75, warningSeconds: 30, ruinSeconds: 480 },
+  medium:     { label: 'Medium',     group: 96,  flanks: 1, threat: 2, exposureSeconds: 55, warningSeconds: 22, ruinSeconds: 360 },
+  hard:       { label: 'Hard',       group: 160, flanks: 2, threat: 3, exposureSeconds: 35, warningSeconds: 14, ruinSeconds: 240 },
   apocalypse: { label: 'Apocalypse',            threat: 5, exposureSeconds: 0 },
 } as const;
 
@@ -29,6 +29,23 @@ export function outbreakSites(mode: Difficulty, roll = Math.random()): readonly 
 interface Location { x: number; z: number }
 type Streets = Pick<ViceCityEnvironment, 'getGroundHeightAt' | 'queryBuildingAt'>;
 
+/** Find open streets in this city's own catchment. Check closer avenues
+ * first, then the outer blocks. Space separate packs beyond their layouts. */
+export function* neighboringStreets(world: Streets, city: HordeSpawnConfig, occupied: readonly Location[]) {
+  const direction = Math.atan2(city.dirZ, city.dirX) + Math.PI / 2;
+  for (let n = 0; n < 320; n++) {
+    const angle = direction + n * Math.PI * (3 - Math.sqrt(5));
+    const radius = 290 + (n % 5) * 25 + Math.min(440, Math.floor(n / 20) * 64);
+    const dirX = Math.cos(angle), dirZ = Math.sin(angle);
+    const x = city.x + radius * dirX, z = city.z + radius * dirZ;
+    if (nearestHordeSite(x,z).district !== city.district ||
+        occupied.some(site => (site.x-x)**2 + (site.z-z)**2 < 245**2)) continue;
+    const y = world.getGroundHeightAt(x,z,0);
+    if (y < -.04 || world.queryBuildingAt(x,z,2,y)) continue;
+    yield { ...city, x, z, dirX: -dirX, dirZ: -dirZ };
+  }
+}
+
 export function* streetPositions(world: Streets, site: Pick<HordeSpawnConfig, 'id' | 'x' | 'z'>) {
   // A sunflower spiral keeps bodies separated and reaches streets beyond
   // obstructed intersections, including the airport terminal.
@@ -41,6 +58,37 @@ export function* streetPositions(world: Streets, site: Pick<HordeSpawnConfig, 'i
     const y = world.getGroundHeightAt(x, z, 0);
     if (y < -.04 || world.queryBuildingAt(x, z, .8, y)) continue;
     yield { hordeId: site.id, x, y, z };
+  }
+}
+
+/** Keep the whole outbreak within its city, with twice as many attackers
+ * on the main street. Resolve the extra streets lazily after collision setup. */
+export function* cityHordePositions(world: Streets, city: HordeSpawnConfig, flanks: number,
+  directors: HordeSpawnConfig[]) {
+  const main = streetPositions(world, city);
+  const lanes = [{ site: city, positions: main }];
+  const streets = neighboringStreets(world, city, directors);
+  let id = Math.max(...HORDE_SPAWN_CONFIGS.map(site => site.id), ...directors.map(site => site.id));
+  for (let n = 0; n < flanks; n++) {
+    const next = streets.next();
+    if (next.done) break;
+    const site = { ...next.value, id: ++id };
+    directors.push(site);
+    lanes.push({ site, positions: streetPositions(world, site) });
+  }
+  while (lanes.length) {
+    for (let lane = 0; lane < lanes.length; lane++) {
+      const { site, positions } = lanes[lane];
+      const share = site === city ? 2 : 1;
+      for (let i = 0; i < share; i++) {
+        const next = positions.next();
+        if (next.done) {
+          lanes.splice(lane--, 1);
+          break;
+        }
+        yield { ...next.value, district: city.district, site };
+      }
+    }
   }
 }
 

@@ -104,7 +104,10 @@ class VisibleBatch {
     const localIsWorld = source.matrix.equals(identity);
     const detailRange = source.userData.detailRange as number | undefined;
     const casterRange = (64 + Math.min(120, localBounds.radius * 4)) * detail;
-    for (let i = 0; i < source.count; i++) {
+    const slots = source.userData.drawSlots as readonly number[] | undefined;
+    const candidates = slots?.length ?? source.count;
+    for (let index = 0; index < candidates; index++) {
+      const i = slots ? slots[index] : index;
       const slot = i * 4;
       if (rebuild) {
         source.getMatrixAt(i, matrix);

@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { prepareOpeningView, primeActorShadows, waitForFirstDraw } from './sceneWarmup';
 import { apocalypseHordes, apocalypseStreets, easyPopulation } from './apocalypse';
-import { advanceExposure, infectionCity, nearestHordeSite, openingStreet, streetPositions, outbreakSites, outbreakStatus, OUTBREAK_RULES, type Difficulty, type Resident } from './outbreak';
+import type { HordeSpawnConfig } from './world/worldLayout';
+import { advanceExposure, cityHordePositions, infectionCity, nearestHordeSite, openingStreet, outbreakSites, outbreakStatus, OUTBREAK_RULES, type Difficulty, type Resident } from './outbreak';
 import { RuinedCity } from './world/ruinedCity';
 import { renderDirectScene } from './renderScene';
 import { doorway, indoorLanding, upperFloors, type BuildingSite } from './world/buildingAccess';
@@ -189,15 +190,6 @@ const DOWNTOWN_LEONIDA_SPAWN = {
 
 type ZombieBehaviorRole = 'roving_horde' | 'lone_prowler';
 
-interface RovingHordeDirector {
-  id: number;
-  x: number;
-  z: number;
-  dirX: number;
-  dirZ: number;
-  speed: number;
-}
-
 interface ZombieState {
   city?: string;
   model: ZombieModel | null;
@@ -382,7 +374,7 @@ export class ApexOpenWorldEngine {
   private carrier?: { person: ActiveCivilian; turnsAt: number };
   private nextCarrierCheck?: number;
   private get apocalypse() { return this.difficulty === 'apocalypse'; }
-  private rovingHordes: RovingHordeDirector[] = [];
+  private rovingHordes: HordeSpawnConfig[] = [];
   private civilians: ActiveCivilian[] = [];
   private vfxList: TransientVFX[] = [];
   private readonly zombieRigPool = new Map<string, RealZombieRig[]>();
@@ -951,12 +943,9 @@ export class ApexOpenWorldEngine {
     this.rovingHordes = this.apocalypse ? [] : sites.map((c) => {
       const directionLength = Math.hypot(c.dirX, c.dirZ) || 1;
       return {
-        id: c.id,
-        x: c.x,
-        z: c.z,
+        ...c,
         dirX: c.dirX / directionLength,
         dirZ: c.dirZ / directionLength,
-        speed: c.speed,
       };
     });
 
@@ -3619,12 +3608,14 @@ export class ApexOpenWorldEngine {
   }
 
   private get zombieRange() {
-    return this.isPhoneDevice ? 130 : this.formFactor === 'tablet' ? 190 : 240;
+    if (this.isPhoneDevice) return 130;
+    if (this.apocalypse && this.qualityProfile.tier === 'low') return 145;
+    return this.formFactor === 'tablet' ? 190 : 240;
   }
 
   private queueApocalypseHordes(): void {
     const population = easyPopulation(this.populationTier);
-    const batchSize = 24;
+    const batchSize = 64;
     let roster: ReturnType<typeof apocalypseHordes>;
     // Resolve the extra streets only once the district colliders are ready.
     this.pendingSpawnQueue.push(() => {
@@ -3643,10 +3634,10 @@ export class ApexOpenWorldEngine {
     }
   }
 
-  private queueHorde(horde: RovingHordeDirector): void {
+  private queueHorde(horde: HordeSpawnConfig): void {
     if (this.difficulty === 'apocalypse') return;
     const rules = OUTBREAK_RULES[this.difficulty];
-    const positions = streetPositions(this.worldEnv, horde);
+    const positions = cityHordePositions(this.worldEnv, horde, rules.flanks, this.rovingHordes);
     // Chunk nearby skeleton bindings just like the larger Apocalypse packs.
     const batch = this.withinZombieRange(horde.x,horde.z) ? 4 : rules.group;
     for (let start = 0; start < rules.group; start += batch) {
@@ -3654,16 +3645,16 @@ export class ApexOpenWorldEngine {
         for (let i = start; i < Math.min(start + batch, rules.group); i++) {
           const next = positions.next();
           if (next.done) break;
-          const { x, z } = next.value;
-          const attacker = this.spawnZombie('roving_horde', horde.id, next.value);
+          const { x, z, site } = next.value;
+          const attacker = this.spawnZombie('roving_horde', site.id, next.value);
           if (!attacker || this.withinZombieRange(x, z)) continue;
           // Reserve real residents who can be bitten on remote streets. Spread
           // their encounters over time, with several contacts per large pack.
-          const angle = Math.atan2(z - horde.z, x - horde.x);
+          const angle = Math.atan2(z - site.z, x - site.x);
           const resident = {
             id: this.nextEntityId++, attacker: attacker.id,
             x: x + Math.cos(angle) * 1.3, z: z + Math.sin(angle) * 1.3,
-            deadline: (1 + Math.floor(i / 4) + Math.random() * .9) * rules.exposureSeconds,
+            deadline: (1 + Math.floor(i / 16) + Math.random() * .9) * rules.exposureSeconds,
           };
           if (this.clearStrikePath(attacker, resident)) this.residents.push(resident);
         }
@@ -3810,7 +3801,8 @@ export class ApexOpenWorldEngine {
   private updateDistantAttacks(): void {
     if (!this.residents.length || this.elapsedTotal < this.nextExposureCheck) return;
     this.nextExposureCheck = this.elapsedTotal + .3;
-    const remote = new Map(this.distantZombies.map(z => [z.id, z]));
+    const remote = new Map<number, ZombieState>();
+    for (const z of this.distantZombies) remote.set(z.id, z);
     const capacity = getCityDensityBudget(this.populationTier).pedestrians;
     for (let i = this.residents.length - 1; i >= 0; i--) {
       const person = this.residents[i];
@@ -3856,6 +3848,7 @@ export class ApexOpenWorldEngine {
     this.lastOutbreakX = x;
     this.lastOutbreakZ = z;
     const rangeSq = this.zombieRange ** 2;
+    const urgentSq = this.isFlying && this.playerVel.lengthSq() > 60 ** 2 ? 25 ** 2 : 60 ** 2;
     // Compact in one pass. Flying into a large pack should not bind every
     // skeleton in a single frame. Always bring close threats back immediately.
     let retained = 0;
@@ -3863,7 +3856,7 @@ export class ApexOpenWorldEngine {
     for (const state of this.distantZombies) {
       const distanceSq = (state.x - x) ** 2 + (state.z - z) ** 2;
       if (distanceSq <= rangeSq) {
-        if (budget > 0 || distanceSq <= 60 ** 2) {
+        if (budget > 0 || distanceSq <= urgentSq) {
           this.activateZombie(state);
           budget--;
           continue;
@@ -8088,7 +8081,7 @@ export class ApexOpenWorldEngine {
     // Reserve space before initiating an attack. Never delete a living
     // zombie or lose a victim to make room at the device limit.
     // A full Hard pack must still be able to bite civilians on a phone.
-    const infectionLimit = OUTBREAK_RULES.hard.group +
+    const infectionLimit = OUTBREAK_RULES.hard.group / 2 +
       (this.isPhoneDevice ? 32 : this.populationTier === 'tablet' ? 56 : 88);
     let pendingBites = 0;
     for (const z of this.zombies) if (z.biteTargetId != null) pendingBites++;

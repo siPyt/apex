@@ -1,5 +1,5 @@
 import { getCityDensityBudget } from './cityDensity';
-import { CITIES, nearestHordeSite, OUTBREAK_RULES, outbreakSites, streetPositions } from './outbreak';
+import { CITIES, neighboringStreets, OUTBREAK_RULES, outbreakSites, streetPositions } from './outbreak';
 import type { ViceCityEnvironment } from './viceCityWorld';
 import type { DeviceTier } from './world/importedDistricts';
 import type { HordeSpawnConfig } from './world/worldLayout';
@@ -13,26 +13,21 @@ export function easyPopulation(tier: DeviceTier): number {
 
 type Streets = Pick<ViceCityEnvironment, 'getGroundHeightAt' | 'queryBuildingAt'>;
 
-/** Fan out onto two other streets per city. Check the actual streets after
- * district loading and avoid sending a second pack to the same block. */
+/** Fill streets in rounds. If a waterfront or a narrow district runs out
+ * of space, let other cities use the remaining slots. */
+export const APOCALYPSE_PACKS = 364;
 export function apocalypseStreets(world: Streets) {
   const sites = [...outbreakSites('apocalypse')];
   let id = Math.max(...sites.map(site => site.id));
-  for (const city of CITIES) {
-    for (const side of [-1, 1]) {
-      for (let n = 0; n < 64; n++) {
-        const angle = Math.atan2(city.dirZ, city.dirX) + side * Math.PI / 2 + n * 2.4;
-        const radius = 240 + (n % 5) * 40;
-        const dirX = Math.cos(angle), dirZ = Math.sin(angle);
-        const x = city.x + radius * dirX, z = city.z + radius * dirZ;
-        if (nearestHordeSite(x, z).district !== city.district ||
-            sites.some(site => (site.x-x)**2 + (site.z-z)**2 < 190**2)) continue;
-        const y = world.getGroundHeightAt(x, z, 0);
-        if (y < -.04 || world.queryBuildingAt(x, z, 2, y)) continue;
-        sites.push({ ...city, id: ++id, x, z, dirX: -dirX, dirZ: -dirZ });
-        break;
-      }
+  const streets = CITIES.map(city => neighboringStreets(world, city, sites));
+  while (sites.length < APOCALYPSE_PACKS) {
+    const before = sites.length;
+    for (const street of streets) {
+      const next = street.next();
+      if (!next.done) sites.push({ ...next.value, id: ++id });
+      if (sites.length === APOCALYPSE_PACKS) break;
     }
+    if (sites.length === before) break;
   }
   return sites;
 }

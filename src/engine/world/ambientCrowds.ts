@@ -20,6 +20,7 @@ interface CrowdWalker {
   scaleY: number;
   yaw: number;
   targetYaw: number;
+  lastUpdate: number;
 }
 
 export interface AmbientCrowdSystem {
@@ -234,7 +235,8 @@ export function buildAmbientCityCrowds(
   const budget = getCityDensityBudget(deviceTier);
   const count = budget.ambientPedestrians;
   const segments = buildWalkSegments();
-  const totalWeight = segments.reduce((sum, s) => sum + s.weight, 0);
+  let totalWeight = 0;
+  const segmentEnds = segments.map(segment => totalWeight += segment.weight);
 
   let seed = 1337;
   const rand = () => {
@@ -243,12 +245,14 @@ export function buildAmbientCityCrowds(
   };
 
   const pickSegment = (): CrowdSegment => {
-    let target = rand() * totalWeight;
-    for (const seg of segments) {
-      target -= seg.weight;
-      if (target <= 0) return seg;
+    const target = rand() * totalWeight;
+    let low = 0, high = segments.length - 1;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (target <= segmentEnds[mid]) high = mid;
+      else low = mid + 1;
     }
-    return segments[0];
+    return segments[low];
   };
 
   const SKIN_PALETTE = [0xf0d2be, 0xdcad90, 0xc28f70, 0x946244, 0x68422c, 0xe8c2aa];
@@ -298,6 +302,7 @@ export function buildAmbientCityCrowds(
       scaleY: 0.94 + rand() * 0.13,
       yaw: initYaw,
       targetYaw: initYaw,
+      lastUpdate: 0,
     });
 
     animData[i * 2] = rand() * Math.PI * 2;
@@ -465,13 +470,18 @@ export function buildAmbientCityCrowds(
 
   const dummy = new THREE.Object3D();
   const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
-  // Keep the local crowd smooth while sharing distant walkers across four updates.
-  let distantBatch = 0;
+  // CityInstanceVisibility can skip distant walkers without transforming
+  // thousands of bounds. Stable indices keep the correct clothes and gait.
+  const drawSlots: number[] = [];
+  mesh.userData.drawSlots = drawSlots;
+  let elapsed = 0, distantBatch = 0;
 
   const stepAndRender = (dt: number, px: number, py: number, pz: number) => {
     timeUniform.value += dt;
     const isInitPass = dt === 0;
-    if (!isInitPass) distantBatch = (distantBatch + 1) & 3;
+    elapsed += dt;
+    drawSlots.length = 0;
+    if (!isInitPass) distantBatch = (distantBatch + 1) & 15;
     // Within 34m, foreground skinned Tripo/ReadyPlayerMe NPCs & police own the street view
     const hideRadiusSq = py < 95 ? 34 * 34 : 0;
     const nearUpdateRadiusSq = 420 * 420;
@@ -482,8 +492,9 @@ export function buildAmbientCityCrowds(
       const preDx = w.x - px;
       const preDz = w.z - pz;
       const isFar = !isInitPass && preDx * preDx + preDz * preDz > nearUpdateRadiusSq;
-      if (isFar && (i & 3) !== distantBatch) continue;
-      const stepDt = isFar ? dt * 4 : dt;
+      if (isFar && (i & 15) !== distantBatch) continue;
+      const stepDt = elapsed - w.lastUpdate;
+      w.lastUpdate = elapsed;
 
       if (w.panicTimer > 0) {
         w.panicTimer = Math.max(0, w.panicTimer - stepDt);
@@ -518,6 +529,9 @@ export function buildAmbientCityCrowds(
       if (bounced) {
         w.targetYaw = Math.atan2(w.dirX, w.dirZ);
       }
+      // Refresh the pose on re-entry, even if the last distant batch
+      // was several frames ago. Movement still uses elapsed game time.
+      if (isFar) continue;
       // Smooth human turn rotation instead of instant 180-degree snapping
       let yawDelta = w.targetYaw - w.yaw;
       while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
@@ -535,6 +549,7 @@ export function buildAmbientCityCrowds(
         continue;
       }
 
+      drawSlots.push(i);
       dummy.position.set(w.x, w.y, w.z);
       dummy.rotation.set(0, w.yaw, 0);
       dummy.scale.set(1, w.scaleY, 1);
