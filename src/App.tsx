@@ -3,6 +3,7 @@ import { App as CapacitorApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { IonApp, IonPage, IonContent, setupIonicReact } from '@ionic/react';
+import { canEnterGameFullscreen, enterGameFullscreen, lockGameLandscape } from './mobileFullscreen';
 import { soundFX } from './engine/audioSynth';
 
 /* Core Ionic CSS */
@@ -84,6 +85,7 @@ export const App: React.FC = () => {
         Boolean(typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)')?.matches),
     ),
   );
+  const [fullscreen, setFullscreen] = useState(() => Boolean(document.fullscreenElement));
   const [isPortraitTouch, setIsPortraitTouch] = useState(() => {
     if (typeof window === 'undefined' || Capacitor.isNativePlatform()) return false;
     const coarse = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
@@ -221,16 +223,16 @@ export const App: React.FC = () => {
         setIsPortraitTouch(coarse && window.innerWidth > 0 && window.innerHeight > window.innerWidth);
       }
     };
-    const tryLockLandscape = () => {
-      const orientationApi = (
-        window.screen as Screen & {
-          orientation?: { lock?: (mode: string) => Promise<void> };
-        }
-      )?.orientation;
-      orientationApi?.lock?.('landscape')?.catch(() => {});
-    };
     syncOrientation();
-    tryLockLandscape();
+    if (Capacitor.isNativePlatform() || window.matchMedia?.('(display-mode: fullscreen)').matches) {
+      void lockGameLandscape();
+    }
+    const syncFullscreen = () => {
+      setFullscreen(Boolean(document.fullscreenElement));
+      syncOrientation();
+    };
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    cleanups.push(() => document.removeEventListener('fullscreenchange', syncFullscreen));
     if (mq) {
       mq.addEventListener?.('change', syncOrientation);
       cleanups.push(() => mq.removeEventListener?.('change', syncOrientation));
@@ -238,12 +240,10 @@ export const App: React.FC = () => {
     window.addEventListener('resize', syncOrientation);
     window.addEventListener('orientationchange', syncOrientation);
     window.visualViewport?.addEventListener?.('resize', syncOrientation);
-    window.addEventListener('pointerdown', tryLockLandscape, { passive: true });
     cleanups.push(() => {
       window.removeEventListener('resize', syncOrientation);
       window.removeEventListener('orientationchange', syncOrientation);
       window.visualViewport?.removeEventListener?.('resize', syncOrientation);
-      window.removeEventListener('pointerdown', tryLockLandscape);
     });
     return () => {
       for (const cleanup of cleanups) cleanup();
@@ -336,6 +336,7 @@ export const App: React.FC = () => {
           {(!run || choosing) && !isPortraitTouch && (
             <DifficultyMenu initial={run?.mode} onCancel={run ? () => setChoosing(false) : undefined}
               onStart={next => {
+                void enterGameFullscreen(isTouchUi);
                 if (!next.guide) markWalkthroughCompleted();
                 autoWalkthroughCheckedRef.current = false;
                 setChoosing(false);
@@ -508,7 +509,10 @@ export const App: React.FC = () => {
             <UiWalkthroughOverlay
               deviceMode={deviceMode}
               onStepChange={setWalkthroughSpotlight}
-              onClose={() => setWalkthroughOpen(false)}
+              onClose={() => {
+                void enterGameFullscreen(isTouchUi);
+                setWalkthroughOpen(false);
+              }}
             />
           )}
 
@@ -525,7 +529,12 @@ export const App: React.FC = () => {
                   <span className="landscape-phone-frame" />
                 </div>
                 <h2>ROTATE TO LANDSCAPE</h2>
-                <p>APEX SOVEREIGN ALWAYS PLAYS HORIZONTALLY FOR FULL WIDESCREEN CONTROLS</p>
+                <p>Turn your phone or tablet sideways to play.</p>
+                {!fullscreen && canEnterGameFullscreen(isTouchUi) && (
+                  <button type="button" className="reawaken-btn" onClick={() => void enterGameFullscreen(isTouchUi)}>
+                    FULL SCREEN
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -584,7 +593,10 @@ export const App: React.FC = () => {
                   <button
                     type="button"
                     className="reawaken-btn"
-                    onClick={() => setPauseMenuOpen(false)}
+                    onClick={() => {
+                      void enterGameFullscreen(isTouchUi);
+                      setPauseMenuOpen(false);
+                    }}
                   >
                     RESUME
                   </button>
