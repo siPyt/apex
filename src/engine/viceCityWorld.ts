@@ -526,6 +526,7 @@ export function* buildViceCityWorldStages(
   scene: THREE.Scene,
   physicsWorld: CANNON.World,
   deviceTier: DeviceTier,
+  abandoned = false,
 ): Generator<string, ViceCityEnvironment> {
   let seed = 42;
   const rand = () => {
@@ -697,6 +698,7 @@ export function* buildViceCityWorldStages(
     rand,
     registerInterior,
     streetSun,
+    abandoned,
   );
   yield 'FURNISHING STREETS';
 
@@ -715,14 +717,15 @@ export function* buildViceCityWorldStages(
     (x, z) => getGroundHeightAt(x, z, 0),
     deviceTier,
     registerCollider,
+    abandoned,
   );
-  yield 'SETTING UP TRAFFIC AND PEDESTRIANS';
-  const ambientTraffic = buildAmbientCityTraffic(
+  yield abandoned ? 'CLOSING THE TRANSIT NETWORK' : 'SETTING UP TRAFFIC AND PEDESTRIANS';
+  const ambientTraffic: AmbientTrafficSystem = abandoned ? { update() {} } : buildAmbientCityTraffic(
     scene,
     deviceTier,
     streetAtmosphere.trafficSignals,
   );
-  const ambientCrowds = buildAmbientCityCrowds(scene, deviceTier);
+  const ambientCrowds: AmbientCrowdSystem = abandoned ? { update() {} } : buildAmbientCityCrowds(scene, deviceTier);
   const integratedGroundHeight = (x: number, z: number, currentY?: number): number => {
     const terrainY = getGroundHeightAt(x, z, currentY);
     const subwayY = transitNetwork.getSubwayHeightAt(x, z, currentY);

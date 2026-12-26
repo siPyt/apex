@@ -1,3 +1,4 @@
+import type { OutbreakStatus } from './outbreak';
 import type { DispatchCue } from './rescueDispatch';
 import { PlayerVitalState, createInitialPlayerState } from './combatMath';
 import type { QualityMode, QualityTier } from './qualityGovernor';
@@ -64,6 +65,7 @@ export interface CombatImpact {
 }
 
 export interface TelemetrySnapshot {
+  outbreak?: OutbreakStatus;
   impact?: CombatImpact;
   dispatch?: DispatchStatus;
   vitals: PlayerVitalState;

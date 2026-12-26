@@ -1170,6 +1170,7 @@ export function buildTransitNetwork(
   groundHeight: (x: number, z: number) => number,
   deviceTier: DeviceTier,
   registerCollider: (collider: BuildingCollider) => void,
+  abandoned = false,
 ): TransitNetwork {
   const highwayRoutes = sampleRoutes(HIGHWAY_ROUTES, groundHeight, 18, 95, 110);
   const subwayRoutes = sampleRoutes(
@@ -1183,17 +1184,17 @@ export function buildTransitNetwork(
   const metroEntrances = buildMetroStations(scene, SUBWAY_ROUTES, groundHeight);
 
   const densityBudget = getCityDensityBudget(deviceTier);
-  const highwayTraffic = makeMovingVehicles(
+  const highwayTraffic = abandoned ? null : makeMovingVehicles(
     scene,
     highwayRoutes,
     densityBudget.highwayVehicles,
     false,
   );
-  const metroTrains = makeMovingVehicles(scene, subwayRoutes, densityBudget.metroTrains, true);
+  const metroTrains = abandoned ? null : makeMovingVehicles(scene, subwayRoutes, densityBudget.metroTrains, true);
 
   // Highway deck thickness is 1.35m centered on routeY (top road surface = routeY + 0.675m)
-  updateMovingVehicles(highwayTraffic, highwayRoutes, 0, 0.68);
-  updateMovingVehicles(metroTrains, subwayRoutes, 0, 1.9);
+  if (highwayTraffic) updateMovingVehicles(highwayTraffic, highwayRoutes, 0, 0.68);
+  if (metroTrains) updateMovingVehicles(metroTrains, subwayRoutes, 0, 1.9);
 
   let transitStepTick = 0;
   const CELL_SIZE = 64;
@@ -1304,6 +1305,7 @@ export function buildTransitNetwork(
 
   return {
     update: (dt: number, playerX?: number, playerZ?: number) => {
+      if (!metroTrains || !highwayTraffic) return;
       if (dt > 0) transitStepTick++;
       const transitParity = transitStepTick & 1;
       updateMovingVehicles(highwayTraffic, highwayRoutes, dt, 0.68, playerX, playerZ, transitParity);

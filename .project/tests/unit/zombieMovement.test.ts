@@ -191,6 +191,57 @@ describe('Human infection and persistent street hordes', () => {
     expect(engine.releaseCivilianRig).toHaveBeenCalledTimes(2);
   });
 
+  it('hands a remote strike to the street AI without duplicating its victim', () => {
+    const { engine, zombie } = exposure();
+    engine.civilians = [];
+    engine.residents = [{id: 92, attacker: zombie.id, x:0, z:-15,deadline:1, strikeAt:1.5}];
+    engine.populationTier = 'phone';
+    engine.nextExposureCheck = 0;
+    engine.elapsedTotal = 3;
+    engine.playerPos.x = 115;
+    engine.spawnSidewalkCivilian = vi.fn();
+    engine.updateDistantAttacks();
+    expect(engine.residents[0].strikeAt).toBeUndefined();
+    expect(engine.spawnSidewalkCivilian).not.toHaveBeenCalled();
+    engine.playerPos.x = 70;
+    engine.elapsedTotal++;
+    engine.updateDistantAttacks();
+    expect(engine.spawnSidewalkCivilian).toHaveBeenCalledWith(0,-15,true,92);
+    expect(engine.residents).toHaveLength(0);
+    expect(engine.zombies).toHaveLength(1);
+  });
+
+  it('spreads among the original distant residents only after contact, then stops', () => {
+    const { engine, zombie } = exposure();
+    engine.civilians = [];
+    engine.residents = [{id: 92, attacker: zombie.id, x:0, z:-15,deadline:1}];
+    engine.populationTier = 'phone';
+    engine.nextExposureCheck = engine.infections = 0;
+    engine.playerPos.x = 910;
+    engine.zombies = [];
+    engine.distantZombies = [zombie];
+    for (const time of [1,2,10,1000]) {
+      engine.elapsedTotal = time;
+      engine.updateDistantAttacks();
+      expect(engine.distantZombies).toHaveLength(time === 1 ? 1 : 2);
+    }
+    expect(engine.distantZombies[1]).toMatchObject({id:92,x:0,z:-15,turned:true});
+    expect(engine.infections).toBe(1);
+    expect(engine.residents).toHaveLength(0);
+    expect(engine.zombies).toHaveLength(0);
+  });
+
+  it('does not add people or police heat in Apocalypse', () => {
+    const { engine } = exposure();
+    engine.difficulty = 'apocalypse';
+    engine.civilians = [];
+    engine.wantedLevel = 0;
+    engine.spawnSidewalkCivilian(0,1,true);
+    engine.addWantedHeat(500);
+    expect(engine.civilians).toHaveLength(0);
+    expect(engine.wantedLevel).toBe(0);
+  });
+
   it('keeps offscreen survivors and never refills a cleared street', () => {
     const { engine, zombie, tick } = exposure();
     engine.civilians = [];

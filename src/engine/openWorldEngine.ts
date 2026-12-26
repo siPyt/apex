@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { prepareOpeningView, primeActorShadows, waitForFirstDraw } from './sceneWarmup';
+import { advanceExposure, infectionCity, outbreakSites, outbreakStatus, OUTBREAK_RULES, type Difficulty, type Resident } from './outbreak';
+import { RuinedCity } from './world/ruinedCity';
 import { renderDirectScene } from './renderScene';
 import { doorway, indoorLanding, upperFloors, type BuildingSite } from './world/buildingAccess';
 import { RELIEF_BONUS, RescueDispatch } from './rescueDispatch';
@@ -74,7 +76,6 @@ import {
   WORLD_BOUNDS,
   TRAFFIC_AVENUES_X,
   TRAFFIC_AVENUES_Z,
-  HORDE_SPAWN_CONFIGS,
   RECOMMENDED_FOG_HEX,
   RECOMMENDED_FOG_DENSITY,
   buildViceCityWorldStages,
@@ -197,6 +198,7 @@ interface RovingHordeDirector {
 }
 
 interface ZombieState {
+  city?: string;
   model: ZombieModel | null;
   turned: boolean;
   id: number;
@@ -372,6 +374,11 @@ export class ApexOpenWorldEngine {
 
   private vehicles: WorldVehicle[] = [];
   private zombies: ActiveZombie[] = [];
+  private ruins?: RuinedCity;
+  private readonly residents: Resident[] = [];
+  private nextExposureCheck = 0;
+  private infections = 0;
+  private get apocalypse() { return this.difficulty === 'apocalypse'; }
   private rovingHordes: RovingHordeDirector[] = [];
   private civilians: ActiveCivilian[] = [];
   private vfxList: TransientVFX[] = [];
@@ -556,7 +563,10 @@ export class ApexOpenWorldEngine {
   private static readonly NEON_BLUE_CORE = 0xdffbff;
   private static readonly NEON_BLUE_BOLT = 0x00e5ff;
 
-  constructor(container: HTMLElement, callbacks: EngineCallbacks) {
+  constructor(container: HTMLElement, callbacks: EngineCallbacks, private readonly difficulty: Difficulty = 'medium',
+    private readonly outbreakRoll = Math.random()) {
+    this.vitals.threatLevel = OUTBREAK_RULES[difficulty].threat;
+    if (this.apocalypse) this.atmoMode = 'sunset';
     this.container = container;
     this.callbacks = callbacks;
     this.reportLoadProgress(0.10, 'INITIALIZING HDR PIPELINE & LIGHTING');
@@ -820,6 +830,7 @@ export class ApexOpenWorldEngine {
         speed: 0.48 + (g % 3) * 0.14,
       });
     }
+    this.seagullInst.visible = !this.apocalypse;
     this.scene.add(this.seagullInst);
 
     // Dusk/Night warm hovering insect/moth particles catching streetlamp haze (soft radial dot texture, never raw squares!)
@@ -856,7 +867,7 @@ export class ApexOpenWorldEngine {
     // Smaller simulation budgets on bandwidth-limited desktops, independent of touch UI.
     this.populationTier = this.qualityProfile.tier === 'low' && !this.isMobileDevice
       ? 'tablet' : this.formFactor;
-    const stages = buildViceCityWorldStages(this.scene, this.physicsWorld, this.populationTier);
+    const stages = buildViceCityWorldStages(this.scene, this.physicsWorld, this.populationTier, this.apocalypse);
     let progress = 0.18;
     const advance = () => {
       if (this.disposed) return;
@@ -877,6 +888,10 @@ export class ApexOpenWorldEngine {
 
   private initWorldAndEntities(): void {
     this.cityVisibility = new CityInstanceVisibility(this.scene);
+    if (this.apocalypse) {
+      this.ruins = new RuinedCity(this.worldEnv, this.isMobileDevice);
+      this.scene.add(this.ruins.root);
+    }
     this.parkedAssetGrid.clear();
     this.liftableAssetGrid.clear();
     for (const a of this.worldEnv.liftableAssets) {
@@ -911,22 +926,36 @@ export class ApexOpenWorldEngine {
       dBucket.push(d);
     }
     this.lightning = new GrittyLightningSystem(this.scene);
+    const sites = outbreakSites(this.difficulty, this.outbreakRoll);
+    if (this.difficulty === 'easy') {
+      // Start facing the single outbreak, even when it is across the map.
+      const origin = sites[0];
+      for (const [dx, dz] of [[0, 46], [46, 0], [0, -46], [-46, 0], [0, 26], [26, 0]]) {
+        const x = origin.x + dx, z = origin.z + dz;
+        const y = this.worldEnv.getGroundHeightAt(x, z, 0);
+        if (y < -.04 || this.worldEnv.queryBuildingAt(x, z, .8, y)) continue;
+        this.playerPos.set(x, y, z);
+        this.camYaw = Math.atan2(dx, dz);
+        this.playerYaw = this.camYaw + Math.PI;
+        break;
+      }
+    }
     const spawnGround = this.worldEnv.getGroundHeightAt(
-      DOWNTOWN_LEONIDA_SPAWN.x,
-      DOWNTOWN_LEONIDA_SPAWN.z,
+      this.playerPos.x,
+      this.playerPos.z,
       0, // Street elevation, even at crossings with an elevated expressway.
     );
     const spawnDeck = this.worldEnv.queryBuildingAt(
-      DOWNTOWN_LEONIDA_SPAWN.x,
-      DOWNTOWN_LEONIDA_SPAWN.z,
+      this.playerPos.x,
+      this.playerPos.z,
       0.42,
       spawnGround + 3,
     );
     this.playerPos.y = spawnDeck?.roofY ?? Math.max(0, spawnGround);
-    this.prevPlayerYaw = DOWNTOWN_LEONIDA_SPAWN.playerYaw;
+    this.prevPlayerYaw = this.playerYaw;
     this.wasGrounded = true;
 
-    this.rovingHordes = HORDE_SPAWN_CONFIGS.map((c) => {
+    this.rovingHordes = sites.map((c) => {
       const directionLength = Math.hypot(c.dirX, c.dirZ) || 1;
       return {
         id: c.id,
@@ -993,7 +1022,7 @@ export class ApexOpenWorldEngine {
       .then((glbs) => {
         if (this.disposed) return;
         this.glbs = glbs;
-        this.reportLoadProgress(0.84, 'SPAWNING APEX, TRAFFIC FLEET & OUTBREAK HORDES');
+        this.reportLoadProgress(0.84, this.apocalypse ? 'BUILDING THE RUINS OF LEONIDA' : 'DEPLOYING APEX AND THE OUTBREAKS');
 
         // Give the hero's rig its own loading frame before constructing the street population.
         this.pendingSpawnQueue.push(() => {
@@ -1008,7 +1037,7 @@ export class ApexOpenWorldEngine {
         for (const spec of IMPORTED_DISTRICTS) {
           this.pendingSpawnQueue.push(() => {
             if (this.disposed) return;
-            const district = buildDistrict(spec, this.worldEnv, this.districtKit, denseDistricts.includes(spec));
+            const district = buildDistrict(spec, this.worldEnv, this.districtKit, denseDistricts.includes(spec), this.apocalypse);
             this.scene.add(district.root);
             this.importedDistrictRoots.push(district);
             district.root.traverse(child => {
@@ -1023,6 +1052,7 @@ export class ApexOpenWorldEngine {
             onStreetFleetReady: (readyGlbs) => {
               if (this.disposed) return;
               this.prepareStreamedZombies(readyGlbs);
+              if (this.apocalypse) return;
               const copies = this.isPhoneDevice ? 1 : 2;
               const suvCopies = this.isPhoneDevice ? 1 : 3;
               const fleetUpgrades: Array<{
@@ -1104,6 +1134,7 @@ export class ApexOpenWorldEngine {
                   this.worldEnv.registerCollider,
                   this.qualityProfile.tier === 'low',
                 );
+                if (root) this.ruins?.burnPlot(root);
                 if (root && this.openingPhase === 'compiling') this.openingAdditions.push(root);
               });
             }
@@ -1118,7 +1149,7 @@ export class ApexOpenWorldEngine {
 
         // 2. Fill the avenues with a diverse, fast-flowing GTA 6 vehicle fleet scaled to each device's budget & visible radius.
         const densityBudget = getCityDensityBudget(this.populationTier);
-        const maxRoadCars = densityBudget.roadVehicles;
+        const maxRoadCars = this.apocalypse ? 0 : densityBudget.roadVehicles;
         const initRoadCars = densityBudget.initialRoadVehicles;
         const remainingCars: Array<() => void> = [];
         const maxSpawnRadius = this.isPhoneDevice ? 118 : this.formFactor === 'tablet' ? 168 : 188;
@@ -1264,9 +1295,8 @@ export class ApexOpenWorldEngine {
           else remainingCars.push(spawnCar);
         }
 
-        // 3. Populate sidewalks & immediately spawn active Downtown / Beach zombie hordes scaled cleanly per device tier!
-        const initCivs = densityBudget.initialPedestrians;
-        const targetCivs = densityBudget.pedestrians;
+        const initCivs = this.apocalypse ? 0 : densityBudget.initialPedestrians;
+        const targetCivs = this.apocalypse ? 0 : densityBudget.pedestrians;
         for (let c = 0; c < initCivs; c++) {
           this.pendingSpawnQueue.push(() => this.spawnSidewalkCivilian());
         }
@@ -1284,14 +1314,18 @@ export class ApexOpenWorldEngine {
         // Armored patrols add officers beyond the normal pedestrian budget.
         // Assemble the reserve in separate loading tasks, before a vehicle
         // can request two expensive skeleton bindings in a single frame.
-        const reserveSeeds = [7, 3, 6, 10, 4, 9];
+        const reserveSeeds = this.apocalypse ? [] : [7, 3, 6, 10, 4, 9];
         for (const seed of reserveSeeds.slice(0, this.patrolReserveSize)) {
           this.pendingSpawnQueue.push(() => {
             const officer = this.createCivilianRig(seed, true);
             this.releaseCivilianRig(officer);
           });
         }
-        this.flamingos = spawnSouthBeachFlamingos(glbs.flamingo, this.scene);
+        if (this.apocalypse) {
+          for (const vehicle of [...this.worldEnv.skywayTrains, ...this.worldEnv.cityDrones]) vehicle.mesh.visible = false;
+        } else {
+          this.flamingos = spawnSouthBeachFlamingos(glbs.flamingo, this.scene);
+        }
 
         // End the initial batch here. Background districts may keep arriving.
         this.pendingSpawnQueue.push(() => {
@@ -2251,6 +2285,7 @@ export class ApexOpenWorldEngine {
   }
 
   private addWantedHeat(amount: number): void {
+    if (this.apocalypse) return;
     this.wantedHeat = THREE.MathUtils.clamp(this.wantedHeat + amount, 0, 500);
     this.evadeTimer = 0;
     this.wantedEvading = false;
@@ -3461,7 +3496,9 @@ export class ApexOpenWorldEngine {
     exactX?: number,
     exactZ?: number,
     panicked = false,
+    residentId?: number,
   ): void {
+    if (this.apocalypse) return;
     const maxCivs = getCityDensityBudget(this.populationTier).pedestrians;
     if (!this.glbs || this.civilians.length >= maxCivs) return;
 
@@ -3532,7 +3569,7 @@ export class ApexOpenWorldEngine {
       if (!foundLand) return;
     }
 
-    const id = this.nextEntityId++;
+    const id = residentId ?? this.nextEntityId++;
     const maxPolice = getCityDensityBudget(this.populationTier).policeOfficers;
     const activePolice = this.civilians.filter(
       (civilian) => civilian.isPolice && civilian.deadTimer <= 0,
@@ -3580,12 +3617,17 @@ export class ApexOpenWorldEngine {
     });
   }
 
+  private get civilianRange() {
+    return this.isPhoneDevice ? 98 : this.formFactor === 'tablet' ? 165 : 220;
+  }
+
   private get zombieRange() {
     return this.isPhoneDevice ? 130 : this.formFactor === 'tablet' ? 190 : 240;
   }
 
   private seedHorde(horde: RovingHordeDirector): void {
-    const count = this.isPhoneDevice ? 4 : this.isMobileDevice ? 5 : 6;
+    const rules = OUTBREAK_RULES[this.difficulty];
+    const count = Math.max(2, rules.group - (this.isPhoneDevice ? 2 : this.isMobileDevice ? 1 : 0));
     // Fixed street positions belong to the map, independent of Apex's route.
     // Try the two axes of the intersection first, then its open approaches.
     let placed = 0;
@@ -3596,8 +3638,18 @@ export class ApexOpenWorldEngine {
       const z = horde.z + Math.sin(angle) * radius;
       const y = this.worldEnv.getGroundHeightAt(x, z, 0);
       if (y < -.04 || this.worldEnv.queryBuildingAt(x, z, .65, y)) continue;
-      this.spawnZombie('roving_horde', horde.id, { x, y, z });
+      const attacker = this.spawnZombie('roving_horde', horde.id, { x, y, z });
       placed++;
+      if (attacker && rules.exposureSeconds && !this.withinZombieRange(x, z)) {
+        // Each remote street starts with a finite population. Reserve their
+        // identities now, before the clock starts. No periodic replacements.
+        const resident = {
+          id: this.nextEntityId++, attacker: attacker.id,
+          x: x + Math.cos(angle) * 1.3, z: z + Math.sin(angle) * 1.3,
+          deadline: (placed + Math.random() * .65) * rules.exposureSeconds,
+        };
+        if (this.clearStrikePath(attacker, resident)) this.residents.push(resident);
+      }
     }
   }
 
@@ -3607,7 +3659,8 @@ export class ApexOpenWorldEngine {
     hordeId: number,
     exactPos: { x: number; y: number; z: number; yaw?: number },
     victimId?: number,
-  ): void {
+    offscreen = false,
+  ): ZombieState | undefined {
     if (!this.glbs) return;
     const turned = victimId !== undefined;
     const { x: sx, y: sy, z: sz } = exactPos;
@@ -3626,6 +3679,7 @@ export class ApexOpenWorldEngine {
       archetype,
       role,
       hordeId,
+      city: turned ? infectionCity(sx, sz, hordeId) : undefined,
       hordeOffsetX: Math.cos(angle) * radius,
       hordeOffsetZ: Math.sin(angle) * radius,
       wanderAngle: Math.random() * Math.PI * 2,
@@ -3666,10 +3720,45 @@ export class ApexOpenWorldEngine {
       headTrackPitch: 0,
       hungerReach: 0,
     };
-    if (turned || Math.hypot(sx - this.playerPos.x, sz - this.playerPos.z) <= this.zombieRange) {
+    if (turned) this.infections++;
+    if (!offscreen && (turned || this.withinZombieRange(sx, sz))) {
       this.activateZombie(state);
     } else {
       this.distantZombies.push(state);
+    }
+    return state;
+  }
+
+  private withinZombieRange(x: number, z: number) {
+    return (x - this.playerPos.x) ** 2 + (z - this.playerPos.z) ** 2 <= this.zombieRange ** 2;
+  }
+
+  private updateDistantAttacks(): void {
+    if (!this.residents.length || this.elapsedTotal < this.nextExposureCheck) return;
+    this.nextExposureCheck = this.elapsedTotal + .3;
+    const remote = new Map(this.distantZombies.map(z => [z.id, z]));
+    const capacity = getCityDensityBudget(this.populationTier).pedestrians;
+    for (let i = this.residents.length - 1; i >= 0; i--) {
+      const person = this.residents[i];
+      const attacker = remote.get(person.attacker);
+      if (!attacker || this.withinZombieRange(person.x, person.z)) {
+        // Zombies stream farther than pedestrians. Cancel remote contact as
+        // soon as the attacker comes into view. Keep the resident reserved
+        // until they fit in the pedestrian budget and won't be culled.
+        person.strikeAt = undefined;
+        if (this.zombies.some(z => z.id === person.attacker && z.hp > 0) || attacker) {
+          if (Math.hypot(person.x-this.playerPos.x, person.z-this.playerPos.z) > this.civilianRange ||
+              this.civilians.length >= capacity || this.floor) continue;
+          this.spawnSidewalkCivilian(person.x, person.z, true, person.id);
+        }
+      } else {
+        if (this.elapsedTotal < person.deadline) continue;
+        if (!advanceExposure(person, this.elapsedTotal, attacker.hp > 0 &&
+            this.clearStrikePath(attacker, person))) continue;
+        const y = this.worldEnv.getGroundHeightAt(person.x, person.z, 0);
+        this.spawnZombie(attacker.role, attacker.hordeId, { x: person.x, y, z: person.z }, person.id, true);
+      }
+      this.residents.splice(i, 1);
     }
   }
 
@@ -3699,10 +3788,14 @@ export class ApexOpenWorldEngine {
   private canReachVictim(z: ActiveZombie, civ: ActiveCivilian): boolean {
     if (civ.hp <= 0 || civ.deadTimer > 0 || civ.rescuedTimer > 0 ||
         z.hp <= 0 || z.ragdollTimer > 0 || z.isLeapingAirborne) return false;
+    return this.clearStrikePath(z, civ);
+  }
+
+  private clearStrikePath(z: ZombieState, civ: { x: number; z: number }): boolean {
     const reach = z.archetype === 'brute' ? 1.95 : 1.65;
     if ((civ.x-z.x)**2 + (civ.z-z.z)**2 > reach*reach) return false;
     const floor = this.worldEnv.getGroundHeightAt(civ.x, civ.z, 0);
-    if (Math.abs(floor-z.y) > .85) return false;
+    if (floor < -.04 || Math.abs(floor-z.y) > .85) return false;
     return !findSegmentObstruction(z.x, z.y+1, z.z, civ.x, floor+1, civ.z, (x,y,sz) => {
       const wall = this.worldEnv.queryBuildingAt(x, sz, .09, y);
       return !!wall && wall.roofY > y;
@@ -4488,6 +4581,8 @@ export class ApexOpenWorldEngine {
     setWorldWindStrength(this.isRaining ? 1.85 : 0.72);
 
     this.updatePlayerAndFlight(dt);
+    if (this.loadReadyEmitted && !this.apocalypse) this.updateDistantAttacks();
+    this.ruins?.update(this.playerPos, this.elapsedTotal);
     if (this.floor) {
       // Street actors cannot target a player behind the exterior shell.
       this.updateCamera(dt);
@@ -4551,7 +4646,7 @@ export class ApexOpenWorldEngine {
       !this.zombies.some(z => (z.deathFlightTimer ?? 0) > 0);
     this.streetElapsed += dt;
     if (!highAboveCity || this.streetElapsed >= .06) {
-      this.updateCivilians(this.streetElapsed);
+      if (!this.apocalypse) this.updateCivilians(this.streetElapsed);
       this.updateRovingHordesAndZombies(this.streetElapsed);
       this.streetElapsed = 0;
     }
@@ -4634,7 +4729,7 @@ export class ApexOpenWorldEngine {
 
     // Coastal Leonida Beach Seagulls + startled flap bursts when thunder or detonations sound
     this.seagullScatterTimer = Math.max(0, this.seagullScatterTimer - dt);
-    if (this.seagullInst) {
+    if (this.seagullInst?.visible) {
       const scareBoost = this.seagullScatterTimer > 0 ? 1.9 : 1.0;
       for (let i = 0; i < this.seagulls.length; i++) {
         const g = this.seagulls[i];
@@ -4661,7 +4756,7 @@ export class ApexOpenWorldEngine {
 
     // Dusk/Night sodium moth halos near player
     if (this.mothPoints) {
-      this.mothPoints.visible = !this.isRaining && this.atmoMode !== 'noon' && !this.currentInterior;
+      this.mothPoints.visible = !this.apocalypse && !this.isRaining && this.atmoMode !== 'noon' && !this.currentInterior;
       if (this.mothPoints.visible) {
         this.mothPoints.position.set(this.playerPos.x, this.playerPos.y, this.playerPos.z);
         this.mothPoints.rotation.y += dt * 0.45;
@@ -6220,7 +6315,7 @@ export class ApexOpenWorldEngine {
       if (v.exploded) {
         v.respawnTimer -= dt;
         if (v.respawnTimer <= 0) {
-          if (v.isPromotedAsset) {
+          if (this.apocalypse || v.isPromotedAsset) {
             this.scene.remove(v.mesh);
             this.physicsWorld.removeBody(v.body);
             this.vehicles.splice(vi, 1);
@@ -6229,7 +6324,7 @@ export class ApexOpenWorldEngine {
           this.recycleCarNearPlayer(v);
         }
       } else if (
-        !v.isPromotedAsset &&
+        !this.apocalypse && !v.isPromotedAsset &&
         !v.isHeld &&
         !v.isThrown &&
         !v.playerDriven && distFromPlayer > maxCarRadius && recycleBudget > 0
@@ -6918,7 +7013,7 @@ export class ApexOpenWorldEngine {
 
     this.maybeDeploySwatSquadFromBearcat(rawStepDt);
 
-    const civCullDist = this.isPhoneDevice ? 98 : this.formFactor === 'tablet' ? 165 : 220;
+    const civCullDist = this.civilianRange;
     for (let i = this.civilians.length - 1; i >= 0; i--) {
       const civ = this.civilians[i];
 
@@ -8928,7 +9023,9 @@ export class ApexOpenWorldEngine {
     const alt = Math.round(this.playerPos.y);
     this.callbacks.onTelemetry({
       impact: this.elapsedTotal < this.impactUntil ? this.impact : undefined,
-      dispatch: this.loadReadyEmitted ? this.dispatchStatus(minimapBlips) : undefined,
+      outbreak: outbreakStatus(this.difficulty, this.playerPos, this.camYaw,
+        this.infections, this.zombies, this.distantZombies),
+      dispatch: this.loadReadyEmitted && !this.apocalypse ? this.dispatchStatus(minimapBlips) : undefined,
       vitals: { ...this.vitals },
       isLoadingAssets: this.glbs === null,
       isFlying: this.isFlying,
@@ -9037,6 +9134,7 @@ export class ApexOpenWorldEngine {
       material.map?.dispose();
       material.dispose();
     }
+    this.ruins?.dispose();
     this.cityVisibility?.dispose();
     this.composer?.dispose();
     for (const mesh of [...this.effectTemplates.children]) this.disposeOwnedObject(mesh);

@@ -1,3 +1,4 @@
+import { scorchFacade } from './ruinedCity';
 import { CitySunMap, type Massing } from './citySunMap';
 import * as THREE from 'three';
 import type { ViceCityEnvironment } from '../viceCityWorld';
@@ -107,7 +108,7 @@ function coolingTower(x: number, z: number, radius: number, height: number, root
 }
 
 export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
-  materials: ReturnType<typeof districtMaterials>, dense: boolean) {
+  materials: ReturnType<typeof districtMaterials>, dense: boolean, abandoned = false) {
   const root = new THREE.Group(), mid = new THREE.Group(), street = new THREE.Group();
   root.position.set(spec.x,spec.streetY,spec.z);
   root.name = spec.name;
@@ -361,7 +362,9 @@ export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
     street.add(new THREE.LineSegments(g,new THREE.LineBasicMaterial({color:0x352e2a})));
   }
   sunMap.bake(massing);
-  towers.draw(root,new THREE.BoxGeometry(),districtFacade(sunMap),'Buildings',true,true);
+  const facade = districtFacade(sunMap);
+  if (abandoned) scorchFacade(facade);
+  towers.draw(root,new THREE.BoxGeometry(),facade,'Buildings',true,true);
   roofs.draw(mid,new THREE.BoxGeometry(),materials.trim,'Rooftops',true);
   lawns.draw(mid,new THREE.BoxGeometry(),districtGarden(sunMap),'Gardens');
   tanks.draw(mid,new THREE.CylinderGeometry(1,1,1,12),materials.trim,'Tanks');

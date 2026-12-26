@@ -35,7 +35,7 @@ it.each([19, 285])('uploads the current skeleton and cape after each shadow refr
         shadowMap.needsUpdate = false;
       }
     },
-  } as THREE.WebGLRenderer;
+  };
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
   for (let i = 0; i < 15; i++) {
     shadowMap.autoUpdate = i < 2;

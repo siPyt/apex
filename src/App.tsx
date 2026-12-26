@@ -16,11 +16,11 @@ import { ApexOpenWorldEngine, type EngineLoadProgress } from './engine/openWorld
 import { createInitialTelemetry, TelemetrySnapshot } from './engine/gameState';
 import type { GameControls } from './engine/gameControls';
 import type { QualityMode } from './engine/qualityGovernor';
+import { DifficultyMenu, OutbreakHud, type Run } from './components/DifficultyMenu';
 import { MobileTouchDeck } from './components/MobileTouchDeck';
 import { LeonidaMinimap } from './components/LeonidaMinimap';
 import { GameLoadingScreen } from './components/GameLoadingScreen';
 import {
-  hasCompletedWalkthrough,
   markWalkthroughCompleted,
   UiWalkthroughOverlay,
   type WalkthroughDeviceMode,
@@ -47,6 +47,10 @@ function resolveDeviceMode(touchUi: boolean): WalkthroughDeviceMode {
 export const App: React.FC = () => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [isAuthorized, setIsAuthorized] = useState<boolean>(() => hasAuthenticatedWebSession());
+  const [run, setRun] = useState<Run | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const selectingRef = useRef(false);
+  selectingRef.current = choosing;
   const [controls, setControls] = useState<GameControls | null>(null);
   const [loadState, setLoadState] = useState<EngineLoadProgress>({
     progress: 0.05,
@@ -97,12 +101,12 @@ export const App: React.FC = () => {
   };
 
   useEffect(() => {
-    const modalOpen = pauseMenuOpen || walkthroughOpen || (isPortraitTouch && loadState.ready);
+    const modalOpen = pauseMenuOpen || walkthroughOpen || (loadState.ready && (isPortraitTouch || showLoadingOverlay));
     controls?.setPaused?.(modalOpen);
     if (modalOpen && typeof document !== 'undefined' && document.pointerLockElement) {
       document.exitPointerLock?.();
     }
-  }, [controls, pauseMenuOpen, walkthroughOpen, isPortraitTouch, loadState.ready]);
+  }, [controls, pauseMenuOpen, walkthroughOpen, isPortraitTouch, loadState.ready, showLoadingOverlay]);
 
   useEffect(() => {
     if (!walkthroughOpen) {
@@ -118,11 +122,11 @@ export const App: React.FC = () => {
       !autoWalkthroughCheckedRef.current
     ) {
       autoWalkthroughCheckedRef.current = true;
-      if (!hasCompletedWalkthrough()) {
+      if (run?.guide) {
         setWalkthroughOpen(true);
       }
     }
-  }, [loadState.ready, showLoadingOverlay, isPortraitTouch]);
+  }, [loadState.ready, showLoadingOverlay, isPortraitTouch, run]);
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
@@ -134,6 +138,10 @@ export const App: React.FC = () => {
     const cleanups: Array<() => void> = [];
     const onPauseKey = (e: KeyboardEvent) => {
       if (e.repeat) return;
+      if (selectingRef.current) {
+        if (e.code === 'Escape') setChoosing(false);
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
       if (e.code === 'F1' || (e.code === 'Slash' && e.shiftKey)) {
@@ -182,6 +190,8 @@ export const App: React.FC = () => {
         }
       });
       const backSub = CapacitorApp.addListener('backButton', () => {
+        if (!loadReadyRef.current) return;
+        if (selectingRef.current) { setChoosing(false); return; }
         if (walkthroughOpenRef.current) {
           markWalkthroughCompleted();
           setWalkthroughOpen(false);
@@ -241,7 +251,7 @@ export const App: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (!isAuthorized) return;
+    if (!isAuthorized || !run) return;
     const viewport = viewportRef.current;
     if (!viewport) return;
 
@@ -279,7 +289,7 @@ export const App: React.FC = () => {
               }, 420);
             }
           },
-        });
+        }, run.mode, run.roll);
         setControls(instance);
       });
     });
@@ -292,7 +302,7 @@ export const App: React.FC = () => {
       instance?.dispose();
       setControls(null);
     };
-  }, [isAuthorized]);
+  }, [isAuthorized, run]);
 
   if (!isAuthorized) {
     return (
@@ -323,7 +333,22 @@ export const App: React.FC = () => {
           {/* Unified 64-bit HDR & Real-Time Shadow Pipeline across Desktop & Mobile */}
           <div ref={viewportRef} className="world-viewport" />
 
-          {showLoadingOverlay && (
+          {(!run || choosing) && !isPortraitTouch && (
+            <DifficultyMenu initial={run?.mode} onCancel={run ? () => setChoosing(false) : undefined}
+              onStart={next => {
+                if (!next.guide) markWalkthroughCompleted();
+                autoWalkthroughCheckedRef.current = false;
+                setChoosing(false);
+                setPauseMenuOpen(false);
+                setWalkthroughOpen(false);
+                setLoadState({ ready: false, progress: .05, stage: 'PREPARING LEONIDA' });
+                setShowLoadingOverlay(true);
+                setTelemetry(createInitialTelemetry());
+                setRun(next);
+              }}
+            />
+          )}
+          {run && showLoadingOverlay && (
             <GameLoadingScreen
               progress={loadState.progress}
               stage={loadState.stage}
@@ -389,6 +414,7 @@ export const App: React.FC = () => {
                       ? `[RMB] Punch · [V] Drive ${telemetry.nearbyDriveVehicleName} · [E] Lift · [T] Time`
                       : '[LMB] Bolt · [RMB] Punch · [E] Lift · [F] Fly · [V] Cars · [T] Time · [R] Rain'}
             </span>
+            {telemetry.outbreak && <OutbreakHud status={telemetry.outbreak} />}
             {telemetry.dispatch && (
               <div className={`dispatch-call dispatch-${telemetry.dispatch.phase}`}>
                 <strong>
@@ -504,11 +530,18 @@ export const App: React.FC = () => {
             </div>
           )}
 
-          {pauseMenuOpen && (
+          {pauseMenuOpen && !choosing && (
             <div className="pause-overlay" role="dialog" aria-modal="true" aria-label="Game Paused">
               <div className="pause-card">
                 <h2>APEX SOVEREIGN</h2>
                 <p>{telemetry.districtName}</p>
+                {telemetry.outbreak && (
+                  <div className="outbreak-summary">
+                    <OutbreakHud status={telemetry.outbreak} />
+                    {telemetry.outbreak.target && <span>Nearest outbreak &middot; {telemetry.outbreak.target.city}</span>}
+                    {run?.mode !== 'apocalypse' && <span>{telemetry.vitals.civiliansSaved} rescued &middot; {telemetry.outbreak.turned} turned &middot; {telemetry.outbreak.remaining} infected</span>}
+                  </div>
+                )}
                 <div className="pause-quality-block" role="group" aria-label="Graphics Quality">
                   <div className="pause-quality-label">
                     GRAPHICS:{' '}
@@ -547,6 +580,9 @@ export const App: React.FC = () => {
                     onClick={() => setPauseMenuOpen(false)}
                   >
                     RESUME
+                  </button>
+                  <button type="button" className="pause-secondary-btn" onClick={() => setChoosing(true)}>
+                    NEW GAME
                   </button>
                   <button
                     type="button"
@@ -594,6 +630,8 @@ export const App: React.FC = () => {
                       onClick={() => {
                         setPauseMenuOpen(false);
                         void clearWebAuthSession().finally(() => {
+                          setRun(null);
+                          setLoadState({ready: false, progress: 0, stage: ''});
                           setIsAuthorized(false);
                         });
                       }}

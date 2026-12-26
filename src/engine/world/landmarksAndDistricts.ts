@@ -1,3 +1,4 @@
+import { scorchFacade } from './ruinedCity';
 import type { CitySunMap } from './citySunMap';
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
@@ -105,6 +106,7 @@ export function buildLandmarksAndDistricts(
   rand: () => number,
   registerInterior?: (zone: import('../viceCityWorld').InteriorZone) => void,
   skyline?: CitySunMap,
+  abandoned = false,
 ): DistrictBuildOutput {
   const dummy = new THREE.Object3D();
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
@@ -1559,7 +1561,9 @@ export function buildLandmarksAndDistricts(
 
   // Render Curtain-Wall Skyscrapers (Travertine/Bronze Podiums + Combined Shaft/Top Glass + Parapet Coping + Spires + Helipads)
   const glassMat = createUltraHDGlassTowerMaterial(texLoader);
+  if (abandoned) scorchFacade(glassMat);
   const podiumMat = createArchitecturalPodiumMaterial(texLoader);
+  if (abandoned) scorchFacade(podiumMat);
 
   const podiumInst = new THREE.InstancedMesh(unitBox, podiumMat, glassTowers.length);
   // Pack BOTH main shafts AND upper setback tiers into ONE glass InstancedMesh (saves a full draw call!)
@@ -2345,6 +2349,7 @@ export function buildLandmarksAndDistricts(
 
   // Render Sun-Drenched Art-Deco Hotels, Rounded Corner Rotundas, Little Havana Storefronts & Star Island Villas
   const decoMat = createArtDecoStuccoMaterial(texLoader);
+  if (abandoned) scorchFacade(decoMat);
   const decoExtraFins = decoBlocks.filter((d) => d.hasFinTower).length;
   const decoInst = new THREE.InstancedMesh(unitBox, decoMat, decoBlocks.length + decoExtraFins);
   decoInst.castShadow = true;
@@ -2532,6 +2537,7 @@ export function buildLandmarksAndDistricts(
 
   // Render Human-Scale Suburban Houses (Walls + Pitched Terracotta/Shingle Hip Roofs + Footprint AO)
   const houseWallMat = createSuburbanHouseMaterial(texLoader);
+  if (abandoned) scorchFacade(houseWallMat);
   const houseWallInst = new THREE.InstancedMesh(unitBox, houseWallMat, suburbanHouses.length);
   houseWallInst.castShadow = true;
   houseWallInst.receiveShadow = true;

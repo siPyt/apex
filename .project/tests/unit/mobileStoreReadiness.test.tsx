@@ -396,7 +396,7 @@ describe('Vercel-safe Android & Apple store config checks', () => {
     expect(mainAct).toContain('WebView.RENDERER_PRIORITY_IMPORTANT');
 
     const appSrc = fs.readFileSync(path.join(repoRoot, 'src/App.tsx'), 'utf8');
-    expect(appSrc).toContain('(isPortraitTouch && loadState.ready)');
+    expect(appSrc).toContain('(loadState.ready && (isPortraitTouch || showLoadingOverlay))');
   });
 
   it('keeps phone, tablet, and desktop matched on Leonida color grading, soft shadows, 15km skyline, and device-scaled mobile budgets', () => {
@@ -408,7 +408,7 @@ describe('Vercel-safe Android & Apple store config checks', () => {
     const engineSrc = fs.readFileSync(path.join(repoRoot, 'src/engine/openWorldEngine.ts'), 'utf8');
     expect(engineSrc).toContain('this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;');
     expect(engineSrc).toContain('this.colorGradePass = createLeonidaColorGradePass(width, height, dpr, isPhone);');
-    expect(engineSrc).toContain('buildViceCityWorldStages(this.scene, this.physicsWorld, this.populationTier)');
+    expect(engineSrc).toContain('buildViceCityWorldStages(this.scene, this.physicsWorld, this.populationTier, this.apocalypse)');
     expect(engineSrc).toContain('getImportedDistrictsForTier(this.formFactor)');
     expect(engineSrc).toContain('getCityDensityBudget(this.populationTier)');
     expect(engineSrc).toContain('const targetSamples = isPhone ? 0 :');
