@@ -980,8 +980,9 @@ class ProceduralSoundEngine {
 
   /** Stereo passing-car tire whoosh with subtle Doppler downward sweep (only high-speed very close passes). */
   public playCarPassWhoosh(pan: number, speed: number, distanceMeters: number): void {
+    if (distanceMeters > 8 || speed < 19) return;
     const ctx = this.ensureContext();
-    if (!ctx || distanceMeters > 8 || speed < 19) return;
+    if (!ctx) return;
     const now = ctx.currentTime;
     if (now - this.lastCarPassAt < 3.5) return;
     this.lastCarPassAt = now;

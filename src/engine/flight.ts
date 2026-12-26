@@ -16,6 +16,7 @@ export function flightFov(speed: number) {
 export function flightStep(velocity: Vector3, displacement: Vector3, dt: number,
   yaw: number, pitch: number, forward: number, right: number, vertical: number,
   speed: number, boosting: boolean) {
+  pitch = flightPitch(pitch);
   const horizontal = Math.cos(pitch) * forward;
   const cos = Math.cos(yaw), sin = Math.sin(yaw);
   const rise = MathUtils.clamp(vertical,-1,1) * (boosting ? 165 : 52);
@@ -33,4 +34,31 @@ export function flightStep(velocity: Vector3, displacement: Vector3, dt: number,
     displacement.y - (velocity.y - y)/response,
     displacement.z - (velocity.z - z)/response,
   );
+}
+
+// Leave room to look down the street while maintaining level flight.
+// A deliberate dive or climb blends back into full camera-directed control.
+export function flightPitch(pitch: number) {
+  return pitch * MathUtils.smoothstep(Math.abs(pitch), .12, .35);
+}
+
+/** Spread short/long frame pairs across a few frames during boost. At
+ * constant frame times this is exactly the regular simulation step. */
+export class BoostCadence {
+  private stepSeconds = 0;
+
+  sample(seconds: number, fast: boolean) {
+    if (!fast || !this.stepSeconds) {
+      this.stepSeconds = seconds;
+    } else {
+      this.stepSeconds += .22 * (seconds - this.stepSeconds);
+    }
+    return this.stepSeconds;
+  }
+}
+
+/** A shallow skim must not switch into a sprint at flight velocity.
+ * Explicit descent, landing controls and steep dives remain intentional. */
+export function skimInFlight(speed: number, pitch: number, forward: number, descending: boolean) {
+  return speed > 54 && !descending && flightPitch(pitch) * forward < .35;
 }

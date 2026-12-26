@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { prepareOpeningView, primeActorShadows, waitForFirstDraw } from './sceneWarmup';
+import { renderDirectScene } from './renderScene';
 import { doorway, indoorLanding, upperFloors, type BuildingSite } from './world/buildingAccess';
 import { RELIEF_BONUS, RescueDispatch } from './rescueDispatch';
 import { BuildingFloor, FLOOR_LAYER } from './world/buildingFloor';
@@ -100,7 +101,7 @@ import {
   districtAt,
   getImportedDistrictsForTier,
 } from './world/importedDistricts';
-import { flightFov, flightSpeed, flightStep } from './flight';
+import { BoostCadence, flightFov, flightSpeed, flightStep, skimInFlight } from './flight';
 import { buildDistrict, districtMaterials } from './world/buildDistrict';
 import {
   type PoliceTacticalState,
@@ -489,6 +490,7 @@ export class ApexOpenWorldEngine {
   private landingTimer = 0;
   private landingImpact = 0;
   private isBoosting = false;
+  private readonly boostCadence = new BoostCadence();
   private readonly flightDelta = new THREE.Vector3();
   private readonly flightVehicles: WorldVehicle[] = [];
   private isSlamming = false;
@@ -1424,8 +1426,10 @@ export class ApexOpenWorldEngine {
     const dpr = Math.max(0.65, baseDpr * this.adaptiveDprScale);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(dpr);
-    this.renderer.setSize(w, h);
+    // setPixelRatio already resizes the drawing buffer.
+    if (this.renderer.getPixelRatio() !== dpr) this.renderer.setPixelRatio(dpr);
+    const size = this.renderer.getSize(new THREE.Vector2());
+    if (size.x !== w || size.y !== h) this.renderer.setSize(w, h);
     // Low quality skips the full-screen postprocessing passes on every form factor.
     const useComposer = Boolean(this.composer) && this.qualityProfile.tier !== 'low';
     if (useComposer && this.composer) {
@@ -4435,7 +4439,14 @@ export class ApexOpenWorldEngine {
     });
   }
 
-  private animate = (): void => {
+  private isMovingAtBoostSpeed(): boolean {
+    if (this.drivingVehicle || this.isSlamming) return false;
+    if (this.isFlying) return this.playerVel.lengthSq() > 60 ** 2;
+    const { x, z } = this.playerVel;
+    return x * x + z * z > (JOG_SPEED * 2) ** 2;
+  }
+
+  private animate = (frameTime = performance.now()): void => {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.animate);
     if ((!this.glbs && !this.loadReadyEmitted) ||
@@ -4446,9 +4457,11 @@ export class ApexOpenWorldEngine {
     }
     if (this.frameCapMs > 0) {
       // 60 fps cap on high-refresh phones & tablets: skip this vsync, keep the loop alive.
-      const now = performance.now();
-      if (now - this.lastFrameAt < this.frameCapMs - 1.5) return;
-      this.lastFrameAt = now;
+      // Use the display timestamp so time in a previous callback cannot
+      // cause us to skip an otherwise on-time frame at 60 Hz.
+      const elapsed = frameTime - this.lastFrameAt;
+      if (elapsed < this.frameCapMs - 1.5) return;
+      this.lastFrameAt = frameTime - THREE.MathUtils.clamp(elapsed - this.frameCapMs, 0, this.frameCapMs / 2);
     }
     this.animTick++;
 
@@ -4468,7 +4481,8 @@ export class ApexOpenWorldEngine {
     // Continue streaming while the GPU links programs, but don't advance the simulation.
     if (this.openingPhase === 'compiling' || this.openingPhase === 'presenting') return;
     if (this.awaitingReadyRender && this.openingPhase === 'population') return;
-    const dt = Math.min(0.05, Math.max(0.001, rawDt));
+    const fast = this.isMovingAtBoostSpeed();
+    const dt = this.boostCadence.sample(THREE.MathUtils.clamp(rawDt, .001, .05), fast);
     this.elapsedTotal += dt;
     setWorldShaderTime(this.elapsedTotal);
     setWorldWindStrength(this.isRaining ? 1.85 : 0.72);
@@ -4481,10 +4495,11 @@ export class ApexOpenWorldEngine {
       this.renderFrame(rawDt);
       return;
     }
-    // The ambient traffic layer still runs aloft. Keep interactive physics
-    // live for held, thrown, damaged or exploding vehicles even on a climb.
+    // Ambient traffic stays active. Skip fleet recycling during a flyover
+    // unless a car is interacting with Apex or a rapid descent is underway.
+    const overflight = this.isFlying && fast && this.playerVel.y > -65;
     const aboveTraffic = this.isFlying && this.playerPos.y -
-      this.getGroundSupportHeight(this.playerPos.x, this.playerPos.z) > 95;
+      this.getGroundSupportHeight(this.playerPos.x, this.playerPos.z) > (overflight ? 35 : 95);
     if (aboveTraffic && !this.drivingVehicle && !this.heldVehicle &&
         !this.vehicles.some(v => v.isThrown || v.isHeld || v.exploded || (v.shoveTimer ?? 0) > 0 || (v.hp ?? 100) < 100)) {
       for (const v of this.vehicles) v.mesh.visible = false;
@@ -4729,7 +4744,7 @@ export class ApexOpenWorldEngine {
       }
       this.composer.render();
     } else {
-      this.renderer.render(this.scene, this.camera);
+      renderDirectScene(this.renderer, this.scene, this.camera);
     }
   }
 
@@ -5018,7 +5033,14 @@ export class ApexOpenWorldEngine {
       }
     }
 
-    if (nextY <= supportFloor) {
+    const skim = this.isFlying && !this.isSlamming &&
+      skimInFlight(Math.hypot(this.playerVel.x, this.playerVel.z), this.camPitch, moveForward,
+        this.mobileAscend < 0 || this.keys.has('KeyC') || this.keys.has('ControlLeft'));
+    if (skim && nextY <= supportFloor + .85) {
+      // Ease off the deck without a touchdown, camera reset or landing effect.
+      nextY = Math.max(supportFloor, nextY, Math.min(supportFloor + .85, this.playerPos.y + dt * 5));
+      this.playerVel.y = Math.max(0, this.playerVel.y);
+    } else if (nextY <= supportFloor) {
       const impactSpeed = Math.abs(this.playerVel.y);
       nextY = supportFloor;
       if (this.isSlamming || (impactSpeed > 95 && !this.isFlying)) {
@@ -6158,7 +6180,7 @@ export class ApexOpenWorldEngine {
     const maxCarRadius = this.isPhoneDevice ? 126 : this.formFactor === 'tablet' ? 188 : 228;
     // Distant traffic stays on its own roads while flying overhead. Repopulate
     // gradually on descent instead of moving the whole fleet on one frame.
-    let recycleBudget = aboveTraffic ? 0 : 2;
+    let recycleBudget = aboveTraffic ? 0 : this.isFlying ? 1 : 2;
     const targetQuat = this.tmpVehQuat;
     const targetEuler = this.tmpVehEuler;
 
@@ -6174,6 +6196,7 @@ export class ApexOpenWorldEngine {
 
       const distFromPlayer = Math.hypot(
         v.body.position.x - this.playerPos.x,
+        this.isFlying ? v.body.position.y - this.playerPos.y : 0,
         v.body.position.z - this.playerPos.z,
       );
       const detailRange = this.qualityProfile.tier === 'high' ? 38 :
@@ -6646,7 +6669,9 @@ export class ApexOpenWorldEngine {
           if (curSpd > 19) {
             const dxCam = vx - this.camera.position.x;
             const dzCam = vz - this.camera.position.z;
-            const distCam = Math.hypot(dxCam, dzCam);
+            // A flyover is not a close pass. Avoid starting the audio
+            // device or generating tire noise for cars far below Apex.
+            const distCam = Math.hypot(dxCam, v.body.position.y - this.camera.position.y, dzCam);
             if (distCam < 7.5 && distCam > 0.5) {
               const camRightX = Math.cos(this.camYaw);
               const camRightZ = -Math.sin(this.camYaw);
@@ -8788,7 +8813,10 @@ export class ApexOpenWorldEngine {
       this.fpsAccum = 0;
 
       // Stepped waterfall quality governor (DPR -> Bloom/Sharpen/FXAA -> Shadow Stride -> Animation LOD)
-      if (this.glbs) {
+      // Reallocating render targets during a boost stalls the graphics
+      // driver. Still allow an emergency downgrade if the GPU cannot keep up.
+      const boosting = this.isMovingAtBoostSpeed();
+      if (this.glbs && (!boosting || (this.currentFps < 24 && this.qualityProfile.tier !== 'low'))) {
         if (this.qualityGovernor.ingestFpsSample(this.currentFps)) {
           this.applyQualityProfile();
         }

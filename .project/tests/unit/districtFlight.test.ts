@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { VisibleChildrenGroup } from '../../../src/engine/world/cityInstanceVisibility';
-import { flightFov, flightSpeed, flightStep } from '../../../src/engine/flight';
+import { BoostCadence, flightFov, flightPitch, flightSpeed, flightStep, skimInFlight } from '../../../src/engine/flight';
 import { createSpatialColliderSolver } from '../../../src/engine/viceCityWorld';
 import { buildDistrict, districtMaterials } from '../../../src/engine/world/buildDistrict';
 import { planDistrict } from '../../../src/engine/world/districtBlocks';
@@ -27,6 +27,41 @@ it('skips hidden rigs and applies parent and bone movement when they return', ()
 });
 
 describe('Boosted flight', () => {
+  it('flies level at the starting camera angle and still accepts a dive or descent', () => {
+    const v = new THREE.Vector3(), d = new THREE.Vector3(), pos = new THREE.Vector3(0,15,0);
+    for (let i=0; i<90; i++) {
+      flightStep(v,d,1/60,0,.09,1,0,0,285,true);
+      pos.add(d);
+    }
+    expect(pos.z).toBeLessThan(-350);
+    expect(pos.y).toBeCloseTo(15);
+    expect(skimInFlight(280,.15,1,false)).toBe(true);
+    expect(skimInFlight(280,.15,1,true)).toBe(false);
+    expect(skimInFlight(280,.6,1,false)).toBe(false);
+    flightStep(v,d,.05,0,.09,1,0,-1,285,true);
+    expect(v.y).toBeLessThan(0);
+    expect(flightPitch(.55)).toBeCloseTo(.55);
+    expect(flightPitch(-.55)).toBeCloseTo(-.55);
+    expect(flightPitch(.12)).toBe(0);
+    expect(flightPitch(.13)).toBeLessThan(.002);
+  });
+
+  it('smooths alternating frame times in boost without reducing steady travel speed', () => {
+    const cadence = new BoostCadence();
+    expect(cadence.sample(.02,false)).toBe(.02);
+    let total = 0, previous = .02, worst = 0;
+    for(let i=0; i<240; i++) {
+      const dt = cadence.sample(i%2 ? .032 : .008,true);
+      worst = Math.max(worst,285*Math.abs(previous-dt));
+      previous = dt;
+      total += dt;
+    }
+    expect(worst).toBeLessThan(1);
+    expect(total).toBeCloseTo(4.8,1);
+    expect(cadence.sample(.04,false)).toBe(.04);
+    expect(cadence.sample(.04,true)).toBe(.04);
+  });
+
   it('keeps the same top speed without a speed or zoom jump at the old boundaries', () => {
     expect(flightSpeed(255, 0, false)).toBe(54);
     expect(flightSpeed(0, 10, true)).toBe(175);
