@@ -40,7 +40,6 @@ import {
   CivilianExactRig,
   buildApexHero,
   setApexDriving,
-  buildRealZombie,
   buildRealisticCivilian,
   animateHumanLocomotion,
   animateZombieBiomechanics,
@@ -51,7 +50,7 @@ import {
   poseDeadHumanRagdoll,
   synthesizePBRFromImage,
 } from './imageCharacterForge';
-import { animateTripoZombie, buildTripoZombie, isTripoZombieRig } from './zombieForge';
+import { animateTripoZombie, isTripoZombieRig } from './zombieForge';
 import {
   computeAnimationLod,
   detectHardwareQualityTier,
@@ -118,6 +117,7 @@ import { getCityDensityBudget } from './cityDensity';
 import { ApexCape } from './apexCape';
 import { CONTACT_PHASE, SuperPunch, samplePunch } from './superPunch';
 import { SuperPunchEffect } from './superPunchEffect';
+import { buildZombieModel, chooseZombieModel, type ZombieModel } from './zombieModels';
 import { ApexGait } from './apexGait';
 import { CityInstanceVisibility, VisibleChildrenGroup } from './world/cityInstanceVisibility';
 import { FollowMotion, cameraKick, groundFov } from './followMotion';
@@ -167,53 +167,8 @@ export function buildUserZombieGraphicRig(
   archetype: ZombieArchetype,
   variantSeed: number,
 ): RealZombieRig {
-  const builders: Array<() => RealZombieRig | null> = [];
-
-  if (archetype === 'brute') {
-    if (glbs.zombieBruteTripo) {
-      builders.push(() => buildRealZombie(glbs.readyPlayer, archetype, glbs.zombieBruteTripo, variantSeed));
-    }
-    if (glbs.zombieShamblerTripo) {
-      builders.push(() => buildTripoZombie(glbs.zombieShamblerTripo!, archetype, 'shambler'));
-    }
-  } else if (archetype === 'leaper') {
-    if (glbs.zombieLeaperTripo) {
-      builders.push(() => buildTripoZombie(glbs.zombieLeaperTripo!, archetype, 'leaper'));
-    }
-    if (glbs.zombieStalkerTripo) {
-      builders.push(() => buildTripoZombie(glbs.zombieStalkerTripo!, archetype, 'stalker'));
-    }
-  }
-
-  if (builders.length === 0) {
-    if (glbs.zombieTripo) {
-      builders.push(() => buildTripoZombie(glbs.zombieTripo!, archetype, 'default'));
-    }
-    if (glbs.zombieShamblerTripo) {
-      builders.push(() => buildTripoZombie(glbs.zombieShamblerTripo!, archetype, 'shambler'));
-    }
-    if (glbs.zombieStalkerTripo) {
-      builders.push(() => buildTripoZombie(glbs.zombieStalkerTripo!, archetype, 'stalker'));
-    }
-    if (glbs.zombieRiggedTripo) {
-      builders.push(() => buildRealZombie(glbs.zombieRiggedTripo!, archetype, null, variantSeed));
-    }
-    if (glbs.zombieLeaperTripo) {
-      builders.push(() => buildTripoZombie(glbs.zombieLeaperTripo!, archetype, 'leaper'));
-    }
-    if (glbs.zombieBruteTripo) {
-      builders.push(() => buildRealZombie(glbs.readyPlayer, archetype, glbs.zombieBruteTripo, variantSeed));
-    }
-  }
-
-  if (builders.length > 0) {
-    const start = Math.abs(variantSeed) % builders.length;
-    for (let offset = 0; offset < builders.length; offset++) {
-      const built = builders[(start + offset) % builders.length]();
-      if (built) return built;
-    }
-  }
-  return buildRealZombie(glbs.readyPlayer, archetype, null, variantSeed);
+  const roll = (Math.abs(variantSeed) % 6) / 6;
+  return buildZombieModel(glbs, archetype, chooseZombieModel(glbs, roll, archetype), variantSeed);
 }
 
 /** One-handed car lift state machine (realistic body mechanics). */
@@ -240,7 +195,9 @@ interface RovingHordeDirector {
   speed: number;
 }
 
-interface ActiveZombie {
+interface ZombieState {
+  model: ZombieModel | null;
+  turned: boolean;
   id: number;
   archetype: ZombieArchetype;
   role: ZombieBehaviorRole;
@@ -249,7 +206,6 @@ interface ActiveZombie {
   hordeOffsetZ: number;
   wanderAngle: number;
   wanderTimer: number;
-  rig: RealZombieRig;
   x: number;
   y: number;
   z: number;
@@ -285,8 +241,7 @@ interface ActiveZombie {
   ragdollGroundedTimer?: number;
   cleanPunchFlight?: boolean;
   animPhase: number;
-  grappledTargetId?: number | null;
-  grappleTimer?: number;
+  biteTargetId: number | null;
   hitFlinchTimer?: number;
   hitFlinchSide?: number;
   lurkPauseTimer?: number;
@@ -296,6 +251,10 @@ interface ActiveZombie {
   headTrackYaw?: number;
   headTrackPitch?: number;
   hungerReach?: number;
+}
+
+interface ActiveZombie extends ZombieState {
+  rig: RealZombieRig;
 }
 
 interface ActiveCivilian {
@@ -415,12 +374,10 @@ export class ApexOpenWorldEngine {
   private rovingHordes: RovingHordeDirector[] = [];
   private civilians: ActiveCivilian[] = [];
   private vfxList: TransientVFX[] = [];
-  private zombieRigPool: Record<ZombieArchetype, RealZombieRig[]> = {
-    sprinter: [],
-    leaper: [],
-    brute: [],
-  };
-  private readonly nextZombieVariant: Record<ZombieArchetype, number> = { sprinter: 0, leaper: 0, brute: 0 };
+  private readonly zombieRigPool = new Map<string, RealZombieRig[]>();
+  private readonly distantZombies: ZombieState[] = [];
+  private lastOutbreakX = Infinity;
+  private lastOutbreakZ = Infinity;
   private civilianRigPool: CivilianExactRig[] = [];
   private pendingSpawnQueue: Array<() => void> = [];
   private readonly importedDistrictRoots: Array<ReturnType<typeof buildDistrict>> = [];
@@ -559,7 +516,6 @@ export class ApexOpenWorldEngine {
   private vitals: PlayerVitalState = createInitialPlayerState();
   private primaryCooldown = 0;
   private slamCooldown = 0;
-  private zombieSpawnTimer = 0;
   private zombieGroanTimer = 3.2;
   private flameTexture: THREE.CanvasTexture | null = null;
   private sparkTexture: THREE.CanvasTexture | null = null;
@@ -1312,60 +1268,15 @@ export class ApexOpenWorldEngine {
         for (let c = 0; c < initCivs; c++) {
           this.pendingSpawnQueue.push(() => this.spawnSidewalkCivilian());
         }
-        const localHordes = this.rovingHordes.filter(
-          (h) => Math.hypot(h.x - this.playerPos.x, h.z - this.playerPos.z) <= (this.isPhoneDevice ? 220 : 380),
-        );
-        const hordeSeeds = localHordes.length > 0 ? localHordes : this.rovingHordes.slice(0, this.isPhoneDevice ? 3 : 5);
-        const initPerHorde = this.isPhoneDevice ? 2 : this.isMobileDevice ? 3 : 4;
-        for (const h of hordeSeeds) {
-          for (let m = 0; m < initPerHorde; m++) {
-            this.pendingSpawnQueue.push(() => this.spawnZombie('roving_horde', h.id));
-          }
-        }
-        // Spawn an immediate visible Downtown street outbreak cluster right down adjacent blocks (22..52m)
-        const closeOutbreakOffsets: Array<[number, number, number]> = [
-          [-14, -26, 1],
-          [16, 28, 2],
-          [34, -14, 2],
-          [-32, 16, 3],
-          [8, 44, 1],
-          [-22, -40, 3],
-          [42, 30, 2],
-          [-44, -20, 3],
-        ];
-        const closeCount = this.isPhoneDevice ? 4 : 6;
-        for (let oz = 0; oz < closeCount; oz++) {
-          const [ox, ozOff, hId] = closeOutbreakOffsets[oz];
-          const sx = this.playerPos.x + ox;
-          const sz = this.playerPos.z + ozOff;
-          const sy = Math.max(0, this.worldEnv.getGroundHeightAt(sx, sz, 0));
-          if (!this.worldEnv.queryBuildingAt(sx, sz, 1.4, sy)) {
-            this.pendingSpawnQueue.push(() =>
-              this.spawnZombie('roving_horde', hId, { x: sx, y: sy, z: sz }),
-            );
-          }
-        }
-        const initProwlers = this.isPhoneDevice ? 3 : 6;
-        for (let s = 0; s < initProwlers; s++) {
-          this.pendingSpawnQueue.push(() => this.spawnZombie('lone_prowler', 0));
+        // Establish every pack once, before play starts, including distant districts.
+        for (const horde of this.rovingHordes) {
+          this.pendingSpawnQueue.push(() => this.seedHorde(horde));
         }
 
         this.pendingSpawnQueue.push(...remainingCars);
         const queuedCivilians = Math.max(0, targetCivs - initCivs);
         for (let c = 0; c < queuedCivilians; c++) {
           this.pendingSpawnQueue.push(() => this.spawnSidewalkCivilian());
-        }
-
-        const queuedPerHorde = this.isPhoneDevice ? 1 : 2;
-        for (let m = 0; m < queuedPerHorde; m++) {
-          for (const h of hordeSeeds) {
-            const hordeId = h.id;
-            this.pendingSpawnQueue.push(() => this.spawnZombie('roving_horde', hordeId));
-          }
-        }
-        const queuedProwlers = this.isPhoneDevice ? 3 : 8;
-        for (let s = 0; s < queuedProwlers; s++) {
-          this.pendingSpawnQueue.push(() => this.spawnZombie('lone_prowler', 0));
         }
 
         // Armored patrols add officers beyond the normal pedestrian budget.
@@ -3491,32 +3402,30 @@ export class ApexOpenWorldEngine {
     this.civilianRigPool.push(rig);
   }
 
-  /** Secondary skins arrive after the first crowd has spawned. Put their first
-   * real rigs in the reuse pool and submit the meshes to the opening compiler. */
+  /** Prewarm newly streamed models without adding infected to the world. */
   private prepareStreamedZombies(assets: LoadedGameGLBs): void {
-    const queue = (type: ZombieArchetype, create: () => RealZombieRig | null) => {
+    const queue = (type: ZombieArchetype, model: ZombieModel) => {
+      if (!assets[model]) return;
       this.pendingSpawnQueue.push(() => {
         if (this.disposed) return;
-        const rig = create();
-        if (!rig) return;
+        const rig = buildZombieModel(assets, type, model, 0);
         if (this.awaitingReadyRender) {
           rig.root.traverseVisible(obj => {
             if (obj instanceof THREE.Mesh) this.openingAdditions.push(obj);
           });
         }
         this.actors.add(rig.root);
-        this.releaseZombieRig(type, rig);
+        this.releaseZombieRig(type, model, rig);
       });
     };
-    const { zombieBruteTripo, zombieRiggedTripo, zombieStalkerTripo, zombieShamblerTripo } = assets;
-    if (zombieBruteTripo) queue('brute', () => buildRealZombie(assets.readyPlayer, 'brute', zombieBruteTripo));
-    if (zombieRiggedTripo) queue('sprinter', () => buildRealZombie(zombieRiggedTripo, 'sprinter'));
-    if (zombieStalkerTripo) queue('leaper', () => buildTripoZombie(zombieStalkerTripo, 'leaper', 'stalker'));
-    if (zombieShamblerTripo) queue('sprinter', () => buildTripoZombie(zombieShamblerTripo, 'sprinter', 'shambler'));
+    queue('brute', 'zombieBruteTripo');
+    queue('sprinter', 'zombieRiggedTripo');
+    queue('leaper', 'zombieStalkerTripo');
+    queue('sprinter', 'zombieShamblerTripo');
   }
 
-  private acquireZombieRig(archetype: ZombieArchetype): RealZombieRig {
-    const pooled = this.zombieRigPool[archetype].pop();
+  private acquireZombieRig(type: ZombieArchetype, model: ZombieModel | null, id: number): RealZombieRig {
+    const pooled = this.zombieRigPool.get(type + ':' + model)?.pop();
     if (pooled) {
       pooled.root.visible = true;
       pooled.hpBarGroup.visible = false;
@@ -3525,15 +3434,12 @@ export class ApexOpenWorldEngine {
       this.setZombieBurn(pooled, 0);
       return pooled;
     }
-    // Entity IDs are shared with pedestrians. Stepping through each archetype
-    // independently exposes every loaded skin during the opening population.
-    const variantSeed = this.nextZombieVariant[archetype]++;
-    const created = buildUserZombieGraphicRig(this.glbs!, archetype, variantSeed);
+    const created = buildZombieModel(this.glbs!, type, model, id);
     this.actors.add(created.root);
     return created;
   }
 
-  private releaseZombieRig(archetype: ZombieArchetype, rig: RealZombieRig): void {
+  private releaseZombieRig(type: ZombieArchetype, model: ZombieModel | null, rig: RealZombieRig): void {
     this.setZombieBurn(rig, 0);
     rig.root.visible = false;
     rig.root.rotation.set(0, 0, 0);
@@ -3541,7 +3447,10 @@ export class ApexOpenWorldEngine {
     rig.bodyPivot.quaternion.identity();
     rig.bodyPivot.position.set(0, 0, 0);
     rig.hpBarGroup.visible = false;
-    this.zombieRigPool[archetype].push(rig);
+    const key = type + ':' + model;
+    const pool = this.zombieRigPool.get(key);
+    if (pool) pool.push(rig);
+    else this.zombieRigPool.set(key, [rig]);
   }
 
   private spawnSidewalkCivilian(
@@ -3604,6 +3513,10 @@ export class ApexOpenWorldEngine {
         if (
           gh >= -0.05 &&
           gh <= Math.max(this.playerPos.y + 4, 1400) &&
+          (!this.loadReadyEmitted || (
+            !this.actorVisible(candX, gh, candZ, Math.hypot(candX - this.playerPos.x, candZ - this.playerPos.z)) &&
+            !this.zombies.some(z => (z.x-candX)**2 + (z.z-candZ)**2 < 12*12)
+          )) &&
           !this.worldEnv.queryBuildingAt(candX, candZ, 1.0, gh)
         ) {
           cx = candX;
@@ -3663,130 +3576,56 @@ export class ApexOpenWorldEngine {
     });
   }
 
+  private get zombieRange() {
+    return this.isPhoneDevice ? 130 : this.formFactor === 'tablet' ? 190 : 240;
+  }
+
+  private seedHorde(horde: RovingHordeDirector): void {
+    const count = this.isPhoneDevice ? 4 : this.isMobileDevice ? 5 : 6;
+    // Fixed street positions belong to the map, independent of Apex's route.
+    // Try the two axes of the intersection first, then its open approaches.
+    let placed = 0;
+    for (let n = 0; n < 48 && placed < count; n++) {
+      const angle = (n % 4) * Math.PI / 2 + Math.floor(n / 4) * .13;
+      const radius = 3.5 + 2.7 * Math.floor(n / 4);
+      const x = horde.x + Math.cos(angle) * radius;
+      const z = horde.z + Math.sin(angle) * radius;
+      const y = this.worldEnv.getGroundHeightAt(x, z, 0);
+      if (y < -.04 || this.worldEnv.queryBuildingAt(x, z, .65, y)) continue;
+      this.spawnZombie('roving_horde', horde.id, { x, y, z });
+      placed++;
+    }
+  }
+
+  /** The only sources are the opening population and a confirmed hit on a human. */
   private spawnZombie(
     role: ZombieBehaviorRole,
     hordeId: number,
-    exactPos?: { x: number; y: number; z: number; yaw?: number },
-    allowConversionOverflow = false,
+    exactPos: { x: number; y: number; z: number; yaw?: number },
+    victimId?: number,
   ): void {
-    const baseMax = this.isPhoneDevice ? 22 : this.formFactor === 'tablet' ? 38 : 56;
-    const maxZombies = allowConversionOverflow ? baseMax + (this.isPhoneDevice ? 8 : 16) : baseMax;
     if (!this.glbs) return;
-    if (this.zombies.length >= maxZombies) {
-      if (!allowConversionOverflow) return;
-      // Guarantee an infected civilian ALWAYS becomes a visible zombie on the spot by recycling the furthest distant zombie!
-      let evictIdx = -1;
-      let maxDistSq = -1;
-      for (let zi = 0; zi < this.zombies.length; zi++) {
-        const cand = this.zombies[zi];
-        if (cand.grappledTargetId) continue;
-        const dSq = (cand.x - this.playerPos.x) ** 2 + (cand.z - this.playerPos.z) ** 2;
-        if (dSq > maxDistSq) {
-          maxDistSq = dSq;
-          evictIdx = zi;
-        }
-      }
-      if (evictIdx >= 0) {
-        const evicted = this.zombies[evictIdx];
-        this.releaseZombieRig(evicted.archetype, evicted.rig);
-        this.zombies.splice(evictIdx, 1);
-      } else {
-        return;
-      }
-    }
-
+    const turned = victimId !== undefined;
+    const { x: sx, y: sy, z: sz } = exactPos;
+    const id = victimId ?? this.nextEntityId++;
     const archetype = pickZombieArchetype(this.vitals.threatLevel, Math.random());
     const stats = getScaledZombieStats(archetype, this.vitals.threatLevel);
-
-    let sx = exactPos?.x ?? 0;
-    let sz = exactPos?.z ?? 0;
-    let sy = exactPos?.y ?? 0;
-    let hordeOffsetX = 0;
-    let hordeOffsetZ = 0;
-
-    if (exactPos) {
-      if (role === 'roving_horde') {
-        const horde =
-          this.rovingHordes.find((h) => h.id === hordeId) || this.rovingHordes[0];
-        const ang = Math.random() * Math.PI * 2;
-        const r = 3.5 + Math.random() * 11.0;
-        hordeOffsetX = Math.cos(ang) * r;
-        hordeOffsetZ = Math.sin(ang) * r;
-        if (!horde) hordeOffsetX = 0;
-      }
-    } else if (role === 'roving_horde') {
-      const horde =
-        this.rovingHordes.find((h) => h.id === hordeId) || this.rovingHordes[0];
-      if (!horde) return;
-      let valid = false;
-      for (let attempt = 0; attempt < 16; attempt++) {
-        const ang = Math.random() * Math.PI * 2;
-        const r = 3.5 + Math.random() * 14.0;
-        const offX = Math.cos(ang) * r;
-        const offZ = Math.sin(ang) * r;
-        const cx = horde.x + offX;
-        const cz = horde.z + offZ;
-        const gh = this.worldEnv.getGroundHeightAt(cx, cz, 0);
-        if (gh >= -0.05 && (gh <= 260 || districtAt(cx, cz)) && !this.worldEnv.queryBuildingAt(cx, cz, 1.4, gh)) {
-          hordeOffsetX = offX;
-          hordeOffsetZ = offZ;
-          sx = cx;
-          sz = cz;
-          sy = gh;
-          valid = true;
-          break;
-        }
-      }
-      if (!valid) {
-        const centerGh = this.worldEnv.getGroundHeightAt(horde.x, horde.z, 0);
-        if (centerGh < -0.05 || this.worldEnv.queryBuildingAt(horde.x, horde.z, 1.4, centerGh)) {
-          return;
-        }
-        sx = horde.x;
-        sz = horde.z;
-        sy = centerGh;
-      }
-    } else {
-      const anchorX = THREE.MathUtils.clamp(
-        this.playerPos.x,
-        WORLD_BOUNDS.minX + 200,
-        WORLD_BOUNDS.maxX - 200,
-      );
-      const anchorZ = THREE.MathUtils.clamp(
-        this.playerPos.z,
-        WORLD_BOUNDS.minZ + 200,
-        WORLD_BOUNDS.maxZ - 200,
-      );
-      let valid = false;
-      for (let attempt = 0; attempt < 16; attempt++) {
-        const ang = Math.random() * Math.PI * 2;
-        const dist = this.isPhoneDevice ? 18 + Math.random() * 44 : 22 + Math.random() * 76;
-        sx = anchorX + Math.cos(ang) * dist;
-        sz = anchorZ + Math.sin(ang) * dist;
-        const gh = this.worldEnv.getGroundHeightAt(sx, sz, 0);
-        if (gh >= -0.05 && (gh <= 260 || districtAt(sx, sz)) && !this.worldEnv.queryBuildingAt(sx, sz, 1.8, gh)) {
-          sy = gh;
-          valid = true;
-          break;
-        }
-      }
-      if (!valid) return;
-    }
-
-    const id = this.nextEntityId++;
-    const rig = this.acquireZombieRig(archetype);
-    rig.root.position.set(sx, sy, sz);
-
-    this.zombies.push({
+    // A victim can turn into any loaded zombie character, even at low threat.
+    const model = chooseZombieModel(this.glbs, Math.random(), turned ? undefined : archetype);
+    const angle = Math.random() * Math.PI * 2;
+    const radius = 3.5 + Math.random() * 8;
+    const state: ZombieState = {
       id,
+      model,
+      turned,
+      biteTargetId: null,
       archetype,
       role,
       hordeId,
-      hordeOffsetX,
-      hordeOffsetZ,
+      hordeOffsetX: Math.cos(angle) * radius,
+      hordeOffsetZ: Math.sin(angle) * radius,
       wanderAngle: Math.random() * Math.PI * 2,
       wanderTimer: 2 + Math.random() * 4,
-      rig,
       x: sx,
       y: sy,
       z: sz,
@@ -3807,37 +3646,77 @@ export class ApexOpenWorldEngine {
       clawStrikePending: false,
       isLeapingAirborne: false,
       currentMoveRatio: 0,
-      facingYaw: exactPos?.yaw ?? Math.random() * Math.PI * 2,
+      facingYaw: exactPos.yaw ?? Math.random() * Math.PI * 2,
       leapCooldown: 2 + Math.random() * 2.5,
       ragdollTimer: 0,
       burnTimer: 0,
       animPhase: Math.random() * Math.PI * 2,
       lurkPauseTimer:
-        !allowConversionOverflow && role === 'lone_prowler' && Math.random() < 0.35
+        !turned && role === 'lone_prowler' && Math.random() < 0.35
           ? 0.8 + Math.random() * 1.4
           : 0,
-      getUpTimer: allowConversionOverflow ? 0.34 : 0,
+      getUpTimer: turned ? 0.44 : 0,
       wasAggro: false,
       turnBank: 0,
       headTrackYaw: 0,
       headTrackPitch: 0,
       hungerReach: 0,
-    });
+    };
+    if (turned || Math.hypot(sx - this.playerPos.x, sz - this.playerPos.z) <= this.zombieRange) {
+      this.activateZombie(state);
+    } else {
+      this.distantZombies.push(state);
+    }
+  }
+
+  private activateZombie(state: ZombieState): void {
+    const rig = this.acquireZombieRig(state.archetype, state.model, state.id);
+    rig.root.position.set(state.x, state.y, state.z);
+    rig.root.rotation.y = state.facingYaw;
+    this.zombies.push({ ...state, rig });
+  }
+
+  /** Restore the same survivors outside the draw distance. No position,
+   * health, model or population rolls happen when crossing a district. */
+  private restoreNearbyZombies(): void {
+    const { x, z } = this.playerPos;
+    if (Math.abs(x - this.lastOutbreakX) < 8 && Math.abs(z - this.lastOutbreakZ) < 8) return;
+    this.lastOutbreakX = x;
+    this.lastOutbreakZ = z;
+    const rangeSq = this.zombieRange ** 2;
+    for (let i = this.distantZombies.length - 1; i >= 0; i--) {
+      const state = this.distantZombies[i];
+      if ((state.x - x) ** 2 + (state.z - z) ** 2 > rangeSq) continue;
+      this.distantZombies.splice(i, 1);
+      this.activateZombie(state);
+    }
+  }
+
+  private canReachVictim(z: ActiveZombie, civ: ActiveCivilian): boolean {
+    if (civ.hp <= 0 || civ.deadTimer > 0 || civ.rescuedTimer > 0 ||
+        z.hp <= 0 || z.ragdollTimer > 0 || z.isLeapingAirborne) return false;
+    const reach = z.archetype === 'brute' ? 1.95 : 1.65;
+    if ((civ.x-z.x)**2 + (civ.z-z.z)**2 > reach*reach) return false;
+    const floor = this.worldEnv.getGroundHeightAt(civ.x, civ.z, 0);
+    if (Math.abs(floor-z.y) > .85) return false;
+    return !findSegmentObstruction(z.x, z.y+1, z.z, civ.x, floor+1, civ.z, (x,y,sz) => {
+      const wall = this.worldEnv.queryBuildingAt(x, sz, .09, y);
+      return !!wall && wall.roofY > y;
+    }, .25);
   }
 
   private convertCivilianToZombie(civ: ActiveCivilian, attacker: ActiveZombie): void {
     const idx = this.civilians.indexOf(civ);
-    if (idx < 0) return;
+    if (idx < 0 || civ.rescuedTimer > 0 || civ.deadTimer > 0 || civ.hp <= 0 || attacker.hp <= 0) return;
     const standY = Math.max(0, this.worldEnv.getGroundHeightAt(civ.x, civ.z, 0));
     const cx = civ.x;
     const cz = civ.z;
     const yaw = civ.heading;
     for (const zom of this.zombies) {
-      if (zom.grappledTargetId === civ.id) {
-        zom.grappledTargetId = null;
-        zom.grappleTimer = 0;
-      }
+      if (zom.biteTargetId === civ.id) zom.biteTargetId = null;
     }
+    // Keep the victim's identity, stance and position through the change.
+    this.spawnZombie(attacker.role, attacker.hordeId, { x: cx, y: standY, z: cz, yaw }, civ.id);
     this.releaseCivilianRig(civ.rig);
     this.civilians.splice(idx, 1);
 
@@ -3847,11 +3726,6 @@ export class ApexOpenWorldEngine {
     if (distP < 65) {
       soundFX.playZombieAggroSnarl(distP);
     }
-
-    // Turned victim swells the attacking zombie's horde immediately!
-    const targetHordeId = attacker.hordeId > 0 ? attacker.hordeId : ((attacker.id % 6) + 1);
-    const role: ZombieBehaviorRole = targetHordeId > 0 ? 'roving_horde' : 'lone_prowler';
-    this.spawnZombie(role, targetHordeId, { x: cx, y: standY, z: cz, yaw }, true);
 
     // Nearby sidewalk pedestrians panic when they witness an infection turn!
     for (const nearby of this.civilians) {
@@ -3921,6 +3795,7 @@ export class ApexOpenWorldEngine {
     z.ragdollTimer = Math.max(z.ragdollTimer, ragdollSeconds);
     z.clawTimer = 0;
     z.clawStrikePending = false;
+    z.biteTargetId = null;
     z.isLeapingAirborne = false;
 
     const hSpd = Math.hypot(knockback.x, knockback.z);
@@ -7879,11 +7754,13 @@ export class ApexOpenWorldEngine {
   }
 
   private updateRovingHordesAndZombies(rawStepDt: number): void {
+    this.restoreNearbyZombies();
     for (const horde of this.rovingHordes) {
       const distHero = Math.hypot(
         this.playerPos.x - horde.x,
         this.playerPos.z - horde.z,
       );
+      if (distHero > this.zombieRange) continue;
       if (distHero < 42 && this.playerPos.y < 18) {
         const dx = this.playerPos.x - horde.x;
         const dz = this.playerPos.z - horde.z;
@@ -7908,33 +7785,6 @@ export class ApexOpenWorldEngine {
     }
 
     const aboveStreet = this.playerPos.y - (districtAt(this.playerPos.x, this.playerPos.z)?.streetY ?? 0);
-    this.zombieSpawnTimer -= rawStepDt;
-    if (
-      this.zombieSpawnTimer <= 0 &&
-      this.pendingSpawnQueue.length === 0 &&
-      aboveStreet < 240
-    ) {
-      let closeVisibleZombies = 0;
-      for (const z of this.zombies) {
-        if (z.hp > 0 && Math.hypot(z.x - this.playerPos.x, z.z - this.playerPos.z) < 75) {
-          closeVisibleZombies++;
-        }
-      }
-      this.zombieSpawnTimer = this.isPhoneDevice ? 0.45 : closeVisibleZombies < 8 ? 0.22 : 0.42;
-      const hordeCount = this.zombies.filter((z) => z.role === 'roving_horde').length;
-      const nearbyHordes = this.rovingHordes.filter(
-        (horde) => Math.hypot(horde.x - this.playerPos.x, horde.z - this.playerPos.z) < (this.isPhoneDevice ? 140 : 230),
-      );
-      const maxHordeZombies = this.isPhoneDevice ? 16 : this.formFactor === 'tablet' ? 28 : 42;
-      const minCloseTrigger = this.isPhoneDevice ? 3 : 6;
-      if (closeVisibleZombies >= minCloseTrigger && hordeCount < maxHordeZombies && nearbyHordes.length > 0) {
-        const chosen = nearbyHordes[Math.floor(Math.random() * nearbyHordes.length)];
-        this.spawnZombie('roving_horde', chosen.id);
-      } else {
-        this.spawnZombie('lone_prowler', 0);
-      }
-    }
-
     // Subtle close-range zombie groan director (only audible when infected are within 18m)
     this.zombieGroanTimer -= rawStepDt;
     if (this.zombieGroanTimer <= 0 && this.zombies.length > 0 && aboveStreet < 24) {
@@ -7962,7 +7812,12 @@ export class ApexOpenWorldEngine {
       }
     }
 
-    const zombieCullDist = this.isPhoneDevice ? 105 : this.formFactor === 'tablet' ? 180 : 240;
+    const zombieCullDist = this.zombieRange + 40;
+    // Reserve space before initiating an attack. Never delete a living
+    // zombie or lose a victim to make room at the device limit.
+    const infectionLimit = this.isPhoneDevice ? 30 : this.formFactor === 'tablet' ? 54 : 72;
+    let pendingBites = 0;
+    for (const z of this.zombies) if (z.biteTargetId != null) pendingBites++;
     for (let i = this.zombies.length - 1; i >= 0; i--) {
       const z = this.zombies[i];
 
@@ -7971,7 +7826,7 @@ export class ApexOpenWorldEngine {
         z.rig.hpBarGroup.visible = false;
         const distDead2D = Math.hypot(this.playerPos.x - z.x, this.playerPos.z - z.z);
         if (distDead2D > zombieCullDist) {
-          this.releaseZombieRig(z.archetype, z.rig);
+          this.releaseZombieRig(z.archetype, z.model, z.rig);
           this.zombies.splice(i, 1);
           continue;
         }
@@ -8009,14 +7864,17 @@ export class ApexOpenWorldEngine {
           z.rig.root.position.set(z.x, z.y, z.z);
           if (z.burnTimer > 0) continue;
         }
-        this.releaseZombieRig(z.archetype, z.rig);
+        this.releaseZombieRig(z.archetype, z.model, z.rig);
         this.zombies.splice(i, 1);
         continue;
       }
 
       const distToHero2D = Math.hypot(this.playerPos.x - z.x, this.playerPos.z - z.z);
       if (distToHero2D > zombieCullDist) {
-        this.releaseZombieRig(z.archetype, z.rig);
+        const { rig, ...state } = z;
+        state.biteTargetId = null;
+        this.distantZombies.push(state);
+        this.releaseZombieRig(z.archetype, z.model, rig);
         this.zombies.splice(i, 1);
         continue;
       }
@@ -8029,7 +7887,7 @@ export class ApexOpenWorldEngine {
         z.burnTimer <= 0 &&
         z.ragdollTimer <= 0 && !z.isLeapingAirborne &&
         z.clawTimer <= 0 &&
-        z.grappledTargetId === null &&
+        z.biteTargetId === null &&
         distToHero2D > (this.isPhoneDevice ? 50 : 76);
       if (staggerFarZom && ((z.id & 1) !== (this.animTick & 1))) {
         const zSpd = Math.hypot(z.moveVx, z.moveVz);
@@ -8099,7 +7957,7 @@ export class ApexOpenWorldEngine {
         let goalZ = z.z;
         let desiredSpeed = z.speed;
 
-        const heroClose =
+        const heroInRange =
           this.playerPos.y < groundFloor + 12 &&
           (z.role === 'roving_horde' ? distToHero2D < 40 : distToHero2D < 24);
 
@@ -8124,8 +7982,12 @@ export class ApexOpenWorldEngine {
         } else {
 
         let chasedCiv: ActiveCivilian | null = null;
-        let closestCivDist = 38;
-        if (!heroClose) {
+        let closestCivDist = heroInRange ? Math.min(38, distToHero2D - 2) : 38;
+        if (z.biteTargetId !== null) {
+          chasedCiv = this.civilians.find(c => c.id === z.biteTargetId && c.rescuedTimer <= 0 && c.deadTimer <= 0) ?? null;
+          if (chasedCiv) closestCivDist = Math.hypot(chasedCiv.x - z.x, chasedCiv.z - z.z);
+          else z.biteTargetId = null;
+        } else if ((!heroInRange || distToHero2D > 7) && this.zombies.length + pendingBites < infectionLimit) {
           for (const civ of this.civilians) {
             if (civ.rescuedTimer > 0 || civ.deadTimer > 0) continue;
             const civilDist = Math.hypot(civ.x - z.x, civ.z - z.z);
@@ -8136,6 +7998,7 @@ export class ApexOpenWorldEngine {
             }
           }
         }
+        const heroClose = heroInRange && !chasedCiv;
         const isAggroNow = Boolean(heroClose || chasedCiv);
         if (isAggroNow && !z.wasAggro) {
           z.lurkPauseTimer = 0;
@@ -8146,8 +8009,6 @@ export class ApexOpenWorldEngine {
         z.wasAggro = isAggroNow;
 
         if (heroClose) {
-          z.grappledTargetId = null;
-          z.grappleTimer = 0;
           // Approach from the current side. A fixed world angle can send
           // an attacker straight through the player to reach the other side.
           const slotAngle = Math.atan2(z.z - this.playerPos.z, z.x - this.playerPos.x)
@@ -8401,68 +8262,26 @@ export class ApexOpenWorldEngine {
 
         z.animPhase += zombieCadenceStep(actualSpeed, z.archetype, dt);
 
-        // Attach / grapple onto victims on contact with spread offsets & collision checks (zero teleport stacking!)
-        if (chasedCiv && z.clawTimer <= 0 && Math.hypot(chasedCiv.x - z.x, chasedCiv.z - z.z) < 2.25) {
-          const dxC = chasedCiv.x - z.x;
-          const dzC = chasedCiv.z - z.z;
-          const baseAng = Math.atan2(dzC, dxC);
-          const spreadAng = baseAng + ((z.id % 5) - 2) * 0.42;
-          const slotX = chasedCiv.x - Math.cos(spreadAng) * 0.84;
-          const slotZ = chasedCiv.z - Math.sin(spreadAng) * 0.84;
-          const gCar = resolveCharacterVsVehicles(slotX, z.y, slotZ, 0.44, this.vehicles);
-          const gWall = this.worldEnv.resolveCharacterWallStep(z.x, z.z, gCar.x, gCar.z, 0.46, z.y);
-          z.x = THREE.MathUtils.lerp(z.x, gWall.x, Math.min(1, dt * 16));
-          z.z = THREE.MathUtils.lerp(z.z, gWall.z, Math.min(1, dt * 16));
-          z.facingYaw = approachAngle(z.facingYaw, Math.atan2(dxC, dzC), maxTurnRate, dt);
-          z.rig.root.rotation.y = z.facingYaw;
-          z.grappledTargetId = chasedCiv.id;
-          z.grappleTimer = 0.68;
+        // One windup locks one human. Resolve on arm extension, like an
+        // attack on Apex, so a rescue or knockback can interrupt the strike.
+        if (chasedCiv && z.clawTimer <= 0 && z.attackTimer <= 0 && !z.getUpTimer &&
+            this.zombies.length + pendingBites < infectionLimit &&
+            this.canReachVictim(z, chasedCiv)) {
+          z.biteTargetId = chasedCiv.id;
+          pendingBites++;
           z.clawVariant = (z.clawVariant + 1) % 3;
           z.clawTimer = z.clawDuration;
-          soundFX.playZombieClawSlash(distToHero2D);
+          z.attackTimer = z.attackCooldown;
+          z.clawStrikePending = false;
           chasedCiv.panicTimer = Math.max(chasedCiv.panicTimer, 6.5);
-          chasedCiv.grappleSlowTimer = 0.78;
+          chasedCiv.grappleSlowTimer = .38;
           chasedCiv.endangered = !chasedCiv.isPolice;
           chasedCiv.pauseTimer = 0;
-          chasedCiv.hp -= z.archetype === 'brute' ? 3 : 2;
-          this.spawnBloodBurst(
-            new THREE.Vector3(chasedCiv.x, groundFloor + 1.15, chasedCiv.z),
-            18,
-          );
-          for (const bystander of this.civilians) {
-            if (bystander === chasedCiv || bystander.deadTimer > 0 || bystander.isPolice) continue;
-            if ((bystander.x - chasedCiv.x) ** 2 + (bystander.z - chasedCiv.z) ** 2 < 16 * 16) {
-              bystander.panicTimer = Math.max(bystander.panicTimer, 4.8);
-              bystander.endangered = true;
-              bystander.pauseTimer = 0;
-            }
-          }
-          if (chasedCiv.hp <= 0) {
-            z.grappledTargetId = null;
-            z.grappleTimer = 0;
-            this.convertCivilianToZombie(chasedCiv, z);
-          }
-        } else if ((z.grappleTimer ?? 0) > 0 && z.grappledTargetId && chasedCiv && chasedCiv.id === z.grappledTargetId) {
-          z.grappleTimer = Math.max(0, (z.grappleTimer ?? 0) - dt);
-          chasedCiv.grappleSlowTimer = Math.max(chasedCiv.grappleSlowTimer ?? 0, 0.25);
-          const dxC = chasedCiv.x - z.x;
-          const dzC = chasedCiv.z - z.z;
-          const dC = Math.hypot(dxC, dzC) || 1;
-          z.facingYaw = approachAngle(z.facingYaw, Math.atan2(dxC, dzC), maxTurnRate, dt);
+        }
+        if (chasedCiv && z.biteTargetId === chasedCiv.id) {
+          const yaw = Math.atan2(chasedCiv.x - z.x, chasedCiv.z - z.z);
+          z.facingYaw = approachAngle(z.facingYaw, yaw, maxTurnRate, dt);
           z.rig.root.rotation.y = z.facingYaw;
-          if (dC < 2.8) {
-            const baseAng = Math.atan2(dzC, dxC);
-            const spreadAng = baseAng + ((z.id % 5) - 2) * 0.42;
-            const slotX = chasedCiv.x - Math.cos(spreadAng) * 0.84;
-            const slotZ = chasedCiv.z - Math.sin(spreadAng) * 0.84;
-            const gCar = resolveCharacterVsVehicles(slotX, z.y, slotZ, 0.44, this.vehicles);
-            const gWall = this.worldEnv.resolveCharacterWallStep(z.x, z.z, gCar.x, gCar.z, 0.46, z.y);
-            z.x = THREE.MathUtils.lerp(z.x, gWall.x, Math.min(1, dt * 16));
-            z.z = THREE.MathUtils.lerp(z.z, gWall.z, Math.min(1, dt * 16));
-          }
-        } else {
-          z.grappledTargetId = null;
-          z.grappleTimer = 0;
         }
         }
       }
@@ -8492,6 +8311,16 @@ export class ApexOpenWorldEngine {
 
       const clawProgress =
         z.clawTimer > 0 ? 1 - z.clawTimer / z.clawDuration : 0;
+
+      if (z.biteTargetId !== null && clawProgress >= .46) {
+        const victim = this.civilians.find(c => c.id === z.biteTargetId);
+        z.biteTargetId = null;
+        pendingBites--;
+        if (victim && this.canReachVictim(z, victim)) {
+          soundFX.playZombieClawSlash(distToHero2D);
+          this.convertCivilianToZombie(victim, z);
+        }
+      }
 
       // Resolve once at extension. Dodging the windup or moving behind cover avoids damage.
       if (z.clawStrikePending && clawProgress >= 0.46) {

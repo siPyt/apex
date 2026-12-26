@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { BoxGeometry, Group, Mesh, MeshStandardMaterial, Vector3 } from 'three';
+import { BoxGeometry, Euler, Group, Quaternion, Mesh, MeshStandardMaterial, Vector3 } from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { createInitialPlayerState, ZOMBIE_FLIGHT_GRAVITY } from '../../../src/engine/combatMath';
 import { zombieCadenceStep, zombiePounce } from '../../../src/engine/locomotionMath';
 import { ApexOpenWorldEngine } from '../../../src/engine/openWorldEngine';
 import { buildTripoZombie, animateTripoZombie } from '../../../src/engine/zombieForge';
+import { chooseZombieModel, ZOMBIE_MODELS } from '../../../src/engine/zombieModels';
 import { getQualityProfile } from '../../../src/engine/qualityGovernor';
 
 vi.mock('../../../src/engine/audioSynth', () => ({
@@ -23,9 +24,10 @@ function encounter(distance: number, leap = false) {
   // Exercise the engine's actual AI, collision, flight and skeletal update on an empty street.
   const engine = Object.assign(Object.create(ApexOpenWorldEngine.prototype), {
     zombies: [], vehicles: [], civilians: [], rovingHordes: [], glbs: {},
-    zombieSpawnTimer: 60, zombieGroanTimer: 60, elapsedTotal: 0, animTick: 0,
+    distantZombies: [], lastOutbreakX: Infinity, lastOutbreakZ: Infinity, zombieGroanTimer: 60, elapsedTotal: 0, animTick: 0,
     playerPos: new Vector3(), vitals: createInitialPlayerState(), nextEntityId: 5,
     qualityProfile: getQualityProfile('low', 'phone'), isPhoneDevice: true,
+    tmpRagdollEuler: new Euler(), tmpRagdollQuat: new Quaternion(), tmpRagdollVec: new Vector3(),
     cameraShake: 0, actorVisible: () => true, acquireZombieRig: () => rig,
     spawnClawSlashArc: strike, spawnSparkBurst: vi.fn(),
     worldEnv: {
@@ -109,4 +111,104 @@ describe('infected movement and contact', () => {
       const swap = pose(phase + Math.PI);
       expect(swap[0].y).toBeGreaterThan(swap[1].y);
     });
+});
+
+describe('Human infection and persistent street hordes', () => {
+  function exposure() {
+    const scene = encounter(16);
+    const { engine, zombie } = scene;
+    const victim = {
+      id: 70, x: 0, z: -15, heading: 1.5, hp: 3, isPolice: false,
+      deadTimer: 0, rescuedTimer: 0, panicTimer: 0, rig: {},
+    };
+    Object.assign(engine, {
+      glbs: Object.fromEntries(ZOMBIE_MODELS.map(key => [key, {}])),
+      spawnBloodBurst: vi.fn(), spawnShockwaveRing: vi.fn(),
+      releaseCivilianRig: vi.fn(), releaseZombieRig: vi.fn(),
+      acquireZombieRig: () => createRig('shambler'),
+    });
+    engine.civilians.push(victim);
+    engine.rovingHordes.push({id: 27, x: 0, z: -16, dirX: 0, dirZ: 1, speed: 0});
+    zombie.role = 'roving_horde';
+    zombie.hordeId = 27;
+    return { ...scene, victim };
+  }
+
+  it('chooses across every loaded infected model, including a reduced phone selection', () => {
+    const { engine } = exposure();
+    ZOMBIE_MODELS.forEach((model, index) =>
+      expect(chooseZombieModel(engine.glbs, (index + .5) / ZOMBIE_MODELS.length)).toBe(model));
+    const partial = { zombieStalkerTripo: {}, zombieTripo: {} } as typeof engine.glbs;
+    expect(chooseZombieModel(partial, 0)).toBe('zombieTripo');
+    expect(chooseZombieModel(partial, .99)).toBe('zombieStalkerTripo');
+    expect(chooseZombieModel({} as typeof engine.glbs, .2)).toBeNull();
+  });
+
+  it.each([20, 60, 120])('one contact turns a human in place and joins the attacking pack at %i Hz', hz => {
+    const { engine, zombie, tick, victim } = exposure();
+    tick(1 / hz);
+    expect(zombie.biteTargetId).toBe(victim.id);
+    expect(engine.civilians).toHaveLength(1);
+    for (let i=0; i<hz && engine.civilians.length; i++) tick(1 / hz);
+    expect(engine.civilians).toHaveLength(0);
+    expect(engine.zombies).toHaveLength(2);
+    const turned = engine.zombies[1];
+    expect(turned).toMatchObject({ id: victim.id, turned: true, x: victim.x, z: victim.z,
+      facingYaw: victim.heading, role: zombie.role, hordeId: zombie.hordeId });
+    expect(ZOMBIE_MODELS).toContain(turned.model);
+    expect(turned.rig.root.position.toArray()).toEqual([victim.x,0,victim.z]);
+    expect(turned.rig.root.rotation.y).toBe(victim.heading);
+    expect(engine.releaseCivilianRig).toHaveBeenCalledOnce();
+    engine.convertCivilianToZombie(victim, zombie);
+    expect(engine.zombies).toHaveLength(2);
+  });
+
+  it.each(['rescue', 'knockback', 'escape', 'wall', 'different floor', 'vehicle death'])(
+    'cancels a pending attack on %s', reason => {
+      const { engine, zombie, tick, victim } = exposure();
+      tick();
+      expect(zombie.biteTargetId).toBe(victim.id);
+      if (reason === 'rescue') victim.rescuedTimer = 4;
+      if (reason === 'knockback') engine.applyZombieKnockback(zombie, {x: 0,y: 2,z: -6});
+      if (reason === 'escape') victim.z += 10;
+      if (reason === 'wall') engine.worldEnv.queryBuildingAt = () => ({roofY: 4});
+      if (reason === 'different floor') engine.worldEnv.getGroundHeightAt = (_x: number,z: number) => z === victim.z ? 7 : 0;
+      if (reason === 'vehicle death') victim.deadTimer = 3;
+      for (let i=0; i<22; i++) tick();
+      expect(engine.civilians).toHaveLength(1);
+      expect(engine.zombies).toHaveLength(1);
+      expect(engine.releaseCivilianRig).not.toHaveBeenCalled();
+    },
+  );
+
+  it('can spread from a newly turned human after the first attacker is gone', () => {
+    const { engine, tick, zombie, victim } = exposure();
+    for (let i=0; i<20; i++) tick();
+    zombie.hp = 0;
+    engine.civilians.push({...victim, id: 71, x: .75, isPolice: true, hp: 9});
+    for (let i=0; i<100 && engine.civilians.length; i++) tick();
+    expect(engine.zombies.map((z: { id: number }) => z.id)).toEqual([70,71]);
+    expect(engine.releaseCivilianRig).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps offscreen survivors and never refills a cleared street', () => {
+    const { engine, zombie, tick } = exposure();
+    engine.civilians = [];
+    zombie.hp = 9;
+    engine.playerPos.x = 900;
+    tick();
+    expect(engine.zombies).toHaveLength(0);
+    expect(engine.distantZombies).toHaveLength(1);
+    engine.playerPos.x = 0;
+    tick();
+    expect(engine.zombies[0]).toMatchObject({id: zombie.id, hp: 9, model: zombie.model, hordeId: 27});
+    engine.zombies[0].hp = 0;
+    for (let i=0; i<400; i++) tick(.05);
+    engine.playerPos.x = 900;
+    tick();
+    engine.playerPos.x = 0;
+    tick();
+    expect(engine.zombies).toHaveLength(0);
+    expect(engine.distantZombies).toHaveLength(0);
+  });
 });

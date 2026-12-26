@@ -67,7 +67,7 @@ export function getWalkthroughSteps(deviceMode: WalkthroughDeviceMode): readonly
         kicker: `${deviceLabel} · STEP 2 OF 5`,
         title: 'SUPERHUMAN COMBAT & CAR HURLING',
         summary:
-          'Hold off fast zombie hordes and breach locked alley or estate gates with lightning, kinetic punches, and thrown vehicles.',
+          'One hit turns a human into a zombie. Get within 7 m of a civilian or knock the attacker back before it connects.',
         spotlight: 'powers',
         zoneLabel:
           deviceMode === 'phone' ? 'RIGHT THUMB CIRCLES + BOTTOM HOTBAR' : 'BOTTOM-RIGHT ACTION DOCK',
@@ -153,7 +153,7 @@ export function getWalkthroughSteps(deviceMode: WalkthroughDeviceMode): readonly
       kicker: `${deviceLabel} · STEP 2 OF 5`,
       title: 'SUPERHUMAN COMBAT & CAR HURLING',
       summary:
-        'Unleash forked chain lightning, clean kinetic punches, car-throwing strength, and meteor shockwaves.',
+        'One hit turns a human into a zombie. Get within 7 m of a civilian or knock the attacker back before it connects.',
       spotlight: 'powers',
       zoneLabel: 'MOUSE & POWER HOTKEYS',
       chips: [

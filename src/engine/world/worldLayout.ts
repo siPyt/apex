@@ -112,6 +112,7 @@ export const TRAFFIC_AVENUES_Z: number[] = [
  * 10 roving zombie horde director starting configurations spanning the expanded Leonida districts.
  */
 export const HORDE_SPAWN_CONFIGS: HordeSpawnConfig[] = [
+  { id: 33, x: 80, z: -96, dirX: 0, dirZ: 1, speed: 3.1, district: 'DOWNTOWN LEONIDA SUPERTALLS' },
   { id: 1, x: 0, z: -85, dirX: 0, dirZ: 1, speed: 3.4, district: 'DOWNTOWN LEONIDA SUPERTALLS' },
   { id: 2, x: 80, z: 60, dirX: -1, dirZ: 0, speed: 3.6, district: 'DOWNTOWN LEONIDA SUPERTALLS' },
   { id: 3, x: -80, z: -50, dirX: 1, dirZ: 0, speed: 3.2, district: 'DOWNTOWN LEONIDA SUPERTALLS' },
