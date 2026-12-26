@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
-import { prepareOpeningView } from './sceneWarmup';
-import { doorway, upperFloors, type BuildingSite } from './world/buildingAccess';
+import { prepareOpeningView, waitForFirstDraw } from './sceneWarmup';
+import { doorway, indoorLanding, upperFloors, type BuildingSite } from './world/buildingAccess';
 import { BuildingFloor, FLOOR_LAYER } from './world/buildingFloor';
 import { Capacitor } from '@capacitor/core';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
@@ -556,6 +556,7 @@ export class ApexOpenWorldEngine {
   private zombieGroanTimer = 3.2;
   private flameTexture: THREE.CanvasTexture | null = null;
   private sparkTexture: THREE.CanvasTexture | null = null;
+  private readonly effectTemplates = new THREE.Group();
   private civilianSpawnTimer = 0;
   private nextEntityId = 1;
 
@@ -574,9 +575,10 @@ export class ApexOpenWorldEngine {
   private paused = false;
   private awaitingReadyRender = false;
   private loadReadyEmitted = false;
-  private openingPhase: 'population' | 'materials' | 'compiling' | 'ready' = 'population';
+  private openingPhase: 'population' | 'materials' | 'compiling' | 'presenting' | 'ready' = 'population';
   private openingWork?: AbortController;
   private readonly openingAdditions: THREE.Object3D[] = [];
+  private buildingsPlaced = false;
   private webglContextLost = false;
   private clock = new THREE.Clock();
   private telemetryTimer = 0;
@@ -1127,6 +1129,7 @@ export class ApexOpenWorldEngine {
                 if (root && this.openingPhase === 'compiling') this.openingAdditions.push(root);
               });
             }
+            this.pendingSpawnQueue.push(() => { this.buildingsPlaced = true; });
           },
           onDistrictsReady: (readyGlbs) => {
             if (this.disposed) return;
@@ -2080,6 +2083,7 @@ export class ApexOpenWorldEngine {
   private findInteriorAction():
     | { kind: 'elevator_up' | 'elevator_down' | 'kiosk' | 'door'; zone: InteriorZone; prompt: string }
     | { kind: 'enter' | 'return'; site: BuildingSite; prompt: string }
+    | { kind: 'search'; key: string; prompt: string }
     | { kind: 'floor'; floor: BuildingFloor; prompt: string }
     | null {
     if (!this.loadReadyEmitted || this.heldVehicle || this.isSlamming) return null;
@@ -2128,6 +2132,12 @@ export class ApexOpenWorldEngine {
           zone: inside,
         };
       }
+      if (!isCounterTheme && distCenter < 4.5) {
+        const key = `room:${inside.cx}:${inside.cz}:${inside.floorY}`;
+        if (!this.collectedSupplies.has(key)) {
+          return { kind: 'search', key, prompt: '[Q] Search room for supplies (+100 points)' };
+        }
+      }
       return null;
     }
 
@@ -2137,7 +2147,7 @@ export class ApexOpenWorldEngine {
         Math.abs(y - fromRoof.roofY) < 6) {
       return { kind: 'return', site: fromRoof, prompt: '[Q] Take lift inside' };
     }
-    const site = this.worldEnv.buildings.entrance(x, y, playerZ);
+    const site = this.worldEnv.buildings.entrance(x, y, playerZ, this.getGroundSupportHeight(x, playerZ));
     if (site && !this.isFlying) {
       return { kind: 'enter', site, prompt: `[Q] Enter ${site.use}` };
     }
@@ -2197,16 +2207,21 @@ export class ApexOpenWorldEngine {
     this.renderer.shadowMap.needsUpdate = true;
   }
 
+  private takeSupplies(key: string): void {
+    if (this.collectedSupplies.has(key)) return;
+    this.collectedSupplies.add(key);
+    this.vitals.hp = Math.min(this.vitals.maxHp, this.vitals.hp + 35);
+    this.vitals.energy = Math.min(100, this.vitals.energy + 40);
+    this.vitals.wrath = Math.min(100, this.vitals.wrath + 15);
+    this.vitals.score += 100;
+    soundFX.playCounterPurchase();
+  }
+
   private useFloor(floor: BuildingFloor): void {
     const action = floor.action(this.playerPos);
     if (action === 'supplies') {
-      this.collectedSupplies.add(floor.key);
+      this.takeSupplies(floor.key);
       floor.setCollected(true);
-      this.vitals.hp = Math.min(this.vitals.maxHp, this.vitals.hp + 35);
-      this.vitals.energy = Math.min(100, this.vitals.energy + 40);
-      this.vitals.wrath = Math.min(100, this.vitals.wrath + 15);
-      this.vitals.score += 100;
-      soundFX.playCounterPurchase();
       return;
     }
     soundFX.playElevatorDing();
@@ -2243,6 +2258,8 @@ export class ApexOpenWorldEngine {
     this.telemetryTimer = 1;
     if (action.kind === 'floor') {
       this.useFloor(action.floor);
+    } else if (action.kind === 'search') {
+      this.takeSupplies(action.key);
     } else if (action.kind === 'enter' || action.kind === 'return') {
       const fromRoof = action.kind === 'return' ? this.roofReturn : undefined;
       this.enterFloor(action.site, fromRoof ? action.site.floors - 1 : action.site.lobby ? 1 : 0,
@@ -2250,8 +2267,8 @@ export class ApexOpenWorldEngine {
       this.roofReturn = undefined;
       soundFX.playElevatorDing();
     } else if (action.kind === 'door' || action.kind === 'elevator_down') {
-      const { x, z, dx, dz } = doorway(action.zone);
-      this.playerPos.set(x - dx * 1.6, action.zone.floorY + 0.08, z - dz * 1.6);
+      const { x, z } = indoorLanding(action.zone, this.worldEnv.queryBuildingAt);
+      this.playerPos.set(x, action.zone.floorY + 0.08, z);
       this.camYaw = action.zone.rotY;
       this.playerYaw = this.camYaw + Math.PI;
       this.currentInterior = action.zone;
@@ -3531,8 +3548,11 @@ export class ApexOpenWorldEngine {
       const dz = cell.lz * scale;
       const wx = spec.x + dx * cosY + dz * sinY;
       const wz = spec.z - dx * sinY + dz * cosY;
-      const hw = cell.halfW * scale * Math.abs(cosY) + cell.halfD * scale * Math.abs(sinY);
-      const hd = cell.halfW * scale * Math.abs(sinY) + cell.halfD * scale * Math.abs(cosY);
+      // Keep the 12% street gap between adjacent samples. Enclosing every
+      // rotated cell in its full AABB joins entire rows into an impassable wall.
+      const hw = cell.halfW * scale * Math.abs(cosY);
+      const hd = cell.halfD * scale * Math.abs(cosY);
+      if (this.worldEnv.buildings.overlaps(wx - hw, wx + hw, wz - hd, wz + hd)) continue;
       this.worldEnv.registerCollider({
         minX: wx - hw,
         maxX: wx + hw,
@@ -4353,6 +4373,35 @@ export class ApexOpenWorldEngine {
     return this.sparkTexture;
   }
 
+  /** Keep a material reference for each transient shader. Releasing the last
+   * live spark, ring or tracer would otherwise evict its program mid-drive. */
+  private queueEncounterMaterials(): void {
+    if (!this.effectTemplates.children.length) {
+      const map = this.ensureSparkTexture();
+      this.effectTemplates.add(
+        new THREE.Mesh(new THREE.RingGeometry(0.5, 1, 3),
+          new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true })),
+        new THREE.LineSegments(new THREE.BufferGeometry(),
+          new THREE.LineBasicMaterial({ transparent: true })),
+        new THREE.Points(new THREE.BufferGeometry(),
+          new THREE.PointsMaterial({ map, alphaTest: 0.02, transparent: true, toneMapped: false })),
+        new THREE.Points(new THREE.BufferGeometry(),
+          new THREE.PointsMaterial({ map, alphaTest: 0.02, transparent: true })),
+      );
+    }
+    this.openingAdditions.push(this.effectTemplates);
+    // Police and infected may start outside the opening frustum. Include one
+    // skinned draw per material type without making the rigs visible.
+    const seen = new Set<THREE.Material>();
+    this.scene.traverse(object => {
+      if (!(object instanceof THREE.SkinnedMesh)) return;
+      const material = Array.isArray(object.material) ? object.material[0] : object.material;
+      if (seen.has(material)) return;
+      seen.add(material);
+      this.openingAdditions.push(object);
+    });
+  }
+
   private spawnSparkBurst(center: THREE.Vector3, colorHex: number, count: number): void {
     this.ensureSparkTexture();
     const positions = new Float32Array(count * 3);
@@ -4613,7 +4662,7 @@ export class ApexOpenWorldEngine {
 
     const rawDt = this.clock.getDelta();
     // Continue streaming while the GPU links programs, but don't advance the simulation.
-    if (this.openingPhase === 'compiling') return;
+    if (this.openingPhase === 'compiling' || this.openingPhase === 'presenting') return;
     if (this.awaitingReadyRender && this.openingPhase === 'population') return;
     const dt = Math.min(0.05, Math.max(0.001, rawDt));
     this.elapsedTotal += dt;
@@ -4678,10 +4727,15 @@ export class ApexOpenWorldEngine {
     this.updateImportedDistrictVisibility(dt);
     if (this.openingPhase === 'materials') {
       this.openingPhase = 'compiling';
+      this.queueEncounterMaterials();
       const target = this.qualityProfile.tier === 'low' ? null : this.composer?.readBuffer ?? null;
       const work = this.openingWork = new AbortController();
       void prepareOpeningView(
         this.renderer, this.scene, this.camera, target, work.signal, this.openingAdditions,
+        {
+          reduceMaps: this.qualityProfile.tier === 'low' && this.qualityGovernor.getMode() === 'auto',
+          awaitingBuildings: () => !this.buildingsPlaced,
+        },
       )
         .catch(error => console.warn('Preparing the first view failed. Continuing with normal rendering.', error))
         .finally(() => {
@@ -4826,9 +4880,18 @@ export class ApexOpenWorldEngine {
       this.renderer.render(this.scene, this.camera);
     }
     if (this.awaitingReadyRender && !this.loadReadyEmitted) {
-      this.awaitingReadyRender = false;
-      this.loadReadyEmitted = true;
-      this.reportLoadProgress(1, 'LEONIDA READY', true);
+      this.openingPhase = 'presenting';
+      const work = this.openingWork = new AbortController();
+      void waitForFirstDraw(this.renderer.getContext() as WebGL2RenderingContext, work.signal)
+        .finally(() => {
+          if (work.signal.aborted) return;
+          this.clock.getDelta();
+          this.openingPhase = 'ready';
+          this.awaitingReadyRender = false;
+          this.loadReadyEmitted = true;
+          this.reportLoadProgress(1, 'LEONIDA READY', true);
+        });
+      return;
     }
     this.emitTelemetryIfDue(rawDt);
   }
@@ -6263,9 +6326,12 @@ export class ApexOpenWorldEngine {
       const detailRange = this.qualityProfile.tier === 'high' ? 38 :
         this.qualityProfile.tier === 'medium' ? 22 : 8;
       const interactive = v.isHeld || v.isThrown || v.playerDriven;
+      const low = this.qualityProfile.tier === 'low';
+      v.mesh.visible = Boolean(interactive || !low || distFromPlayer < (v.mesh.visible ? 145 : 130));
       if (v.trafficLod) {
         const { full, distant } = v.trafficLod;
-        const threshold = detailRange + (full.visible ? 3 : 0);
+        const threshold = (v.mesh.userData.isTripoVehicle ? Math.max(22, detailRange) : detailRange)
+          + (full.visible ? 4 : 0);
         full.visible = Boolean(interactive || distFromPlayer < threshold);
         distant.visible = !full.visible;
       }
@@ -9088,6 +9154,7 @@ export class ApexOpenWorldEngine {
     this.lightning?.dispose();
     this.cityVisibility?.dispose();
     this.composer?.dispose();
+    for (const mesh of [...this.effectTemplates.children]) this.disposeOwnedObject(mesh);
     this.flameTexture?.dispose();
     this.sparkTexture?.dispose();
     this.renderer.dispose();

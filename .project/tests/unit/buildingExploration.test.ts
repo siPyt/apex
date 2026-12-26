@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { describe, expect, it, vi } from 'vitest';
 import { createSpatialColliderSolver, type InteriorZone } from '../../../src/engine/viceCityWorld';
-import { BuildingDirectory, doorway, upperFloors, type BuildingUse } from '../../../src/engine/world/buildingAccess';
+import { BuildingDirectory, doorway, indoorLanding, upperFloors, type BuildingUse } from '../../../src/engine/world/buildingAccess';
 import { BuildingFloor, FLOOR_LAYER } from '../../../src/engine/world/buildingFloor';
 
 const lobby: InteriorZone = {
@@ -22,6 +22,10 @@ describe('Street and lobby access', () => {
     expect(entrance(-70, 81)?.bounds).toBe(shop);
     expect(entrance(-70, 63, 17)).toBeNull();
     expect(entrance(-70, 63, 0)).toBeNull();
+    expect(world.buildings.entrance(-70, 0, 63, 0)?.use).toBe('Cafe');
+    expect(world.buildings.overlaps(-67, -52, 69, 75)).toBe(true);
+    expect(world.buildings.overlaps(-40, -30, 69, 75)).toBe(false);
+    expect(world.buildings.overlaps(400, 450, 20, 90)).toBe(false);
     expect(entrance(-70, 85)).toBeNull();
     world.registerCollider({ ...shop, minX: -96, maxX: -84 });
     expect(entrance(-83, 72)?.cx).toBe(-90);
@@ -31,6 +35,8 @@ describe('Street and lobby access', () => {
 
   it('follows the signed doorway offset on each face and preserves the walk-in level', () => {
     expect(doorway(lobby)).toMatchObject({ x: -7, z: 55 });
+    expect(indoorLanding(lobby, x => x === -7 ? lobby : null)).toEqual({ x: -7.8, z: 53.4 });
+    expect(indoorLanding(lobby, () => lobby)).toEqual({ x: -5, z: 40 });
     expect(doorway({ ...lobby, rotY: Math.PI })).toMatchObject({ x: -7, z: 25 });
     expect(doorway({ ...lobby, rotY: -Math.PI / 2 })).toMatchObject({ x: -15, z: 38 });
     expect(doorway({ ...lobby, rotY: Math.PI / 2, doorOffset: undefined })).toMatchObject({ x: 5, z: 40 });

@@ -299,6 +299,8 @@ describe('Batch 2 & 3 Tripo3D SWAT officers, zombies, vehicles, glass skyscraper
         true,
       );
       v.mesh.updateMatrixWorld(true);
+      expect(v.trafficLod?.distant.children).toHaveLength(1);
+      expect(v.trafficLod?.distant.visible).toBe(false);
       const box = new THREE.Box3().setFromObject(v.chassisGroup!);
       const lenZ = box.max.z - box.min.z;
       const widthX = box.max.x - box.min.x;

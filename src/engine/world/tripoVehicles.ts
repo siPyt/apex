@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { getGroundHeightAt } from './worldLayout';
 import { isMobileTouchGpu, PREFERRED_TEXTURE_ANISOTROPY } from './worldMaterials';
 import type { WorldVehicle } from '../viceCityWorld';
@@ -31,6 +32,47 @@ export interface TripoVehicleSpec {
   hasPoliceStrobe: boolean;
   clearcoat: number;
   clearcoatRoughness: number;
+}
+
+const trafficShapes = new Map<TripoVehiclePresetKey, THREE.BufferGeometry>();
+const trafficPaint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5 });
+
+/** One shared, single-draw silhouette for each distant fleet model. */
+function trafficShape(spec: TripoVehicleSpec): THREE.Group {
+  const { key, targetWidthM: w, targetHeightM: h, targetLengthM: d } = spec;
+  let geometry = trafficShapes.get(key);
+  if (!geometry) {
+    const parts: THREE.BufferGeometry[] = [];
+    const add = (geo: THREE.BufferGeometry, color: number, x: number, y: number, z: number) => {
+      const tint = new THREE.Color(color);
+      const colors = new Float32Array(geo.attributes.position.count * 3);
+      for (let i = 0; i < colors.length; i += 3) tint.toArray(colors, i);
+      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      parts.push(geo.translate(x, y, z));
+    };
+    const bus = key.endsWith('bus');
+    const paint = key === 'blue_city_bus' ? 0x216da7 : key === 'hyundai_i10' ? 0xb33e33 :
+      key === 'mercedes_suv' || key === 'tofas_kartal' ? 0xbfc1bd : 0x202630;
+    const radius = bus ? 0.52 : 0.34;
+    const belt = h * (bus ? 0.49 : 0.61);
+    const cabD = d * (bus ? 0.97 : 0.62);
+    const cabZ = bus ? 0 : -d * 0.075;
+    add(new THREE.BoxGeometry(w, belt - 0.19, d), paint, 0, (belt + 0.19) / 2, 0);
+    add(new THREE.BoxGeometry(w * 0.93, h - belt, cabD), 0x263d4a, 0, (h + belt) / 2, cabZ);
+    add(new THREE.BoxGeometry(w * 0.95, 0.1, cabD), paint, 0, h - 0.05, cabZ);
+    for (const side of [-1, 1]) {
+      for (const axle of [-1, 1]) {
+        add(new THREE.CylinderGeometry(radius, radius, 0.23, 8).rotateZ(Math.PI / 2), 0x111418,
+          side * (w / 2 - 0.115), radius, axle * d * 0.32);
+      }
+    }
+    geometry = mergeGeometries(parts);
+    trafficShapes.set(key, geometry);
+  }
+  const group = new THREE.Group();
+  group.add(new THREE.Mesh(geometry, trafficPaint));
+  group.visible = false;
+  return group;
 }
 
 export const TRIPO_VEHICLE_SPECS: Record<TripoVehiclePresetKey, TripoVehicleSpec> = {
@@ -465,6 +507,8 @@ export function spawnTripoWorldVehicle(
   mesh.add(aoMesh);
 
   chassisGroup.add(modelClone);
+  const distant = trafficShape(spec);
+  chassisGroup.add(distant);
 
   // Keep baked PBR headlights/taillights clean (no tacky protruding BoxGeometry blocks over curved fenders!);
   // provide thin recessed brake/turn meshes tucked slightly inside rear bumper contour for reactive traffic cues.
@@ -592,6 +636,7 @@ export function spawnTripoWorldVehicle(
   return {
     id,
     name: spec.name,
+    trafficLod: { full: modelClone, distant },
     mesh,
     driverMesh,
     hasDriver: true,

@@ -22,6 +22,13 @@ export class OpeningView extends THREE.Group {
     );
     const eye = new THREE.Vector3().setFromMatrixPosition(this.camera.matrixWorld);
     const position = new THREE.Vector3();
+    // Street batches behind the camera currently have no visible instances.
+    // A camera turn can expose their materials before the next streaming tick.
+    for (const child of this.world.children) {
+      if (child instanceof THREE.InstancedMesh && !child.visible && child.layers.test(this.camera.layers)) {
+        visit(child);
+      }
+    }
     this.world.traverseVisible(object => {
       if (!(object instanceof THREE.Mesh || object instanceof THREE.Line ||
           object instanceof THREE.Points || object instanceof THREE.Sprite)) return;
@@ -84,11 +91,40 @@ function compileView(
   }
 }
 
+/** Limit upload cost on shared-memory graphics. Keep live canvases, compressed
+ * data, environment maps and textures that already have GPU storage untouched. */
+async function prepareMap(texture: THREE.Texture, signal: AbortSignal) {
+  const image = texture.image;
+  if (typeof createImageBitmap !== 'function' || typeof ImageBitmap === 'undefined' ||
+      !(image instanceof ImageBitmap || image instanceof HTMLImageElement) ||
+      texture.mapping !== THREE.UVMapping || texture.mipmaps?.length) return;
+  const scale = 1024 / Math.max(image.width, image.height);
+  if (scale >= 1) return;
+  try {
+    const bitmap = await createImageBitmap(image, {
+      resizeWidth: Math.max(1, Math.round(image.width * scale)),
+      resizeHeight: Math.max(1, Math.round(image.height * scale)),
+      resizeQuality: 'medium',
+      imageOrientation: texture.flipY && !(image instanceof ImageBitmap) ? 'flipY' : 'from-image',
+      premultiplyAlpha: texture.premultiplyAlpha ? 'premultiply' : 'none',
+    });
+    if (signal.aborted || texture.image !== image) {
+      bitmap.close();
+      return;
+    }
+    texture.image = bitmap;
+    texture.needsUpdate = true;
+  } catch {
+    // The original texture remains valid on WebViews without bitmap resizing.
+  }
+}
+
 export async function prepareOpeningView(
   renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera,
   target: THREE.WebGLRenderTarget | null,
   signal: AbortSignal,
   additions: THREE.Object3D[] = [],
+  options: { reduceMaps?: boolean; awaitingBuildings?: () => boolean } = {},
 ) {
   const gl = renderer.getContext();
   const parallel = gl.getExtension('KHR_parallel_shader_compile');
@@ -101,20 +137,44 @@ export async function prepareOpeningView(
     const materials = compileView(renderer, scene, camera, target, batch);
     return openingTextures(renderer, materials, seen);
   };
-  const textures = compileBatch();
+  const textures: THREE.Texture[] = [];
+  const resizing = new Map<THREE.Source, Promise<void>>();
+  let pendingMaps = 0;
+  const collect = (batch: THREE.Texture[]) => {
+    for (const texture of batch) {
+      if (!options.reduceMaps || Math.max(texture.image.width, texture.image.height) <= 1024) {
+        textures.push(texture);
+        continue;
+      }
+      let resize = resizing.get(texture.source);
+      if (!resize) {
+        resize = prepareMap(texture, signal);
+        resizing.set(texture.source, resize);
+      }
+      pendingMaps++;
+      void resize.then(() => {
+        textures.push(texture);
+        pendingMaps--;
+      });
+    }
+  };
+  collect(compileBatch());
 
   // Three defers uniform/attribute lookup until the first draw, even after linking.
   // Resolve these before drawing geometry so lookups don't flush a busy GPU.
   const programs = renderer.info.programs ?? [];
+  const warmupEnd = performance.now() + 15000;
+  let buildingDeadline = 0;
   let index = 0;
-  while (index < programs.length || textures.length || additions.length || queue.length) {
+  while (index < programs.length || textures.length || pendingMaps || additions.length || queue.length ||
+      (options.awaitingBuildings?.() && performance.now() < (buildingDeadline ||= performance.now() + 1800))) {
     await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-    if (signal.aborted || gl.isContextLost()) return;
+    if (signal.aborted || gl.isContextLost() || performance.now() > warmupEnd) return;
     const deadline = performance.now() + 6;
     if (additions.length) {
       new OpeningView(scene, camera, additions.splice(0)).traverse(object => queue.push(object));
     }
-    while (queue.length && performance.now() < deadline) textures.push(...compileBatch());
+    while (queue.length && performance.now() < deadline) collect(compileBatch());
     while (index < programs.length && performance.now() < deadline) {
       const program = programs[index];
       if (program.program) {
@@ -128,5 +188,23 @@ export async function prepareOpeningView(
     while (textures.length && performance.now() < deadline) {
       renderer.initTexture(textures.pop()!);
     }
+  }
+}
+
+/** A draw only submits commands. Let the driver finish the first upload-heavy frame
+ * before enabling input, without blocking the browser with gl.finish(). */
+export async function waitForFirstDraw(gl: WebGL2RenderingContext, signal: AbortSignal) {
+  const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!fence) return;
+  try {
+    gl.flush();
+    const deadline = performance.now() + 4000;
+    while (!signal.aborted && !gl.isContextLost() && performance.now() < deadline) {
+      await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+      if (signal.aborted || gl.isContextLost() ||
+          gl.clientWaitSync(fence, 0, 0) !== gl.TIMEOUT_EXPIRED) return;
+    }
+  } finally {
+    if (!gl.isContextLost()) gl.deleteSync(fence);
   }
 }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { OpeningView, prepareOpeningView } from '../../../src/engine/sceneWarmup';
+import { OpeningView, prepareOpeningView, waitForFirstDraw } from '../../../src/engine/sceneWarmup';
+import { TerrainPatch } from '../../../src/engine/world/parksHillsAndMountains';
 import { setApexDriving } from '../../../src/engine/imageCharacterForge';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -27,7 +28,10 @@ function setup() {
     getRenderTarget: () => previous,
     setRenderTarget: vi.fn(),
     initTexture: vi.fn(),
-    compile: vi.fn(() => new Set([mat])),
+    compile: vi.fn((view: THREE.Group) => {
+      view.traverse(() => {});
+      return new Set([mat]);
+    }),
     properties: { get: () => ({ uniforms: { extra: { value: b } } }) },
     info: { programs: [{ program: {}, getUniforms: lookup }] },
   };
@@ -95,6 +99,64 @@ describe('Opening camera preparation', () => {
     expect(lookup).not.toHaveBeenCalled();
     expect(render.initTexture).not.toHaveBeenCalled();
   });
+
+  it('yields between GPU completion polls and releases the fence on abort', async () => {
+    const { gl, frames, abort } = setup();
+    const sync = {
+      ...gl, fenceSync: vi.fn(() => ({})), flush: vi.fn(), deleteSync: vi.fn(),
+      clientWaitSync: vi.fn().mockReturnValueOnce(0).mockReturnValue(1), TIMEOUT_EXPIRED: 0,
+    };
+    const ctx = sync as unknown as WebGL2RenderingContext;
+    await waitForFirstDraw(ctx, abort.signal);
+    expect(frames).toHaveBeenCalledTimes(2);
+    expect(sync.flush).toHaveBeenCalledOnce();
+    expect(sync.deleteSync).toHaveBeenCalledOnce();
+    const task = waitForFirstDraw(ctx, abort.signal);
+    abort.abort();
+    await task;
+    expect(sync.clientWaitSync).toHaveBeenCalledTimes(2);
+    expect(sync.deleteSync).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses one resized bitmap for two views of a shared static texture', async () => {
+    const { render, abort, scene, camera } = setup();
+    class Bitmap { width = 2048; height = 1024; }
+    const small = { width: 1024, height: 512 };
+    vi.stubGlobal('ImageBitmap', Bitmap);
+    const resize = vi.fn().mockResolvedValue(small);
+    vi.stubGlobal('createImageBitmap', resize);
+    const map = new THREE.Texture(new Bitmap() as ImageBitmap);
+    map.needsUpdate = true;
+    const shared = map.clone();
+    render.compile.mockReturnValue(new Set([new THREE.MeshStandardMaterial({ map, normalMap: shared })]));
+    await prepareOpeningView(render as unknown as THREE.WebGLRenderer, scene, camera, null, abort.signal,
+      [], { reduceMaps: true });
+    expect(resize).toHaveBeenCalledTimes(1);
+    expect(resize).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      resizeWidth: 1024, resizeHeight: 512,
+    }));
+    expect(map.image).toBe(small);
+    expect(shared.image).toBe(small);
+  });
+});
+
+it('keeps exact ground nearby and draws fewer triangles on distant terrain', () => {
+  const geometry = new THREE.PlaneGeometry(800, 400, 20, 10).rotateX(-Math.PI / 2);
+  const terrain = new TerrainPatch(geometry, new THREE.MeshStandardMaterial(), 21, 4);
+  const camera = new THREE.PerspectiveCamera();
+  const [full, far] = terrain.children as THREE.Mesh[];
+  camera.position.set(1000, 5, 0);
+  camera.updateMatrixWorld();
+  terrain.update(camera);
+  expect(full.visible).toBe(false);
+  expect(far.visible).toBe(true);
+  expect(far.geometry.index!.count).toBeLessThan(geometry.index!.count / 8);
+  expect(Math.max(...far.geometry.index!.array)).toBe(geometry.attributes.position.count - 1);
+  camera.position.set(460, 5, 0);
+  camera.updateMatrixWorld();
+  terrain.update(camera);
+  expect(full.visible).toBe(true);
+  expect(far.visible).toBe(false);
 });
 
 it('keeps the same light count when entering and leaving a vehicle', () => {

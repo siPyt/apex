@@ -17,6 +17,7 @@ class VisibleBatch {
   private readonly matrix = new THREE.Matrix4();
   private readonly bounds = new THREE.Sphere();
   private readonly moving: boolean;
+  private readonly staticBounds?: Float32Array;
   private readonly ownsGeometry: boolean;
   private previousCount = -1;
 
@@ -36,6 +37,7 @@ class VisibleBatch {
     this.mesh.frustumCulled = false;
     this.mesh.matrixAutoUpdate = false;
     this.moving = instanceMatrix.usage === THREE.DynamicDrawUsage;
+    if (!this.moving) this.staticBounds = new Float32Array(instanceMatrix.count * 4);
     this.addStream(instanceMatrix, this.mesh.instanceMatrix);
     if (instanceColor) {
       this.mesh.instanceColor = new THREE.InstancedBufferAttribute(
@@ -63,7 +65,8 @@ class VisibleBatch {
   update(eye: THREE.Vector3, frustum: THREE.Frustum, refresh: boolean, detail: number): void {
     const { source, mesh, matrix, bounds } = this;
     if (source.matrixAutoUpdate) source.updateMatrix();
-    if (!mesh.matrix.equals(source.matrix)) {
+    const transformChanged = !mesh.matrix.equals(source.matrix);
+    if (transformChanged) {
       mesh.matrix.copy(source.matrix);
       mesh.matrixWorldNeedsUpdate = true;
       refresh = true;
@@ -76,14 +79,29 @@ class VisibleBatch {
       return;
     }
 
+    const cache = this.staticBounds;
+    const rebuild = !cache || transformChanged || this.previousCount !== source.count ||
+      this.streams[0].version !== source.instanceMatrix.version;
     this.previousCount = source.count;
     let count = 0;
+    const streetRange = detail <= 0.5 && eye.y < 130 ? 520 + Math.max(0, eye.y - 12) * 32 : Infinity;
     const localBounds = source.geometry.boundingSphere!;
     const detailRange = source.userData.detailRange as number | undefined;
+    const casterRange = (64 + Math.min(120, localBounds.radius * 4)) * detail;
     for (let i = 0; i < source.count; i++) {
-      source.getMatrixAt(i, matrix);
-      matrix.premultiply(source.matrix);
-      bounds.copy(localBounds).applyMatrix4(matrix);
+      const slot = i * 4;
+      if (rebuild) {
+        source.getMatrixAt(i, matrix);
+        matrix.premultiply(source.matrix);
+        bounds.copy(localBounds).applyMatrix4(matrix);
+        if (cache) {
+          bounds.center.toArray(cache, slot);
+          cache[slot + 3] = bounds.radius;
+        }
+      } else {
+        bounds.center.fromArray(cache, slot);
+        bounds.radius = cache[slot + 3];
+      }
       if (bounds.radius <= 0) continue;
 
       const distanceSq = bounds.center.distanceToSquared(eye);
@@ -91,11 +109,11 @@ class VisibleBatch {
       // moving traffic have a shorter range, even when viewed from a rooftop.
       const range = detailRange ? detailRange * detail : this.moving ? 340 * detail :
         bounds.radius < 12 ? (120 + bounds.radius * 35) * detail : 200 + bounds.radius * 105;
-      if (distanceSq > range * range) continue;
+      const maxRange = Math.min(range, streetRange + bounds.radius * 2);
+      if (distanceSq > maxRange * maxRange) continue;
       // Keep nearby off-camera casters in the sun pass. Pad the frustum so the
       // cached static list also covers small camera movements between refreshes.
       bounds.radius += 14 + Math.sqrt(distanceSq) * 0.16;
-      const casterRange = (64 + Math.min(120, localBounds.radius * 4)) * detail;
       if (!(mesh.castShadow && distanceSq < casterRange ** 2) && !frustum.intersectsSphere(bounds)) {
         continue;
       }

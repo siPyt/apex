@@ -2,6 +2,7 @@
 
 | Version | Date | Summary | Personas |
 | :--- | :--- | :--- | :--- |
+| `2026.12.26-00003` | 2026-12-26 | Added building entrances, furnished floors, supply searches, floor maps and rooftop access. Staged scene preparation and kept lighting stable during vehicle entry. | Expert Prompt Engineer, JavaScript Game Developer, Mobile Game Developer |
 | `2026.12.26-00002` | 2026-12-26 | Refitted Apex’s suit and skeleton, added foot placement and cape motion, corrected infected limb weights, pursuit, pounce landings and claw timing, and reduced rendering work on desktop, phone and tablet. Updated the Apex Android wrapper to 9.7.1. All 150 tests passed and the web and Android debug builds succeeded. Followed the Universal Project Coding & Management Guide and TypeScript instructions. | `expert-prompt-engineer`, `javascript-game-developer` |
 | `2026.12.26-00001` | 2026-12-26 | Moved the opening to street level, reduced city rendering work, revised lighting and materials, and tuned movement, vehicle handling and chase camera. Followed the Universal Project Coding & Management Guide and TypeScript instructions. | `expert-prompt-engineer`, `javascript-game-developer` |
 | `2026.11.29-00001` | 2026-11-29 | Delivered Ionic + Capacitor + Three.js PBR open-world game, image-derived 3D characters, car-throwing physics, fast zombie AI, Vercel config, Android/iOS projects, and Unity 2022.3 C# scripts. | `expert-prompt-engineer`, `javascript-game-developer`, `mobile-game-developer`, `unity-game-developer` |

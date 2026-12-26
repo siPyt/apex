@@ -66,13 +66,30 @@ export class BuildingDirectory {
     return this.cells.get(`${Math.floor(x / this.size)}:${Math.floor(z / this.size)}`) ?? [];
   }
 
+  /** Two streamed district meshes can overlap. Give already placed buildings
+   * and their sidewalks priority over a duplicate landscape sample. */
+  overlaps(minX: number, maxX: number, minZ: number, maxZ: number): boolean {
+    for (let x = Math.floor(minX / this.size); x <= Math.floor(maxX / this.size); x++) {
+      for (let z = Math.floor(minZ / this.size); z <= Math.floor(maxZ / this.size); z++) {
+        const sites = this.cells.get(`${x}:${z}`);
+        if (!sites) continue;
+        for (const { bounds: b } of sites) {
+          if (minX < b.maxX + 1.5 && maxX > b.minX - 1.5 &&
+              minZ < b.maxZ + 1.5 && maxZ > b.minZ - 1.5) return true;
+        }
+      }
+    }
+    return false;
+  }
+
   /** Any street-facing side works, including facades crossing a grid boundary. */
-  entrance(x: number, y: number, z: number): BuildingSite | null {
+  entrance(x: number, y: number, z: number, terrainY?: number): BuildingSite | null {
     let best: BuildingSite | null = null;
     let distance = 4.8;
     for (const site of this.nearby(x, z)) {
       const b = site.bounds;
-      if (b.disabled || y > site.streetY + 2.2 || y < site.streetY - 5) continue;
+      const onSlope = terrainY !== undefined && Math.abs(y - terrainY) < 1.2;
+      if (b.disabled || (!onSlope && (y > site.streetY + 2.2 || y < site.streetY - 5))) continue;
       const dx = Math.max(b.minX - x, 0, x - b.maxX);
       const dz = Math.max(b.minZ - z, 0, z - b.maxZ);
       const d = Math.hypot(dx, dz);
@@ -92,4 +109,20 @@ export function doorway(zone: InteriorZone) {
   const x = zone.cx + dx * (zone.maxX - zone.minX) / 2 + (zone.doorOffset ?? 0) * Math.abs(dz);
   const z = zone.cz + dz * (zone.maxZ - zone.minZ) / 2 + (zone.doorOffset ?? 0) * Math.abs(dx);
   return { x, z, dx, dz };
+}
+
+/** Avoid placing the player inside a display, workbench or reception counter. */
+export function indoorLanding(zone: InteriorZone,
+  blocked: (x: number, z: number, pad: number, y: number) => BuildingCollider | null) {
+  const { x, z, dx, dz } = doorway(zone);
+  for (const depth of [1.6, 2.4, 3.2, 4, 4.8, 5.6]) {
+    for (const side of [0, -0.8, 0.8, -1.6, 1.6, -2.4, 2.4]) {
+      const px = x - dx * depth + dz * side, pz = z - dz * depth - dx * side;
+      if (px < zone.minX + 0.5 || px > zone.maxX - 0.5 ||
+          pz < zone.minZ + 0.5 || pz > zone.maxZ - 0.5) continue;
+      const wall = blocked(px, pz, 0.45, zone.floorY);
+      if (!wall || wall.roofY <= zone.floorY + 0.5) return { x: px, z: pz };
+    }
+  }
+  return { x: zone.cx, z: zone.cz };
 }

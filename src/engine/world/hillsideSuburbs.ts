@@ -718,14 +718,27 @@ export function buildHillsideSuburbs(
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
 
   // ---------- Roads ----------
-  if (roads.length > 0) {
-    const roadMesh = new THREE.Mesh(
-      mergeGeos(roads.map((r) => buildRoadRibbon(r, 4.4))),
-      createHillRoadMaterial(),
-    );
-    roadMesh.receiveShadow = true;
-    roadMesh.frustumCulled = false;
-    scene.add(roadMesh);
+  const roadTiles = new Map<string, THREE.BufferGeometry[]>();
+  for (const road of roads) {
+    const mid = road.pts[Math.floor(road.pts.length / 2)];
+    const key = `${Math.floor(mid.x / 1200)}:${Math.floor(mid.z / 1200)}`;
+    const tile = roadTiles.get(key) ?? [];
+    tile.push(buildRoadRibbon(road, 4.4));
+    roadTiles.set(key, tile);
+  }
+  const roadMaterial = createHillRoadMaterial();
+  for (const tile of roadTiles.values()) {
+    const geometry = mergeGeos(tile);
+    geometry.computeBoundingSphere();
+    const bounds = geometry.boundingSphere!;
+    const roads = new THREE.LOD();
+    roads.position.copy(bounds.center);
+    const mesh = new THREE.Mesh(geometry, roadMaterial);
+    mesh.position.copy(bounds.center).negate();
+    mesh.receiveShadow = true;
+    roads.addLevel(mesh, 0);
+    roads.addLevel(new THREE.Group(), bounds.radius + 1800, 0.06);
+    scene.add(roads);
   }
 
   const modernWalls: BoxSpec[] = [];

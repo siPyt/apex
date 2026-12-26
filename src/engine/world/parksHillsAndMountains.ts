@@ -143,6 +143,45 @@ function buildExactHeightfieldGeometry(
   return geo;
 }
 
+/** Switch index buffers by distance to the nearest patch edge. At street level
+ * the skyline only needs a coarse outline. Nearby ground keeps all collision vertices. */
+export class TerrainPatch extends THREE.LOD {
+  private readonly eye = new THREE.Vector3();
+  private readonly bounds = new THREE.Box3();
+  private readonly full: THREE.Mesh;
+  private readonly far: THREE.Mesh;
+
+  constructor(geometry: THREE.BufferGeometry, material: THREE.Material, columns: number, stride: number) {
+    super();
+    geometry.computeBoundingBox();
+    this.bounds.copy(geometry.boundingBox!);
+    const rows = geometry.attributes.position.count / columns;
+    const indices: number[] = [];
+    for (let z = 0; z < rows - 1; z += stride) {
+      const a = z * columns, b = Math.min(rows - 1, z + stride) * columns;
+      for (let x = 0; x < columns - 1; x += stride) {
+        const end = Math.min(columns - 1, x + stride);
+        indices.push(a + x, b + x, a + end, a + end, b + x, b + end);
+      }
+    }
+    const coarse = new THREE.BufferGeometry();
+    for (const [name, attribute] of Object.entries(geometry.attributes)) coarse.setAttribute(name, attribute);
+    coarse.setIndex(indices);
+    this.full = new THREE.Mesh(geometry, material);
+    this.far = new THREE.Mesh(coarse, material);
+    this.full.receiveShadow = true;
+    this.addLevel(this.full, 0);
+    this.addLevel(this.far, 480);
+  }
+
+  override update(camera: THREE.Camera) {
+    this.eye.setFromMatrixPosition(camera.matrixWorld);
+    const distance = this.bounds.distanceToPoint(this.eye);
+    this.full.visible = distance < (this.full.visible ? 520 : 480);
+    this.far.visible = !this.full.visible;
+  }
+}
+
 /**
  * Gritty Multi-Biome PBR Terrain Material for Parks, Rolling Foothills & 1,340m Alpine Mountains.
  * Uses 2K stone/aggregate detail maps + tri-planar cliff stratification + elevation/slope blending:
@@ -467,46 +506,21 @@ export function buildParksHillsAndMountains(
   const unitBox = new THREE.BoxGeometry(1, 1, 1);
 
   // ==========================================================================
-  // 1. CONTINUOUS 3D WILDERNESS, FOOTHILLS & 1,340M MOUNTAIN RANGE MESH (1 DRAW CALL)
-  // ==========================================================================
-  const wildPatchGeos = WILDERNESS_PATCHES.map((patch) =>
-    buildExactHeightfieldGeometry(
-      patch.minX,
-      patch.maxX,
-      patch.minZ,
-      patch.maxZ,
-      patch.step,
-      evalWildernessVertexHeight,
-    ),
-  );
-  const wildernessMesh = new THREE.Mesh(
-    mergeBufferGeometriesSimple(wildPatchGeos),
-    createWildernessTerrainMaterial(texLoader, false),
-  );
-  wildernessMesh.receiveShadow = true;
-  wildernessMesh.frustumCulled = false;
-  scene.add(wildernessMesh);
+  // Use a common material across patches so switching resolution keeps the same shader.
+  const terrain = createWildernessTerrainMaterial(texLoader, false);
+  for (const { minX, maxX, minZ, maxZ, step } of WILDERNESS_PATCHES) {
+    const geo = buildExactHeightfieldGeometry(minX, maxX, minZ, maxZ, step, evalWildernessVertexHeight);
+    scene.add(new TerrainPatch(geo, terrain, Math.round((maxX - minX) / step) + 1, 4));
+  }
 
-  // ==========================================================================
-  // 2. SCULPTED 3D URBAN & ISLAND CITY PARKS (1 MERGED MESH + PONDS + GAZEBOS)
-  // ==========================================================================
-  const parkGeos = CITY_PARK_ZONES.map((zone) =>
-    buildExactHeightfieldGeometry(
-      zone.minX,
-      zone.maxX,
-      zone.minZ,
-      zone.maxZ,
-      PARK_GRID_STEP,
+  const grass = createWildernessTerrainMaterial(texLoader, true);
+  for (const zone of CITY_PARK_ZONES) {
+    const geo = buildExactHeightfieldGeometry(
+      zone.minX, zone.maxX, zone.minZ, zone.maxZ, PARK_GRID_STEP,
       (gx, gz) => evalParkVertexHeight(zone, gx, gz),
-    ),
-  );
-  const parksMesh = new THREE.Mesh(
-    mergeBufferGeometriesSimple(parkGeos),
-    createWildernessTerrainMaterial(texLoader, true),
-  );
-  parksMesh.receiveShadow = true;
-  parksMesh.frustumCulled = false;
-  scene.add(parksMesh);
+    );
+    scene.add(new TerrainPatch(geo, grass, Math.round((zone.maxX - zone.minX) / PARK_GRID_STEP) + 1, 3));
+  }
 
   // Reflective Park Ponds & Lagoons
   const pondWaterMat = new THREE.MeshPhysicalMaterial({
