@@ -25,7 +25,18 @@ export interface MinimapBlip {
     | 'city_hall'
     | 'precinct'
     | 'police'
+    | 'lift'
+    | 'exit'
+    | 'supplies'
     | 'zombie';
+}
+
+export interface FloorMap {
+  cx: number;
+  cz: number;
+  halfWidth: number;
+  halfDepth: number;
+  bays: number;
 }
 
 export interface TelemetrySnapshot {
@@ -44,6 +55,7 @@ export interface TelemetrySnapshot {
   streetName?: string;
   wantedLevel?: number;
   wantedEvading?: boolean;
+  floorMap?: FloorMap;
   minimapBlips?: MinimapBlip[];
   activeZombieCount: number;
   endangeredCivilians: number;

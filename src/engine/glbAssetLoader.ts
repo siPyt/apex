@@ -350,7 +350,9 @@ export function streamExtendedGLBAssets(
           ];
       await runBoundedQueue(waveATasks, workerConcurrency, delayMs);
     })();
-    const architecture = street.then(async () => {
+    // Start a small architecture queue during warm-up so the first city blocks
+    // can join the opening shader and texture passes while the fleet streams.
+    const architecture = (async () => {
 
       // Wave B: Modern Glass Skyscrapers + Restaurants (phone loads 3, tablet loads 5 low-VRAM variants, desktop loads all 9)
       const glassIndices = isPhone ? [0, 2, 3] : isTablet ? [0, 1, 2, 3, 4] : [0, 1, 2, 3, 4, 5, 6, 7, 8];
@@ -370,9 +372,9 @@ export function streamExtendedGLBAssets(
                 async () => { glbs.lodgeRestaurant2Tripo = await loadOptionalGlb('/assets/models/lodge_restaurant_2_tripo.glb'); },
               ]),
       ];
-      await runBoundedQueue(waveBTasks, workerConcurrency, delayMs);
-    });
-    const districts = architecture.then(async () => {
+      await runBoundedQueue(waveBTasks, isMobile ? 1 : 2, delayMs);
+    })();
+    const districts = Promise.all([street, architecture]).then(async () => {
 
       // Wave C: Far horizon skyline districts
       const waveCTasks: Array<() => Promise<void>> = [

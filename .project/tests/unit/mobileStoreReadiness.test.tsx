@@ -369,7 +369,7 @@ describe('Vercel-safe Android & Apple store config checks', () => {
     const engineSrc = fs.readFileSync(path.join(repoRoot, 'src/engine/openWorldEngine.ts'), 'utf8');
     expect(engineSrc).toContain('this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;');
     expect(engineSrc).toContain('this.colorGradePass = createLeonidaColorGradePass(width, height, dpr, isPhone);');
-    expect(engineSrc).toContain('buildViceCityWorld(this.scene, this.physicsWorld, this.populationTier)');
+    expect(engineSrc).toContain('buildViceCityWorldStages(this.scene, this.physicsWorld, this.populationTier)');
     expect(engineSrc).toContain('getImportedDistrictsForTier(this.formFactor)');
     expect(engineSrc).toContain('getCityDensityBudget(this.populationTier)');
     expect(engineSrc).toContain('const targetSamples = isPhone ? 0 :');

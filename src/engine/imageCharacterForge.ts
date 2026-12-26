@@ -76,6 +76,22 @@ export interface ApexHeroRig {
   setWristExtension: (side: 'left' | 'right', extensionRad: number) => void;
 }
 
+/** Keep the same light count when hiding the driver so city shaders stay reusable. */
+export function setApexDriving(
+  hero: Pick<ApexHeroRig, 'root' | 'auraLight'>,
+  scene: THREE.Scene,
+  driving: boolean,
+): void {
+  hero.root.visible = !driving;
+  if (driving) {
+    hero.auraLight.intensity = 0;
+    scene.add(hero.auraLight);
+  } else {
+    // Restore the local offset. The next pose update fades the light back in.
+    hero.root.add(hero.auraLight);
+  }
+}
+
 /** APEX's real-world standing height: 6'2" = 1.88 m (top of hair). */
 export const APEX_HEIGHT_METERS = 1.88;
 // ReadyPlayerMe avatar top-of-hair (unscaled) ≈ 1.849 m (skull centre 1.735 + hair cap 0.114).

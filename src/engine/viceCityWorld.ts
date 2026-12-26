@@ -52,6 +52,7 @@ export {
 export type { WorldBounds, HordeSpawnConfig };
 
 import type { InteriorTheme } from './world/uniqueLandmarksAndInteriors';
+import { BuildingDirectory, type BuildingAccess } from './world/buildingAccess';
 
 export interface InteriorZone {
   minX: number;
@@ -67,9 +68,11 @@ export interface InteriorZone {
   cz: number;
   rotY: number;
   theme: InteriorTheme;
+  doorOffset?: number;
 }
 
 export interface BuildingCollider {
+  access?: BuildingAccess;
   minX: number;
   maxX: number;
   minZ: number;
@@ -222,6 +225,7 @@ export interface ViceCityEnvironment {
   destructibles: DestructibleProp[];
   liftableAssets: LiftableWorldAsset[];
   interiorZones: InteriorZone[];
+  buildings: BuildingDirectory;
   roadAvenuesX: number[];
   roadAvenuesZ: number[];
   queryBuildingAt: (x: number, z: number, pad?: number, actorFootY?: number) => BuildingCollider | null;
@@ -259,8 +263,10 @@ export interface ViceCityEnvironment {
  */
 export function createSpatialColliderSolver(cellSize = 80) {
   const spatialCells = new Map<string, BuildingCollider[]>();
+  const buildings = new BuildingDirectory();
 
   const registerCollider = (b: BuildingCollider) => {
+    if (b.access) buildings.add(b, b.access);
     const minCX = Math.floor((b.minX - 4) / cellSize);
     const maxCX = Math.floor((b.maxX + 4) / cellSize);
     const minCZ = Math.floor((b.minZ - 4) / cellSize);
@@ -492,6 +498,7 @@ export function createSpatialColliderSolver(cellSize = 80) {
 
   return {
     queryCameraSafeFraction,
+    buildings,
     spatialCells,
     registerCollider,
     queryBuildingAt,
@@ -505,6 +512,18 @@ export function buildViceCityWorld(
   physicsWorld: CANNON.World,
   deviceTier: DeviceTier = 'desktop',
 ): ViceCityEnvironment {
+  const stages = buildViceCityWorldStages(scene, physicsWorld, deviceTier);
+  let step = stages.next();
+  while (!step.done) step = stages.next();
+  return step.value;
+}
+
+/** The browser can repaint the loading screen between independent construction stages. */
+export function* buildViceCityWorldStages(
+  scene: THREE.Scene,
+  physicsWorld: CANNON.World,
+  deviceTier: DeviceTier,
+): Generator<string, ViceCityEnvironment> {
   let seed = 42;
   const rand = () => {
     seed = (seed * 16807) % 2147483647;
@@ -516,6 +535,7 @@ export function buildViceCityWorld(
   const cellSize = 80;
   const {
     queryCameraSafeFraction,
+    buildings,
     registerCollider,
     queryBuildingAt,
     querySupportFloorAt,
@@ -676,6 +696,7 @@ export function buildViceCityWorld(
 
   // 4. Build Lush Walkable City Parks, 4,000+ Multi-Species 3D Trees, Rolling Foothills & 1,340m Mountains!
   buildParksHillsAndMountains(scene, texLoader, waterNormals, registerCollider);
+  yield 'BUILDING CITY DISTRICTS';
 
   // 5. Build All Landmasses, Bridges, Highways, Supertalls, Art-Deco Hotels, Suburbs, Port & Marina
   const districtOut = buildLandmarksAndDistricts(
@@ -688,6 +709,7 @@ export function buildViceCityWorld(
     rand,
     registerInterior,
   );
+  yield 'FURNISHING STREETS';
 
   // 5. Build Human-Scale Street Vehicles, Trucks, Bus Stops, Lifeguard Towers, Palms, Lights & Cumulonimbus Clouds
   const streetAtmosphere = buildStreetPropsAndAtmosphere(
@@ -698,12 +720,14 @@ export function buildViceCityWorld(
     liftableAssets,
     rand,
   );
+  yield 'CONNECTING TRANSIT ROUTES';
   const transitNetwork = buildTransitNetwork(
     scene,
     (x, z) => getGroundHeightAt(x, z, 0),
     deviceTier,
     registerCollider,
   );
+  yield 'SETTING UP TRAFFIC AND PEDESTRIANS';
   const ambientTraffic = buildAmbientCityTraffic(
     scene,
     deviceTier,
@@ -759,6 +783,7 @@ export function buildViceCityWorld(
     destructibles,
     liftableAssets,
     interiorZones,
+    buildings,
     roadAvenuesX: TRAFFIC_AVENUES_X,
     roadAvenuesZ: TRAFFIC_AVENUES_Z,
     queryBuildingAt,

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon-es';
 import { prepareOpeningView } from './sceneWarmup';
+import { doorway, upperFloors, type BuildingSite } from './world/buildingAccess';
+import { BuildingFloor, FLOOR_LAYER } from './world/buildingFloor';
 import { Capacitor } from '@capacitor/core';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -36,6 +38,7 @@ import {
   RealZombieRig,
   CivilianExactRig,
   buildApexHero,
+  setApexDriving,
   buildRealZombie,
   buildRealisticCivilian,
   animateHumanLocomotion,
@@ -73,7 +76,7 @@ import {
   HORDE_SPAWN_CONFIGS,
   RECOMMENDED_FOG_HEX,
   RECOMMENDED_FOG_DENSITY,
-  buildViceCityWorld,
+  buildViceCityWorldStages,
   spawnFerrariVehicle,
   spawnSwatBearcatVehicle,
   spawnSouthBeachFlamingos,
@@ -444,6 +447,9 @@ export class ApexOpenWorldEngine {
   private cameraLookHeight = 1.46;
   private prevStrideSin = 0;
   private currentInterior: InteriorZone | null = null;
+  private floor: BuildingFloor | null = null;
+  private readonly collectedSupplies = new Set<string>();
+  private roofReturn?: { site: BuildingSite; street: THREE.Vector3 };
   private drivingVehicle: WorldVehicle | null = null;
   private drivingSpeed = 0;
   private drivingSteer = 0;
@@ -569,6 +575,8 @@ export class ApexOpenWorldEngine {
   private awaitingReadyRender = false;
   private loadReadyEmitted = false;
   private openingPhase: 'population' | 'materials' | 'compiling' | 'ready' = 'population';
+  private openingWork?: AbortController;
+  private readonly openingAdditions: THREE.Object3D[] = [];
   private webglContextLost = false;
   private clock = new THREE.Clock();
   private telemetryTimer = 0;
@@ -587,9 +595,7 @@ export class ApexOpenWorldEngine {
     this.reportLoadProgress(0.10, 'INITIALIZING HDR PIPELINE & LIGHTING');
     this.initScene();
     this.reportLoadProgress(0.18, 'BUILDING GREATER LEONIDA METROPOLIS');
-    this.initWorldAndEntities();
-    this.bindInputs();
-    this.animate();
+    this.buildWorld();
   }
 
   private reportLoadProgress(progress: number, stage: string, ready = false): void {
@@ -877,11 +883,30 @@ export class ApexOpenWorldEngine {
     this.scene.add(this.mothPoints);
   }
 
-  private initWorldAndEntities(): void {
+  private buildWorld(): void {
     // Smaller simulation budgets on bandwidth-limited desktops, independent of touch UI.
     this.populationTier = this.qualityProfile.tier === 'low' && !this.isMobileDevice
       ? 'tablet' : this.formFactor;
-    this.worldEnv = buildViceCityWorld(this.scene, this.physicsWorld, this.populationTier);
+    const stages = buildViceCityWorldStages(this.scene, this.physicsWorld, this.populationTier);
+    let progress = 0.18;
+    const advance = () => {
+      if (this.disposed) return;
+      const step = stages.next();
+      if (!step.done) {
+        progress += 0.01;
+        this.reportLoadProgress(progress, step.value);
+        this.rafId = requestAnimationFrame(advance);
+        return;
+      }
+      this.worldEnv = step.value;
+      this.initWorldAndEntities();
+      this.bindInputs();
+      this.animate();
+    };
+    this.rafId = requestAnimationFrame(advance);
+  }
+
+  private initWorldAndEntities(): void {
     this.cityVisibility = new CityInstanceVisibility(this.scene);
     this.parkedAssetGrid.clear();
     this.liftableAssetGrid.clear();
@@ -907,7 +932,7 @@ export class ApexOpenWorldEngine {
     this.destructibleGrid.clear();
     this.walkInDoors = [];
     for (const d of this.worldEnv.destructibles) {
-      if (d.kind === 'glass_door' || d.kind === 'door') {
+      if (d.kind === 'glass_door' || d.kind === 'door' || d.kind === 'rollup_door') {
         this.walkInDoors.push(d);
       }
       const gx = Math.floor(d.x / 32);
@@ -1005,10 +1030,12 @@ export class ApexOpenWorldEngine {
         this.glbs = glbs;
         this.reportLoadProgress(0.84, 'SPAWNING APEX, TRAFFIC FLEET & OUTBREAK HORDES');
 
-        // 1. Spawn Helghast-Style Tactical Armored APEX immediately on fast Stage-1 core boot (zero startup stall!)
-        this.hero = buildApexHero(glbs.readyPlayer, glbs.apexTripo);
-        this.hero.root.position.copy(this.playerPos);
-        this.scene.add(this.hero.root);
+        // Give the hero's rig its own loading frame before constructing the street population.
+        this.pendingSpawnQueue.push(() => {
+          this.hero = buildApexHero(glbs.readyPlayer, glbs.apexTripo);
+          this.hero.root.position.copy(this.playerPos);
+          this.scene.add(this.hero.root);
+        });
 
         // Stream secondary vehicles, extra SWAT/zombie models, 15 human-scale restaurants/glass towers,
         // and 18 distant horizon districts smoothly in the background (1 plot per frame -> zero frame hitches!)
@@ -1078,6 +1105,9 @@ export class ApexOpenWorldEngine {
                   old.roadCoord,
                   old.laneIndex ?? 0,
                 );
+                if (this.openingPhase === 'compiling') {
+                  this.openingAdditions.push(this.vehicles[idx].mesh);
+                }
               });
             }
           },
@@ -1086,7 +1116,7 @@ export class ApexOpenWorldEngine {
             for (const plot of TRIPO_BUILDING_PLOTS) {
               this.pendingSpawnQueue.push(() => {
                 if (this.disposed) return;
-                spawnSingleTripoBuildingPlot(
+                const root = spawnSingleTripoBuildingPlot(
                   plot,
                   readyGlbs,
                   this.scene,
@@ -1094,6 +1124,7 @@ export class ApexOpenWorldEngine {
                   this.worldEnv.getGroundHeightAt,
                   this.worldEnv.registerCollider,
                 );
+                if (root && this.openingPhase === 'compiling') this.openingAdditions.push(root);
               });
             }
           },
@@ -1114,6 +1145,7 @@ export class ApexOpenWorldEngine {
         const densityBudget = getCityDensityBudget(this.populationTier);
         const maxRoadCars = densityBudget.roadVehicles;
         const initRoadCars = densityBudget.initialRoadVehicles;
+        const remainingCars: Array<() => void> = [];
         const maxSpawnRadius = this.isPhoneDevice ? 118 : this.formFactor === 'tablet' ? 168 : 188;
         const spawnCandidates = pickNearestRoadSpawns(
           this.playerPos.x,
@@ -1253,18 +1285,15 @@ export class ApexOpenWorldEngine {
                     );
             this.vehicles.push(car);
           };
-          if (i < initRoadCars) {
-            spawnCar();
-          } else {
-            this.pendingSpawnQueue.push(spawnCar);
-          }
+          if (i < initRoadCars) this.pendingSpawnQueue.push(spawnCar);
+          else remainingCars.push(spawnCar);
         }
 
         // 3. Populate sidewalks & immediately spawn active Downtown / Beach zombie hordes scaled cleanly per device tier!
         const initCivs = densityBudget.initialPedestrians;
         const targetCivs = densityBudget.pedestrians;
         for (let c = 0; c < initCivs; c++) {
-          this.spawnSidewalkCivilian();
+          this.pendingSpawnQueue.push(() => this.spawnSidewalkCivilian());
         }
         const localHordes = this.rovingHordes.filter(
           (h) => Math.hypot(h.x - this.playerPos.x, h.z - this.playerPos.z) <= (this.isPhoneDevice ? 220 : 380),
@@ -1273,7 +1302,7 @@ export class ApexOpenWorldEngine {
         const initPerHorde = this.isPhoneDevice ? 2 : this.isMobileDevice ? 3 : 4;
         for (const h of hordeSeeds) {
           for (let m = 0; m < initPerHorde; m++) {
-            this.spawnZombie('roving_horde', h.id);
+            this.pendingSpawnQueue.push(() => this.spawnZombie('roving_horde', h.id));
           }
         }
         // Spawn an immediate visible Downtown street outbreak cluster right down adjacent blocks (22..52m)
@@ -1294,14 +1323,17 @@ export class ApexOpenWorldEngine {
           const sz = this.playerPos.z + ozOff;
           const sy = Math.max(0, this.worldEnv.getGroundHeightAt(sx, sz, 0));
           if (!this.worldEnv.queryBuildingAt(sx, sz, 1.4, sy)) {
-            this.spawnZombie('roving_horde', hId, { x: sx, y: sy, z: sz });
+            this.pendingSpawnQueue.push(() =>
+              this.spawnZombie('roving_horde', hId, { x: sx, y: sy, z: sz }),
+            );
           }
         }
         const initProwlers = this.isPhoneDevice ? 3 : 6;
         for (let s = 0; s < initProwlers; s++) {
-          this.spawnZombie('lone_prowler', 0);
+          this.pendingSpawnQueue.push(() => this.spawnZombie('lone_prowler', 0));
         }
 
+        this.pendingSpawnQueue.push(...remainingCars);
         const queuedCivilians = Math.max(0, targetCivs - initCivs);
         for (let c = 0; c < queuedCivilians; c++) {
           this.pendingSpawnQueue.push(() => this.spawnSidewalkCivilian());
@@ -1321,9 +1353,11 @@ export class ApexOpenWorldEngine {
 
         this.flamingos = spawnSouthBeachFlamingos(glbs.flamingo, this.scene);
 
-        this.reportLoadProgress(0.95, 'COMPILING GPU SHADERS & RENDERING LEONIDA');
         // End the initial batch here. Background districts may keep arriving.
-        this.pendingSpawnQueue.push(() => { this.openingPhase = 'materials'; });
+        this.pendingSpawnQueue.push(() => {
+          this.reportLoadProgress(0.95, 'COMPILING GPU SHADERS & RENDERING LEONIDA');
+          this.openingPhase = 'materials';
+        });
         this.awaitingReadyRender = true;
 
         this.callbacks.onAnnouncement(
@@ -1402,6 +1436,11 @@ export class ApexOpenWorldEngine {
   private handleContextLost = (e: Event): void => {
     e.preventDefault();
     this.webglContextLost = true;
+    this.openingWork?.abort();
+    this.openingAdditions.length = 0;
+    if (this.awaitingReadyRender && this.openingPhase !== 'population') {
+      this.openingPhase = 'materials';
+    }
     this.clearTransientInputs();
     soundFX.updateVehicleEngine(false, 0);
     soundFX.suspend();
@@ -1639,7 +1678,7 @@ export class ApexOpenWorldEngine {
   }
 
   public setMobileAscend(dir: number): void {
-    if (this.paused || this.drivingVehicle) {
+    if (this.paused || this.drivingVehicle || this.floor) {
       this.mobileAscend = 0;
       return;
     }
@@ -1662,7 +1701,7 @@ export class ApexOpenWorldEngine {
   }
 
   public toggleFlight(): void {
-    if (this.paused || this.drivingVehicle) return;
+    if (this.paused || this.drivingVehicle || this.floor) return;
     this.isFlying = !this.isFlying;
     if (this.isFlying) {
       this.playerVel.y = Math.max(this.playerVel.y, 18);
@@ -1696,6 +1735,10 @@ export class ApexOpenWorldEngine {
 
   public triggerJumpOrVault(): void {
     if (this.paused || this.drivingVehicle) return;
+    if (this.floor) {
+      if (this.isPlayerGrounded()) this.playerVel.y = 8;
+      return;
+    }
     if (!this.isFlying && !this.isPlayerGrounded() && this.airTimeSec > 0.16) {
       this.isFlying = true;
       this.playerVel.y = Math.max(this.playerVel.y, 16);
@@ -2034,11 +2077,23 @@ export class ApexOpenWorldEngine {
     }
   }
 
-  private findInteriorAction(): {
-    prompt: string;
-    kind: 'elevator_up' | 'elevator_down' | 'kiosk';
-    zone: InteriorZone;
-  } | null {
+  private findInteriorAction():
+    | { kind: 'elevator_up' | 'elevator_down' | 'kiosk' | 'door'; zone: InteriorZone; prompt: string }
+    | { kind: 'enter' | 'return'; site: BuildingSite; prompt: string }
+    | { kind: 'floor'; floor: BuildingFloor; prompt: string }
+    | null {
+    if (!this.loadReadyEmitted || this.heldVehicle || this.isSlamming) return null;
+    const floor = this.floor;
+    if (floor) {
+      const prompts = {
+        supplies: 'Take supplies (+100 points)',
+        next: `Lift to floor ${floor.level + 2}`,
+        previous: `Lift to floor ${floor.level}`,
+        street: floor.site.lobby ? 'Return to lobby' : 'Return to street',
+        roof: 'Lift to roof',
+      };
+      return { kind: 'floor', floor, prompt: '[Q] ' + prompts[floor.action(this.playerPos)] };
+    }
     const inside = this.currentInterior;
     if (inside) {
       const distCenter = Math.hypot(this.playerPos.x - inside.cx, this.playerPos.z - inside.cz);
@@ -2060,9 +2115,15 @@ export class ApexOpenWorldEngine {
           zone: inside,
         };
       }
+      const facing = doorway(inside);
+      const depth = (inside.cx - this.playerPos.x) * facing.dx + (inside.cz - this.playerPos.z) * facing.dz;
+      if (depth > 1.5) {
+        const site = upperFloors(inside);
+        if (site) return { kind: 'enter', site, prompt: '[Q] Explore upper floors' };
+      }
       if (inside.roofY > 10.5) {
         return {
-          prompt: '[Q] Ride Lobby Elevator to Rooftop',
+          prompt: '[Q] Roof lift · Rooms at back of lobby',
           kind: 'elevator_up',
           zone: inside,
         };
@@ -2070,8 +2131,29 @@ export class ApexOpenWorldEngine {
       return null;
     }
 
+    const { x, y, z: playerZ } = this.playerPos;
+    const fromRoof = this.roofReturn?.site;
+    if (fromRoof && Math.hypot(x - fromRoof.roofX, playerZ - fromRoof.roofZ) < 6 &&
+        Math.abs(y - fromRoof.roofY) < 6) {
+      return { kind: 'return', site: fromRoof, prompt: '[Q] Take lift inside' };
+    }
+    const site = this.worldEnv.buildings.entrance(x, y, playerZ);
+    if (site && !this.isFlying) {
+      return { kind: 'enter', site, prompt: `[Q] Enter ${site.use}` };
+    }
+    let facade: InteriorZone | undefined;
     for (let i = 0; i < this.worldEnv.interiorZones.length; i++) {
       const z = this.worldEnv.interiorZones[i];
+      if (!this.isFlying && Math.abs(y - z.floorY) < 1.2 &&
+          x > z.minX - 5 && x < z.maxX + 5 && playerZ > z.minZ - 5 && playerZ < z.maxZ + 5) {
+        const door = doorway(z);
+        if (Math.hypot(x - door.x, playerZ - door.z) < 4.8) {
+          return { kind: 'door', zone: z, prompt: `[Q] Enter ${z.theme.replace('_', ' ')}` };
+        }
+        const gap = Math.hypot(Math.max(z.minX - x, 0, x - z.maxX),
+          Math.max(z.minZ - playerZ, 0, playerZ - z.maxZ));
+        if (gap < 3.5) facade = z;
+      }
       const rx = z.roofX ?? z.cx;
       const rz = z.roofZ ?? z.cz;
       const onRoofFootprint =
@@ -2093,7 +2175,62 @@ export class ApexOpenWorldEngine {
         };
       }
     }
-    return null;
+    return facade ? { kind: 'door', zone: facade, prompt: '[Q] Enter through front door' } : null;
+  }
+
+  private enterFloor(site: BuildingSite, level: number, street: THREE.Vector3): void {
+    this.floor?.dispose();
+    const floor = this.floor = new BuildingFloor(site, level, street);
+    floor.setCollected(this.collectedSupplies.has(floor.key));
+    this.scene.add(floor.root);
+    this.currentInterior = floor.zone;
+    this.hero?.root.traverse(obj => obj.layers.enable(FLOOR_LAYER));
+    this.scene.traverse(obj => {
+      if (obj instanceof THREE.Light) obj.layers.enable(FLOOR_LAYER);
+    });
+    this.camera.layers.set(FLOOR_LAYER);
+    this.playerPos.copy(floor.spawn);
+    this.playerYaw = Math.PI;
+    this.camYaw = 0;
+    this.camPitch = 0.12;
+    this.camOcclusionFrac = 1;
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  private useFloor(floor: BuildingFloor): void {
+    const action = floor.action(this.playerPos);
+    if (action === 'supplies') {
+      this.collectedSupplies.add(floor.key);
+      floor.setCollected(true);
+      this.vitals.hp = Math.min(this.vitals.maxHp, this.vitals.hp + 35);
+      this.vitals.energy = Math.min(100, this.vitals.energy + 40);
+      this.vitals.wrath = Math.min(100, this.vitals.wrath + 15);
+      this.vitals.score += 100;
+      soundFX.playCounterPurchase();
+      return;
+    }
+    soundFX.playElevatorDing();
+    if (action === 'next' || action === 'previous') {
+      this.enterFloor(floor.site, floor.level + (action === 'next' ? 1 : -1), floor.street);
+      return;
+    }
+    floor.dispose();
+    this.floor = null;
+    this.currentInterior = floor.site.lobby ?? null;
+    this.camera.layers.set(0);
+    this.renderer.shadowMap.needsUpdate = true;
+    this.playerPos.copy(floor.street);
+    if (action === 'roof') {
+      const { lobby, roofY, roofX: cx, roofZ: cz } = floor.site;
+      const deck = this.worldEnv.querySupportFloorAt(cx, cz, 0.42, roofY + 5);
+      if (lobby || (deck !== null && deck >= roofY - 1)) {
+        this.currentInterior = null;
+        this.playerPos.set(cx, Math.max(roofY, deck ?? roofY) + 0.08, cz);
+        if (!lobby) this.roofReturn = { site: floor.site, street: floor.street };
+      }
+    }
+    this.camYaw = Math.atan2(floor.site.cx - this.playerPos.x, floor.site.cz - this.playerPos.z);
+    this.playerYaw = this.camYaw + Math.PI;
   }
 
   public triggerInteriorInteraction(): void {
@@ -2101,7 +2238,25 @@ export class ApexOpenWorldEngine {
     const action = this.findInteriorAction();
     if (!action) return;
 
-    if (action.kind === 'elevator_up') {
+    this.isFlying = false;
+    this.playerVel.set(0, 0, 0);
+    this.telemetryTimer = 1;
+    if (action.kind === 'floor') {
+      this.useFloor(action.floor);
+    } else if (action.kind === 'enter' || action.kind === 'return') {
+      const fromRoof = action.kind === 'return' ? this.roofReturn : undefined;
+      this.enterFloor(action.site, fromRoof ? action.site.floors - 1 : action.site.lobby ? 1 : 0,
+        fromRoof?.street ?? this.playerPos.clone());
+      this.roofReturn = undefined;
+      soundFX.playElevatorDing();
+    } else if (action.kind === 'door' || action.kind === 'elevator_down') {
+      const { x, z, dx, dz } = doorway(action.zone);
+      this.playerPos.set(x - dx * 1.6, action.zone.floorY + 0.08, z - dz * 1.6);
+      this.camYaw = action.zone.rotY;
+      this.playerYaw = this.camYaw + Math.PI;
+      this.currentInterior = action.zone;
+      if (action.kind === 'elevator_down') soundFX.playElevatorDing();
+    } else if (action.kind === 'elevator_up') {
       soundFX.playElevatorDing();
       this.playerPos.set(
         action.zone.roofX ?? action.zone.cx,
@@ -2110,12 +2265,8 @@ export class ApexOpenWorldEngine {
       );
       this.playerVel.set(0, 0, 0);
       this.cameraShake = 0.08;
-    } else if (action.kind === 'elevator_down') {
-      soundFX.playElevatorDing();
-      this.playerPos.set(action.zone.cx, 0.08, action.zone.cz);
-      this.playerVel.set(0, 0, 0);
-      this.cameraShake = 0.08;
-    } else {
+      this.currentInterior = null;
+    } else if (action.kind === 'kiosk') {
       soundFX.playCounterPurchase();
       this.vitals = {
         ...this.vitals,
@@ -2255,11 +2406,11 @@ export class ApexOpenWorldEngine {
     const finalCarStep = resolveCharacterVsVehicles(ex, groundY, ez, 0.46, this.vehicles);
     this.playerPos.set(finalCarStep.x, groundY + 0.05, finalCarStep.z);
     this.playerVel.set(0, 0, 0);
-    if (this.hero) this.hero.root.visible = true;
+    if (this.hero) setApexDriving(this.hero, this.scene, false);
   }
 
   public toggleEnterExitVehicle(): void {
-    if (this.paused) return;
+    if (this.paused || this.floor) return;
     if (this.drivingVehicle) {
       this.exitDrivenVehicle();
       return;
@@ -2293,7 +2444,7 @@ export class ApexOpenWorldEngine {
     this.isFlying = false;
     this.isSlamming = false;
     this.playerVel.set(0, 0, 0);
-    if (this.hero) this.hero.root.visible = false;
+    if (this.hero) setApexDriving(this.hero, this.scene, true);
     soundFX.playCarHorn(true);
   }
 
@@ -2475,7 +2626,7 @@ export class ApexOpenWorldEngine {
   }
 
   public fireChainLightning(): void {
-    if (this.paused || this.drivingVehicle || this.primaryCooldown > 0) return;
+    if (this.paused || this.floor || this.drivingVehicle || this.primaryCooldown > 0) return;
     this.primaryCooldown = 0.2;
     this.castAnimTimer = 0.24;
     this.castHandSide *= -1;
@@ -2613,7 +2764,7 @@ export class ApexOpenWorldEngine {
    * launches them across the avenue at the same 84 m/s ballistic speed as thrown cars.
    */
   public triggerPunch(): void {
-    if (this.paused || this.drivingVehicle || this.heldVehicle || this.punchCooldown > 0) return;
+    if (this.paused || this.floor || this.drivingVehicle || this.heldVehicle || this.punchCooldown > 0) return;
     this.punchCooldown = SUPER_PUNCH_COOLDOWN_SEC;
     this.punchAnimTimer = 0.24;
     this.punchHandSide = 1;
@@ -2790,7 +2941,7 @@ export class ApexOpenWorldEngine {
   }
 
   public triggerCarGrabOrThrow(): void {
-    if (this.paused || this.drivingVehicle) return;
+    if (this.paused || this.drivingVehicle || this.floor) return;
     if (this.heldVehicle) {
       this.requestCarThrow();
       return;
@@ -2952,7 +3103,7 @@ export class ApexOpenWorldEngine {
   }
 
   public triggerMeteorSlam(): void {
-    if (this.paused || this.drivingVehicle || this.slamCooldown > 0) return;
+    if (this.paused || this.floor || this.drivingVehicle || this.slamCooldown > 0) return;
     this.slamCooldown = 2.5;
     if (this.playerPos.y < 6) this.playerPos.y += 9;
     this.isFlying = false;
@@ -3388,6 +3539,7 @@ export class ApexOpenWorldEngine {
         minZ: wz - hd,
         maxZ: wz + hd,
         roofY: ground + towerH,
+        access: { use: towerH > 30 ? 'Offices' : 'Apartments', streetY: ground },
       });
     }
 
@@ -3426,6 +3578,7 @@ export class ApexOpenWorldEngine {
   /** Cull whole rigs before the renderer walks their parts. Simulation, combat
    * and world positions still advance off screen. Keep nearby shadow casters. */
   private actorVisible(x: number, y: number, z: number, distance: number): boolean {
+    if (this.openingPhase === 'materials' && distance < 120) return true;
     if (distance < Math.max(10, this.qualityProfile.charShadowDist)) return true;
     const range = this.qualityProfile.tier === 'low' ? 70 :
       this.qualityProfile.tier === 'medium' ? 104 : 168;
@@ -4432,7 +4585,7 @@ export class ApexOpenWorldEngine {
   private animate = (): void => {
     if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.animate);
-    if ((!this.glbs && !this.loadReadyEmitted) || this.openingPhase === 'compiling' ||
+    if ((!this.glbs && !this.loadReadyEmitted) ||
         document.hidden || this.webglContextLost ||
         (this.paused && !this.awaitingReadyRender)) {
       this.clock.getDelta();
@@ -4459,6 +4612,8 @@ export class ApexOpenWorldEngine {
     }
 
     const rawDt = this.clock.getDelta();
+    // Continue streaming while the GPU links programs, but don't advance the simulation.
+    if (this.openingPhase === 'compiling') return;
     if (this.awaitingReadyRender && this.openingPhase === 'population') return;
     const dt = Math.min(0.05, Math.max(0.001, rawDt));
     this.elapsedTotal += dt;
@@ -4466,6 +4621,13 @@ export class ApexOpenWorldEngine {
     setWorldWindStrength(this.isRaining ? 1.85 : 0.72);
 
     this.updatePlayerAndFlight(dt);
+    if (this.floor) {
+      // Street actors cannot target a player behind the exterior shell.
+      this.updateCamera(dt);
+      this.renderer.shadowMap.needsUpdate = true;
+      this.renderFrame(rawDt);
+      return;
+    }
     this.physicsWorld.step(1 / 60, dt, this.isMobileDevice ? 2 : 3);
     this.drivingVehicle?.body.velocity.set(this.playerVel.x, 0, this.playerVel.z);
     this.updateVehicles(dt);
@@ -4517,9 +4679,16 @@ export class ApexOpenWorldEngine {
     if (this.openingPhase === 'materials') {
       this.openingPhase = 'compiling';
       const target = this.qualityProfile.tier === 'low' ? null : this.composer?.readBuffer ?? null;
-      void prepareOpeningView(this.renderer, this.scene, this.camera, target)
+      const work = this.openingWork = new AbortController();
+      void prepareOpeningView(
+        this.renderer, this.scene, this.camera, target, work.signal, this.openingAdditions,
+      )
         .catch(error => console.warn('Preparing the first view failed. Continuing with normal rendering.', error))
-        .finally(() => { this.openingPhase = 'ready'; });
+        .finally(() => {
+          if (work.signal.aborted) return;
+          this.openingAdditions.length = 0;
+          this.openingPhase = 'ready';
+        });
       return;
     }
 
@@ -4618,7 +4787,10 @@ export class ApexOpenWorldEngine {
       }
     }
 
-    // Low quality skips the full-screen postprocessing passes on every form factor.
+    this.renderFrame(rawDt);
+  };
+
+  private renderFrame(rawDt: number): void {
     const useComposer = Boolean(this.composer) && this.qualityProfile.tier !== 'low';
     if (useComposer && this.composer) {
       if (this.colorGradePass?.uniforms?.['uSunScreen']) {
@@ -4659,7 +4831,7 @@ export class ApexOpenWorldEngine {
       this.reportLoadProgress(1, 'LEONIDA READY', true);
     }
     this.emitTelemetryIfDue(rawDt);
-  };
+  }
 
   private updateFlamingos(dt: number): void {
     for (const f of this.flamingos) {
@@ -4689,7 +4861,8 @@ export class ApexOpenWorldEngine {
     }
 
     const groundH = Math.max(0, this.worldEnv.getGroundHeightAt(this.playerPos.x, this.playerPos.z, this.playerPos.y));
-    this.currentInterior = this.worldEnv.queryInteriorAt(
+    const space = this.floor?.grid ?? this.worldEnv;
+    this.currentInterior = this.floor?.zone ?? this.worldEnv.queryInteriorAt(
       this.playerPos.x,
       this.playerPos.y,
       this.playerPos.z,
@@ -4714,7 +4887,7 @@ export class ApexOpenWorldEngine {
     }
 
     // Automatically swing open walk-in doors (storefronts, hotel lobbies, clubs, banks, hospitals) on approach.
-    for (const prop of this.walkInDoors) {
+    if (!this.floor) for (const prop of this.walkInDoors) {
       if (prop.broken) continue;
       if (this.playerPos.y > prop.collider.roofY + 0.6) continue;
       const dx = prop.x - this.playerPos.x;
@@ -4841,14 +5014,16 @@ export class ApexOpenWorldEngine {
       const candZ = THREE.MathUtils.lerp(this.playerPos.z, nextZ, frac);
 
       // Wake any static parked street/lot car touched by APEX so he can push or knock parked cars too!
-      this.promoteNearbyParkedVehiclesForApex(candX, this.playerPos.y, candZ, playerRadius + 0.14);
+      if (!this.floor) {
+        this.promoteNearbyParkedVehiclesForApex(candX, this.playerPos.y, candZ, playerRadius + 0.14);
+      }
 
       const carRes = resolveCharacterVsVehicles(
         candX,
         this.playerPos.y,
         candZ,
         playerRadius,
-        this.vehicles,
+        this.floor ? [] : this.vehicles,
         wishDirX,
         wishDirZ,
       );
@@ -4860,7 +5035,7 @@ export class ApexOpenWorldEngine {
         this.handleApexVehicleContact(carRes.hit, wishDirX, wishDirZ, wishSpeed, boostRequested, subDt);
       }
 
-      const wallRes = this.worldEnv.resolveCharacterWallStep(
+      const wallRes = space.resolveCharacterWallStep(
         curX,
         curZ,
         carRes.x,
@@ -4884,7 +5059,8 @@ export class ApexOpenWorldEngine {
     }
 
     // Final guarantee against being wedged into a car after sliding off an adjacent wall
-    const postCar = resolveCharacterVsVehicles(curX, this.playerPos.y, curZ, playerRadius, this.vehicles);
+    const postCar = resolveCharacterVsVehicles(curX, this.playerPos.y, curZ, playerRadius,
+      this.floor ? [] : this.vehicles);
     if (postCar.hit) {
       const postWall = this.worldEnv.resolveCharacterWallStep(
         curX,
@@ -4908,7 +5084,7 @@ export class ApexOpenWorldEngine {
     if (vehicleRoofSupport !== null) supportFloor = Math.max(supportFloor, vehicleRoofSupport);
 
     // Always retain walkable elevated slab/stair/mezzanine support even when brushing against a taller wall or railing!
-    const slabSupport = this.worldEnv.querySupportFloorAt(
+    const slabSupport = space.querySupportFloorAt(
       this.playerPos.x,
       this.playerPos.z,
       playerRadius,
@@ -4919,7 +5095,10 @@ export class ApexOpenWorldEngine {
     }
 
     // Indoor ceiling / overpass soffit head-bump check so jumping inside a 4.5m room never snags upper floors!
-    if (this.playerVel.y > 0) {
+    if (this.floor && nextY > this.floor.zone.ceilY - 1.94) {
+      nextY = this.floor.zone.ceilY - 1.94;
+      this.playerVel.y = 0;
+    } else if (!this.floor && this.playerVel.y > 0) {
       const ceilHit = this.worldEnv.queryBuildingAt(this.playerPos.x, this.playerPos.z, 0.35, nextY);
       if (
         ceilHit &&
@@ -5386,11 +5565,12 @@ export class ApexOpenWorldEngine {
   }
 
   private getGroundSupportHeight(x: number, z: number): number {
+    if (this.floor) return this.floor.zone.floorY;
     return this.worldEnv.getGroundHeightAt(x, z, this.playerPos.y);
   }
 
   private isPlayerGrounded(): boolean {
-    const slabY = this.worldEnv.querySupportFloorAt(
+    const slabY = (this.floor?.grid ?? this.worldEnv).querySupportFloorAt(
       this.playerPos.x,
       this.playerPos.z,
       0.42,
@@ -8517,7 +8697,8 @@ export class ApexOpenWorldEngine {
     }
 
     // Subtle over-the-right-shoulder framing on foot so HERO doesn't block center crosshair!
-    const targetShoulder = !this.isFlying && !this.heldVehicle && !this.drivingVehicle ? 0.68 : 0;
+    const targetShoulder = this.floor ? 0.25 :
+      !this.isFlying && !this.heldVehicle && !this.drivingVehicle ? 0.68 : 0;
     this.shoulderOffset = THREE.MathUtils.lerp(this.shoulderOffset, targetShoulder, Math.min(1, dt * 8));
     const rightX = Math.cos(this.camYaw) * this.shoulderOffset;
     const rightZ = -Math.sin(this.camYaw) * this.shoulderOffset;
@@ -8573,7 +8754,8 @@ export class ApexOpenWorldEngine {
     const anchorX = this.playerPos.x + rightX;
     const anchorY = this.playerPos.y + this.cameraHeight;
     const anchorZ = this.playerPos.z + rightZ;
-    const camFloorSupport = this.worldEnv.querySupportFloorAt(
+    const space = this.floor?.grid ?? this.worldEnv;
+    const camFloorSupport = space.querySupportFloorAt(
       this.playerPos.x,
       this.playerPos.z,
       0.42,
@@ -8585,14 +8767,14 @@ export class ApexOpenWorldEngine {
     );
     const horizDist = followDist * (Math.cos(this.camPitch) + lookUpBlend * 0.44);
     const rawCamX = anchorX + Math.sin(this.camYaw) * horizDist;
-    const rawCamY = Math.max(
+    const rawCamY = Math.min(this.floor ? this.floor.zone.ceilY - 0.25 : Infinity, Math.max(
       camMinGround + 0.44,
       anchorY + Math.sin(this.camPitch) * followDist,
-    );
+    ));
     const rawCamZ = anchorZ + Math.cos(this.camYaw) * horizDist;
 
     // Spring-arm camera obstruction check so walking through narrow alleys & interiors never clips inside walls!
-    const safeFrac = this.worldEnv.queryCameraSafeFraction(
+    const safeFrac = space.queryCameraSafeFraction(
       anchorX,
       anchorY,
       anchorZ,
@@ -8610,6 +8792,12 @@ export class ApexOpenWorldEngine {
       anchorY + (rawCamY - anchorY) * this.camOcclusionFrac,
       anchorZ + (rawCamZ - anchorZ) * this.camOcclusionFrac,
     );
+    if (this.floor) {
+      const { minX, maxX, minZ, maxZ, ceilY } = this.floor.zone;
+      desiredCamPos.x = THREE.MathUtils.clamp(desiredCamPos.x, minX + 0.22, maxX - 0.22);
+      desiredCamPos.z = THREE.MathUtils.clamp(desiredCamPos.z, minZ + 0.32, maxZ - 0.32);
+      desiredCamPos.y = Math.min(ceilY - 0.2, desiredCamPos.y);
+    }
 
     if (this.cameraShake > 0.01) {
       desiredCamPos.x += (Math.random() - 0.5) * this.cameraShake;
@@ -8712,7 +8900,7 @@ export class ApexOpenWorldEngine {
     this.telemetryTimer = 0;
 
     let nearbyVehiclePrompt = false;
-    if (!this.heldVehicle) {
+    if (!this.heldVehicle && !this.floor) {
       for (const v of this.vehicles) {
         if (!v.exploded) {
           const d = Math.hypot(
@@ -8755,45 +8943,60 @@ export class ApexOpenWorldEngine {
     }
 
     const driveCand =
-      !this.drivingVehicle && !this.heldVehicle
+      !this.floor && !this.drivingVehicle && !this.heldVehicle
         ? this.findClosestDriveableVehicle(this.isMobileDevice ? 5.3 : 4.6)
         : { veh: null, asset: null };
     const nearbyDriveVehicleName = driveCand.veh?.name ?? driveCand.asset?.name ?? null;
     const interiorAction = !this.drivingVehicle ? this.findInteriorAction() : null;
 
     const minimapBlips: MinimapBlip[] = [];
-    for (let i = 0; i < this.worldEnv.interiorZones.length && minimapBlips.length < 18; i++) {
-      const z = this.worldEnv.interiorZones[i];
-      const dx = z.cx - this.playerPos.x;
-      const dz = z.cz - this.playerPos.z;
-      if (dx * dx + dz * dz < 165 * 165) {
-        const kind: MinimapBlip['kind'] =
-          z.theme === 'city_hall' ||
-          z.theme === 'precinct' ||
-          z.theme === 'bank' ||
-          z.theme === 'club' ||
-          z.theme === 'bodega' ||
-          z.theme === 'hospital'
-            ? z.theme
-            : 'lobby';
-        minimapBlips.push({ dx, dz, kind });
+    if (!this.floor) {
+      for (const site of this.worldEnv.buildings.nearby(this.playerPos.x, this.playerPos.z)) {
+        if (minimapBlips.length >= 8) break;
+        minimapBlips.push({
+          dx: site.cx - this.playerPos.x, dz: site.cz - this.playerPos.z, kind: 'lobby',
+        });
+      }
+      for (let i = 0; i < this.worldEnv.interiorZones.length && minimapBlips.length < 18; i++) {
+        const z = this.worldEnv.interiorZones[i];
+        const door = doorway(z);
+        const dx = door.x - this.playerPos.x;
+        const dz = door.z - this.playerPos.z;
+        if (dx * dx + dz * dz < 165 * 165) {
+          const kind: MinimapBlip['kind'] =
+            z.theme === 'city_hall' ||
+            z.theme === 'precinct' ||
+            z.theme === 'bank' ||
+            z.theme === 'club' ||
+            z.theme === 'bodega' ||
+            z.theme === 'hospital'
+              ? z.theme
+              : 'lobby';
+          minimapBlips.push({ dx, dz, kind });
+        }
+      }
+      for (let i = 0; i < this.civilians.length && minimapBlips.length < 28; i++) {
+        const c = this.civilians[i];
+        if (!c.isPolice || c.deadTimer > 0) continue;
+        const dx = c.x - this.playerPos.x;
+        const dz = c.z - this.playerPos.z;
+        if (dx * dx + dz * dz < 160 * 160) minimapBlips.push({ dx, dz, kind: 'police' });
+      }
+      for (let i = 0; i < this.zombies.length && minimapBlips.length < 36; i++) {
+        const z = this.zombies[i];
+        if (z.hp <= 0) continue;
+        const dx = z.x - this.playerPos.x;
+        const dz = z.z - this.playerPos.z;
+        if (dx * dx + dz * dz < 145 * 145) minimapBlips.push({ dx, dz, kind: 'zombie' });
+      }
+    } else {
+      const { supplies, zone, key } = this.floor;
+      minimapBlips.push({ dx: zone.cx - this.playerPos.x, dz: zone.minZ - this.playerPos.z, kind: 'lift' });
+      minimapBlips.push({ dx: zone.cx - this.playerPos.x, dz: zone.maxZ - this.playerPos.z, kind: 'exit' });
+      if (!this.collectedSupplies.has(key)) {
+        minimapBlips.push({ dx: supplies.x - this.playerPos.x, dz: supplies.z - this.playerPos.z, kind: 'supplies' });
       }
     }
-    for (let i = 0; i < this.civilians.length && minimapBlips.length < 28; i++) {
-      const c = this.civilians[i];
-      if (!c.isPolice || c.deadTimer > 0) continue;
-      const dx = c.x - this.playerPos.x;
-      const dz = c.z - this.playerPos.z;
-      if (dx * dx + dz * dz < 160 * 160) minimapBlips.push({ dx, dz, kind: 'police' });
-    }
-    for (let i = 0; i < this.zombies.length && minimapBlips.length < 36; i++) {
-      const z = this.zombies[i];
-      if (z.hp <= 0) continue;
-      const dx = z.x - this.playerPos.x;
-      const dz = z.z - this.playerPos.z;
-      if (dx * dx + dz * dz < 145 * 145) minimapBlips.push({ dx, dz, kind: 'zombie' });
-    }
-
     const alt = Math.round(this.playerPos.y);
     this.callbacks.onTelemetry({
       vitals: { ...this.vitals },
@@ -8807,15 +9010,22 @@ export class ApexOpenWorldEngine {
       nearbyVehiclePrompt,
       drivingVehicleName: this.drivingVehicle ? this.drivingVehicle.name : null,
       nearbyDriveVehicleName,
-      interiorTheme: this.currentInterior ? this.currentInterior.theme : null,
+      interiorTheme: this.floor
+        ? `${this.floor.site.use} · Floor ${this.floor.level + 1}/${this.floor.site.floors}`
+        : this.currentInterior?.theme ?? null,
       interiorActionPrompt: interiorAction?.prompt ?? null,
-      streetName: resolveStreetName(this.playerPos.x, this.playerPos.z),
+      floorMap: this.floor?.map,
+      streetName: this.floor
+        ? this.floor.site.floors === 1 ? 'Roof lift' : 'Roof · Right'
+        : resolveStreetName(this.playerPos.x, this.playerPos.z),
       wantedLevel: this.wantedLevel,
       wantedEvading: this.wantedEvading,
       minimapBlips,
       activeZombieCount: this.zombies.length,
       endangeredCivilians: endangeredCount,
-      districtName: resolveDistrictName(this.playerPos.x, this.playerPos.z, alt),
+      districtName: this.floor
+        ? this.collectedSupplies.has(this.floor.key) ? 'Supplies taken' : 'Find the green case'
+        : resolveDistrictName(this.playerPos.x, this.playerPos.z, alt),
       fps: this.currentFps,
       shazamReady: this.vitals.wrath >= 100,
       pointerLocked: document.pointerLockElement === this.renderer.domElement,
@@ -8843,6 +9053,8 @@ export class ApexOpenWorldEngine {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.floor?.dispose();
+    this.openingWork?.abort();
     cancelAnimationFrame(this.rafId);
     this.pendingSpawnQueue.length = 0;
     this.clearTransientInputs();
@@ -8874,7 +9086,7 @@ export class ApexOpenWorldEngine {
     this.disposeOwnedObject(this.contrailLeft);
     this.disposeOwnedObject(this.contrailRight);
     this.lightning?.dispose();
-    this.cityVisibility.dispose();
+    this.cityVisibility?.dispose();
     this.composer?.dispose();
     this.flameTexture?.dispose();
     this.sparkTexture?.dispose();

@@ -254,6 +254,31 @@ function getCachedRawSceneBox(sceneRoot: THREE.Object3D): THREE.Box3 {
   return box;
 }
 
+/** Batch repeated static fixtures within one block, keeping culling local to the block. */
+function batchPlazaFixtures(root: THREE.Group): void {
+  const batches = new Map<string, THREE.Mesh[]>();
+  for (const mesh of root.children) {
+    if (!(mesh instanceof THREE.Mesh) || mesh.children.length || mesh.material.transparent) continue;
+    const key = [mesh.geometry.id, mesh.material.id, mesh.castShadow, mesh.receiveShadow].join('/');
+    const parts = batches.get(key);
+    if (parts) parts.push(mesh);
+    else batches.set(key, [mesh]);
+  }
+  for (const parts of batches.values()) {
+    if (parts.length < 3) continue;
+    const [first] = parts;
+    const batch = new THREE.InstancedMesh(first.geometry, first.material, parts.length);
+    batch.castShadow = first.castShadow;
+    batch.receiveShadow = first.receiveShadow;
+    parts.forEach((part, index) => {
+      part.updateMatrix();
+      batch.setMatrixAt(index, part.matrix);
+    });
+    root.remove(...parts);
+    root.add(batch);
+  }
+}
+
 /**
  * Spawns one reserved Tripo3D skyscraper or human-scale restaurant block with a seamless plaza/patio
  * apron, outdoor café seating (on restaurants), perimeter bollards/planters, and solid colliders.
@@ -617,6 +642,7 @@ export function spawnSingleTripoBuildingPlot(
     }
   }
 
+  batchPlazaFixtures(root);
   root.add(clone);
   scene.add(root);
 
@@ -629,6 +655,7 @@ export function spawnSingleTripoBuildingPlot(
     maxX: worldCenterX + halfW,
     minZ: worldCenterZ - halfD,
     maxZ: worldCenterZ + halfD,
+    access: { use: isRestaurant ? 'Cafe' : 'Offices', streetY: groundY },
     roofY,
   });
 

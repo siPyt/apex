@@ -391,56 +391,58 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
             </>
           ) : (
             <>
-              <button
-                type="button"
-                className={`mc-hotbar-slot ${telemetry.heldVehicleName ? 'is-context' : ''}`}
-                {...press(() => engine?.triggerCarGrabOrThrow(), true)}
-              >
-                <span className="mc-slot-glyph" aria-hidden="true">
-                  {telemetry.heldVehicleName ? '↗' : '⊞'}
-                </span>
-                <span className="mc-slot-label">
-                  {telemetry.heldVehicleName ? 'HURL' : 'LIFT CAR'}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                className="mc-hotbar-slot"
-                {...press(() => engine?.triggerMeteorSlam(), true)}
-              >
-                <span className="mc-slot-glyph" aria-hidden="true">☄</span>
-                <span className="mc-slot-label">SLAM</span>
-              </button>
-
-              <button
-                type="button"
-                className={`mc-hotbar-slot ${telemetry.isFlying ? 'is-selected' : ''}`}
-                {...press(() => engine?.toggleFlight())}
-              >
-                <span className="mc-slot-glyph" aria-hidden="true">✦</span>
-                <span className="mc-slot-label">{telemetry.isFlying ? 'LAND' : 'FLY'}</span>
-              </button>
-
-              <button
-                type="button"
-                className={`mc-hotbar-slot ${telemetry.isBoosting ? 'is-selected' : ''}`}
-                {...hold('mach', (on) => engine?.setBoost(on))}
-              >
-                <span className="mc-slot-glyph" aria-hidden="true">»</span>
-                <span className="mc-slot-label">MACH</span>
-              </button>
-
-              {telemetry.nearbyDriveVehicleName && !telemetry.heldVehicleName && (
+              {!telemetry.floorMap && (<>
                 <button
                   type="button"
-                  className="mc-hotbar-slot is-context"
-                  {...press(() => engine?.toggleEnterExitVehicle?.(), true)}
+                  className={`mc-hotbar-slot ${telemetry.heldVehicleName ? 'is-context' : ''}`}
+                  {...press(() => engine?.triggerCarGrabOrThrow(), true)}
                 >
-                  <span className="mc-slot-glyph" aria-hidden="true">◈</span>
-                  <span className="mc-slot-label">DRIVE</span>
+                  <span className="mc-slot-glyph" aria-hidden="true">
+                    {telemetry.heldVehicleName ? '↗' : '⊞'}
+                  </span>
+                  <span className="mc-slot-label">
+                    {telemetry.heldVehicleName ? 'HURL' : 'LIFT CAR'}
+                  </span>
                 </button>
-              )}
+
+                <button
+                  type="button"
+                  className="mc-hotbar-slot"
+                  {...press(() => engine?.triggerMeteorSlam(), true)}
+                >
+                  <span className="mc-slot-glyph" aria-hidden="true">☄</span>
+                  <span className="mc-slot-label">SLAM</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`mc-hotbar-slot ${telemetry.isFlying ? 'is-selected' : ''}`}
+                  {...press(() => engine?.toggleFlight())}
+                >
+                  <span className="mc-slot-glyph" aria-hidden="true">✦</span>
+                  <span className="mc-slot-label">{telemetry.isFlying ? 'LAND' : 'FLY'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className={`mc-hotbar-slot ${telemetry.isBoosting ? 'is-selected' : ''}`}
+                  {...hold('mach', (on) => engine?.setBoost(on))}
+                >
+                  <span className="mc-slot-glyph" aria-hidden="true">»</span>
+                  <span className="mc-slot-label">MACH</span>
+                </button>
+
+                {telemetry.nearbyDriveVehicleName && !telemetry.heldVehicleName && (
+                  <button
+                    type="button"
+                    className="mc-hotbar-slot is-context"
+                    {...press(() => engine?.toggleEnterExitVehicle?.(), true)}
+                  >
+                    <span className="mc-slot-glyph" aria-hidden="true">◈</span>
+                    <span className="mc-slot-label">DRIVE</span>
+                  </button>
+                )}
+              </>)}
 
               {telemetry.interiorActionPrompt && !telemetry.heldVehicleName && (
                 <button
@@ -468,22 +470,24 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
             </button>
           ) : (
             <>
-              <button
-                type="button"
-                className="mc-circle-btn mc-btn-primary mc-pos-bolt"
-                {...hold('bolt', (on) => engine?.setMobileFiring(on), true)}
-              >
-                <span className="mc-circle-glyph" aria-hidden="true">⚡</span>
-                <span className="mc-circle-label">BOLT</span>
-              </button>
+              {!telemetry.floorMap && (<>
+                <button
+                  type="button"
+                  className="mc-circle-btn mc-btn-primary mc-pos-bolt"
+                  {...hold('bolt', (on) => engine?.setMobileFiring(on), true)}
+                >
+                  <span className="mc-circle-glyph" aria-hidden="true">⚡</span>
+                  <span className="mc-circle-label">BOLT</span>
+                </button>
 
-              <button
-                type="button"
-                className="mc-circle-btn mc-pos-punch"
-                {...press(() => engine?.triggerPunch?.(), true)}
-              >
-                <span className="mc-circle-label">PUNCH</span>
-              </button>
+                <button
+                  type="button"
+                  className="mc-circle-btn mc-pos-punch"
+                  {...press(() => engine?.triggerPunch?.(), true)}
+                >
+                  <span className="mc-circle-label">PUNCH</span>
+                </button>
+              </>)}
 
               {telemetry.isFlying ? (
                 <>
@@ -643,100 +647,102 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
           </>
         ) : (
           <>
-            <button type="button" className="power-slot-btn" {...hold('bolt', (on) => engine?.setMobileFiring(on), true)}>
-              <span className="power-key">LMB</span>
-              <span className="power-label">BOLT</span>
-            </button>
+            {!telemetry.floorMap && (<>
+              <button type="button" className="power-slot-btn" {...hold('bolt', (on) => engine?.setMobileFiring(on), true)}>
+                <span className="power-key">LMB</span>
+                <span className="power-label">BOLT</span>
+              </button>
 
-            <button
-              type="button"
-              className="power-slot-btn"
-              {...press(() => engine?.triggerPunch?.(), true)}
-            >
-              <span className="power-key">RMB</span>
-              <span className="power-label">PUNCH</span>
-            </button>
+              <button
+                type="button"
+                className="power-slot-btn"
+                {...press(() => engine?.triggerPunch?.(), true)}
+              >
+                <span className="power-key">RMB</span>
+                <span className="power-label">PUNCH</span>
+              </button>
 
-            <button
-              type="button"
-              className={`power-slot-btn ${telemetry.heldVehicleName ? 'ult-ready' : ''}`}
-              {...press(() => engine?.triggerCarGrabOrThrow(), true)}
-            >
-              <span className="power-key">[E]</span>
-              <span className="power-label">
-                {telemetry.heldVehicleName ? 'HURL' : 'LIFT CAR'}
-              </span>
-            </button>
+              <button
+                type="button"
+                className={`power-slot-btn ${telemetry.heldVehicleName ? 'ult-ready' : ''}`}
+                {...press(() => engine?.triggerCarGrabOrThrow(), true)}
+              >
+                <span className="power-key">[E]</span>
+                <span className="power-label">
+                  {telemetry.heldVehicleName ? 'HURL' : 'LIFT CAR'}
+                </span>
+              </button>
 
-            <button type="button" className="power-slot-btn" {...press(() => engine?.triggerMeteorSlam(), true)}>
-              <span className="power-key">[G]</span>
-              <span className="power-label">SLAM</span>
-            </button>
+              <button type="button" className="power-slot-btn" {...press(() => engine?.triggerMeteorSlam(), true)}>
+                <span className="power-key">[G]</span>
+                <span className="power-label">SLAM</span>
+              </button>
 
-            <button
-              type="button"
-              className={`power-slot-btn ${telemetry.isFlying ? 'active-toggle' : ''}`}
-              {...press(() => engine?.toggleFlight())}
-            >
-              <span className="power-key">[F]</span>
-              <span className="power-label">{telemetry.isFlying ? 'LAND' : 'FLY'}</span>
-            </button>
+              <button
+                type="button"
+                className={`power-slot-btn ${telemetry.isFlying ? 'active-toggle' : ''}`}
+                {...press(() => engine?.toggleFlight())}
+              >
+                <span className="power-key">[F]</span>
+                <span className="power-label">{telemetry.isFlying ? 'LAND' : 'FLY'}</span>
+              </button>
 
-            {telemetry.isFlying ? (
-              <>
+              {telemetry.isFlying ? (
+                <>
+                  <button
+                    type="button"
+                    className="power-slot-btn"
+                    {...hold('fly-up', (on) => engine?.setMobileAscend(on ? 1 : 0))}
+                  >
+                    <span className="power-key">SPACE</span>
+                    <span className="power-label">UP</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="power-slot-btn"
+                    {...hold('fly-down', (on) => engine?.setMobileAscend(on ? -1 : 0))}
+                  >
+                    <span className="power-key">[C]</span>
+                    <span className="power-label">DOWN</span>
+                  </button>
+                </>
+              ) : (
                 <button
                   type="button"
-                  className="power-slot-btn"
-                  {...hold('fly-up', (on) => engine?.setMobileAscend(on ? 1 : 0))}
+                  className="power-slot-btn touch-only-action"
+                  {...press(() => engine?.triggerJumpOrVault?.())}
                 >
                   <span className="power-key">SPACE</span>
-                  <span className="power-label">UP</span>
+                  <span className="power-label">JUMP</span>
                 </button>
+              )}
 
+              <button
+                type="button"
+                className={`power-slot-btn ${telemetry.isBoosting ? 'active-toggle' : ''}`}
+                {...hold('mach', (on) => engine?.setBoost(on))}
+              >
+                <span className="power-key">SHIFT</span>
+                <span className="power-label">MACH</span>
+              </button>
+
+              {telemetry.nearbyDriveVehicleName && !telemetry.heldVehicleName && (
                 <button
                   type="button"
-                  className="power-slot-btn"
-                  {...hold('fly-down', (on) => engine?.setMobileAscend(on ? -1 : 0))}
+                  className="power-slot-btn ult-ready touch-only-action"
+                  {...press(() => engine?.toggleEnterExitVehicle?.(), true)}
                 >
-                  <span className="power-key">[C]</span>
-                  <span className="power-label">DOWN</span>
+                  <span className="power-key">[V]</span>
+                  <span className="power-label">DRIVE</span>
                 </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                className="power-slot-btn touch-only-action"
-                {...press(() => engine?.triggerJumpOrVault?.())}
-              >
-                <span className="power-key">SPACE</span>
-                <span className="power-label">JUMP</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              className={`power-slot-btn ${telemetry.isBoosting ? 'active-toggle' : ''}`}
-              {...hold('mach', (on) => engine?.setBoost(on))}
-            >
-              <span className="power-key">SHIFT</span>
-              <span className="power-label">MACH</span>
-            </button>
-
-            {telemetry.nearbyDriveVehicleName && !telemetry.heldVehicleName && (
-              <button
-                type="button"
-                className="power-slot-btn ult-ready touch-only-action"
-                {...press(() => engine?.toggleEnterExitVehicle?.(), true)}
-              >
-                <span className="power-key">[V]</span>
-                <span className="power-label">DRIVE</span>
-              </button>
-            )}
+              )}
+            </>)}
 
             {telemetry.interiorActionPrompt && !telemetry.heldVehicleName && (
               <button
                 type="button"
-                className="power-slot-btn ult-ready touch-only-action"
+                className="power-slot-btn ult-ready"
                 {...press(() => engine?.triggerInteriorInteraction?.(), true)}
               >
                 <span className="power-key">[Q]</span>

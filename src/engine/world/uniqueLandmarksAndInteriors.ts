@@ -1179,6 +1179,7 @@ export function createLandmarkAndInteriorBuilder(
       });
     }
     registerInterior?.({
+      doorOffset,
       minX: x - w * 0.5 + wallT * 0.75,
       maxX: x + w * 0.5 - wallT * 0.75,
       minZ: z - d * 0.5 + wallT * 0.75,

@@ -1626,43 +1626,43 @@ export function buildLandmarksAndDistricts(
     dummy.scale.set(t.podiumW, podH, t.podiumD);
     dummy.updateMatrix();
     podiumInst.setMatrixAt(i, dummy.matrix);
+    const topCenterX =
+      t.archetype === 'twin_wing'
+        ? t.x - t.podiumW * 0.16
+        : t.archetype === 'slab_ns'
+          ? t.x + t.podiumW * 0.86 * 0.16
+          : t.archetype === 'slab_ew'
+            ? t.x + t.podiumW * 0.08
+            : t.x;
+    const topCenterZ =
+      t.archetype === 'twin_wing'
+        ? t.z - t.podiumD * 0.1
+        : t.archetype === 'slab_ns'
+          ? t.z - t.podiumD * 0.08
+          : t.archetype === 'slab_ew'
+            ? t.z - t.podiumD * 0.86 * 0.16
+            : t.z;
+    const topDeckD =
+      t.archetype === 'twin_wing'
+        ? t.podiumD * 0.58
+        : t.archetype === 'diag_prism'
+          ? t.podiumW * 0.58 * 0.68
+          : t.archetype === 'slab_ns'
+            ? t.podiumD * 0.44 * 0.9
+            : t.archetype === 'slab_ew'
+              ? t.podiumD * 0.86 * 0.58
+              : t.topD * 0.86;
+    // Land APEX on the open front sky-observation terrace outside the central mechanical penthouse!
+    const elevX = topCenterX;
+    const elevZ = topCenterZ - topDeckD * 0.36;
+    const walkRoofY =
+      t.archetype === 'twin_wing'
+        ? actualRoofY + 0.83
+        : t.hasHelipad
+          ? actualRoofY + 0.48
+          : actualRoofY;
     if (hasWalkInLobby) {
       const theme = coreThemes[Math.abs(Math.round((t.x + t.z) / 80) + i) % coreThemes.length];
-      const topCenterX =
-        t.archetype === 'twin_wing'
-          ? t.x - t.podiumW * 0.16
-          : t.archetype === 'slab_ns'
-            ? t.x + t.podiumW * 0.86 * 0.16
-            : t.archetype === 'slab_ew'
-              ? t.x + t.podiumW * 0.08
-              : t.x;
-      const topCenterZ =
-        t.archetype === 'twin_wing'
-          ? t.z - t.podiumD * 0.1
-          : t.archetype === 'slab_ns'
-            ? t.z - t.podiumD * 0.08
-            : t.archetype === 'slab_ew'
-              ? t.z - t.podiumD * 0.86 * 0.16
-              : t.z;
-      const topDeckD =
-        t.archetype === 'twin_wing'
-          ? t.podiumD * 0.58
-          : t.archetype === 'diag_prism'
-            ? t.podiumW * 0.58 * 0.68
-            : t.archetype === 'slab_ns'
-              ? t.podiumD * 0.44 * 0.9
-              : t.archetype === 'slab_ew'
-                ? t.podiumD * 0.86 * 0.58
-                : t.topD * 0.86;
-      // Land APEX on the open front sky-observation terrace outside the central mechanical penthouse!
-      const elevX = topCenterX;
-      const elevZ = topCenterZ - topDeckD * 0.36;
-      const walkRoofY =
-        t.archetype === 'twin_wing'
-          ? actualRoofY + 0.83
-          : t.hasHelipad
-            ? actualRoofY + 0.48
-            : actualRoofY;
       coreEnterableShells.push({
         x: t.x,
         z: t.z,
@@ -1825,7 +1825,9 @@ export function buildLandmarksAndDistricts(
       maxX: t.x + t.podiumW * 0.5,
       minZ: t.z - t.podiumD * 0.5,
       maxZ: t.z + t.podiumD * 0.5,
-      ...(podiumMinY !== undefined ? { minY: podiumMinY } : {}),
+      ...(podiumMinY !== undefined ? { minY: podiumMinY } : {
+        access: { use: 'Offices' as const, topY: walkRoofY, roofX: elevX, roofZ: elevZ },
+      }),
       roofY: t.podiumH + 0.23,
     });
 
@@ -2420,6 +2422,7 @@ export function buildLandmarksAndDistricts(
         awningColor: d.neonColor.clone(),
         theme,
         skipOuterRoofVisual: true,
+        elevatorRoofY: d.h + 0.51,
       });
     }
 
@@ -2476,7 +2479,9 @@ export function buildLandmarksAndDistricts(
       maxX: d.x + (d.w + 0.5) * 0.5,
       minZ: d.z - (d.d + 0.5) * 0.5,
       maxZ: d.z + (d.d + 0.5) * 0.5,
-      ...(Math.hypot(d.x, d.z) <= 340 && d.h >= 10.5 ? { minY: 4.55 } : {}),
+      ...(hasWalkInDeco ? { minY: 4.55 } : {
+        access: { use: d.w > 200 ? 'Terminal' as const : 'Hotel' as const },
+      }),
       roofY: decoTopY,
     });
     // Rooftop elevator bulkhead & HVAC unit colliders so APEX lands cleanly on top of them too
@@ -2567,6 +2572,7 @@ export function buildLandmarksAndDistricts(
       minZ: sh.z - sh.d * 0.5,
       maxZ: sh.z + sh.d * 0.5,
       roofY: sh.h + roofH * 0.65,
+      access: { use: 'House' },
     });
   });
   if (houseWallInst.instanceColor) houseWallInst.instanceColor.needsUpdate = true;
@@ -2792,7 +2798,7 @@ export function buildLandmarksAndDistricts(
   lighthouseGroup.add(lhTower, lhRedBand, lhLantern, lhCap);
   lighthouseGroup.position.set(80, 0, 3270);
   scene.add(lighthouseGroup);
-  registerCollider({ minX: 73, maxX: 87, minZ: 3263, maxZ: 3277, roofY: 52 });
+  registerCollider({ minX: 73, maxX: 87, minZ: 3263, maxZ: 3277, roofY: 52, access: { use: 'Workshop' } });
 
   // ============================================================================
   // 6. VICE MARINA WALKABLE PIERS & 26 MOORED SUPERYACHTS / SPEEDBOATS

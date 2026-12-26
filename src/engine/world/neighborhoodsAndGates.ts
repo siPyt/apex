@@ -1163,7 +1163,7 @@ export function buildDiverseBuildingsAndNeighborhoods(
       maxX: x + (podW + 1.4) * 0.5,
       minZ: z - (podW + 1.4) * 0.5,
       maxZ: z + (podW + 1.4) * 0.5,
-      ...(Math.hypot(x, z) < 900 ? { minY: 4.55 } : {}),
+      ...(Math.hypot(x, z) < 900 ? { minY: 4.55 } : { access: { use: 'Apartments' as const, topY: crownH + 0.33 } }),
       roofY: podH + 0.88,
     });
     const mainR = radius + 0.6;
@@ -1231,7 +1231,11 @@ export function buildDiverseBuildingsAndNeighborhoods(
         brickBoxes.push({ x: bxC, y: 4.55 + upperH * 0.5, z, w: bw, h: upperH, d, color: col });
       } else {
         brickBoxes.push({ x: bxC, y: bh * 0.5, z, w: bw, h: bh, d, color: col });
-        registerCollider({ minX: bxC - (bw + 0.35) * 0.5, maxX: bxC + (bw + 0.35) * 0.5, minZ: z - (d + 0.35) * 0.5, maxZ: z + (d + 0.35) * 0.5, roofY: bh + 1.79 });
+        registerCollider({
+          minX: bxC - (bw + 0.35) * 0.5, maxX: bxC + (bw + 0.35) * 0.5,
+          minZ: z - (d + 0.35) * 0.5, maxZ: z + (d + 0.35) * 0.5,
+          roofY: bh + 1.79, access: { use: 'Apartments' },
+        });
       }
 
       // Ground-floor double-height storefront limestone belt cornice at `y = 5.85`
@@ -1372,6 +1376,7 @@ export function buildDiverseBuildingsAndNeighborhoods(
             maxX: qx + hw * 0.5,
             minZ: qz - hd * 0.5,
             maxZ: qz + hd * 0.5,
+            access: { use: 'Apartments' },
             roofY: hh + 1.8,
           });
         }
@@ -1430,8 +1435,16 @@ export function buildDiverseBuildingsAndNeighborhoods(
     addDestructibleChainFence(x, 1.35, z - 19.8, 7.2, 2.7, 0);
 
     aoFootprints.push([xW, z - 1.0, bw + 2.4, dW + 2.4], [xE, z + 1.0, bw + 2.4, dE + 2.4]);
-    registerCollider({ minX: xW - bw * 0.5, maxX: xW + bw * 0.5, minZ: z - 1.0 - dW * 0.5, maxZ: z - 1.0 + dW * 0.5, roofY: hWest + 0.72 });
-    registerCollider({ minX: xE - bw * 0.5, maxX: xE + bw * 0.5, minZ: z + 1.0 - dE * 0.5, maxZ: z + 1.0 + dE * 0.5, roofY: hEast + 0.72 });
+    registerCollider({
+      minX: xW - bw * 0.5, maxX: xW + bw * 0.5,
+      minZ: z - 1.0 - dW * 0.5, maxZ: z - 1.0 + dW * 0.5,
+      roofY: hWest + 0.72, access: { use: 'Apartments' },
+    });
+    registerCollider({
+      minX: xE - bw * 0.5, maxX: xE + bw * 0.5,
+      minZ: z + 1.0 - dE * 0.5, maxZ: z + 1.0 + dE * 0.5,
+      roofY: hEast + 0.72, access: { use: 'Apartments' },
+    });
     addStaticPhysBox(xW, hWest * 0.5, z - 1.0, bw, hWest, dW, addPhys);
     addStaticPhysBox(xE, hEast * 0.5, z + 1.0, bw, hEast, dE, addPhys);
   };
@@ -1534,7 +1547,11 @@ export function buildDiverseBuildingsAndNeighborhoods(
     garageDoorPlanes.push({ x: x + 12.0, y: 2.1, z: z + 6.62, w: 4.6, h: 3.9, rotY: Math.PI });
     dumpsterBoxes.push({ x: x + 4.8, y: 0.68, z: z + 14.5, w: 1.5, h: 1.35, d: 2.4, color: dumpsterColors[1] });
     aoFootprints.push([x + 12.0, z + 12.2, 14.2, 13.2]);
-    registerCollider({ minX: x + 6.0, maxX: x + 18.0, minZ: z + 6.7, maxZ: z + 17.7, roofY: 9.8 });
+    registerCollider({
+      minX: x + 6.0, maxX: x + 18.0,
+      minZ: z + 6.7, maxZ: z + 17.7,
+      roofY: 9.8, access: { use: 'Workshop' },
+    });
 
     // E) Overhead Steel Refinery Pipe-Rack & Walkable Catwalk Bridges (`minY: 6.2, roofY: 7.0`)
     hvacBoxes.push({ x: x - 11.0, y: 6.6, z, w: 2.4, h: 0.75, d: 14.0 });
@@ -1572,7 +1589,7 @@ export function buildDiverseBuildingsAndNeighborhoods(
     } else {
       brickBoxes.push({ x: xL, y: hL * 0.5, z, w, h: hL, d, color: brickPalette[3] });
     }
-    registerCollider({ minX: xL - (w + 0.6) * 0.5, maxX: xL + (w + 0.6) * 0.5, minZ: z - (d + 0.6) * 0.5, maxZ: z + (d + 0.6) * 0.5, minY: 4.55, roofY: hL + 0.6 });
+    registerCollider({ minX: xL - (w + 0.6) * 0.5, maxX: xL + (w + 0.6) * 0.5, minZ: z - (d + 0.6) * 0.5, maxZ: z + (d + 0.6) * 0.5, ...(Math.hypot(x, z) < 860 ? { minY: 4.55 } : { access: { use: 'Workshop' as const } }), roofY: hL + 0.6 });
     industrialBoxes.push({ x: xR, y: hR * 0.5, z, w, h: hR, d, color: industrialPalette[0] });
     // Structural steel roof fascias, clerestory translucent window bands & rooftop HVAC/ventilators
     concreteBoxes.push({ x: xL, y: hL + 0.3, z, w: w + 0.6, h: 0.6, d: d + 0.6, color: new THREE.Color(0x949ba3) });
@@ -1593,7 +1610,11 @@ export function buildDiverseBuildingsAndNeighborhoods(
     addDestructibleChainFence(x, 1.35, z + 19.9, 7.2, 2.7, 0);
 
     aoFootprints.push([xL, z, w + 2.4, d + 2.4], [xR, z, w + 2.4, d + 2.4]);
-    registerCollider({ minX: xR - (w + 0.6) * 0.5, maxX: xR + (w + 0.6) * 0.5, minZ: z - (d + 0.6) * 0.5, maxZ: z + (d + 0.6) * 0.5, roofY: hR + 0.6 });
+    registerCollider({
+      minX: xR - (w + 0.6) * 0.5, maxX: xR + (w + 0.6) * 0.5,
+      minZ: z - (d + 0.6) * 0.5, maxZ: z + (d + 0.6) * 0.5,
+      roofY: hR + 0.6, access: { use: 'Workshop' },
+    });
     addStaticPhysBox(xL, hL * 0.5, z, w, hL, d, addPhys);
     addStaticPhysBox(xR, hR * 0.5, z, w, hR, d, addPhys);
   };
@@ -1676,7 +1697,11 @@ export function buildDiverseBuildingsAndNeighborhoods(
       lanternGlowBoxes.push({ x: x + rlx, y: totalH + 6.0, z: z - 2, w: 1.5, h: 0.2, d: 0.6, color: new THREE.Color(0xfef9c3) });
     }
     aoFootprints.push([x, z, w + 3.0, d + 3.0]);
-    registerCollider({ minX: x - w * 0.5, maxX: x + w * 0.5, minZ: z - d * 0.5, maxZ: z + d * 0.5, roofY: totalH });
+    registerCollider({
+      minX: x - w * 0.5, maxX: x + w * 0.5,
+      minZ: z - d * 0.5, maxZ: z + d * 0.5,
+      roofY: totalH, access: { use: 'Workshop' },
+    });
     registerCollider({ minX: x + w * 0.4 - 4.0, maxX: x + w * 0.4 + 4.0, minZ: z + d * 0.39 - 4.0, maxZ: z + d * 0.39 + 4.0, minY: totalH, roofY: coreH + 0.7 });
     registerCollider({ minX: x - w * 0.4 - 3.7, maxX: x - w * 0.4 + 3.7, minZ: z - d * 0.39 - 3.7, maxZ: z - d * 0.39 + 3.7, minY: totalH, roofY: totalH + 4.88 });
     addStaticPhysBox(x, totalH * 0.5, z, w, totalH, d, addPhys);
@@ -1753,7 +1778,11 @@ export function buildDiverseBuildingsAndNeighborhoods(
       });
     } else {
       stuccoBoxes.push({ x, y: wingH * 0.5, z: z - 13.0, w: 40.8, h: wingH, d: 10.2, color: col });
-      registerCollider({ minX: x - 20.4, maxX: x + 20.4, minZ: z - 18.1, maxZ: z - 7.9, roofY: wingH });
+      registerCollider({
+        minX: x - 20.4, maxX: x + 20.4,
+        minZ: z - 18.1, maxZ: z - 7.9,
+        roofY: wingH, access: { use: 'Hotel' },
+      });
     }
     stuccoBoxes.push({ x: x - 15.2, y: wingH * 0.5, z: z + 3.0, w: 10.2, h: wingH, d: 22.4, color: col });
     stuccoBoxes.push({ x: x + 15.2, y: wingH * 0.5, z: z + 3.0, w: 10.2, h: wingH, d: 22.4, color: col });
@@ -1776,8 +1805,16 @@ export function buildDiverseBuildingsAndNeighborhoods(
     addDestructibleIronFence(x - 5.8, 0.76, z + 4.2, 15.2, 1.52, Math.PI / 2);
     addDestructibleIronFence(x + 5.8, 0.76, z + 4.2, 15.2, 1.52, Math.PI / 2);
     aoFootprints.push([x, z - 13.0, 42.2, 12.4], [x - 15.2, z + 3.0, 12.2, 24.4], [x + 15.2, z + 3.0, 12.2, 24.4]);
-    registerCollider({ minX: x - 20.6, maxX: x - 9.8, minZ: z - 8.5, maxZ: z + 14.5, roofY: wingH + 0.6 });
-    registerCollider({ minX: x + 9.8, maxX: x + 20.6, minZ: z - 8.5, maxZ: z + 14.5, roofY: wingH + 0.6 });
+    registerCollider({
+      minX: x - 20.6, maxX: x - 9.8,
+      minZ: z - 8.5, maxZ: z + 14.5,
+      roofY: wingH + 0.6, access: { use: 'Hotel' },
+    });
+    registerCollider({
+      minX: x + 9.8, maxX: x + 20.6,
+      minZ: z - 8.5, maxZ: z + 14.5,
+      roofY: wingH + 0.6, access: { use: 'Hotel' },
+    });
   };
 
   // 10. Multi-Story Urban Commercial Retail Plaza / Pawn Bodega & Auto Chop-Shop (11.4m-13.2m Tall) with 360-Deg Sidewalk Clearance!
@@ -1893,7 +1930,11 @@ export function buildDiverseBuildingsAndNeighborhoods(
     houseWings.push({ x: garX, y: 3.4, z: garZ, w: 9.8, h: 6.8, d: 11.6, color: wallCol });
     roofPyramids.push({ x: garX, y: 6.8 + 1.25, z: garZ, w: 11.0, h: 2.5, d: 12.8, color: roofCol });
     garageDoorPlanes.push({ x: garX, y: 1.95, z: garZ + facingSignZ * 5.86, w: 6.4, h: 3.5, rotY: facingSignZ > 0 ? 0 : Math.PI });
-    registerCollider({ minX: garX - 4.9, maxX: garX + 4.9, minZ: garZ - 5.8, maxZ: garZ + 5.8, roofY: 7.8 });
+    registerCollider({
+      minX: garX - 4.9, maxX: garX + 4.9,
+      minZ: garZ - 5.8, maxZ: garZ + 5.8,
+      roofY: 7.8, access: { use: 'Workshop' },
+    });
 
     poolBoxes.push({ x: x - 2.0, y: 0.11, z: z - facingSignZ * 14.6, w: 12.6, h: 0.14, d: 6.4 });
     hedgeBoxes.push({ x: x - lotW * 0.5 + 1.15, y: 1.1, z, w: 1.5, h: 2.2, d: lotD - 3.6 });
@@ -1923,7 +1964,11 @@ export function buildDiverseBuildingsAndNeighborhoods(
       });
     } else {
       houseWings.push({ x: x - 2.6, y: h * 0.5, z, w: 15.6, h, d: 11.6, color: wallCol });
-      registerCollider({ minX: x - 10.4, maxX: x + 5.2, minZ: z - 5.8, maxZ: z + 5.8, roofY: h + 2.2 });
+      registerCollider({
+        minX: x - 10.4, maxX: x + 5.2,
+        minZ: z - 5.8, maxZ: z + 5.8,
+        roofY: h + 2.2, access: { use: 'House' },
+      });
     }
     roofPyramids.push({ x: x - 2.6, y: h + 1.7, z, w: 17.2, h: 3.4, d: 13.2, color: roofCol });
     // High covered front porch overhang & columns + tall masonry chimney
@@ -1939,7 +1984,11 @@ export function buildDiverseBuildingsAndNeighborhoods(
     roofPyramids.push({ x: gx, y: 5.8 + 1.1, z: gz, w: 9.0, h: 2.2, d: 10.6, color: roofCol });
     garageDoorPlanes.push({ x: gx, y: 1.8, z: gz + facingSignZ * 4.85, w: 5.4, h: 3.3, rotY: facingSignZ > 0 ? 0 : Math.PI });
     concreteBoxes.push({ x: gx, y: 0.068, z: gz + facingSignZ * 7.4, w: 5.4, h: 0.032, d: 5.6, color: new THREE.Color(0xa8a49c) });
-    registerCollider({ minX: gx - 4.0, maxX: gx + 4.0, minZ: gz - 4.8, maxZ: gz + 4.8, roofY: 6.6 });
+    registerCollider({
+      minX: gx - 4.0, maxX: gx + 4.0,
+      minZ: gz - 4.8, maxZ: gz + 4.8,
+      roofY: 6.6, access: { use: 'Workshop' },
+    });
 
     hvacBoxes.push({ x: gx - 3.2, y: 0.62, z: gz + facingSignZ * 8.6, w: 0.38, h: 1.2, d: 0.54 });
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import type { MinimapBlip } from '../engine/gameState';
+import type { FloorMap, MinimapBlip } from '../engine/gameState';
 
 interface LeonidaMinimapProps {
   playerX: number;
@@ -7,6 +7,7 @@ interface LeonidaMinimapProps {
   playerHeading: number;
   wantedLevel: number;
   wantedEvading: boolean;
+  floorMap?: FloorMap;
   blips: MinimapBlip[];
   streetName: string;
 }
@@ -21,6 +22,7 @@ export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = React.memo(({
   playerHeading,
   wantedLevel,
   wantedEvading,
+  floorMap,
   blips,
   streetName,
 }) => {
@@ -49,7 +51,11 @@ export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = React.memo(({
     const h = RADAR_LOGICAL_SIZE;
     const cx = w * 0.5;
     const cy = h * 0.5;
-    const pxPerM = RADAR_RADIUS_PX / RADAR_RANGE_M;
+    const pxPerM = floorMap
+      ? 54 / Math.hypot(floorMap.halfWidth, floorMap.halfDepth)
+      : RADAR_RADIUS_PX / RADAR_RANGE_M;
+    const offsetX = floorMap ? (playerX - floorMap.cx) * pxPerM : 0;
+    const offsetZ = floorMap ? (playerZ - floorMap.cz) * pxPerM : 0;
 
     ctx.save();
     if (typeof ctx.setTransform === 'function') {
@@ -75,58 +81,78 @@ export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = React.memo(({
     ctx.translate(cx, cy);
     ctx.rotate(playerHeading);
 
-    // Biscayne Bay & Ocean Drive shoreline shading east of x = 440m
-    const oceanScreenX = (440 - playerX) * pxPerM;
-    if (oceanScreenX < RADAR_RANGE_M * pxPerM + 40) {
-      ctx.fillStyle = 'rgba(14, 116, 144, 0.55)';
-      ctx.fillRect(oceanScreenX, -220, 480, 440);
-      ctx.fillStyle = 'rgba(235, 212, 173, 0.28)';
-      ctx.fillRect(oceanScreenX - 65 * pxPerM, -220, 65 * pxPerM, 440);
-    }
-
-    // Major 80m grid roads, 360-degree walkable sidewalk aprons, & inner building footprints around player
-    const minGX = Math.floor((playerX - 240) / 80) * 80;
-    const maxGX = Math.ceil((playerX + 240) / 80) * 80;
-    const minGZ = Math.floor((playerZ - 240) / 80) * 80;
-    const maxGZ = Math.ceil((playerZ + 240) / 80) * 80;
-
-    // Batch all sidewalk aprons, building footprints, and avenue lines into 3 composite paths instead of 100+ draw calls
-    const swSpan = 53.6 * pxPerM;
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.11)';
-    ctx.beginPath();
-    for (let bx = minGX; bx <= maxGX; bx += 80) {
-      const swX = (bx + 13.2 - playerX) * pxPerM;
-      for (let bz = minGZ; bz <= maxGZ; bz += 80) {
-        ctx.rect(swX, (bz + 13.2 - playerZ) * pxPerM, swSpan, swSpan);
+    if (floorMap) {
+      const { halfWidth, halfDepth, bays } = floorMap;
+      const x = halfWidth * pxPerM, z = halfDepth * pxPerM;
+      ctx.fillStyle = '#273d52';
+      ctx.fillRect(-x, -z, 2 * x, 2 * z);
+      ctx.strokeStyle = '#97b6c8';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(-x, -z, 2 * x, 2 * z);
+      ctx.beginPath();
+      for (let i = 1; i < bays; i++) {
+        const divider = z * (2 * i / bays - 1);
+        for (const side of [-1, 1]) {
+          ctx.moveTo(side * x, divider);
+          ctx.lineTo(side * 1.75 * pxPerM, divider);
+        }
       }
-    }
-    ctx.fill();
-
-    const bldgSpan = 41.4 * pxPerM;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
-    ctx.beginPath();
-    for (let bx = minGX; bx <= maxGX; bx += 80) {
-      const bldgX = (bx + 19.3 - playerX) * pxPerM;
-      for (let bz = minGZ; bz <= maxGZ; bz += 80) {
-        ctx.rect(bldgX, (bz + 19.3 - playerZ) * pxPerM, bldgSpan, bldgSpan);
+      ctx.stroke();
+      ctx.translate(offsetX, offsetZ);
+    } else {
+      // Biscayne Bay & Ocean Drive shoreline shading east of x = 440m
+      const oceanScreenX = (440 - playerX) * pxPerM;
+      if (oceanScreenX < RADAR_RANGE_M * pxPerM + 40) {
+        ctx.fillStyle = 'rgba(14, 116, 144, 0.55)';
+        ctx.fillRect(oceanScreenX, -220, 480, 440);
+        ctx.fillStyle = 'rgba(235, 212, 173, 0.28)';
+        ctx.fillRect(oceanScreenX - 65 * pxPerM, -220, 65 * pxPerM, 440);
       }
-    }
-    ctx.fill();
 
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.52)';
-    ctx.lineWidth = Math.max(2, 18 * pxPerM);
-    ctx.beginPath();
-    for (let gx = minGX; gx <= maxGX; gx += 80) {
-      const sx = (gx - playerX) * pxPerM;
-      ctx.moveTo(sx, -240);
-      ctx.lineTo(sx, 240);
+      // Major 80m grid roads, 360-degree walkable sidewalk aprons, & inner building footprints around player
+      const minGX = Math.floor((playerX - 240) / 80) * 80;
+      const maxGX = Math.ceil((playerX + 240) / 80) * 80;
+      const minGZ = Math.floor((playerZ - 240) / 80) * 80;
+      const maxGZ = Math.ceil((playerZ + 240) / 80) * 80;
+
+      // Batch all sidewalk aprons, building footprints, and avenue lines into 3 composite paths instead of 100+ draw calls
+      const swSpan = 53.6 * pxPerM;
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.11)';
+      ctx.beginPath();
+      for (let bx = minGX; bx <= maxGX; bx += 80) {
+        const swX = (bx + 13.2 - playerX) * pxPerM;
+        for (let bz = minGZ; bz <= maxGZ; bz += 80) {
+          ctx.rect(swX, (bz + 13.2 - playerZ) * pxPerM, swSpan, swSpan);
+        }
+      }
+      ctx.fill();
+
+      const bldgSpan = 41.4 * pxPerM;
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
+      ctx.beginPath();
+      for (let bx = minGX; bx <= maxGX; bx += 80) {
+        const bldgX = (bx + 19.3 - playerX) * pxPerM;
+        for (let bz = minGZ; bz <= maxGZ; bz += 80) {
+          ctx.rect(bldgX, (bz + 19.3 - playerZ) * pxPerM, bldgSpan, bldgSpan);
+        }
+      }
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.52)';
+      ctx.lineWidth = Math.max(2, 18 * pxPerM);
+      ctx.beginPath();
+      for (let gx = minGX; gx <= maxGX; gx += 80) {
+        const sx = (gx - playerX) * pxPerM;
+        ctx.moveTo(sx, -240);
+        ctx.lineTo(sx, 240);
+      }
+      for (let gz = minGZ; gz <= maxGZ; gz += 80) {
+        const sz = (gz - playerZ) * pxPerM;
+        ctx.moveTo(-240, sz);
+        ctx.lineTo(240, sz);
+      }
+      ctx.stroke();
     }
-    for (let gz = minGZ; gz <= maxGZ; gz += 80) {
-      const sz = (gz - playerZ) * pxPerM;
-      ctx.moveTo(-240, sz);
-      ctx.lineTo(240, sz);
-    }
-    ctx.stroke();
 
     // World blips: interiors, police & nearby zombies
     for (let i = 0; i < blips.length; i++) {
@@ -144,7 +170,14 @@ export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = React.memo(({
         ctx.stroke();
       }
 
-      if (b.kind === 'bank' || b.kind === 'city_hall') {
+      if (b.kind === 'exit' || b.kind === 'lift') {
+        ctx.fillStyle = b.kind === 'exit' ? '#41ebf3' : '#ffb74b';
+        ctx.fillRect(bx - 5, bz - 2, 10, 4);
+      } else if (b.kind === 'supplies') {
+        ctx.fillStyle = '#36ffc0';
+        ctx.fillRect(bx - 4, bz - 1.5, 8, 3);
+        ctx.fillRect(bx - 1.5, bz - 4, 3, 8);
+      } else if (b.kind === 'bank' || b.kind === 'city_hall') {
         ctx.fillStyle = b.kind === 'city_hall' ? '#fcd34d' : '#facc15';
         ctx.fillRect(bx - 3, bz - 3, 6, 6);
       } else if (b.kind === 'club') {
@@ -188,6 +221,11 @@ export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = React.memo(({
     // Forward camera field-of-view cone + Center hero chevron pointing up
     ctx.save();
     ctx.translate(cx, cy);
+    if (floorMap) {
+      ctx.rotate(playerHeading);
+      ctx.translate(offsetX, offsetZ);
+      ctx.rotate(-playerHeading);
+    }
     ctx.fillStyle = 'rgba(0, 229, 255, 0.09)';
     ctx.beginPath();
     ctx.moveTo(0, 0);
@@ -233,7 +271,7 @@ export const LeonidaMinimap: React.FC<LeonidaMinimapProps> = React.memo(({
 
     ctx.restore();
     ctx.restore();
-  }, [playerX, playerZ, playerHeading, wantedLevel, wantedEvading, blips]);
+  }, [playerX, playerZ, playerHeading, wantedLevel, wantedEvading, blips, floorMap]);
 
   return (
     <div className="leonida-minimap" aria-label="Leonida GPS Radar">

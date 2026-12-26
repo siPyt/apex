@@ -100,16 +100,16 @@ export function getWalkthroughSteps(deviceMode: WalkthroughDeviceMode): readonly
         kicker: `${deviceLabel} · STEP 4 OF 5`,
         title: 'DRIVING VEHICLES & WALK-IN BUILDINGS',
         summary:
-          'Context buttons appear automatically when you approach driveable vehicles or walk-in building interiors.',
+          'Approach a vehicle to drive it. Walk through open doors or tap USE beside a building to enter.',
         spotlight: 'vehicles',
         zoneLabel: 'CONTEXTUAL DRIVE & USE ACTIONS',
         chips: [
           { badge: 'DRIVE', action: 'Board Cars, Ferraris, Buses & SWAT APCs' },
           { badge: 'DRIFT / TURBO', action: 'Handbrake Drift, Horn & Boost in Cars' },
           { badge: 'EXIT', action: 'Step Out Onto the Nearest Clear Curb' },
-          { badge: 'USE', action: 'Ride Building Elevators & Clear Heat' },
+          { badge: 'USE', action: 'Enter, collect supplies, use lifts or leave' },
         ],
-        tip: 'Enter the Bank, City Hall, or Trauma Hospital and tap USE at the counter to restore HP and clear police Wanted stars.',
+        tip: 'Look for green supply cases, amber lifts and blue exits. Tap USE at the Bank, City Hall or Hospital counter to clear heat.',
       },
       {
         id: 'radar-settings',
@@ -191,10 +191,10 @@ export function getWalkthroughSteps(deviceMode: WalkthroughDeviceMode): readonly
       chips: [
         { badge: '[V] ENTER / EXIT', action: 'Drive Cars, Ferraris, Buses & SWAT APCs' },
         { badge: '[SPACE] / [H]', action: 'Handbrake Drift & Horn While Driving' },
-        { badge: '[Q] INTERACT', action: 'Ride Lobby Elevators to Supertall Roofs' },
+        { badge: '[Q] INTERACT', action: 'Enter, collect supplies, use lifts or leave' },
         { badge: 'SAFE HARBORS', action: 'Clear Wanted Stars at Bank, City Hall & Hospital' },
       ],
-      tip: 'Walk around parked cars on sidewalks, or sprint/punch into stalled traffic to shove vehicles out of your path.',
+      tip: 'Walk through open doors or press Q beside a building. Green marks supplies, amber marks the lift and blue marks the exit.',
     },
     {
       id: 'radar-settings',

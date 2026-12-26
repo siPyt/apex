@@ -122,9 +122,10 @@ function gradAt(x: number, z: number): { gx: number; gz: number; len: number } {
 }
 
 class Reservation {
-  private cells = new Map<string, number>();
-  private key(cx: number, cz: number): string {
-    return `${cx}:${cz}`;
+  private cells = new Map<number, number>();
+  private key(cx: number, cz: number): number {
+    // Four-metre cells across the entire world fit well inside a 16-bit row.
+    return cx * 65536 + cz;
   }
   mark(x: number, z: number, r: number, id: number): void {
     const c0x = Math.floor((x - r) / CELL);
@@ -879,6 +880,7 @@ export function buildHillsideSuburbs(
       minZ: coreCenter.z - hz,
       maxZ: coreCenter.z + hz,
       roofY: roofTop,
+      access: { use: 'House', streetY: base },
     });
 
     // Driveway from the street edge to the garage, or a stone retaining wall when the pad is cut high above the road.

@@ -336,7 +336,7 @@ export const App: React.FC = () => {
           {loadState.ready && dmgOpacity > 0 && (
             <div className="damage-vignette" style={{ opacity: dmgOpacity }} />
           )}
-          {loadState.ready && <div className="aim-reticle" aria-hidden="true" />}
+          {loadState.ready && !telemetry.floorMap && <div className="aim-reticle" aria-hidden="true" />}
           {loadState.ready && (
           <div className="hud-corner-strip">
             <div className="hud-top-row">
@@ -367,7 +367,7 @@ export const App: React.FC = () => {
             <span className="hud-hints">
               {isTouchUi
                 ? telemetry.interiorActionPrompt
-                  ? telemetry.interiorActionPrompt.replace(/^\[Q\]\s*/i, 'Tap USE: ')
+                  ? telemetry.interiorActionPrompt.replace(/^\[Q\]\s*/i, 'USE · ')
                   : telemetry.drivingVehicleName
                     ? 'Left Stick Drive · Swipe Look · Right Dock Brake / Horn / Exit'
                     : telemetry.nearbyDriveVehicleName
@@ -419,12 +419,18 @@ export const App: React.FC = () => {
               playerHeading={telemetry.playerHeading}
               wantedLevel={telemetry.wantedLevel ?? 0}
               wantedEvading={telemetry.wantedEvading ?? false}
+              floorMap={telemetry.floorMap}
               blips={telemetry.minimapBlips ?? []}
               streetName={telemetry.streetName ?? 'Biscayne Blvd'}
             />
           )}
 
           {/* Streamlined Touch & Action Controls */}
+          {loadState.ready && deviceMode === 'phone' && telemetry.interiorActionPrompt && (
+            <div className="phone-use-prompt">
+              {telemetry.interiorActionPrompt.replace(/^\[Q\]\s*/i, 'USE · ')}
+            </div>
+          )}
           {loadState.ready && (
             <MobileTouchDeck
               engine={controls}

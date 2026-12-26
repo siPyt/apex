@@ -368,6 +368,7 @@ describe('Batch 2 & 3 Tripo3D SWAT officers, zombies, vehicles, glass skyscraper
     // Every building collider stays strictly inside its 42m x 42m block pad (never touching road lanes at +-27m..40m)
     colliders.forEach((c, i) => {
       const plot = TRIPO_BUILDING_PLOTS[i];
+      expect(c.access?.use).toBe(plot.asset.type === 'glass' ? 'Offices' : 'Cafe');
       expect(c.maxX - plot.bx).toBeLessThan(20);
       expect(plot.bx - c.minX).toBeLessThan(20);
       expect(c.maxZ - plot.bz).toBeLessThan(20);

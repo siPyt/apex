@@ -1856,6 +1856,24 @@ ion-app[data-device-mode='phone'] .hud-hints {
   display: none;
 }
 
+.phone-use-prompt {
+  position: fixed;
+  z-index: 12;
+  pointer-events: none;
+  bottom: calc(51px + env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 50vw;
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: rgba(9, 15, 26, 0.83);
+  color: #ffe197;
+  font-size: 11px;
+  line-height: 1.25;
+  text-align: center;
+}
+
 ion-app[data-device-mode='phone'] .leonida-minimap {
   top: max(5px, env(safe-area-inset-top));
   right: max(8px, env(safe-area-inset-right));

@@ -348,6 +348,20 @@ export const WILDERNESS_PATCHES: readonly WildernessPatchSpec[] = [
   { id: 'mt_vice_island', minX: 3000, maxX: 6280, minZ: -3840, maxZ: -560, step: WILDERNESS_GRID_STEP },
 ];
 
+// Road tracing, trees and collision repeatedly sample the same three grid vertices.
+// Store doubles so interpolation and the generated hills retain the same elevations.
+const wildernessGrids = WILDERNESS_PATCHES.map(patch => {
+  const { minX, minZ, maxX, maxZ, step } = patch;
+  const width = (maxX - minX) / step + 1;
+  const height = (maxZ - minZ) / step + 1;
+  const heights = new Float64Array(width * height).fill(NaN);
+  return (x: number, z: number) => {
+    const index = (z - minZ) / step * width + (x - minX) / step;
+    if (Number.isNaN(heights[index])) heights[index] = evalWildernessVertexHeight(x, z);
+    return heights[index];
+  };
+});
+
 function smoothRamp(t: number): number {
   const c = THREE.MathUtils.clamp(t, 0, 1);
   return c * c * (3 - 2 * c);
@@ -558,7 +572,7 @@ export function sampleWildernessTerrainHeight(x: number, z: number): number {
   for (let i = 0; i < WILDERNESS_PATCHES.length; i++) {
     const p = WILDERNESS_PATCHES[i];
     if (x >= p.minX && x < p.maxX && z >= p.minZ && z < p.maxZ) {
-      return sampleGridTriangleHeight(x, z, p.minX, p.minZ, p.step, evalWildernessVertexHeight);
+      return sampleGridTriangleHeight(x, z, p.minX, p.minZ, p.step, wildernessGrids[i]);
     }
   }
   return -2.2;
