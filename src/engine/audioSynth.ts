@@ -571,14 +571,14 @@ class ProceduralSoundEngine {
     bSrc.start(now);
   }
 
-  public playPoliceGunshot(distanceMeters: number): void {
+  public playPoliceGunshot(distanceMeters: number, automatic = false): void {
     const ctx = this.ensureContext();
     if (!ctx || distanceMeters > 120) return;
     const now = ctx.currentTime;
-    if (now - this.lastGunshotAt < 0.065) return;
+    if (!automatic && now - this.lastGunshotAt < 0.065) return;
     this.lastGunshotAt = now;
-    const volume = POLICE_SHOT_VOLUME / (1 + distanceMeters / 18);
-    const duration = 0.16;
+    const volume = POLICE_SHOT_VOLUME * (automatic ? .68 : 1) / (1 + distanceMeters / 18);
+    const duration = automatic ? .067 : .16;
     const source = ctx.createBufferSource();
     source.buffer = this.getSharedWhiteNoiseBuffer(ctx);
     const filter = ctx.createBiquadFilter();

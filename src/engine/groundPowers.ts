@@ -6,7 +6,7 @@ export const TECHNIQUES = {
   Breath: { contacts: [.38], duration: 1.03, range: 7, facing: -1 },
   Claws: { contacts: [.22], duration: .56, range: 5.4, facing: -.26 },
   Frenzy: { contacts: [.15,.31,.47,.63,.8,.98,1.23], duration: 1.58, range: 6, facing: -1 },
-  MG: { contacts: [.035], duration: .105, range: 90, facing: .98 },
+  MG: { contacts: [.008], duration: .04, range: 90, facing: .98 },
   Grenade: { contacts: [.12], duration: .94, range: 54, facing: .96 },
 } as const;
 export type Technique = keyof typeof TECHNIQUES;
@@ -18,17 +18,25 @@ function curve(t: number, start: number, end: number) {
   return x*x*(3-2*x);
 }
 
-/** A driving step, a low reverse cut and a rising finish. Contact is midway
- * through each cross, so the sword, trail and hit test stay in phase. */
+/** Total forward displacement. Apply differences through the normal collision solver. */
+export function swordTravel(age: number) {
+  return 1.05*curve(age, .025, .19) + .34*curve(age, .26, .46) + .56*curve(age, .55, .79);
+}
+
+/** A lunging cut, a low spinning reversal and a rising finish. */
 export function katanaPose(age: number) {
   const [a,b,c] = TECHNIQUES.Katana.contacts;
   const drive = curve(age, 0, a) - curve(age, a, b);
   const low = curve(age, a, b) - curve(age, b+.08, c);
-  const spring = curve(age, b+.12, c) - curve(age, c, c+.18);
-  const land = curve(age, c+.05, c+.16) - curve(age, c+.16, TECHNIQUES.Katana.duration);
+  const spring = Math.max(0, 1 - ((age-c)/.175)**2);
+  const land = curve(age, .87, .94) - curve(age, .94, TECHNIQUES.Katana.duration);
+  const turn = curve(age, .16, .46);
+  const pivot = Math.sin(turn*Math.PI);
   const sweep = (hit: number) => curve(age, hit-.115, hit+.115);
   return {
-    drive, low, spring, land,
+    drive, low, spring, land, pivot, turn,
+    angle: -2*Math.PI*turn - .46*drive + .43*low + .46*spring - .27*land,
+    lift: .79*spring - .15*drive - .24*low - .2*land,
     arc: -1 + 2*(sweep(a) - sweep(b) + sweep(c)),
     pitch: -.72 + 1.13*sweep(a) - .26*sweep(b) + .48*curve(age,b,b+.15) - 1.55*sweep(c),
   };
@@ -39,12 +47,14 @@ export function tidePose(seconds: number) {
   const ease = (start: number, end: number) => curve(seconds, start, end);
   const load = ease(0,.19) - ease(.19,.36);
   const turn = ease(.17,.8);
-  const land = ease(.63,.79) - ease(.79,1.03);
+  const flight = Math.min(1, Math.max(0, (seconds-.21)/.57));
+  const leap = 4*flight*(1-flight);
+  const land = ease(.73,.82) - ease(.82,1.03);
   const extension = ease(.13,.34) - ease(.7,.96);
   return {
-    angle: 2*Math.PI*turn - .58*load + .31*land,
-    lift: .21 * Math.sin(turn*Math.PI) - .18*load - .14*land,
-    load, land, extension, turn,
+    angle: 2*Math.PI*turn - .95*load + .53*land,
+    lift: 1.24*leap - .24*load - .25*land,
+    load, land, extension, turn, leap,
   };
 }
 
@@ -58,7 +68,7 @@ export class GroundPowers {
   constructor(readonly character: GroundCharacter) {}
 
   start(special: boolean): boolean {
-    if (this.move && !(special && this.move === 'MG')) return false;
+    if (this.move && !(special && (this.move === 'MG' || this.move === 'Claws'))) return false;
     this.age = this.nextHit = 0;
     this.hand *= -1;
     this.move = this.character === 'mason' ? special ? 'Grenade' : 'MG'
@@ -68,13 +78,21 @@ export class GroundPowers {
     return true;
   }
 
-  advance(dt: number, hit: (move: Technique, index: number) => void) {
+  advance(dt: number, hit: (move: Technique, index: number) => void, triggerHeld = false) {
     const move = this.move;
     if (!move) return;
     this.age += dt;
     const { contacts, duration } = TECHNIQUES[move];
     while (this.nextHit < contacts.length && this.age >= contacts[this.nextHit]) {
       hit(move, this.nextHit++);
+    }
+    // Keep fractional time between rounds, including frames longer than a firing cycle.
+    if (move === 'MG' && triggerHeld) {
+      while (this.age >= duration + contacts[0]) {
+        this.age -= duration;
+        hit(move, 0);
+      }
+      return;
     }
     if (this.age >= duration) this.move = undefined;
   }
@@ -103,7 +121,7 @@ export const CLAW_LIMIT = 10;
 
 /** Early cuts keep prey within the next swing. */
 export function strikePower(
-  move: Exclude<Technique, 'MG' | 'Grenade'>, index: number, hp: number, distance: number,
+  move: Exclude<Technique, 'MG' | 'Grenade'>, index: number, hp: number,
 ) {
   switch (move) {
     case 'Katana': return { damage: [55, 65, 125][index], push: index === 2 ? 7 : .6, lift: .6 };

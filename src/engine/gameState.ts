@@ -81,6 +81,7 @@ export interface TelemetrySnapshot {
   heldVehicleName: string | null;
   nearbyVehiclePrompt: boolean;
   drivingVehicleName?: string | null;
+  inAPC?: boolean;
   nearbyDriveVehicleName?: string | null;
   interiorTheme?: string | null;
   interiorActionPrompt?: string | null;

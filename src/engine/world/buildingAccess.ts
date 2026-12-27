@@ -4,6 +4,8 @@ export type BuildingUse = 'Apartments' | 'Offices' | 'Hotel' | 'House' | 'Worksh
 
 export interface BuildingAccess {
   use: BuildingUse;
+  /** Horizontal inset of the upper facade above the entrance podium. */
+  setback?: number;
   streetY?: number;
   topY?: number;
   roofX?: number;

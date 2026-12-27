@@ -55,7 +55,7 @@ function forgeKatana() {
   return { grip, steel };
 }
 
-/** Both GLBs are already skinned. The fitted bind poses differ from the avatar's T-pose. */
+/** Each fighter has a fitted bind pose that differs from the avatar's T-pose. */
 export class GroundRig implements PlayerRig {
   readonly root = new THREE.Group();
   readonly modelPivot = new THREE.Group();
@@ -71,6 +71,7 @@ export class GroundRig implements PlayerRig {
   private readonly sword;
   private readonly handRotation = new THREE.Quaternion();
   private readonly angle = new THREE.Euler(0,0,0,'YXZ');
+  private readonly pivotOffset = new THREE.Vector3();
   private stride = 0;
 
   constructor(model: GLTF, readonly powers: GroundPowers) {
@@ -122,6 +123,16 @@ export class GroundRig implements PlayerRig {
     return this.sword?.grip;
   }
 
+  /** Rotate around the hips to keep the feet from swinging the torso off course. */
+  private spin(angle: number, bank: number, pitch: number) {
+    const pivot = this.modelPivot;
+    pivot.position.add(this.pivotOffset.set(0,.94,0).applyQuaternion(pivot.quaternion));
+    pivot.rotateOnWorldAxis(up, angle);
+    pivot.rotateZ(bank);
+    pivot.rotateX(pitch);
+    pivot.position.sub(this.pivotOffset.set(0,.94,0).applyQuaternion(pivot.quaternion));
+  }
+
   animate(dt: number, time: number, speed: number, phase: number, bank: number, lifting: boolean,
     aimPitch = 0, leap?: BuildingLeap) {
     const { move, age } = this.powers;
@@ -135,7 +146,8 @@ export class GroundRig implements PlayerRig {
     poseCalibratedBone(b.rightHand, 0);
     poseCalibratedBone(b.leftHand, 0);
     if (this.rifle) {
-      const kick = move ? Math.max(0, 1 - Math.abs(age - TECHNIQUES[move].contacts[0]) * 16) : 0;
+      const kick = move ? Math.max(0, 1 - Math.abs(age - TECHNIQUES[move].contacts[0]) *
+        (move === 'MG' ? 36 : 16)) : 0;
       const raise = lifting ? 0 : 1 - this.stride * (move ? 0 : .38);
       this.rifle.rotation.set(0, -1.03 * raise, (.79 - aimPitch*.52 + kick*.085)*raise, 'YZX');
       b.spine!.bone.rotateY(-.27 * raise);
@@ -155,7 +167,7 @@ export class GroundRig implements PlayerRig {
       if (move === 'Claws' || move === 'Frenzy') {
         const hits = TECHNIQUES[move].contacts;
         for (let i=0; i<hits.length; i++) {
-          const finish = i === 6;
+          const finish = move === 'Frenzy' && i === hits.length - 1;
           const t = (age-hits[i]) / (move === 'Claws' || finish ? .22 : .15);
           if (Math.abs(t) >= 1) continue;
           const reach = Math.cos(t * Math.PI/2);
@@ -173,7 +185,7 @@ export class GroundRig implements PlayerRig {
           }
         }
         b.head!.bone.rotateX(.14*weight);
-      } else if (leap?.phase === 'wall' || leap?.phase === 'leap') {
+      } else if (leap?.phase === 'wall' || (leap?.phase === 'leap' && !leap.running)) {
         const attached = leap.phase === 'wall';
         const stroke = leap.climbing ? Math.sin(time*12) : .24;
         const stretch = attached ? 2.48 : 1.52 + .61*Math.sin(leap.progress*Math.PI);
@@ -200,36 +212,38 @@ export class GroundRig implements PlayerRig {
     const ready = weight * (1 - Math.abs(arc));
     const twist = tide ? .54*(tide.land-tide.load) : weight * arc;
     if (combo) {
-      const { drive, low, spring, land } = combo;
-      const sink = .6*drive + low + .72*land;
-      this.modelPivot.position.z += .3*drive + .18*low + .47*spring + .23*land;
-      this.modelPivot.position.y += .29*spring - .20*sink;
-      this.modelPivot.position.x += .13*(drive - low);
+      const { drive, low, spring, land, pivot, angle } = combo;
+      this.spin(angle, .37*pivot - .38*spring, .25*drive + .34*low - .21*spring);
+      this.modelPivot.position.z += .12*drive + .08*low + .21*spring + .14*land;
+      this.modelPivot.position.y += combo.lift;
+      this.modelPivot.position.x += .31*(drive - low) + .13*spring;
       b.hips!.bone.rotateY(.31*twist);
-      b.leftUpLeg!.bone.rotateX(-.87*drive - .39*low - 1.19*spring - .51*land);
-      b.leftLeg!.bone.rotateX(.88*drive + .86*low + 1.2*spring + .92*land);
-      b.leftFoot!.bone.rotateX(-.44*(low+land) + .38*spring);
-      b.rightUpLeg!.bone.rotateX(-.77*low + .23*spring - .65*land);
-      b.rightLeg!.bone.rotateX(.6*drive + 1.4*low + .58*spring + .82*land);
+      b.leftUpLeg!.bone.rotateX(-1.22*drive - .76*low - 1.54*spring - .74*land);
+      b.leftUpLeg!.bone.rotateZ(.48*low + .28*spring);
+      b.leftLeg!.bone.rotateX(1.18*drive + 1.2*low + 1.65*spring + 1.25*land);
+      b.leftFoot!.bone.rotateX(-.47*(low+land) + .61*spring);
+      b.rightUpLeg!.bone.rotateX(.34*drive - .93*low + .45*spring - .76*land);
+      b.rightUpLeg!.bone.rotateZ(-.52*pivot - .31*land);
+      b.rightLeg!.bone.rotateX(.41*drive + 1.54*low + .9*spring + 1.11*land);
       b.rightFoot!.bone.rotateX(.21*drive - .65*low + .48*spring);
       b.spineLower!.bone.rotateX(.26*drive + .19*low - .18*spring);
       b.chest!.bone.rotateZ(.19*drive - .23*low + .21*spring);
     }
     if (tide) {
-      const { angle, lift, load, land, extension, turn } = tide;
-      // Turn the visual body independently of the aim, collision capsule and camera.
-      // The supporting leg pushes off first. The trailing knee folds during the turn.
-      this.modelPivot.rotateOnWorldAxis(up, angle);
+      const { angle, lift, load, land, extension, turn, leap } = tide;
+      this.spin(angle, -.89*leap + .22*land, .29*load + .34*leap + .41*land);
       this.modelPivot.position.y += lift;
-      this.modelPivot.position.z += .27*extension - .08*load;
-      this.modelPivot.position.x += .14*Math.sin(angle);
+      this.modelPivot.position.z += .42*extension - .18*load;
+      this.modelPivot.position.x += .36*Math.sin(angle);
       const tuck = Math.sin(turn * Math.PI);
       const brace = land + load;
-      b.leftUpLeg!.bone.rotateX(-.64*brace - .93*tuck);
-      b.leftLeg!.bone.rotateX(1.05*brace + 1.36*tuck);
+      b.leftUpLeg!.bone.rotateX(-.89*brace - 1.38*tuck);
+      b.leftUpLeg!.bone.rotateZ(.49*tuck);
+      b.leftLeg!.bone.rotateX(1.33*brace + 1.66*tuck);
       b.leftFoot!.bone.rotateX(-.42*brace + .44*tuck);
-      b.rightUpLeg!.bone.rotateX(-.56*brace + .24*tuck);
-      b.rightLeg!.bone.rotateX(1.09*brace + .38*tuck);
+      b.rightUpLeg!.bone.rotateX(-.78*brace + .49*tuck);
+      b.rightUpLeg!.bone.rotateZ(-.62*tuck - .28*brace);
+      b.rightLeg!.bone.rotateX(1.38*brace + .49*tuck);
       b.rightFoot!.bone.rotateX(-.54*brace + .57*tuck);
       b.spine!.bone.rotateX(.25*brace + .12*tuck);
       b.chest!.bone.rotateZ(.21*tuck);
@@ -243,6 +257,14 @@ export class GroundRig implements PlayerRig {
     poseCalibratedBone(b.rightForeArm, -.13 - .35 * weight, .16 * ready);
     poseCalibratedBone(b.leftArm, -.14 * swing + .47*ready, .31 * weight, -.12 * twist);
     poseCalibratedBone(b.leftForeArm, .05 * swing);
+    if (combo) {
+      const { drive, low, spring, pivot } = combo;
+      poseCalibratedBone(b.rightArm, -.13 - 1.12*drive - .69*low - 1.74*spring,
+        -.61*pivot + .32*twist, -.47*twist);
+      poseCalibratedBone(b.rightForeArm, -.13 - .76*pivot - .45*spring, .3*ready);
+      poseCalibratedBone(b.leftArm, .67*drive - .52*low + .52*spring, .67*pivot + .48*spring);
+      poseCalibratedBone(b.leftForeArm, -.56*low - .77*drive);
+    }
     if (tide) {
       const reach = tide.extension;
       poseCalibratedBone(b.rightArm, -.28 - .65*reach, -1.01*reach + .45*tide.load);
@@ -251,7 +273,8 @@ export class GroundRig implements PlayerRig {
     }
     if (this.hair) {
       this.hair.rotation.set(.12*Math.sin(time*2.9) + this.stride*(.39 + .1*Math.sin(phase)),
-        .17 * twist - bank * 1.3 - .94*(tide?.extension ?? 0), .07*Math.sin(time*3.4));
+        .17 * twist - bank * 1.3 - .94*(tide?.extension ?? 0) + .88*(combo?.pivot ?? 0),
+        .07*Math.sin(time*3.4) - .37*(tide?.leap ?? 0));
     }
     const { grip, steel } = this.sword;
     grip.visible = !lifting;
@@ -260,7 +283,7 @@ export class GroundRig implements PlayerRig {
     const pitch = lerp(.56 - .39 * this.stride,
       tide ? .45*Math.cos(tide.turn*Math.PI*2) : combo?.pitch ?? 0, weight);
     const yaw = lerp(-.54 - 1.94 * this.stride, tide ? -1.31 : 1.23*arc, weight)
-      + (tide?.angle ?? 0);
+      + (tide?.angle ?? combo?.angle ?? 0);
     this.rightHand.getWorldQuaternion(this.handRotation).invert();
     grip.quaternion.setFromEuler(this.angle.set(pitch, this.root.rotation.y + yaw, weight * 1.3))
       .premultiply(this.handRotation);

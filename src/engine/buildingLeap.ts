@@ -5,6 +5,7 @@ import type { BuildingCollider } from './viceCityWorld';
 interface City {
   buildings: BuildingDirectory;
   interiors: InteriorIndex;
+  getGroundHeightAt?: (x: number, z: number, currentY?: number) => number;
 }
 
 export type LeapPhase = 'leap' | 'wall' | 'roof';
@@ -13,6 +14,15 @@ interface Landing {
   roof: number;
   point: Vector3;
   normal: Vector3;
+  upper?: Landing;
+}
+
+function wallPoint(wall: BuildingCollider, normal: Vector3, x: number, y: number, z: number, inset: number) {
+  const margin = inset + 1.7;
+  const point = new Vector3(x,y,z).addScaledVector(normal, inset-1.12);
+  if (normal.x) point.z = MathUtils.clamp(z, wall.minZ + margin, wall.maxZ - margin);
+  else point.x = MathUtils.clamp(x, wall.minX + margin, wall.maxX - margin);
+  return point;
 }
 
 /** Find the nearest face instead of measuring to building centres. Use the
@@ -36,13 +46,19 @@ function findLanding(city: City, p: Vector3, current?: Landing, yaw = 0): Landin
     const normal = Math.abs(dx) >= Math.abs(dz)
       ? new Vector3(Math.sign(dx),0,0) : new Vector3(0,0,Math.sign(dz));
     const y = Math.min(roof, Math.max(street+6, p.y + Math.min(17, 8+distance*.2)));
-    const point = new Vector3(x,y,z).addScaledVector(normal, -1.12);
     if (current && p.y < current.roof - .1) {
       // A jump out of a wall must clear that wall. Moving into it climbs first.
       if (current.normal.x*dx + current.normal.z*dz > .1) return;
     }
     best = score;
-    landing = {wall,roof,point,normal};
+    const inset = wall.access?.setback ?? 0;
+    if (inset && y < wall.roofY) {
+      // A low approach grabs the podium first. Bound across the terrace on ascent.
+      landing = {wall, roof: wall.roofY, point: wallPoint(wall,normal,x,y,z,0), normal,
+        upper: {wall,roof,normal,point: wallPoint(wall,normal,x,Math.min(roof,wall.roofY+5),z,inset)}};
+    } else {
+      landing = {wall,roof,point: wallPoint(wall,normal,x,y,z,inset),normal};
+    }
   }
   for (let i = -2; i <= 2; i++) {
     for (let j = -2; j <= 2; j++) {
@@ -66,6 +82,12 @@ export class BuildingLeap {
   private duration = 0;
   private height = 0;
   private hold = 0;
+  private runUp = 0;
+  private roofEdge = 0;
+
+  get running() {
+    return this.phase === 'leap' && this.progress < this.runUp;
+  }
 
   stop() {
     this.phase = this.target = undefined;
@@ -75,12 +97,39 @@ export class BuildingLeap {
   launch(city: City, p: Vector3, heading = 0) {
     const next = findLanding(city,p,this.target,heading);
     if (!next) return false;
+    return this.beginArc(city,p,next);
+  }
+
+  private beginArc(city: City, p: Vector3, next: Landing) {
+    const dx = next.point.x-p.x, dz = next.point.z-p.z;
+    const distance = Math.hypot(dx,dz);
+    this.runUp = this.roofEdge = 0;
+    // Scan the approach too. The street can begin a few metres before an overpass.
+    // Query from above so an underground metro ramp cannot hide the deck.
+    if (city.getGroundHeightAt && distance > 4) {
+      for (let i = 0; i < distance - 2; i += 1.5) {
+        const x = p.x + dx*i/distance, z = p.z + dz*i/distance;
+        const deck = city.getGroundHeightAt(x,z,p.y + 40);
+        if (deck <= p.y + 5.5 || city.getGroundHeightAt(x,z,p.y) > p.y + 1) continue;
+        const u = i/distance;
+        const clearance = MathUtils.lerp(p.y,next.point.y,u) + Math.min(18,distance*.23)*4*u*(1-u);
+        if (this.runUp > 0 || clearance < deck + 1) this.runUp = Math.min(.88,(i+4)/distance);
+      }
+    }
+    // Do not descend through the roof when targeting a much shorter building.
+    if (this.phase === 'roof' && this.target && next.point.y < p.y) {
+      const b = this.target.wall;
+      this.roofEdge = MathUtils.clamp(Math.min(
+        dx ? ((dx > 0 ? b.maxX : b.minX)-p.x)/dx : Infinity,
+        dz ? ((dz > 0 ? b.maxZ : b.minZ)-p.z)/dz : Infinity,
+      ), 0, .99);
+    }
     this.target = next;
     this.phase = 'leap';
     this.start.copy(p);
-    this.yaw = Math.atan2(next.point.x-p.x,next.point.z-p.z);
+    this.yaw = Math.atan2(dx,dz);
     const d = next.point.distanceTo(p);
-    this.duration = MathUtils.clamp(d/36,.43,2.1);
+    this.duration = MathUtils.clamp(d/36,.43,2.1) + this.runUp*.46;
     this.height = MathUtils.clamp(d*.23,2,18);
     this.progress = 0;
     return true;
@@ -96,7 +145,9 @@ export class BuildingLeap {
       this.progress = Math.min(1, this.progress + dt/this.duration);
       const u = this.progress;
       p.lerpVectors(this.start,t.point,u);
-      p.y += this.height*4*u*(1-u);
+      const air = Math.max(0,(u-this.runUp)/(1-this.runUp));
+      const drop = Math.max(0,(air-this.roofEdge)/(1-this.roofEdge));
+      p.y = MathUtils.lerp(this.start.y,t.point.y,drop) + this.height*4*air*(1-air);
       if (u >= 1) {
         this.phase = 'wall';
         this.yaw = Math.atan2(t.normal.x,t.normal.z);
@@ -111,10 +162,14 @@ export class BuildingLeap {
         this.climbing = true;
         p.y = Math.min(t.roof, p.y + dt*21);
         if (p.y >= t.roof) {
-          this.phase = 'roof';
-          p.addScaledVector(t.normal,2.34);
-          p.y = t.roof + .03;
-          this.hold = .14;
+          if (t.upper) {
+            this.beginArc(city,p,t.upper);
+          } else {
+            this.phase = 'roof';
+            p.addScaledVector(t.normal,2.34);
+            p.y = t.roof + .03;
+            this.hold = .14;
+          }
         }
       } else if (tryingNext && !jumped) {
         this.hold = .2;

@@ -54,7 +54,7 @@ export function getWalkthroughSteps(
     steps[1] = {
       ...steps[1], title: 'SWAT FIRE SUPPORT',
       chips: [
-        { badge: key('MG', 'LMB'), action: 'Hold for machine gun fire' },
+        { badge: key('MG', 'LMB'), action: 'Hold to fire 25 rounds per second' },
         { badge: key('Grenade', 'RMB'), action: 'Launch an explosive round into a pack' },
         ...steps[1].chips.slice(2),
       ],
@@ -65,8 +65,7 @@ export function getWalkthroughSteps(
       summary: 'Call your SWAT BearCat anywhere and take the wheel immediately.',
       zoneLabel: 'SWAT VEHICLE CONTROLS',
       chips: [
-        { badge: key('APC', 'F'), action: 'Deploy and enter your armored vehicle' },
-        { badge: key('Exit', 'V'), action: 'Return to the street on foot' },
+        { badge: key('APC', 'F'), action: 'Deploy and enter. Press again to exit.' },
       ],
       tip: 'In tight spaces or indoors the APC meets you at the nearest clear spot outside.',
     };

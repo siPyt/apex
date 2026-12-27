@@ -192,6 +192,7 @@ export function buildDistrict(spec: ImportedDistrictSpec, world: DistrictWorld,
     // Keep the lift landing beside the core, clear of roof equipment and masts.
     world.registerCollider({...plot,roofY:spec.streetY+(podium||top),access:{
       use:p.use,streetY:spec.streetY,topY:spec.streetY+top+(market ? 2.12 : 0),roofX:p.x,roofZ:p.z+td*.36,
+      setback:p.setback,
     }});
     roofs.add(x,top-.62,z,tw+.45,.54,td+.45,p.style===0 ? roofMetal : ivory);
     if (p.crown || (spec.asset==='newYork' && p.floors>26)) {

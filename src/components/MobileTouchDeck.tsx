@@ -428,11 +428,19 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
               <button
                 type="button"
                 className="mc-hotbar-slot is-context"
-                {...press(() => engine?.toggleEnterExitVehicle?.(), true)}
+                {...(telemetry.inAPC
+                  ? press(() => engine?.toggleFlight(), true)
+                  : press(() => engine?.toggleEnterExitVehicle?.(), true))}
               >
                 <span className="mc-slot-glyph" aria-hidden="true">↩</span>
-                <span className="mc-slot-label">EXIT</span>
+                <span className="mc-slot-label">{telemetry.inAPC ? 'EXIT APC' : 'EXIT'}</span>
               </button>
+              {telemetry.inAPC && (
+                <span className="mc-hotbar-slot">
+                  <span className="mc-slot-glyph">{telemetry.speedKmh}</span>
+                  <span className="mc-slot-label">KM/H</span>
+                </span>
+              )}
             </>
           ) : (
             <>
@@ -693,6 +701,13 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
               <span className="power-label">TURBO</span>
             </button>
 
+            {telemetry.inAPC && (
+              <button type="button" className="power-slot-btn active-toggle"
+                {...press(() => engine?.toggleFlight(), true)}>
+                <span className="power-key">[F]</span>
+                <span className="power-label">EXIT APC</span>
+              </button>
+            )}
             <button
               type="button"
               className="power-slot-btn active-toggle"

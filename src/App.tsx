@@ -412,7 +412,13 @@ export const App: React.FC = () => {
                 : (telemetry.qualityMode ?? 'high').toUpperCase()}
             </span>
             <span className="hud-hints">
-              {isTouchUi
+              {telemetry.wallTravel
+                ? isTouchUi ? 'Stick forward to leap · Climb to scale the wall · Drop to release'
+                  : '[W] Leap ahead · [↑] Climb · [←/→] Steer · [F] Drop'
+                : telemetry.inAPC
+                ? isTouchUi ? 'Drive with the stick · Tap EXIT APC to get out'
+                  : '[W/A/S/D] Steer · [Space] Drift · [H] Horn · [F] Exit APC'
+                : isTouchUi
                 ? telemetry.interiorActionPrompt
                   ? telemetry.interiorActionPrompt.replace(/^\[Q\]\s*/i, 'USE · ')
                   : telemetry.drivingVehicleName

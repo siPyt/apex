@@ -73,6 +73,32 @@ Add `?engine=three` to the URL to force the Three.js renderer even when a Unity 
 
 ## Three.js fallback renderer (src/engine/)
 
+### Choose a fighter and difficulty
+
+Pick a fighter and a difficulty on the same screen, then press **Start game**.
+Use **New Game** from Pause to change fighters. Hold the primary button to repeat attacks.
+
+| Fighter | Left click / Bolt | Right click / Punch | F / Fly |
+| --- | --- | --- | --- |
+| Apex | Chain lightning | Super punch | Toggle flight |
+| Charlie | Lunge, spinning cut and rising slash | Tide Breathing kills exposed zombies within 7 m | Toggle Rush, then steer normally |
+| Ethan | Alternate claw sweeps, up to 10 targets per swipe | Seven berserker strikes ending in a two-handed smash | Leap to the nearest building or let go |
+| Mason | Machine gun, 25 rounds per second | Launch a grenade from the rifle | Enter or exit the SWAT APC |
+
+On touchscreens, use the named action buttons. With Ethan, hold **W** or push the stick
+forward to leap from building to building. **↑** or **Climb** scales the wall first.
+Hold **↑** through the rooftop to keep going. Steer with the arrow keys or camera.
+Press **F** or **Drop** to let go. If Mason is indoors or space is tight, the APC
+meets him at the nearest clear street location. Tap **Exit APC** to get out.
+
+Charlie combines the Ronin and Indigo models. Ethan uses the slender monster at
+twice the street sprinter's height. Mason uses the LAPD SWAT model at 110% of
+the tallest upright brute's height. The selection screen uses portraits from
+`public/assets/characters/`. Only the selected additional fighter's rig is loaded
+from `public/assets/models/` when the game starts.
+
+### Rendering and controls
+
 The original game: Ocean Drive / downtown blocks, the zombie horde and physics cars (cannon-es). This is the
 renderer Vercel deploys (Vercel never builds the Unity player). APEX wears an
 ear-less black cowl, a skin-tight black muscle-sculpted bodysuit (re-fitted from the Ready Player Me outfit),

@@ -178,7 +178,7 @@ export class GroundEffects {
         const wave = sin(j*1.9+k+time*39);
         const w = sin(PI*u) * .073;
         this.point(v.x + (k%2 ? 1 : -1)*(.25 + .17*wave + u*.5),
-          v.y + (.23+k*.19)*1 + wave*.15, v.z, w*.5, w, 0,
+          v.y + .23+k*.19 + wave*.15, v.z, w*.5, w, 0,
           k%2 ? lilac : deep, ice, 1-u);
       }
     }

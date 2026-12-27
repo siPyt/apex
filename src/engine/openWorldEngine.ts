@@ -99,7 +99,7 @@ import {
   type LoadedGameGLBs,
 } from './glbAssetLoader';
 import { CHARACTERS, characterHints, type Character } from './characters';
-import { CLAW_LIMIT, GroundPowers, TECHNIQUES, inReach, strikePower, type Technique } from './groundPowers';
+import { CLAW_LIMIT, GroundPowers, TECHNIQUES, inReach, strikePower, swordTravel, type Technique } from './groundPowers';
 import { GroundRig } from './groundRig';
 import { GroundEffects } from './groundEffects';
 import { BuildingLeap } from './buildingLeap';
@@ -1026,8 +1026,10 @@ export class ApexOpenWorldEngine {
         this.pendingSpawnQueue.push(() => {
           if (this.powers && fighter) {
             this.hero = new GroundRig(fighter, this.powers);
-            this.groundEffects = new GroundEffects(this.powers, this.reduceMotion);
-            this.hero.root.add(this.groundEffects.mesh);
+            if (this.character !== 'mason') {
+              this.groundEffects = new GroundEffects(this.powers, this.reduceMotion);
+              this.hero.root.add(this.groundEffects.mesh);
+            }
           } else {
             this.hero = buildApexHero(glbs.readyPlayer, glbs.apexTripo);
           }
@@ -1689,7 +1691,11 @@ export class ApexOpenWorldEngine {
   }
 
   public toggleFlight(): void {
-    if (this.paused || this.drivingVehicle) return;
+    if (this.paused) return;
+    if (this.drivingVehicle) {
+      if (this.drivingVehicle === this.bearcat) this.exitDrivenVehicle();
+      return;
+    }
     if (this.character === 'mason') return this.deployBearcat();
     if (this.floor) return;
     if (this.character === 'ethan') {
@@ -2388,6 +2394,7 @@ export class ApexOpenWorldEngine {
     const v = this.drivingVehicle;
     if (!v) return;
     this.drivingVehicle = null;
+    this.telemetryTimer = 1;
     v.playerDriven = false;
     v.body.type = CANNON.Body.DYNAMIC;
     v.body.wakeUp();
@@ -2892,7 +2899,7 @@ export class ApexOpenWorldEngine {
       if (findSegmentObstruction(origin.x, origin.y + 1, origin.z, z.x, z.y + 1, z.z,
         (x, y, z) => !!this.worldEnv.queryBuildingAt(x, z, .07, y), .35)) continue;
       const distance = Math.hypot(dx, dz) || 1;
-      const { damage, push, lift } = strikePower(move, index, z.hp, distance);
+      const { damage, push, lift } = strikePower(move, index, z.hp);
       this.damageZombie(z, damage, new THREE.Vector3(dx/distance * push, lift, dz/distance * push));
       hits++;
       if (move === 'Claws' && hits === CLAW_LIMIT) break;
@@ -2913,7 +2920,7 @@ export class ApexOpenWorldEngine {
     const end = target ? new THREE.Vector3(target.x, target.y + 1.05, target.z)
       : this.camera.position.clone().addScaledVector(aim, grenade ? 45 : TECHNIQUES.MG.range);
     this.spawnSparkBurst(start, 0xffc243, grenade ? 8 : 3);
-    soundFX.playPoliceGunshot(0);
+    soundFX.playPoliceGunshot(0, !grenade);
     if (grenade) {
       const arc = new GrenadeArc(start,end);
       const mesh = new THREE.Mesh(new THREE.SphereGeometry(.114, 9, 6),
@@ -5297,13 +5304,14 @@ export class ApexOpenWorldEngine {
 
     if (this.leap.phase) {
       const climb = this.keys.has('ArrowUp') || this.mobileAscend > 0;
-      const forward = this.keys.has('KeyW') || this.mobileMove.y < -.25;
-      const heading = this.camYaw + Math.PI - moveRight * 1.2;
+      const forward = Math.hypot(moveForward,moveRight) > .25 && !climb;
+      const heading = this.camYaw + Math.PI - (isMoving ? Math.atan2(moveRight,moveForward) : 0);
       this.leap.step(this.worldEnv, this.playerPos, this.playerVel, dt, heading, forward, climb);
       this.playerYaw = this.leap.yaw;
       this.wasGrounded = this.leap.phase === 'roof';
       this.powers?.advance(dt,this.groundHit);
-      this.animateApexRig(dt,false,false,0,0);
+      const run = this.leap.running;
+      this.animateApexRig(dt, run, run, run ? this.playerVel.x : 0, run ? this.playerVel.z : 0);
       this.updateSunShadowTarget();
       this.heroKeyLight.position.copy(this.playerPos).y += 3;
       return;
@@ -5348,6 +5356,11 @@ export class ApexOpenWorldEngine {
 
     const motion = this.flightDelta;
     if (!this.isFlying || this.isSlamming) motion.copy(this.playerVel).multiplyScalar(dt);
+    if (this.powers?.move === 'Katana' && groundedNow && moveForward >= 0) {
+      const step = swordTravel(this.powers.age + dt) - swordTravel(this.powers.age);
+      motion.x += Math.sin(this.playerYaw) * step;
+      motion.z += Math.cos(this.playerYaw) * step;
+    }
     const nextX = THREE.MathUtils.clamp(
       this.playerPos.x + motion.x,
       -WORLD_BOUNDS.clampExtent,
@@ -5555,7 +5568,9 @@ export class ApexOpenWorldEngine {
     }
 
     const liftLocked = this.liftPhase === 'reach' || this.liftPhase === 'press';
-    if (liftLocked || this.powers?.move || (this.punch.active && this.punch.phase < 0.48)) {
+    if (this.powers?.move === 'MG') {
+      this.playerYaw = this.camYaw + Math.PI;
+    } else if (liftLocked || this.powers?.move || (this.punch.active && this.punch.phase < 0.48)) {
       // Hold the facing direction through the lift or strike.
     } else if (this.heldVehicle || this.mouseDown) {
       const aimYaw = Math.atan2(-Math.sin(this.camYaw), -Math.cos(this.camYaw));
@@ -5565,8 +5580,10 @@ export class ApexOpenWorldEngine {
       this.smoothRotatePlayerYaw(moveYaw, dt * 12);
     }
 
-    this.powers?.advance(dt, this.groundHit);
-    this.animateApexRig(dt, isMoving, boostRequested || !!rush, travelX, travelZ);
+    this.powers?.advance(dt, this.groundHit, this.mouseDown || this.mobileFiring);
+    // The sword choreography supplies its own footwork during a lunge.
+    const lunging = this.powers?.move === 'Katana';
+    this.animateApexRig(dt, isMoving, boostRequested || !!rush, lunging ? 0 : travelX, lunging ? 0 : travelZ);
 
     this.updateSunShadowTarget();
     // Position character fill light between camera and APEX so hero & nearby enemies stay 100% clear from every angle!
@@ -9435,6 +9452,7 @@ export class ApexOpenWorldEngine {
       heldVehicleName: this.heldVehicle ? this.heldVehicle.name : null,
       nearbyVehiclePrompt,
       drivingVehicleName: this.drivingVehicle ? this.drivingVehicle.name : null,
+      inAPC: !!this.drivingVehicle && this.drivingVehicle === this.bearcat,
       nearbyDriveVehicleName,
       interiorTheme: this.floor
         ? `${this.floor.site.use} · Floor ${this.floor.level + 1}/${this.floor.site.floors}`
