@@ -5,6 +5,16 @@ const { smoothstep } = MathUtils;
 const duration = 0.4;
 export const CONTACT_PHASE = 0.24;
 
+/** The lifted knee sells the feint. The leg then drives back on the punching
+ * side while the opposite knee stays tucked until the landing. */
+export function jumpingCross(t: number) {
+  const up = smoothstep(t,0,.24) - smoothstep(t,.24,.43);
+  const kick = smoothstep(t,.23,.43) - smoothstep(t,.56,.83);
+  const air = Math.max(0,1-((t-.46)/.30)**2);
+  const land = smoothstep(t,.68,.8) - smoothstep(t,.8,1);
+  return {up,kick,air,land,travel:1.27*smoothstep(t,.16,.59)};
+}
+
 /** The rear hip turns first. Keep the knuckles extended through a slow frame
  * so the player can see the strike that launched the target. */
 export function samplePunch(phase: number) {
@@ -23,14 +33,26 @@ export function samplePunch(phase: number) {
 
 /** Keep the existing attack rate independent of the longer visual recovery. */
 export class SuperPunch {
-  private elapsed = duration;
+  private elapsed = Infinity;
+  private jumping = false;
   hand: 1 | -1 = -1;
 
-  get active() { return this.elapsed < duration; }
-  get phase() { return this.elapsed / duration; }
+  get active() { return this.progress < 1; }
+  get progress() { return Math.min(1,this.elapsed/(this.jumping ? .64 : duration)); }
+  get airborne() { return this.jumping && this.active; }
+  get phase() {
+    const t = this.progress;
+    if (!this.jumping) return t;
+    return t < .43 ? t*CONTACT_PHASE/.43 : CONTACT_PHASE + (t-.43)*(1-CONTACT_PHASE)/.57;
+  }
 
-  start(): boolean {
-    if (this.elapsed + 1e-8 < SUPER_PUNCH_COOLDOWN_SEC) return false;
+  stepDistance(dt: number) {
+    return this.airborne ? jumpingCross((this.elapsed+dt)/.64).travel - jumpingCross(this.progress).travel : 0;
+  }
+
+  start(jumping = false): boolean {
+    if (this.elapsed + 1e-8 < SUPER_PUNCH_COOLDOWN_SEC || this.airborne) return false;
+    this.jumping = jumping;
     this.elapsed = 0;
     this.hand = this.hand === 1 ? -1 : 1;
     return true;
@@ -39,9 +61,9 @@ export class SuperPunch {
   /** Return true exactly once, including when a frame crosses the contact time. */
   advance(dt: number): boolean {
     const before = this.phase;
-    this.elapsed = Math.min(duration, this.elapsed + Math.max(0, dt));
+    this.elapsed += Math.max(0, dt);
     return before < CONTACT_PHASE && this.phase >= CONTACT_PHASE;
   }
 
-  cancel() { this.elapsed = duration; }
+  cancel() { this.elapsed = Infinity; }
 }

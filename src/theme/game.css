@@ -91,6 +91,7 @@ button {
 .aim-reticle[data-hero=ethan] { --sight: #ff7169; }
 .aim-reticle[data-hero=mason] { --sight: #ffd064; }
 .aim-reticle[data-hero=superman] { --sight: #ff7853; }
+.aim-reticle[data-hero=nolyn] { --sight: #ff566d; }
 .aim-reticle[data-hero=mason]::before {
   content: '';
   position: absolute;

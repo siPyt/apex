@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import type { GameControls } from '../engine/gameControls';
+import { STORM_HITS } from '../engine/fighterCombat';
 import { TelemetrySnapshot } from '../engine/gameState';
 import { soundFX } from '../engine/audioSynth';
 import { CHARACTERS, type Character } from '../engine/characters';
@@ -37,11 +38,13 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
 }) => {
   const fighter = CHARACTERS[character];
   const specialLabel = telemetry.wallTravel ? 'DIVE' : telemetry.breathQueued ? 'QUEUED'
-    : character === 'apex' && telemetry.stormHits === 6 ? 'STORM' : fighter.special.toUpperCase();
+    : character === 'apex' && telemetry.stormHits === STORM_HITS ? 'STORM' : fighter.special.toUpperCase();
+  const slamLabel = character !== 'superman' ? 'SLAM' :
+    telemetry.freezeCooldown ? `${telemetry.freezeCooldown.toFixed(1)}s` : 'FREEZE';
   const travelActive = telemetry.isFlying || telemetry.superRunning || telemetry.wallTravel;
   const travelLabel = telemetry.isFlying ? 'LAND' : telemetry.wallTravel
     ? 'DROP' : fighter.travel.toUpperCase();
-  const boostLabel = character === 'apex' ? 'MACH' : 'SPRINT';
+  const boostLabel = character === 'apex' || character === 'superman' ? 'MACH' : 'SPRINT';
   const [stickActive, setStickActive] = useState(false);
   const [localAudioMuted, setLocalAudioMuted] = useState(() => soundFX.muted);
   const audioMuted = controlledMuted ?? localAudioMuted;
@@ -466,7 +469,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
                   {...press(() => engine?.triggerMeteorSlam(), true)}
                 >
                   <span className="mc-slot-glyph" aria-hidden="true">☄</span>
-                  <span className="mc-slot-label">SLAM</span>
+                  <span className="mc-slot-label">{slamLabel}</span>
                 </button>
 
                 <button
@@ -765,7 +768,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
 
               <button type="button" className="power-slot-btn" {...press(() => engine?.triggerMeteorSlam(), true)}>
                 <span className="power-key">[G]</span>
-                <span className="power-label">SLAM</span>
+                <span className="power-label">{slamLabel}</span>
               </button>
 
               <button

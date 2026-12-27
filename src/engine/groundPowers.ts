@@ -8,6 +8,8 @@ export const TECHNIQUES = {
   Frenzy: { contacts: [.15,.31,.47,.63,.8,.98,1.23], duration: 1.58, range: 6, facing: -1 },
   MG: { contacts: [.008], duration: .04, range: 90, facing: .98 },
   Grenade: { contacts: [.12], duration: .94, range: 54, facing: .96 },
+  Drive: { contacts: [.17,.43,.71], duration: .98, range: 3.8, facing: .05 },
+  Blitz: { contacts: [.48], duration: .98, range: 7, facing: -1 },
 } as const;
 export type Technique = keyof typeof TECHNIQUES;
 
@@ -22,6 +24,15 @@ function curve(t: number, start: number, end: number) {
 export function swordTravel(age: number, dash = 0) {
   return dash*curve(age,0,.145) + 1.05*curve(age, .025, .19) +
     .34*curve(age, .26, .46) + .56*curve(age, .55, .79);
+}
+
+export function footballPose(age: number, blitz: boolean) {
+  const load = curve(age,0,.13) - curve(age,.13,.31);
+  const drive = curve(age,.12,.45) - curve(age,.5,.77);
+  const follow = curve(age,.45,.69) - curve(age,.72,.98);
+  const travel = blitz ? 4.9*curve(age,.11,.52) : 1.25*curve(age,0,.21) + .91*curve(age,.31,.74);
+  const cut = blitz ? Math.sin(Math.PI*drive)*.24 : Math.sin(age*11)*.26*drive;
+  return {load,drive,follow,travel,cut};
 }
 
 /** A lunging cut, a low spinning reversal and a rising finish. */
@@ -71,12 +82,13 @@ export class GroundPowers {
   constructor(readonly character: GroundCharacter) {}
 
   start(special: boolean): boolean {
-    if (this.move && !(special && (this.move === 'MG' || this.move === 'Claws'))) return false;
+    if (this.move && !(special && (this.move === 'MG' || this.move === 'Claws' || this.move === 'Drive'))) return false;
     this.age = this.nextHit = 0;
     this.dash = 0;
     this.breathQueued = false;
     this.hand *= -1;
     this.move = this.character === 'mason' ? special ? 'Grenade' : 'MG'
+      : this.character === 'nolyn' ? special ? 'Blitz' : 'Drive'
       : this.character === 'charlie'
       ? special ? 'Breath' : 'Katana'
       : special ? 'Frenzy' : 'Claws';
@@ -118,7 +130,7 @@ export class GroundPowers {
 
   get speed() {
     if (!this.running || this.move) return 0;
-    return this.character === 'charlie' ? RUSH_SPEED : 0;
+    return this.character === 'charlie' ? RUSH_SPEED : this.character === 'nolyn' ? 56 : 0;
   }
 }
 
@@ -141,6 +153,8 @@ export function strikePower(
     case 'Katana': return { damage: [55, 65, 125][index], push: index === 2 ? 7 : .6, lift: .6 };
     case 'Breath': return { damage: hp, push: 10, lift: 4 };
     case 'Claws': return { damage: 170, push: 9, lift: 3 };
+    case 'Drive': return { damage: index === 2 ? 170 : 77, push: index === 2 ? 17 : 2, lift: 1 };
+    case 'Blitz': return { damage: hp, push: 27, lift: 9 };
     case 'Frenzy': return index === TECHNIQUES.Frenzy.contacts.length-1
       ? { damage: hp, push: 14, lift: 5 }
       : { damage: 85, push: .6, lift: .3 };

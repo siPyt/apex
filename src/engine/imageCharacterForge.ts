@@ -4,6 +4,7 @@ import { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { ZombieArchetype } from './combatMath';
 import { APEX_SCULPT_NODE, fitApexGeometry } from './apexSculpt';
+import { flightSuit } from './fighterUniforms';
 import { createApexMaterial } from './apexMaterials';
 import { createCapeMaterial } from './apexCape';
 
@@ -4265,6 +4266,7 @@ function mountApexSculpt(
   source: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>,
   model: THREE.Object3D,
   rig: THREE.Skeleton,
+  superman = false,
 ): void {
   const forward = new THREE.Vector3(0, 0, 1);
   for (const side of ['Left', 'Right']) {
@@ -4284,9 +4286,9 @@ function mountApexSculpt(
   model.updateMatrixWorld(true);
   const mesh = new THREE.SkinnedMesh(
     fitApexGeometry(source.geometry, rig.bones),
-    createApexMaterial(source.material),
+    superman ? flightSuit(source.material) : createApexMaterial(source.material),
   );
-  mesh.name = 'Apex';
+  mesh.name = superman ? 'Superman' : 'Apex';
   mesh.castShadow = mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   mesh.userData.tripoHuman = true;
@@ -4297,6 +4299,7 @@ function mountApexSculpt(
 export function buildApexHero(
   readyPlayerGltf: GLTF,
   tripoGltf?: GLTF | null,
+  superman = false,
 ): ApexHeroRig {
   const root = new THREE.Group();
 
@@ -4473,7 +4476,7 @@ export function buildApexHero(
     const source = tripoGltf.scene.getObjectByName(APEX_SCULPT_NODE);
     if (source instanceof THREE.Mesh && source.geometry.index &&
         source.material instanceof THREE.MeshStandardMaterial) {
-      mountApexSculpt(source, cloned, headSkinMesh.skeleton);
+      mountApexSculpt(source, cloned, headSkinMesh.skeleton,superman);
       usingCustomTripoMesh = true;
     } else {
       usingCustomTripoMesh = mountTripoGlbOnApexSkeleton(
@@ -4871,7 +4874,10 @@ export function buildApexHero(
 
   const capeMesh = new THREE.Mesh(
     capeGeo,
-    createCapeMaterial(carbonNorm),
+    superman ? new THREE.MeshPhysicalMaterial({
+      name:'Crimson cape', color:0xd00b20, sheen:.48, sheenColor:0xff5454,
+      roughness:.72, normalMap:carbonNorm, normalScale:new THREE.Vector2(.12,.12), side:THREE.DoubleSide,
+    }) : createCapeMaterial(carbonNorm),
   );
   if (posAttr instanceof THREE.BufferAttribute) posAttr.setUsage(THREE.DynamicDrawUsage);
   capeMesh.frustumCulled = false;

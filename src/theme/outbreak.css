@@ -26,7 +26,7 @@
 .fighter-choices {
   grid-area: fighters;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: clamp(5px, 1vw, 14px);
 }
 .fighter-choices button {
@@ -46,6 +46,8 @@
 .fighter-choices [data-fighter=charlie] { --accent: #b6a3ff; }
 .fighter-choices [data-fighter=ethan] { --accent: #ff7969; }
 .fighter-choices [data-fighter=mason] { --accent: #fdce78; }
+.fighter-choices [data-fighter=superman] { --accent: #6daeff; }
+.fighter-choices [data-fighter=nolyn] { --accent: #ff6677; }
 .fighter-choices button:is(:hover, [aria-pressed=true]) { border-color: var(--accent); }
 .fighter-choices [aria-pressed=true] {
   background: linear-gradient(100deg,color-mix(in srgb,var(--accent) 24%,#081320),#0c1a2c);
@@ -58,7 +60,7 @@
   object-fit: cover;
   mask-image: linear-gradient(to right,black 76%,transparent);
 }
-.fighter-choices b { font: 600 29px/1 var(--font-display); text-transform: uppercase; }
+.fighter-choices b { font: 600 clamp(16px,1.85vw,23px)/1 var(--font-display); text-transform: uppercase; }
 .fighter-choices small {
   display: block;
   margin-top: 4px;
@@ -228,4 +230,23 @@ ion-app[data-device-mode=phone] .hud-corner-strip .outbreak-hud { font-size: 9px
   .fighter-choices img { width: 100%; height: 60px; mask-image: none; }
   .outbreak-title, .outbreak-footer { flex-wrap: wrap; }
   .outbreak-footer .start-run { min-width: 135px; }
+}
+@media (min-width:451px) {
+  .fighter-choices { gap: clamp(3px,.6vw,9px); }
+  .fighter-choices button { padding-right: 3px; gap: 3px; }
+  .fighter-choices b { font-size: clamp(14px,1.96vw,22px); }
+  .fighter-choices img { width: 35%; object-position: 47% 40%; }
+  .fighter-choices small { font-size: 10px; }
+}
+@media (max-width: 999px) {
+  .fighter-choices small { display: none; }
+  .fighter-choices button { padding: 0; gap: 1px; }
+  .fighter-choices img { width: 35%; height: 46px; }
+}
+@media (max-width: 720px) {
+  .fighter-choices [data-fighter=superman] b { font-size: 12px; }
+}
+@media (max-width: 540px) {
+  .fighter-choices { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .fighter-choices button { flex-direction: row; }
 }

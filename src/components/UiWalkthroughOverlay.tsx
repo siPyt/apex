@@ -53,6 +53,34 @@ export function getWalkthroughSteps(
   const swordswoman = character === 'charlie';
   const key = (label: string, control: string) =>
     (touch ? label : `[${control}] ${label}`).toUpperCase();
+  if (character === 'superman') {
+    steps[1] = {
+      ...steps[1],title:'HEAT AND ICE', summary:'Aim with the camera. Freeze a group, then shatter the ice with heat vision.',
+      chips:[
+        {badge:key('Heat','LMB'),action:'Hold for twin heat beams'},
+        {badge:key('Punch','RMB'),action:'Leap forward into a jumping cross'},
+        {badge:key('Lift','E'),action:'Lift a vehicle and throw it'},
+        {badge:key('Freeze','G'),action:'Freeze enemies ahead for four seconds'},
+      ],
+      tip:'Use freeze breath again after 2.5 seconds. Walls block both powers.',
+    };
+    steps[2] = {...steps[2],tip:touch ? 'Hold MACH to sprint or fly faster. Drag on HEAT to aim while firing.'
+      : 'Hold Shift to sprint or fly faster. Press F to switch between running and flying.'};
+    return steps;
+  }
+  if (character === 'nolyn') {
+    steps[1] = {...steps[1],title:'SHOULDER DRIVE',summary:'Lower your shoulder, cut past the front line and drive through the pack.',
+      chips:[
+        {badge:key(primary,'LMB'),action:'Three alternating power hits'},
+        {badge:key(special,'RMB'),action:'Burst forward and launch nearby zombies'},
+        ...steps[1].chips.slice(2),
+      ],tip:'Blitz can interrupt a shoulder drive.'};
+    steps[2] = {...steps[2],id:'ground-travel',title:'SUPER SPEED',
+      summary:'Turn on Rush to sprint into open space.',
+      chips:[{badge:key('Rush','F'),action:'Toggle super speed'},{badge:key('Jump','Space'),action:'Jump or vault low walls'}],
+      tip:'Brake before attacking to stay close to your target.'};
+    return steps;
+  }
   if (character === 'mason') {
     steps[1] = {
       ...steps[1], title: 'SWAT FIRE SUPPORT',

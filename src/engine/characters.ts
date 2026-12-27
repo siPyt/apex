@@ -15,12 +15,21 @@ export const CHARACTERS = {
     name: 'Mason', primary: 'MG', special: 'Grenade', travel: 'APC',
     summary: 'Machine gun · Grenade launcher · SWAT APC', glyph: '⌖',
   },
+  superman: {
+    name: 'Superman', primary: 'Heat', special: 'Punch', travel: 'Fly',
+    summary: 'Heat vision · Jumping punch · Freeze breath', glyph: '◎',
+  },
+  nolyn: {
+    name: 'Nolyn', primary: 'Shove', special: 'Blitz', travel: 'Rush',
+    summary: 'Shoulder drive · Blitz · Super speed', glyph: '99',
+  },
 } as const;
 
 export type Character = keyof typeof CHARACTERS;
-export type GroundCharacter = Exclude<Character, 'apex'>;
+export type GroundCharacter = Exclude<Character, 'apex' | 'superman'>;
 
 export function characterHints(id: Character) {
   const { primary, special, travel } = CHARACTERS[id];
-  return `[LMB] ${primary} · [RMB] ${special} · [E] Lift · [F] ${travel}`;
+  return `[LMB] ${primary} · [RMB] ${special} · [E] Lift · [F] ${travel}` +
+    (id === 'superman' ? ' · [G] Freeze' : '');
 }

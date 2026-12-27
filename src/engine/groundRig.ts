@@ -3,8 +3,9 @@ import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
   APEX_HEIGHT_METERS, calibrateHumanSkeleton, playerShadow, poseCalibratedBone, type PlayerRig,
 } from './imageCharacterForge';
-import { TECHNIQUES, katanaPose, tidePose, type GroundPowers } from './groundPowers';
+import { TECHNIQUES, footballPose, katanaPose, tidePose, type GroundPowers } from './groundPowers';
 import type { BuildingLeap } from './buildingLeap';
+import { footballJersey } from './fighterUniforms';
 
 const { smoothstep, lerp, damp } = THREE.MathUtils;
 const up = new THREE.Vector3(0,1,0);
@@ -77,7 +78,8 @@ export class GroundRig implements PlayerRig {
   constructor(model: GLTF, readonly powers: GroundPowers) {
     const charlie = powers.character === 'charlie';
     this.rifle = model.scene.getObjectByName('Rifle');
-    this.heightMeters = charlie ? 1.778 : this.rifle ? APEX_HEIGHT_METERS : 3.2;
+    const nolyn = powers.character === 'nolyn';
+    this.heightMeters = charlie ? 1.778 : this.rifle ? APEX_HEIGHT_METERS : nolyn ? 1.96 : 3.2;
     if (this.rifle) {
       // Fit the complete bind pose, including the helmet and rifle, before solving foot placement.
       const bounds = new THREE.Box3().setFromObject(model.scene);
@@ -88,7 +90,7 @@ export class GroundRig implements PlayerRig {
     this.leftHand = this.bones.leftHand!.bone;
     this.auraLight = new THREE.PointLight(charlie ? 0x4defff : this.rifle ? 0xffad42 : 0xff173b, .22, 8, 1.8);
     this.auraLight.position.set(0, this.heightMeters * .68, .86);
-    this.contactShadow.scale.setScalar(charlie ? .84 : this.rifle ? 1 : 1.6);
+    this.contactShadow.scale.setScalar(charlie ? .84 : this.rifle || nolyn ? 1 : 1.6);
     this.modelPivot.add(model.scene);
     if (this.rifle) {
       this.muzzle.position.set(.54, -.55, .12);
@@ -97,6 +99,7 @@ export class GroundRig implements PlayerRig {
     this.root.add(this.modelPivot, this.auraLight, this.contactShadow);
     model.scene.traverse(obj => {
       if (obj instanceof THREE.SkinnedMesh) {
+        if (nolyn) footballJersey(obj.material);
         obj.castShadow = obj.receiveShadow = true;
         obj.frustumCulled = false;
       }
@@ -160,6 +163,35 @@ export class GroundRig implements PlayerRig {
       b.chest!.bone.rotateX(-.07 * kick);
       poseCalibratedBone(b.leftArm, -.25*raise);
       poseCalibratedBone(b.rightArm, -.1*raise);
+      return;
+    }
+    if (this.powers.character === 'nolyn') {
+      if (lifting) return;
+      const blitz = move === 'Blitz';
+      const {load,drive,follow,cut} = footballPose(age,blitz);
+      const side = this.powers.hand;
+      const attack = drive * weight;
+      const brace = weight*(load + follow*.64);
+      const reach = weight*(blitz ? follow : Math.sin(age*11)*.92);
+      const turn = side*(reach*.56 - brace*.32);
+      this.spin(turn,side*cut*weight,.37*attack);
+      this.modelPivot.position.x += side*cut*weight;
+      this.modelPivot.position.y -= .2*brace + .095*attack;
+      b.spineLower!.bone.rotateX(.13 + .14*this.stride + .21*brace);
+      b.chest!.bone.rotateY(turn*.59+.19*swing);
+      b.head!.bone.rotateY(-turn*.84);
+      b.head!.bone.rotateX(-.13-.26*attack);
+      for (const s of [-1,1]) {
+        const right = s>0;
+        const punch = Math.max(0,reach*s*side);
+        const lead = s === side ? 1 : -1;
+        poseCalibratedBone(right ? b.rightArm : b.leftArm,
+          -.25+s*swing*.83-1.22*punch-.48*attack, -s*(.16+.31*attack),-.27*s*attack);
+        poseCalibratedBone(right ? b.rightForeArm : b.leftForeArm,
+          -.46-.82*this.stride-.66*attack+.57*punch);
+        (right ? b.rightUpLeg : b.leftUpLeg)!.bone.rotateX(-.65*brace-lead*.63*attack);
+        (right ? b.rightLeg : b.leftLeg)!.bone.rotateX(1.01*brace+.5*attack);
+      }
       return;
     }
     if (!this.sword) {
