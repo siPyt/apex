@@ -89,6 +89,11 @@ export class BuildingLeap {
     return this.phase === 'leap' && this.progress < this.runUp;
   }
 
+  escapeYaw() {
+    if (!this.target || this.phase === 'leap') return this.yaw;
+    return Math.atan2(-this.target.normal.x,-this.target.normal.z);
+  }
+
   stop() {
     this.phase = this.target = undefined;
     this.climbing = false;

@@ -1383,6 +1383,7 @@ export function spawnSwatBearcatVehicle(
     sharedSwatStrobeBracketMat!,
   );
   turretRing.position.set(0, roofY + 0.11, -0.38);
+  turretRing.name = 'BearCat hatch';
   const turretShield = new THREE.Mesh(
     new THREE.BoxGeometry(0.76, 0.34, 0.08),
     paintMat,

@@ -74,6 +74,7 @@ button {
 
 /* Center Aim Reticle */
 .aim-reticle {
+  --sight: #73efff;
   position: fixed;
   top: 50%;
   left: 50%;
@@ -82,15 +83,45 @@ button {
   transform: translate(-50%, -50%);
   z-index: 5;
   pointer-events: none;
-  border: 1.5px solid rgba(255, 214, 92, 0.75);
+  border: 1.5px solid var(--sight);
   border-radius: 50%;
-  box-shadow: 0 0 12px rgba(255, 190, 40, 0.45);
+  box-shadow: 0 0 6px #03192c9e, inset 0 0 3px #03192c9e;
 }
+.aim-reticle[data-hero=charlie] { --sight: #d7baff; }
+.aim-reticle[data-hero=ethan] { --sight: #ff7169; }
+.aim-reticle[data-hero=mason] { --sight: #ffd064; }
+.aim-reticle[data-hero=superman] { --sight: #ff7853; }
+.aim-reticle[data-hero=mason]::before {
+  content: '';
+  position: absolute;
+  inset: -6px;
+  background: repeating-conic-gradient(from -2deg, var(--sight) 0 4deg, transparent 4deg 90deg);
+  mask-image: radial-gradient(circle, transparent 6px, black 7px);
+}
+.combat-prompt, .storm-charge {
+  position: absolute;
+  bottom: calc(100% + 19px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 2px;
+  background: #04101ecf;
+  padding: 4px 7px;
+  border-radius: 4px;
+  font: 800 10px var(--font-hud);
+  letter-spacing: .08em;
+  color: var(--sight);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.storm-charge { bottom: calc(100% + 8px); padding: 2px; }
+.storm-charge i { width: 6px; height: 3px; background: #58768b; }
+.storm-charge [data-lit=true] { background: var(--sight); box-shadow: 0 0 5px #8eeaff; }
 
 .combat-contact {
   position: absolute;
   inset: -6px;
-  color: #c2faff;
+  color: var(--sight);
   text-shadow: 0 1px 3px #061122, 0 0 5px #021724;
   animation: contact-feedback 540ms ease-out both;
 }
@@ -127,7 +158,7 @@ button {
   left: 50%;
   width: 4px;
   height: 4px;
-  background: var(--vice-cyan);
+  background: var(--sight);
   border-radius: 50%;
   transform: translate(-50%, -50%);
 }

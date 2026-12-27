@@ -44,7 +44,10 @@ export function getWalkthroughSteps(
   deviceMode: WalkthroughDeviceMode, character: Character = 'apex',
 ): readonly WalkthroughStepSpec[] {
   const steps = baseSteps(deviceMode);
-  if (character === 'apex') return steps;
+  if (character === 'apex') {
+    steps[1] = { ...steps[1], tip: 'Land six lightning hits to charge Storm Punch. Connect a punch to arc lightning into up to eight more zombies.' };
+    return steps;
+  }
   const touch = deviceMode !== 'desktop';
   const { name, primary, special, travel } = CHARACTERS[character];
   const swordswoman = character === 'charlie';
@@ -66,6 +69,7 @@ export function getWalkthroughSteps(
       zoneLabel: 'SWAT VEHICLE CONTROLS',
       chips: [
         { badge: key('APC', 'F'), action: 'Deploy and enter. Press again to exit.' },
+        { badge: key('MG', 'LMB'), action: 'Aim with the camera and fire the roof gun while driving' },
       ],
       tip: 'In tight spaces or indoors the APC meets you at the nearest clear spot outside.',
     };
@@ -80,8 +84,8 @@ export function getWalkthroughSteps(
         ? 'Kill every exposed zombie within 7 m' : 'Seven rapid strikes with both hands' },
       ...steps[1].chips.slice(2),
     ],
-    tip: swordswoman ? 'Hold Katana to repeat the combo. Use Breath when surrounded.'
-      : 'Hold Claws to alternate hands. Use Frenzy when surrounded.',
+    tip: swordswoman ? 'Use Katana during Rush to dash to a target. Tap Breath during the combo to queue the spinning finish.'
+      : 'Hold Claws to alternate hands. Use Frenzy during a leap or climb to dive into the attack.',
   };
   steps[2] = {
     ...steps[2], id: 'ground-travel', title: swordswoman ? 'SUPER SPEED' : 'BUILDING LEAPS',

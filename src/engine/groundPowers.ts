@@ -19,8 +19,9 @@ function curve(t: number, start: number, end: number) {
 }
 
 /** Total forward displacement. Apply differences through the normal collision solver. */
-export function swordTravel(age: number) {
-  return 1.05*curve(age, .025, .19) + .34*curve(age, .26, .46) + .56*curve(age, .55, .79);
+export function swordTravel(age: number, dash = 0) {
+  return dash*curve(age,0,.145) + 1.05*curve(age, .025, .19) +
+    .34*curve(age, .26, .46) + .56*curve(age, .55, .79);
 }
 
 /** A lunging cut, a low spinning reversal and a rising finish. */
@@ -62,6 +63,8 @@ export class GroundPowers {
   move?: Technique;
   age = 0;
   running = false;
+  dash = 0;
+  breathQueued = false;
   hand = -1;
   private nextHit = 0;
 
@@ -70,12 +73,18 @@ export class GroundPowers {
   start(special: boolean): boolean {
     if (this.move && !(special && (this.move === 'MG' || this.move === 'Claws'))) return false;
     this.age = this.nextHit = 0;
+    this.dash = 0;
+    this.breathQueued = false;
     this.hand *= -1;
     this.move = this.character === 'mason' ? special ? 'Grenade' : 'MG'
       : this.character === 'charlie'
       ? special ? 'Breath' : 'Katana'
       : special ? 'Frenzy' : 'Claws';
     return true;
+  }
+
+  queueBreath() {
+    if (this.move === 'Katana') this.breathQueued = true;
   }
 
   advance(dt: number, hit: (move: Technique, index: number) => void, triggerHeld = false) {
@@ -94,11 +103,16 @@ export class GroundPowers {
       }
       return;
     }
-    if (this.age >= duration) this.move = undefined;
+    if (this.age >= duration) {
+      this.move = undefined;
+      if (this.breathQueued) return this.start(true);
+    }
   }
 
   cancel() {
     this.move = undefined;
+    this.breathQueued = false;
+    this.dash = 0;
     this.running = false;
   }
 

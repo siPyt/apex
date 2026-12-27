@@ -36,6 +36,8 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
   isMobilePhone = false,
 }) => {
   const fighter = CHARACTERS[character];
+  const specialLabel = telemetry.wallTravel ? 'DIVE' : telemetry.breathQueued ? 'QUEUED'
+    : character === 'apex' && telemetry.stormHits === 6 ? 'STORM' : fighter.special.toUpperCase();
   const travelActive = telemetry.isFlying || telemetry.superRunning || telemetry.wallTravel;
   const travelLabel = telemetry.isFlying ? 'LAND' : telemetry.wallTravel
     ? 'DROP' : fighter.travel.toUpperCase();
@@ -520,6 +522,14 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
         {/* Minecraft-Style Minimal Semi-Transparent Floating Right-Thumb Circles (No Container Box) */}
         <div className="mc-phone-right-pad" onContextMenu={(e) => e.preventDefault()}>
           {isDriving ? (
+            <>
+            {telemetry.inAPC && (
+              <button type="button" className="mc-circle-btn mc-btn-primary mc-pos-bolt"
+                {...hold('bolt', (on) => engine?.setMobileFiring(on), true)}>
+                <span className="mc-circle-glyph" aria-hidden="true">{fighter.glyph}</span>
+                <span className="mc-circle-label">MG</span>
+              </button>
+            )}
             <button
               type="button"
               className="mc-circle-btn mc-btn-primary mc-pos-drift"
@@ -527,6 +537,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
             >
               <span className="mc-circle-label">DRIFT</span>
             </button>
+            </>
           ) : (
             <>
               {!telemetry.floorMap && (<>
@@ -544,7 +555,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
                   className="mc-circle-btn mc-pos-punch"
                   {...press(() => engine?.triggerPunch?.(), true)}
                 >
-                  <span className="mc-circle-label">{fighter.special.toUpperCase()}</span>
+                  <span className="mc-circle-label">{specialLabel}</span>
                 </button>
               </>)}
 
@@ -674,6 +685,13 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
       <div className="power-bar-dock" onContextMenu={(e) => e.preventDefault()}>
         {isDriving ? (
           <>
+            {telemetry.inAPC && (
+              <button type="button" className="power-slot-btn"
+                {...hold('bolt', (on) => engine?.setMobileFiring(on), true)}>
+                <span className="power-key">LMB</span>
+                <span className="power-label">MG</span>
+              </button>
+            )}
             <button
               type="button"
               className="power-slot-btn"
@@ -731,7 +749,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
                 {...press(() => engine?.triggerPunch?.(), true)}
               >
                 <span className="power-key">RMB</span>
-                <span className="power-label">{fighter.special.toUpperCase()}</span>
+                <span className="power-label">{specialLabel}</span>
               </button>
 
               <button

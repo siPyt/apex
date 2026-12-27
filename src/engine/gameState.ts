@@ -61,7 +61,7 @@ export interface DispatchStatus {
 
 export interface CombatImpact {
   id: number;
-  move: 'Punch' | 'Bolt' | 'Slam' | 'Car' | Technique;
+  move: 'Punch' | 'Storm Punch' | 'Bolt' | 'Slam' | 'Car' | Technique;
   hits: number;
 }
 
@@ -73,6 +73,9 @@ export interface TelemetrySnapshot {
   isLoadingAssets: boolean;
   isFlying: boolean;
   superRunning?: boolean;
+  stormHits?: number;
+  breathQueued?: boolean;
+  frenzyDive?: boolean;
   wallTravel?: boolean;
   travelHint?: string;
   isBoosting: boolean;

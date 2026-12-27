@@ -19,6 +19,7 @@ import type { GameControls } from './engine/gameControls';
 import type { QualityMode } from './engine/qualityGovernor';
 import { DifficultyMenu, OutbreakHud, type Run } from './components/DifficultyMenu';
 import { CHARACTERS, characterHints } from './engine/characters';
+import { CombatReticle } from './components/CombatReticle';
 import { MobileTouchDeck } from './components/MobileTouchDeck';
 import { LeonidaMinimap } from './components/LeonidaMinimap';
 import { GameLoadingScreen } from './components/GameLoadingScreen';
@@ -375,14 +376,7 @@ export const App: React.FC = () => {
             <div className="damage-vignette" style={{ opacity: dmgOpacity }} />
           )}
           {loadState.ready && !telemetry.floorMap && (
-            <div className="aim-reticle" aria-hidden="true">
-              {telemetry.travelHint && <span className="combat-contact">{telemetry.travelHint}</span>}
-              {telemetry.impact && (
-                <span key={telemetry.impact.id} className="combat-contact">
-                  <span>{telemetry.impact.move}{telemetry.impact.hits > 1 && ` \u00d7${telemetry.impact.hits}`}</span>
-                </span>
-              )}
-            </div>
+            <CombatReticle character={character} telemetry={telemetry} />
           )}
           {loadState.ready && (
           <div className="hud-corner-strip">
@@ -413,11 +407,11 @@ export const App: React.FC = () => {
             </span>
             <span className="hud-hints">
               {telemetry.wallTravel
-                ? isTouchUi ? 'Stick forward to leap · Climb to scale the wall · Drop to release'
-                  : '[W] Leap ahead · [↑] Climb · [←/→] Steer · [F] Drop'
+                ? isTouchUi ? 'Stick forward to leap · Climb to scale the wall · Dive into Frenzy'
+                  : '[W] Leap · [↑] Climb · [←/→] Steer · [RMB] Dive · [F] Drop'
                 : telemetry.inAPC
-                ? isTouchUi ? 'Drive with the stick · Tap EXIT APC to get out'
-                  : '[W/A/S/D] Steer · [Space] Drift · [H] Horn · [F] Exit APC'
+                ? isTouchUi ? 'Drive with the stick · Hold MG and drag to aim · Tap EXIT APC to get out'
+                  : '[W/A/S/D] Steer · [LMB] Roof gun · [Space] Drift · [H] Horn · [F] Exit APC'
                 : isTouchUi
                 ? telemetry.interiorActionPrompt
                   ? telemetry.interiorActionPrompt.replace(/^\[Q\]\s*/i, 'USE · ')
