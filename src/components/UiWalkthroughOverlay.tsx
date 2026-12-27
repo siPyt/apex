@@ -58,7 +58,7 @@ export function getWalkthroughSteps(
       ...steps[1],title:'HEAT AND ICE', summary:'Aim with the camera. Freeze a group, then shatter the ice with heat vision.',
       chips:[
         {badge:key('Heat','LMB'),action:'Hold for twin heat beams'},
-        {badge:key('Punch','RMB'),action:'Leap into a punch that launches up to 10 zombies'},
+        {badge:key('Punch','RMB'),action:'Punch through up to 10 zombies in a wide arc'},
         {badge:key('Lift','E'),action:'Lift a vehicle and throw it'},
         {badge:key('Freeze','G'),action:'Freeze enemies ahead for four seconds'},
       ],
@@ -72,7 +72,7 @@ export function getWalkthroughSteps(
   if (character === 'nolyn') {
     steps[1] = {...steps[1],title:'VIOLET SABER',summary:'Plant your feet for three heavy cuts or lower your shoulder and charge the pack.',
       chips:[
-        {badge:key(primary,'LMB'),action:'Swing through three alternating saber cuts'},
+        {badge:key(primary,'LMB'),action:'Slice zombies in half with one saber hit'},
         {badge:key(special,'RMB'),action:'Charge into a rising sweep that launches nearby zombies'},
         ...steps[1].chips.slice(2),
       ],tip:'The blade extends during attacks and retracts when you stop.'};

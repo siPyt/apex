@@ -17,7 +17,7 @@ export const CHARACTERS = {
   },
   superman: {
     name: 'Superman', primary: 'Heat', special: 'Punch', travel: 'Fly',
-    summary: 'Heat vision · Jumping punch · Freeze breath', glyph: '◎',
+    summary: 'Heat vision · Power punch · Freeze breath', glyph: '◎',
   },
   nolyn: {
     name: 'Nolyn', primary: 'Saber', special: 'Blitz', travel: 'Push',

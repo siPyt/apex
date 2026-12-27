@@ -299,6 +299,7 @@ export function findSegmentObstruction(
   return null;
 }
 
+export const SUPERMAN_PUNCH_RANGE = 8.5;
 export const SUPER_PUNCH_RANGE_METERS = 5.8;
 export const SUPER_PUNCH_OMNI_RANGE_METERS = 3.2;
 export const SUPER_PUNCH_LAUNCH_SPEED = 84;
@@ -315,8 +316,8 @@ export const ZOMBIE_FLIGHT_GRAVITY = 28;
 
 /**
  * Checks whether a zombie offset `(dx, dy, dz)` from the hero falls inside super-punch range.
- * Very close targets within `SUPER_PUNCH_OMNI_RANGE_METERS` connect from any angle; farther
- * targets out to `SUPER_PUNCH_RANGE_METERS` must lie in the hero's forward punch hemisphere.
+ * Superman catches enemies all around at close range, then in a wider forward arc.
+ * The vertical limit still keeps the punch on the same floor.
  */
 export function isZombieWithinPunchReach(
   dx: number,
@@ -324,14 +325,16 @@ export function isZombieWithinPunchReach(
   dz: number,
   fwdX: number,
   fwdZ: number,
+  character: Character = 'apex',
 ): boolean {
+  const wide = character === 'superman';
   if (Math.abs(dy) > 3.2) return false;
   const horizDist = Math.hypot(dx, dz);
-  if (horizDist > SUPER_PUNCH_RANGE_METERS) return false;
-  if (horizDist <= SUPER_PUNCH_OMNI_RANGE_METERS) return true;
+  if (horizDist > (wide ? SUPERMAN_PUNCH_RANGE : SUPER_PUNCH_RANGE_METERS)) return false;
+  if (horizDist <= (wide ? 5.8 : SUPER_PUNCH_OMNI_RANGE_METERS)) return true;
   const fwdLen = Math.hypot(fwdX, fwdZ) || 1;
   const dot = (dx * (fwdX / fwdLen) + dz * (fwdZ / fwdLen)) / horizDist;
-  return dot >= -0.15;
+  return dot >= (wide ? -.5 : -.15);
 }
 
 /** Preserve the direction of the punch at each fighter's launch speed. */

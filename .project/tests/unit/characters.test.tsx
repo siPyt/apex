@@ -17,10 +17,10 @@ import { GrenadeBlast } from '../../../src/engine/grenadeBlast';
 import { insideBreath, SuperEffects } from '../../../src/engine/superman';
 import { SupermanMotion } from '../../../src/engine/supermanMotion';
 import type { PlayerRig } from '../../../src/engine/imageCharacterForge';
-import { jumpingCross, punchTargets, SuperPunch } from '../../../src/engine/superPunch';
+import { punchTargets, SuperPunch } from '../../../src/engine/superPunch';
 import { forgeSaber, saberExtension } from '../../../src/engine/violetSaber';
 import { clawStroke } from '../../../src/engine/ethanMotion';
-import { computeSuperPunchVelocity, launchSpeed, strengthMultiplier } from '../../../src/engine/combatMath';
+import { computeSuperPunchVelocity, isZombieWithinPunchReach, launchSpeed, strengthMultiplier } from '../../../src/engine/combatMath';
 import { canPlow, flightContact } from '../../../src/engine/flight';
 import { BuildingDirectory, InteriorIndex } from '../../../src/engine/world/buildingAccess';
 import { BuildingLeap } from '../../../src/engine/buildingLeap';
@@ -204,23 +204,21 @@ describe('Combat and choreography', () => {
     }
   });
 
-  it('follows the knee feint with one airborne hit and recovers without a second step', () => {
+  it('applies the wider reach on every alternating punch without an automatic jump', () => {
     const punch = new SuperPunch();
-    punch.start(true);
-    let distance = 0, contacts = 0;
-    for (let i=0;i<70;i++) {
-      distance += punch.stepDistance(.01);
-      if (!punch.advance(.01)) continue;
-      contacts++;
-      const pose = jumpingCross(punch.progress);
-      expect(pose.up).toBe(0);
-      expect(pose.air).toBeGreaterThan(.95);
-      expect(pose.kick).toBe(1);
+    for (const hand of [1,-1,1]) {
+      expect(punch.start()).toBe(true);
+      expect(punch.hand).toBe(hand);
+      expect(punch.advance(.1)).toBe(true);
+      expect(punch.advance(.11)).toBe(false);
+      for (const [x,z] of [[0,8.5],[7,-3],[0,-5.8]]) {
+        expect(isZombieWithinPunchReach(x,0,z,0,1,'superman')).toBe(true);
+        expect(isZombieWithinPunchReach(x,0,z,0,1,'apex')).toBe(false);
+      }
+      expect(isZombieWithinPunchReach(0,0,-6,0,1,'superman')).toBe(false);
+      expect(isZombieWithinPunchReach(0,0,8.6,0,1,'superman')).toBe(false);
+      expect(isZombieWithinPunchReach(0,4,1,0,1,'superman')).toBe(false);
     }
-    expect(contacts).toBe(1);
-    expect(punch.active).toBe(false);
-    expect(distance).toBeCloseTo(1.78);
-    expect(jumpingCross(.24).up).toBe(1);
   });
 
   it('keeps the aimed zombie and caps the Superman punch at ten visible targets', () => {

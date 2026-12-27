@@ -18,18 +18,6 @@ export function punchTargets<T extends {z:{x:number;z:number}; dist:number}>(
     .slice(0,superman ? 10 : 3);
 }
 
-/** The lifted knee sells the feint. The leg then drives back on the punching
- * side while the opposite knee stays tucked until the landing. */
-export function jumpingCross(t: number) {
-  const load = smoothstep(t,0,.105) - smoothstep(t,.105,.21);
-  const up = smoothstep(t,0,.24) - smoothstep(t,.24,.43);
-  const kick = smoothstep(t,.23,.43) - smoothstep(t,.56,.83);
-  const air = Math.max(0,1-((t-.46)/.304)**2);
-  const follow = smoothstep(t,.402,.54) - smoothstep(t,.54,.79);
-  const land = smoothstep(t,.69,.81) - smoothstep(t,.81,1);
-  return {load,up,kick,air,follow,land,travel:1.78*smoothstep(t,.16,.655)};
-}
-
 /** The rear hip turns first. Keep the knuckles extended through a slow frame
  * so the player can see the strike that launched the target. */
 export function samplePunch(phase: number) {
@@ -49,25 +37,13 @@ export function samplePunch(phase: number) {
 /** Keep the existing attack rate independent of the longer visual recovery. */
 export class SuperPunch {
   private elapsed = Infinity;
-  private jumping = false;
   hand: 1 | -1 = -1;
 
-  get active() { return this.progress < 1; }
-  get progress() { return Math.min(1,this.elapsed/(this.jumping ? .64 : duration)); }
-  get airborne() { return this.jumping && this.active; }
-  get phase() {
-    const t = this.progress;
-    if (!this.jumping) return t;
-    return t < .43 ? t*CONTACT_PHASE/.43 : CONTACT_PHASE + (t-.43)*(1-CONTACT_PHASE)/.57;
-  }
+  get active() { return this.elapsed < duration; }
+  get phase() { return Math.min(1, this.elapsed / duration); }
 
-  stepDistance(dt: number) {
-    return this.airborne ? jumpingCross((this.elapsed+dt)/.64).travel - jumpingCross(this.progress).travel : 0;
-  }
-
-  start(jumping = false): boolean {
-    if (this.elapsed + 1e-8 < SUPER_PUNCH_COOLDOWN_SEC || this.airborne) return false;
-    this.jumping = jumping;
+  start(): boolean {
+    if (this.elapsed + 1e-8 < SUPER_PUNCH_COOLDOWN_SEC) return false;
     this.elapsed = 0;
     this.hand = this.hand === 1 ? -1 : 1;
     return true;

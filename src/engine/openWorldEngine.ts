@@ -37,6 +37,7 @@ import {
   computeSuperPunchVelocity,
   launchSpeed,
   strengthMultiplier,
+  SUPERMAN_PUNCH_RANGE,
   isZombieWithinPunchReach,
   resolveNearestFlatPitch,
 } from './combatMath';
@@ -131,7 +132,7 @@ import {
 } from './locomotionMath';
 import { getCityDensityBudget } from './cityDensity';
 import { ApexCape } from './apexCape';
-import { CONTACT_PHASE, SuperPunch, jumpingCross, punchTargets, samplePunch } from './superPunch';
+import { CONTACT_PHASE, SuperPunch, punchTargets, samplePunch } from './superPunch';
 import { HEAT_REACH, SuperEffects, insideBreath } from './superman';
 import { SupermanMotion } from './supermanMotion';
 import { SuperPunchEffect } from './superPunchEffect';
@@ -2975,7 +2976,7 @@ export class ApexOpenWorldEngine {
     }
     if (this.powers?.slicing) return this.powers.queueBreath();
     if (this.powers) return this.startGroundAttack(true);
-    if (!this.punch.start(!!this.superEffects && !this.isFlying && this.isPlayerGrounded())) return;
+    if (!this.punch.start()) return;
     this.punchAim.copy(this.getAimDirection());
     this.prevPlayerYaw = this.playerYaw = Math.atan2(this.punchAim.x, this.punchAim.z);
   }
@@ -3187,7 +3188,7 @@ export class ApexOpenWorldEngine {
       const dx = z.x - this.playerPos.x;
       const dy = z.y - this.playerPos.y;
       const dz = z.z - this.playerPos.z;
-      if (!isZombieWithinPunchReach(dx, dy, dz, camFwdX, camFwdZ) || !this.clearStrike(fist,z)) continue;
+      if (!isZombieWithinPunchReach(dx, dy, dz, camFwdX, camFwdZ, this.character) || !this.clearStrike(fist,z)) continue;
 
       const dist = Math.hypot(dx, dz);
       const align = dist > 0.05 ? (dx * camFwdX + dz * camFwdZ) / dist : 1;
@@ -3260,7 +3261,7 @@ export class ApexOpenWorldEngine {
       z.ragdollRollRate = this.punch.hand * (2.1 + (z.id % 3) * 0.55);
     }
     if (this.superMotion) {
-      this.spawnShockwaveRing(this.playerPos.clone().setY(this.playerPos.y+.18),0xffc85b,5.8,.29);
+      this.spawnShockwaveRing(this.playerPos.clone().setY(this.playerPos.y+.18),0xffc85b,SUPERMAN_PUNCH_RANGE,.29);
       this.spawnSparkBurst(this.punchTarget,0xffce77,this.reduceMotion ? 3 : 13);
     }
     if (this.storm.discharge()) {
@@ -5531,7 +5532,7 @@ export class ApexOpenWorldEngine {
     if (this.superMotion?.advanceLaunch(dt)) this.takeOff();
     const rush = this.powers?.speed ?? 0;
     const sprintSpeed = this.character === 'mason' ? 7 : this.superEffects ? 72 : BOOST_SPEED;
-    const runSpeed = this.punch.airborne ? 0 : this.powers?.move ? JOG_SPEED : rush || (boostRequested ? sprintSpeed : JOG_SPEED);
+    const runSpeed = this.powers?.move ? JOG_SPEED : rush || (boostRequested ? sprintSpeed : JOG_SPEED);
     const braking = (this.powers || this.superMotion) && Math.hypot(this.playerVel.x, this.playerVel.z) > BOOST_SPEED;
     if (!this.isSlamming) {
       if (this.isFlying) {
@@ -5554,7 +5555,7 @@ export class ApexOpenWorldEngine {
             z: (camFwdZ * moveForward + camRightZ * moveRight) * runSpeed,
           },
           rush || (this.superEffects && boostRequested) ? 310 : boostRequested ? 48 : 12.5,
-          rush || braking || this.punch.airborne ? 560 : Math.max(17, Math.hypot(this.playerVel.x, this.playerVel.z) * 5),
+          rush || braking ? 560 : Math.max(17, Math.hypot(this.playerVel.x, this.playerVel.z) * 5),
           dt,
         );
         this.playerVel.x = next.x;
@@ -5573,11 +5574,6 @@ export class ApexOpenWorldEngine {
       this.playerVel.z *= Math.exp(-2.5*dt);
     }
     if (!this.isFlying || this.isSlamming) motion.copy(this.playerVel).multiplyScalar(dt);
-    if (this.punch.airborne && !this.isFlying) {
-      const step = this.punch.stepDistance(dt);
-      motion.x += Math.sin(this.playerYaw)*step;
-      motion.z += Math.cos(this.playerYaw)*step;
-    }
     if (this.powers?.slicing && groundedNow && moveForward >= 0) {
       const {age,dash,move} = this.powers;
       const step = swordTravel(age+dt,dash,move==='Flurry') - swordTravel(age,dash,move==='Flurry');
@@ -5832,7 +5828,7 @@ export class ApexOpenWorldEngine {
     }
     // The sword choreography supplies its own footwork during a lunge.
     const lunging = this.powers?.slicing || this.powers?.move === 'Breath' || this.powers?.move === 'Saber' || this.powers?.move === 'Blitz' ||
-      this.powers?.move === 'Claws' || this.powers?.move === 'Frenzy' || (this.punch.airborne && !this.isFlying);
+      this.powers?.move === 'Claws' || this.powers?.move === 'Frenzy';
     this.animateApexRig(dt, isMoving, boostRequested || !!rush, lunging ? 0 : travelX, lunging ? 0 : travelZ);
 
     this.updateSunShadowTarget();
@@ -6636,7 +6632,7 @@ export class ApexOpenWorldEngine {
       const speedRatio = Math.min(1, horizSpeed / (Math.hypot(travelX, travelZ) || 1));
       gait.animate(dt, this.heroAnimPhase, horizSpeed, travelX * speedRatio, travelZ * speedRatio, this.elapsedTotal,
         this.heroAirborneBlend, this.playerVel.y, impact, relHeadYaw, relHeadPitch, left, right, strike, this.punch.hand,
-        this.punch.airborne ? jumpingCross(this.punch.progress) : undefined);
+        !!this.superMotion);
 
       this.vaultTimer = Math.max(0, this.vaultTimer - dt);
       if (this.vaultTimer > 0) {
@@ -6673,17 +6669,15 @@ export class ApexOpenWorldEngine {
         isFlying: this.isFlying,
         horizSpeed,
       });
-      if (this.punch.airborne && !this.isFlying) {
-        const {load,up,kick,follow,land} = jumpingCross(this.punch.progress);
-        const side = this.punch.hand;
-        const roll = side*(.19*up-.24*follow+.13*land);
-        const pitch = .16*load + .16*kick + .26*land;
-        b.spine!.bone.rotateX(pitch);
-        b.chest!.bone.rotateY(side*(.21*follow-.17*up));
+      if (this.superMotion && !this.isFlying) {
+        const transfer = strike.shoulder * strike.weight;
+        const roll = this.punch.hand * (.12 * strike.windup - .19 * transfer);
+        b.spine!.bone.rotateX(.12 * transfer);
+        b.chest!.bone.rotateY(this.punch.hand * .21 * transfer);
         b.chest!.bone.rotateZ(roll);
-        b.head!.bone.rotateX(-.82*pitch);
-        b.neck!.bone.rotateZ(-.77*roll);
-        b.head!.bone.rotateY(side*(.23*up-.31*follow));
+        b.neck!.bone.rotateZ(-roll);
+        b.head!.bone.rotateX(-.1 * transfer);
+        b.head!.bone.rotateY(-this.punch.hand * .18 * transfer);
       } else if (this.superMotion && this.isFlying) {
         const drive = strike.extension*strike.weight;
         const roll = this.punch.hand*(.32*drive-.13*strike.windup);

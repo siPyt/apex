@@ -40,62 +40,125 @@ export function createCapeMaterial(weave: THREE.Texture) {
   return mat;
 }
 
-/** Inertial response travels down the cape in rows. Integrate the tangent of each
- * strip so a gust lifts the hem instead of stretching the fabric through the ground. */
+/** Cut the cloth around the shoulder line. The first folds hang in arcs between
+ * the fastenings, then open into wider, irregular folds below the shoulder blades. */
+export function createCapeGeometry(length: number, backDepth: number) {
+  const geo = new THREE.PlaneGeometry(.8, length, 40, 40);
+  const { position, uv } = geo.attributes;
+  const colors = new THREE.BufferAttribute(new Float32Array(position.count * 3), 3);
+  for (let i = 0; i < position.count; i++) {
+    const u = 2 * uv.getX(i) - 1, row = 1 - uv.getY(i);
+    // Spend more of the grid on the short folds just below the collar.
+    const t = row * (.48 + .52 * row);
+    uv.setY(i, 1 - t);
+    const edge = u * u;
+    const collar = 1 - smoothstep(t, 0, .105);
+    const drop = smoothstep(t, .055, .49);
+    const width = .192 + .063 * (1 - collar) + .104 * t - .023 * Math.sin(t * Math.PI);
+    const gather = t + .126 * edge * (1 - drop);
+    const cowl = Math.sin(91 * gather + .7 * Math.sin(20 * gather)) *
+      (1 - smoothstep(t, .068, .214)) * smoothstep(t, 0, .034) * (1 - .72 * edge);
+    const phase = 10.7 * u + 1.28 * Math.sin(3 * u + 4 * t) - 1.7 * t;
+    const folds = Math.cos(phase) + .35 * Math.sin(22 * u - 4 * t + 1.2 * Math.sin(phase));
+    const depth = (.009 + .022 * drop + .009 * edge) * smoothstep(t, .052, .24);
+    const hem = t * t * (.085 * edge + .011 * folds - .008 * u);
+    const y = -length * t - (.006 + .051 * edge) * collar -
+      .046 * (1 - edge) * (1 - drop) * smoothstep(t, 0, .14) + hem;
+    const wrap = .066 * edge * edge * (1 - smoothstep(t, 0, .044));
+    const z = wrap - backDepth * smoothstep(t, 0, .081) -
+      .009 * cowl - depth * folds + (.022 + .061 * edge) * drop;
+    position.setXYZ(i, width * u, y, z);
+    const shade = 1 - .17 * Math.max(0, -cowl) - .19 * Math.max(0, -folds) * drop;
+    colors.setXYZ(i, shade, shade, shade);
+  }
+  geo.setAttribute('color', colors);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Integrate the direction of successive strips to preserve their length.
+ * The hem has more inertia than the cloth pinned over the shoulders. */
 export class ApexCape {
   private readonly neck = new THREE.Vector3();
-  private readonly angles = new Float32Array(27);
-  private readonly lateral = new Float32Array(27);
+  private readonly left = new THREE.Vector3();
+  private readonly right = new THREE.Vector3();
+  private readonly up = new THREE.Vector3();
+  private angles = new Float32Array(0);
+  private rates = new Float32Array(0);
+  private lateral = new Float32Array(0);
   private windTime = 0;
 
   update(hero: ApexHeroRig, dt: number, speed: number, vertical: number,
     turn: number, flight: number, punch: number, lookUp: number) {
     const { bones, modelPivot, capeMesh, capeBasePositions: base, capeLength } = hero;
     const { neckOffsetY, neckOffsetZ, neckRestZ } = capeMesh.userData;
-    let reach = 0;
-    if (bones.neck) {
-      bones.neck.bone.getWorldPosition(this.neck);
-      modelPivot.worldToLocal(this.neck);
-      const offY = THREE.MathUtils.lerp(neckOffsetY, 0.004, flight) - lookUp * 0.032;
-      capeMesh.position.set(this.neck.x, this.neck.y + offY, this.neck.z + neckOffsetZ);
-      reach = Math.max(0, this.neck.z - neckRestZ);
+    const attr = capeMesh.geometry.attributes.position;
+    const rows = (capeMesh.geometry as THREE.PlaneGeometry).parameters.heightSegments + 1;
+    const columns = attr.count / rows;
+    if (this.angles.length !== rows) {
+      this.angles = new Float32Array(rows);
+      this.rates = new Float32Array(rows);
+      this.lateral = new Float32Array(rows);
     }
 
-    const fall = clamp(-vertical / 18, 0, 1);
-    const running = smoothstep(speed, 0.35, 3.55);
-    const drag = Math.min(1.08, running * 0.66 + speed * 0.026 + fall * 0.54 + Math.abs(punch) * 1.4);
-    const lift = THREE.MathUtils.lerp(drag, 0.12, flight);
-    const sway = clamp(-turn * 1.7 + punch, -0.52, 0.52);
-    const attr = capeMesh.geometry.attributes.position;
-    const step = capeLength / (this.angles.length - 1);
-    const columns = attr.count / this.angles.length;
-    this.windTime += dt * (2.15 + Math.min(6, speed * 0.59));
-    let dy = 0, dz = 0;
-    for (let row = 0; row < this.angles.length; row++) {
-      const t = row / (this.angles.length - 1);
-      const t2 = t * t;
-      const wave = Math.sin(this.windTime - t * 5.2);
-      const flex = smoothstep(t, 0, 0.22);
-      const angle = lift * flex * (0.66 + 0.54 * t) + t * wave * (0.055 + 0.21 * running);
-      this.angles[row] = damp(this.angles[row], angle, 24 - 16 * t, dt);
-      this.lateral[row] = damp(this.lateral[row], sway, 16 - t * 10, dt);
-      const theta = Math.max(this.angles[row], lift * 0.58 * flex);
-      if (row > 0) {
-        dy += step * (1 - Math.cos(theta));
-        dz -= step * Math.sin(theta);
+    let reach = 0;
+    if (bones.neck) {
+      modelPivot.worldToLocal(bones.neck.bone.getWorldPosition(this.neck));
+      capeMesh.position.set(this.neck.x, this.neck.y + neckOffsetY - flight * .046 - lookUp * .024,
+        this.neck.z + neckOffsetZ - flight * .022);
+      reach = Math.max(0, this.neck.z - neckRestZ);
+    }
+    const axis = this.left.set(1,0,0);
+    if (bones.leftArm && bones.rightArm) {
+      modelPivot.worldToLocal(bones.leftArm.bone.getWorldPosition(this.left));
+      modelPivot.worldToLocal(bones.rightArm.bone.getWorldPosition(this.right));
+      axis.sub(this.right).normalize();
+      if (axis.x < 0) axis.negate();
+    }
+
+    const up = this.up.set(0,1,0).applyQuaternion(modelPivot.quaternion);
+    const lean = clamp(Math.atan2(up.z, up.y), -.48, .55);
+    const run = smoothstep(speed, .4, 4);
+    const wind = .66 * run + .43 * smoothstep(speed, 4, 19);
+    const fall = clamp(-vertical / 24, 0, 1);
+    const lift = THREE.MathUtils.lerp(wind + .63 * fall + Math.abs(punch) * 1.4 - lean * .42,
+      .02, flight);
+    const sway = clamp(-turn * 1.18 + punch * .6, -.46, .46);
+    const uv = capeMesh.geometry.attributes.uv;
+    this.windTime += dt * (1.4 + run * 5 + flight * 3);
+    let dy = 0, dz = 0, lastT = 0;
+    for (let row = 0; row < rows; row++) {
+      const t = 1 - uv.getY(row * columns);
+      const step = capeLength * (t - lastT);
+      lastT = t;
+      const free = smoothstep(t, .035, .22);
+      const shoulders = 1 - smoothstep(t, .08, .47);
+      const wave = Math.sin(this.windTime - t * 6.8);
+      const target = free * (lift * (1.12 - .24*t) + (.021 + .15*run) * t * wave);
+      // Exact underdamped spring for this strip, stable through slow frames.
+      const w = 27 - 19*t;
+      const delta = this.angles[row] - target;
+      const v = this.rates[row];
+      const decay = Math.exp(-w * dt), sin = Math.sin(w * dt), cos = Math.cos(w * dt);
+      const angle = target + decay * (delta * cos + (delta + v/w) * sin);
+      this.rates[row] = decay * (v * cos - (v + 2*w*delta) * sin);
+      this.angles[row] = angle;
+      this.lateral[row] = damp(this.lateral[row], sway, 21 - t*16, dt);
+      if (row) {
+        dy += step * (1 - Math.cos(angle));
+        dz -= step * Math.sin(angle);
       }
-      const trail = dz - reach * flex - (flight * 0.052 + lookUp * 0.036) * (1 - flex);
-      const drift = (this.lateral[row] + wave * 0.032) * t2;
+      const drift = (this.lateral[row] + wave * (.009 + .027 * run)) * t * t;
+      const fit = .015 + .013 * (1 - smoothstep(t, .026, .1));
+      const trail = dz - reach * free - fit * smoothstep(t, 0, .026) - lookUp * .03 * shoulders;
       for (let j = 0; j < columns; j++) {
-        const u = j / (columns - 1);
         const i = row * columns + j;
-        const fold = Math.sin(u * 30.6 + t * 1.8 + wave * t * 0.59) +
-          0.38 * Math.sin(u * 49 - t * 3.8);
-        const pleat = (0.044 + 0.028 * fold) * flex;
-        const flutter = (0.013 + 0.038 * running) * t2 * Math.sin(u * 9 - this.windTime * 1.48);
-        const x = base[i * 3] * (1 - 0.12 * running * t) + drift;
-        const y = base[i * 3 + 1] + dy + flutter;
-        const z = base[i * 3 + 2] + trail - pleat + flutter * 0.65;
+        const u = j / (columns - 1) * 2 - 1;
+        const side = base[3*i];
+        const ripple = t*t * (.005 + .036 * run) * Math.sin(4.8*u - this.windTime*1.28 + 3*t);
+        const x = side * (1 + (axis.x - 1)*shoulders + (.094*flight - .04*run)*free) + drift;
+        const y = base[3*i+1] + dy + side * axis.y * shoulders + ripple * .53;
+        const z = base[3*i+2] + trail + side * axis.z * shoulders + ripple;
         attr.setXYZ(i, x, y, z);
       }
     }

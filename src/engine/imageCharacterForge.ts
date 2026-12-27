@@ -6,7 +6,7 @@ import { ZombieArchetype } from './combatMath';
 import { APEX_SCULPT_NODE, fitApexGeometry } from './apexSculpt';
 import { flightCape, flightSuit } from './fighterUniforms';
 import { createApexMaterial } from './apexMaterials';
-import { createCapeMaterial } from './apexCape';
+import { createCapeGeometry, createCapeMaterial } from './apexCape';
 
 export interface DerivedPBRMaps {
   albedoMap: THREE.CanvasTexture;
@@ -4814,7 +4814,7 @@ export function buildApexHero(
   // Measured nape and shoulder clearance in the fitted bind pose.
   const shoulderY = RPM_UNSCALED_SHOULDER_Y * cloned.scale.y; // ≈ 1.474 m on a 1.88 m frame
   const collarY = shoulderY + 0.166 * (cloned.scale.y || 1); // ≈ 1.642 m right at the nape of APEX's neck!
-  const capeLen = collarY - 0.29;
+  const capeLen = collarY - 0.20;
 
   // Measure exact mounted neck-nape & shoulder-blade back Z directly in modelPivot space so there is zero gap or clip
   modelPivot.updateMatrixWorld(true);
@@ -4849,33 +4849,15 @@ export function buildApexHero(
         ? 0.068
         : 0.038;
 
-  const capeGeo = new THREE.PlaneGeometry(0.86, capeLen, 32, 26);
-  capeGeo.translate(0, -capeLen * 0.5, 0); // y runs from 0.0 (neck collar) down to -capeLen (hem)!
+  const capeGeo = createCapeGeometry(capeLen, trapDepth);
   const posAttr = capeGeo.attributes.position;
-  for (let i = 0; i < posAttr.count; i++) {
-    const y = posAttr.getY(i); // 0.0 at neck collar -> -capeLen at bottom hem
-    const x = posAttr.getX(i);
-    const nx = x / 0.43; // -1 .. +1 across width
-    const t = Math.max(0, -y / capeLen);
-    const trapFlare = THREE.MathUtils.smoothstep(t, 0.0, 0.096);
-    const widthScale = 0.36 + 0.255 * trapFlare + 0.31 * t;
-    posAttr.setX(i, x * widthScale);
-
-    // Slope outer collar tabs downward along APEX's trapezius ridge while wrapping gently into the neck/clavicle seam
-    const collarSlopeY = -0.038 * (nx * nx) * (1 - THREE.MathUtils.smoothstep(t, 0.0, 0.13));
-    const collarWrap = (1 - THREE.MathUtils.smoothstep(t, 0.0, 0.09)) * (nx * nx) * 0.024;
-    const trapSweep = THREE.MathUtils.smoothstep(t, 0.0, 0.09);
-    posAttr.setZ(i, collarWrap - trapSweep * trapDepth - Math.sin(t * Math.PI) * 0.022);
-    const hem = t * t * (nx * nx * 0.09 + 0.013 * Math.sin(nx * 10));
-    posAttr.setY(i, y + collarSlopeY + hem);
-  }
-  capeGeo.computeVertexNormals();
   const capeBasePositions = new Float32Array(posAttr.array as Float32Array);
 
   const capeMesh = new THREE.Mesh(
     capeGeo,
     superman ? flightCape(carbonNorm) : createCapeMaterial(carbonNorm),
   );
+  capeMesh.material.vertexColors = true;
   if (posAttr instanceof THREE.BufferAttribute) posAttr.setUsage(THREE.DynamicDrawUsage);
   capeMesh.frustumCulled = false;
   // Anchor collar right at the base of APEX's neck and store exact rest Neck-to-collar offsets for live animation

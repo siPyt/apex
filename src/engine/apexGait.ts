@@ -3,7 +3,7 @@ import {
   type PlayerRig, type CalibratedHumanSkeleton, aimCalibratedLimb, poseCalibratedBone,
 } from './imageCharacterForge';
 import { groundStride } from './playerMotion';
-import type { jumpingCross, samplePunch } from './superPunch';
+import type { samplePunch } from './superPunch';
 
 const { clamp, damp, lerp, smoothstep } = MathUtils;
 const cycle = Math.PI * 2;
@@ -126,7 +126,7 @@ export class ApexGait {
     dt: number, phase: number, speed: number, vx: number, vz: number, time: number,
     air: number, vertical: number, impact: number, yaw: number, pitch: number,
     leftFloor: number, rightFloor: number,
-    punch?: ReturnType<typeof samplePunch>, hand = 1, cross?: ReturnType<typeof jumpingCross>,
+    punch?: ReturnType<typeof samplePunch>, hand = 1, powerCross = false,
   ) {
     const { root, bones, modelPivot } = this.hero;
     // Carry the last stride briefly into a sudden stop or a wall contact.
@@ -134,7 +134,7 @@ export class ApexGait {
     const run = smoothstep(this.strideSpeed, 1.45, 3.5);
     const sprint = smoothstep(this.strideSpeed, 3.65, 10);
     this.weight = damp(this.weight, smoothstep(speed, 0.03, 0.84), 21, dt);
-    const w = this.weight * (1 - air) * (cross && punch ? 1 - punch.weight : 1);
+    const w = this.weight * (1 - air);
     if (speed > 0.05) {
       const sin = Math.sin(root.rotation.y), cos = Math.cos(root.rotation.y);
       this.side = damp(this.side, (vx * cos - vz * sin) / speed, 18, dt);
@@ -164,13 +164,13 @@ export class ApexGait {
       modelPivot.position.z += (0.165 * punch.hip - 0.045 * punch.windup) * (1 - air);
       modelPivot.position.y -= (0.085 * punch.windup + 0.066 * punch.weight) * (1 - air);
     }
-    if (cross) {
-      // Move the pelvis before solving either knee. The support foot stays
-      // on the floor during the feint and takes the weight on the way down.
-      modelPivot.position.x += hand * (.127*cross.up - .09*cross.follow + .058*cross.land);
-      modelPivot.position.y += .68*cross.air - .107*cross.load - .21*cross.land;
-      modelPivot.position.z += .18*cross.kick - .075*cross.load;
-      hipTurn += hand*(.27*cross.follow-.15*cross.up);
+    if (powerCross && punch) {
+      // Wind onto the rear leg, then rotate over the lead foot before solving the knees.
+      const transfer = (punch.hip - .35 * punch.windup) * brace;
+      hipTurn += hand * .15 * transfer;
+      modelPivot.position.x += hand * .067 * transfer;
+      modelPivot.position.y -= .036 * brace;
+      modelPivot.position.z += .057 * transfer;
     }
     poseCalibratedBone(bones.hips, 0, drive * 0.028, hipTurn);
     poseCalibratedBone(bones.spineLower, impact * 0.21 + tuck*.15 + this.brake*.065, -sway * 0.4, drive * 0.06);
@@ -208,16 +208,7 @@ export class ApexGait {
       this.target.z += brace * (rear ? -0.17 : 0.16);
       const heelLift = rear && punch ? Math.max(0, punch.hip) * brace : 0;
       this.target.y += heelLift * 0.075;
-      let pitch = step.pitch * w + air * (lead ? 0.22 : 0.62) + 0.46 * heelLift;
-      if (cross && punch) {
-        const {up,kick,air:flight,land} = cross;
-        // Pull the knee up first. Snap that boot back as the same fist
-        // extends. Recover heel first with a staggered stance.
-        const offset = rear ? .25*up - .74*kick - .23*land : .23*land + .29*flight;
-        this.target.z = lerp(this.target.z,leg.sole.z + offset,punch.weight);
-        this.target.y += .64*flight + (rear ? .49*up + .28*kick : .25*flight);
-        pitch = lerp(pitch,rear ? .62*up + .93*kick : .31*flight - .09*land,punch.weight);
-      }
+      const pitch = step.pitch * w + air * (lead ? 0.22 : 0.62) + 0.46 * heelLift;
       this.solve(leg, pitch);
     }
   }
