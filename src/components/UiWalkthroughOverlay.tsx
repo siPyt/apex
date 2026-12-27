@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { CHARACTERS, type Character } from '../engine/characters';
 
 export type WalkthroughDeviceMode = 'phone' | 'tablet' | 'desktop';
 export type WalkthroughSpotlightZone = 'movement' | 'powers' | 'flight' | 'vehicles' | 'hud';
@@ -39,7 +40,43 @@ export interface WalkthroughStepSpec {
   tip: string;
 }
 
-export function getWalkthroughSteps(deviceMode: WalkthroughDeviceMode): readonly WalkthroughStepSpec[] {
+export function getWalkthroughSteps(
+  deviceMode: WalkthroughDeviceMode, character: Character = 'apex',
+): readonly WalkthroughStepSpec[] {
+  const steps = baseSteps(deviceMode);
+  if (character === 'apex') return steps;
+  const touch = deviceMode !== 'desktop';
+  const { name, primary, special, travel } = CHARACTERS[character];
+  const swordswoman = character === 'charlie';
+  const key = (label: string, control: string) =>
+    (touch ? label : `[${control}] ${label}`).toUpperCase();
+  steps[1] = {
+    ...steps[1], title: swordswoman ? 'TIDE BREATHING' : 'DEATH HOWL',
+    chips: [
+      { badge: key(primary, 'LMB'), action: swordswoman
+        ? 'Three cuts in a broad arc' : 'Drag zombies toward you with tendrils' },
+      { badge: key(special, 'RMB'), action: swordswoman
+        ? 'Kill every exposed zombie within 7 m' : 'Kill exposed zombies within 10 m' },
+      ...steps[1].chips.slice(2),
+    ],
+    tip: swordswoman ? 'Hold Katana to repeat the combo. Use Breath when surrounded.'
+      : 'Pull a distant pack into range with Grasp, then unleash Howl.',
+  };
+  steps[2] = {
+    ...steps[2], id: 'ground-travel', title: swordswoman ? 'SUPER SPEED' : 'SHADOW RUN',
+    summary: `${name} stays on foot. Toggle ${travel} and steer to cover long distances.`,
+    zoneLabel: 'MOVEMENT POWERS',
+    chips: [
+      { badge: key(travel, 'F'), action: 'Toggle super speed' },
+      { badge: key('Sprint', 'SHIFT'), action: 'Hold for a normal sprint' },
+      { badge: key('Jump', 'SPACE'), action: 'Jump or vault low walls' },
+    ],
+    tip: `Release movement to brake. Tap ${travel} again to return to walking speed.`,
+  };
+  return steps;
+}
+
+function baseSteps(deviceMode: WalkthroughDeviceMode): WalkthroughStepSpec[] {
   const isTouch = deviceMode !== 'desktop';
   const deviceLabel =
     deviceMode === 'phone' ? 'MOBILE TOUCH' : deviceMode === 'tablet' ? 'TABLET TOUCH' : 'DESKTOP MOUSE & KEYBOARD';
@@ -216,12 +253,14 @@ export function getWalkthroughSteps(deviceMode: WalkthroughDeviceMode): readonly
 }
 
 export interface UiWalkthroughOverlayProps {
+  character?: Character;
   deviceMode: WalkthroughDeviceMode;
   onClose: () => void;
   onStepChange?: (zone: WalkthroughSpotlightZone) => void;
 }
 
 export const UiWalkthroughOverlay: React.FC<UiWalkthroughOverlayProps> = ({
+  character = 'apex',
   deviceMode,
   onClose,
   onStepChange,
@@ -231,7 +270,7 @@ export const UiWalkthroughOverlay: React.FC<UiWalkthroughOverlayProps> = ({
     setPreviewMode(deviceMode);
   }, [deviceMode]);
 
-  const steps = getWalkthroughSteps(previewMode);
+  const steps = getWalkthroughSteps(previewMode, character);
   const [stepIndex, setStepIndex] = useState(0);
   const primaryBtnRef = useRef<HTMLButtonElement | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);

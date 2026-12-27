@@ -94,9 +94,14 @@ import {
 import { createLeonidaColorGradePass } from './leonidaColorGradePass';
 import {
   loadCoreGLBAssets,
+  loadFighter,
   streamExtendedGLBAssets,
   type LoadedGameGLBs,
 } from './glbAssetLoader';
+import { CHARACTERS, characterHints, type Character } from './characters';
+import { GroundPowers, TECHNIQUES, inReach, strikePower, type Technique } from './groundPowers';
+import { GroundRig } from './groundRig';
+import { GroundEffects } from './groundEffects';
 import { type FootstepSurface, soundFX } from './audioSynth';
 import { GrittyLightningSystem } from './lightningFX';
 import {
@@ -392,7 +397,9 @@ export class ApexOpenWorldEngine {
   private resizeObserver: ResizeObserver | null = null;
   private animTick = 0;
 
-  private hero: ApexHeroRig | null = null;
+  private hero: ApexHeroRig | GroundRig | null = null;
+  private readonly powers?: GroundPowers;
+  private groundEffects?: GroundEffects;
   private heroAnimPhase = 0;
   private heroGait?: ApexGait;
   private gazeYaw = 0;
@@ -559,7 +566,8 @@ export class ApexOpenWorldEngine {
   private static readonly NEON_BLUE_BOLT = 0x00e5ff;
 
   constructor(container: HTMLElement, callbacks: EngineCallbacks, private readonly difficulty: Difficulty = 'medium',
-    private readonly outbreakRoll = Math.random()) {
+    private readonly outbreakRoll = Math.random(), private readonly character: Character = 'apex') {
+    if (character !== 'apex') this.powers = new GroundPowers(character);
     this.vitals.threatLevel = OUTBREAK_RULES[difficulty].threat;
     if (this.apocalypse) this.atmoMode = 'sunset';
     this.container = container;
@@ -995,20 +1003,28 @@ export class ApexOpenWorldEngine {
 
     this.reportLoadProgress(0.24, 'STREAMING 3D MODELS (0 / 10)');
 
-    loadCoreGLBAssets((p) => {
+    Promise.all([loadCoreGLBAssets((p) => {
       this.reportLoadProgress(
         0.24 + p.fraction * 0.56,
         `STREAMING 3D MODELS (${p.loadedCount} / ${p.totalCount}) · ${p.label}`,
       );
-    })
-      .then((glbs) => {
+    }), loadFighter(this.character)])
+      .then(([glbs, fighter]) => {
         if (this.disposed) return;
         this.glbs = glbs;
-        this.reportLoadProgress(0.84, this.apocalypse ? 'BUILDING THE RUINS OF LEONIDA' : 'DEPLOYING APEX AND THE OUTBREAKS');
+        const name = CHARACTERS[this.character].name.toUpperCase();
+        this.reportLoadProgress(0.84, this.apocalypse
+          ? 'BUILDING THE RUINS OF LEONIDA' : `DEPLOYING ${name} AND THE OUTBREAKS`);
 
         // Give the hero's rig its own loading frame before constructing the street population.
         this.pendingSpawnQueue.push(() => {
-          this.hero = buildApexHero(glbs.readyPlayer, glbs.apexTripo);
+          if (this.powers && fighter) {
+            this.hero = new GroundRig(fighter, this.powers);
+            this.groundEffects = new GroundEffects(this.powers, this.reduceMotion);
+            this.hero.root.add(this.groundEffects.mesh);
+          } else {
+            this.hero = buildApexHero(glbs.readyPlayer, glbs.apexTripo);
+          }
           this.hero.root.position.copy(this.playerPos);
           this.scene.add(this.hero.root);
         });
@@ -1321,8 +1337,8 @@ export class ApexOpenWorldEngine {
         this.awaitingReadyRender = true;
 
         this.callbacks.onAnnouncement(
-          'APEX // GREATER LEONIDA OUTBREAK',
-          `6'2" Street Scale • [Click] Forked Lightning • [F / Space] Fly Across 35 km²`,
+          `${name} // GREATER LEONIDA OUTBREAK`,
+          characterHints(this.character),
         );
       })
       .catch((err) => {
@@ -1640,7 +1656,7 @@ export class ApexOpenWorldEngine {
   }
 
   public setMobileAscend(dir: number): void {
-    if (this.paused || this.drivingVehicle || this.floor) {
+    if (this.powers || this.paused || this.drivingVehicle || this.floor) {
       this.mobileAscend = 0;
       return;
     }
@@ -1664,6 +1680,10 @@ export class ApexOpenWorldEngine {
 
   public toggleFlight(): void {
     if (this.paused || this.drivingVehicle || this.floor) return;
+    if (this.powers) {
+      this.powers.running = !this.powers.running;
+      return;
+    }
     this.isFlying = !this.isFlying;
     if (this.isFlying) {
       this.playerVel.y = Math.max(this.playerVel.y, 18);
@@ -1701,7 +1721,7 @@ export class ApexOpenWorldEngine {
       if (this.isPlayerGrounded()) this.playerVel.y = 8;
       return;
     }
-    if (!this.isFlying && !this.isPlayerGrounded() && this.airTimeSec > 0.16) {
+    if (!this.powers && !this.isFlying && !this.isPlayerGrounded() && this.airTimeSec > 0.16) {
       this.isFlying = true;
       this.playerVel.y = Math.max(this.playerVel.y, 16);
       return;
@@ -1825,7 +1845,7 @@ export class ApexOpenWorldEngine {
       imageUrl,
       role === 'hero' ? 'neon-blue' : 'crimson-necrotic',
     );
-    if (role === 'hero' && this.hero) {
+    if (role === 'hero' && this.hero && 'suitMaterial' in this.hero) {
       this.hero.suitMaterial.map = maps.albedoMap;
       this.hero.suitMaterial.normalMap = maps.normalMap;
       this.hero.suitMaterial.emissiveMap = maps.emissiveMap;
@@ -2614,6 +2634,7 @@ export class ApexOpenWorldEngine {
 
   public fireChainLightning(): void {
     if (this.paused || this.floor || this.drivingVehicle || this.primaryCooldown > 0) return;
+    if (this.powers) return this.startGroundAttack(false);
     this.primaryCooldown = 0.2;
     this.castAnimTimer = 0.24;
     this.castHandSide *= -1;
@@ -2753,16 +2774,57 @@ export class ApexOpenWorldEngine {
    */
   public triggerPunch(): void {
     if (this.paused || !this.hero || this.floor || this.drivingVehicle || this.heldVehicle ||
-        this.isSlamming || this.liftPhase !== 'none' || !this.punch.start()) return;
+        this.isSlamming || this.liftPhase !== 'none') return;
+    if (this.powers) return this.startGroundAttack(true);
+    if (!this.punch.start()) return;
     this.punchAim.copy(this.getAimDirection());
     this.prevPlayerYaw = this.playerYaw = Math.atan2(this.punchAim.x, this.punchAim.z);
   }
 
   private cancelPunch(): void {
+    this.powers?.cancel();
+    this.groundEffects?.reset();
     this.punch.cancel();
     this.punchEffect.mesh.visible = false;
     this.punchFovKick = 0;
   }
+
+  private startGroundAttack(special: boolean) {
+    if (!this.hero || this.heldVehicle || this.isSlamming || this.liftPhase !== 'none' ||
+        !this.powers?.start(special)) return;
+    this.prevPlayerYaw = this.playerYaw = this.camYaw + Math.PI;
+    if (special) soundFX.playTechnique(this.powers.move!, true);
+  }
+
+  /** Resolve against live positions on each blade crossing or pulse, never on button-down. */
+  private readonly groundHit = (move: Technique, index: number) => {
+    const origin = this.playerPos;
+    const fx = Math.sin(this.playerYaw), fz = Math.cos(this.playerYaw);
+    const barrier = this.raycastDestructibleProp(
+      new THREE.Vector3(origin.x, origin.y + 1, origin.z),
+      new THREE.Vector3(fx, 0, fz), TECHNIQUES[move].range,
+    );
+    if (barrier) this.shatterDestructibleProp(barrier.prop, new THREE.Vector3(fx, 0, fz));
+    let hits = 0;
+    for (const z of this.zombies) {
+      if (z.hp <= 0) continue;
+      const dx = z.x - origin.x, dy = z.y - origin.y, dz = z.z - origin.z;
+      if (!inReach(move, dx, dy, dz, fx, fz)) continue;
+      if (findSegmentObstruction(origin.x, origin.y + 1, origin.z, z.x, z.y + 1, z.z,
+        (x, y, z) => !!this.worldEnv.queryBuildingAt(x, z, .07, y), .35)) continue;
+      const distance = Math.hypot(dx, dz) || 1;
+      const { damage, push, lift } = strikePower(move, index, z.hp, distance);
+      if (move === 'Grasp') this.groundEffects?.tether(dx, dy + 1, dz, this.playerYaw);
+      this.damageZombie(z, damage, new THREE.Vector3(dx/distance * push, lift, dz/distance * push));
+      hits++;
+    }
+    this.confirmImpact(move, hits);
+    soundFX.playTechnique(move, false, index);
+    if (!this.reduceMotion) {
+      this.punchFovKick = move === 'Katana' ? 1.5 : 4;
+      if (hits) this.cameraShake = Math.max(this.cameraShake, move === 'Katana' ? .07 : .18);
+    }
+  };
 
   /** Recheck live targets on extension, after the attacking player has moved. */
   // One confirmation per attack, even if a chain hits several targets.
@@ -5085,6 +5147,9 @@ export class ApexOpenWorldEngine {
       return;
     }
 
+    const rush = this.powers?.speed ?? 0;
+    const runSpeed = this.powers?.move ? JOG_SPEED : rush || (boostRequested ? BOOST_SPEED : JOG_SPEED);
+    const braking = this.powers && Math.hypot(this.playerVel.x, this.playerVel.z) > BOOST_SPEED;
     if (!this.isSlamming) {
       if (this.isFlying) {
         let vertical = this.mobileAscend;
@@ -5099,15 +5164,14 @@ export class ApexOpenWorldEngine {
         const camFwdZ = -Math.cos(this.camYaw);
         const camRightX = Math.cos(this.camYaw);
         const camRightZ = -Math.sin(this.camYaw);
-        const runSpeed = boostRequested ? BOOST_SPEED : JOG_SPEED;
         const next = approachPlanarVelocity(
           this.playerVel,
           {
             x: (camFwdX * moveForward + camRightX * moveRight) * runSpeed,
             z: (camFwdZ * moveForward + camRightZ * moveRight) * runSpeed,
           },
-          boostRequested ? 48 : 12.5,
-          Math.max(17, Math.hypot(this.playerVel.x, this.playerVel.z) * 5),
+          rush ? 310 : boostRequested ? 48 : 12.5,
+          rush || braking ? 560 : Math.max(17, Math.hypot(this.playerVel.x, this.playerVel.z) * 5),
           dt,
         );
         this.playerVel.x = next.x;
@@ -5144,7 +5208,7 @@ export class ApexOpenWorldEngine {
     const wishDirZ = wishMag > 0.02 ? rawWishZ / wishMag : 0;
     const wishSpeed = this.isFlying
       ? Math.hypot(this.playerVel.x, this.playerVel.z)
-      : wishMag * (boostRequested ? BOOST_SPEED : JOG_SPEED);
+      : wishMag * runSpeed;
 
     const playerRadius = 0.42;
     const totalMoveDist = Math.hypot(nextX - this.playerPos.x, nextZ - this.playerPos.z);
@@ -5191,7 +5255,8 @@ export class ApexOpenWorldEngine {
           vehicleRoofSupport === null ? carRes.roofSupportY : Math.max(vehicleRoofSupport, carRes.roofSupportY);
       }
       if (carRes.hit) {
-        this.handleApexVehicleContact(carRes.hit, wishDirX, wishDirZ, wishSpeed, boostRequested, subDt);
+        this.handleApexVehicleContact(carRes.hit, wishDirX, wishDirZ, wishSpeed,
+          boostRequested || !!rush, subDt);
       }
 
       const wallRes = space.resolveCharacterWallStep(
@@ -5327,7 +5392,7 @@ export class ApexOpenWorldEngine {
     }
 
     const liftLocked = this.liftPhase === 'reach' || this.liftPhase === 'press';
-    if (liftLocked || (this.punch.active && this.punch.phase < 0.48)) {
+    if (liftLocked || this.powers?.move || (this.punch.active && this.punch.phase < 0.48)) {
       // Hold the facing direction through the lift or strike.
     } else if (this.heldVehicle || this.mouseDown) {
       const aimYaw = Math.atan2(-Math.sin(this.camYaw), -Math.cos(this.camYaw));
@@ -5337,7 +5402,8 @@ export class ApexOpenWorldEngine {
       this.smoothRotatePlayerYaw(moveYaw, dt * 12);
     }
 
-    this.animateApexRig(dt, isMoving, boostRequested, travelX, travelZ);
+    this.powers?.advance(dt, this.groundHit);
+    this.animateApexRig(dt, isMoving, boostRequested || !!rush, travelX, travelZ);
 
     this.updateSunShadowTarget();
     // Position character fill light between camera and APEX so hero & nearby enemies stay 100% clear from every angle!
@@ -6037,7 +6103,8 @@ export class ApexOpenWorldEngine {
       applyPivotPitchAndBank(appliedPitch, this.bankRoll);
 
       if (horizSpeed > 0.1 && grounded) {
-        this.heroAnimPhase += groundStride(horizSpeed, dt);
+        const cadence = this.powers?.speed ? 1.28 : this.character === 'ethan' ? .73 : 1;
+        this.heroAnimPhase += groundStride(horizSpeed, dt) * cadence;
         const sNow = Math.sin(this.heroAnimPhase);
         if (
           ((this.prevStrideSin <= 0 && sNow > 0) || (this.prevStrideSin >= 0 && sNow < 0))
@@ -6067,7 +6134,8 @@ export class ApexOpenWorldEngine {
         ? this.getGroundSupportHeight(this.playerPos.x + lx, this.playerPos.z + lz) - floor : 0;
       const right = sampleFeet
         ? this.getGroundSupportHeight(this.playerPos.x - lx, this.playerPos.z - lz) - floor : 0;
-      gait.animate(dt, this.heroAnimPhase, horizSpeed, travelX, travelZ, this.elapsedTotal,
+      const speedRatio = Math.min(1, horizSpeed / (Math.hypot(travelX, travelZ) || 1));
+      gait.animate(dt, this.heroAnimPhase, horizSpeed, travelX * speedRatio, travelZ * speedRatio, this.elapsedTotal,
         this.heroAirborneBlend, this.playerVel.y, impact, relHeadYaw, relHeadPitch, left, right, strike, this.punch.hand);
 
       this.vaultTimer = Math.max(0, this.vaultTimer - dt);
@@ -6078,6 +6146,16 @@ export class ApexOpenWorldEngine {
         blendPoseCalibratedBone(b.leftUpLeg, -0.85, 0, 0, vp);
         blendPoseCalibratedBone(b.leftLeg, 1.35, 0, 0, vp);
       }
+    }
+
+    if (this.hero instanceof GroundRig) {
+      if (!this.isSlamming) {
+        this.hero.animate(dt, this.elapsedTotal, horizSpeed, this.heroAnimPhase, this.bankRoll,
+          this.liftPhase !== 'none');
+      }
+      this.applyOneHandCarLiftPose(horizSpeed, relHeadYaw, relHeadPitch);
+      this.groundEffects?.update(this.elapsedTotal, Math.hypot(travelX, travelZ));
+      return;
     }
 
     // Realistic Single-Handed Car Lift, Overhead Balance & Overhand Hurl Biomechanics
@@ -8839,7 +8917,9 @@ export class ApexOpenWorldEngine {
       : this.isFlying
         ? flightFov(this.playerVel.length())
         : this.heldVehicle ? 60 + lookUpBlend * 6.5 : groundFov(horizontalSpeed, lookUpBlend);
-    const targetFov = baseFov + this.punchFovKick;
+    const rushFov = this.powers?.speed && !this.reduceMotion
+      ? 12 * THREE.MathUtils.smoothstep(horizontalSpeed, BOOST_SPEED, 58) : 0;
+    const targetFov = baseFov + this.punchFovKick + rushFov;
     if (Math.abs(this.camera.fov - targetFov) > 0.1) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, this.punchFovKick > 1 ? 22 : 6, dt);
       this.camera.updateProjectionMatrix();
@@ -8876,13 +8956,14 @@ export class ApexOpenWorldEngine {
     const driveLookY = driveShape
       ? Math.max(1.46 + driveExtraHeight * 1.05, driveShape.halfExtents.y * 1.68)
       : 1.46;
+    const tall = this.character === 'ethan' && !this.drivingVehicle;
     const baseFollow = this.heldVehicle
       ? 7.4 + heldExtraDist
       : this.drivingVehicle
         ? 7.2 + driveExtraDist + driveRatio * 0.85
         : this.isFlying
           ? 6.6
-          : this.currentInterior
+          : tall ? 6.8 : this.currentInterior
             ? 3.35
             : 4.5;
     this.cameraDistance = THREE.MathUtils.damp(this.cameraDistance, baseFollow * this.camZoom, 10, dt);
@@ -8892,12 +8973,12 @@ export class ApexOpenWorldEngine {
       ? 2.32 + heldExtraDist * 0.24 + heldExtraHeight * 1.15
       : this.drivingVehicle
         ? driveRoofClearY
-        : this.isFlying ? 1.74 + 0.88 * this.machPoseBlend : THREE.MathUtils.lerp(1.66, 1.68, closeBlend);
+        : tall ? 2.88 : this.isFlying ? 1.74 + 0.88 * this.machPoseBlend : THREE.MathUtils.lerp(1.66, 1.68, closeBlend);
     const lookAnchorY = this.heldVehicle
       ? 1.88 + heldExtraHeight * 0.65
       : this.drivingVehicle
         ? driveLookY
-        : THREE.MathUtils.lerp(1.46, 1.66, closeBlend);
+        : tall ? 2.24 : THREE.MathUtils.lerp(1.46, 1.66, closeBlend);
 
     this.cameraHeight = THREE.MathUtils.damp(this.cameraHeight, heightOffset, 12, dt);
     this.cameraLookHeight = THREE.MathUtils.damp(this.cameraLookHeight, lookAnchorY, 12, dt);
@@ -9185,6 +9266,7 @@ export class ApexOpenWorldEngine {
       vitals: { ...this.vitals },
       isLoadingAssets: this.glbs === null,
       isFlying: this.isFlying,
+      superRunning: this.powers?.running,
       isBoosting:
         this.isBoosting || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
       altitude: alt,
@@ -9265,6 +9347,8 @@ export class ApexOpenWorldEngine {
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.atmoController?.dispose?.();
     this.punchEffect.dispose();
+    this.groundEffects?.dispose();
+    if (this.hero instanceof GroundRig) this.hero.dispose();
     this.disposeOwnedObject(this.rainLines);
     this.disposeOwnedObject(this.mothPoints);
     this.disposeOwnedObject(this.seagullInst);

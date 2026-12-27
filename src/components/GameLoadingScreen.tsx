@@ -1,6 +1,8 @@
 import React from 'react';
+import { characterHints, type Character } from '../engine/characters';
 
 export interface GameLoadingScreenProps {
+  character?: Character;
   /** Normalized 0..1 loading progress. */
   progress: number;
   /** Current loading subsystem label. */
@@ -12,6 +14,7 @@ export interface GameLoadingScreenProps {
 }
 
 export const GameLoadingScreen: React.FC<GameLoadingScreenProps> = ({
+  character = 'apex',
   progress,
   stage,
   ready,
@@ -52,8 +55,8 @@ export const GameLoadingScreen: React.FC<GameLoadingScreenProps> = ({
 
         <div className="game-loading-tips" aria-hidden="true">
           {isTouchUi
-            ? 'LEFT STICK MOVE · SWIPE SCREEN LOOK · RIGHT DOCK POWERS, FLIGHT & DRIVE'
-            : '[W/A/S/D] MOVE · [SHIFT] BOOST · [F] FLY · [LMB] LIGHTNING · [RMB] PUNCH · [E] LIFT CAR · [V] DRIVE'}
+            ? 'LEFT STICK MOVE · SWIPE SCREEN LOOK · RIGHT DOCK POWERS & DRIVE'
+            : `[W/A/S/D] MOVE · [SHIFT] BOOST · ${characterHints(character).toUpperCase()} · [V] DRIVE`}
         </div>
       </div>
     </div>

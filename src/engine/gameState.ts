@@ -1,5 +1,6 @@
 import type { OutbreakStatus } from './outbreak';
 import type { DispatchCue } from './rescueDispatch';
+import type { Technique } from './groundPowers';
 import { PlayerVitalState, createInitialPlayerState } from './combatMath';
 import type { QualityMode, QualityTier } from './qualityGovernor';
 import { CITY_PARK_ZONES } from './world/worldLayout';
@@ -60,7 +61,7 @@ export interface DispatchStatus {
 
 export interface CombatImpact {
   id: number;
-  move: 'Punch' | 'Bolt' | 'Slam' | 'Car';
+  move: 'Punch' | 'Bolt' | 'Slam' | 'Car' | Technique;
   hits: number;
 }
 
@@ -71,6 +72,7 @@ export interface TelemetrySnapshot {
   vitals: PlayerVitalState;
   isLoadingAssets: boolean;
   isFlying: boolean;
+  superRunning?: boolean;
   isBoosting: boolean;
   altitude: number;
   speedKmh: number;

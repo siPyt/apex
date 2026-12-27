@@ -3,7 +3,7 @@
   inset: 0;
   z-index: 3000;
   display: grid;
-  place-items: center;
+  place-items: safe center;
   padding: max(16px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left));
   overflow: auto;
   font-family: var(--font-hud);
@@ -19,10 +19,51 @@
   width: min(100%, 965px);
   display: grid;
   grid-template-columns: 1.06fr 1fr;
-  grid-template-areas: "title title" "modes map" "actions actions";
+  grid-template-areas: "title title" "fighters fighters" "modes map" "actions actions";
   gap: clamp(12px,2.7vh,26px) clamp(18px,4vw,52px);
 }
 .outbreak-title { grid-area: title; }
+.fighter-choices {
+  grid-area: fighters;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(5px, 1vw, 14px);
+}
+.fighter-choices button {
+  --accent: #68e2ff;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 0;
+  text-align: left;
+  color: #eef5ff;
+  background: #101e30;
+  border-radius: 6px;
+  border: 1px solid #334961;
+  overflow: hidden;
+  cursor: pointer;
+}
+.fighter-choices [data-fighter=charlie] { --accent: #b6a3ff; }
+.fighter-choices [data-fighter=ethan] { --accent: #ff7969; }
+.fighter-choices button:is(:hover, [aria-pressed=true]) { border-color: var(--accent); }
+.fighter-choices [aria-pressed=true] {
+  background: linear-gradient(100deg,color-mix(in srgb,var(--accent) 24%,#081320),#0c1a2c);
+  box-shadow: inset 0 -3px var(--accent);
+  color: var(--accent);
+}
+.fighter-choices img {
+  width: 34%;
+  height: clamp(76px,12vh,108px);
+  object-fit: cover;
+  mask-image: linear-gradient(to right,black 76%,transparent);
+}
+.fighter-choices b { font: 600 29px/1 var(--font-display); text-transform: uppercase; }
+.fighter-choices small {
+  display: block;
+  margin-top: 4px;
+  color: #bdcfdf;
+  font: 500 13px/1.3 var(--font-hud);
+}
 .outbreak-brand {
   display: flex;
   align-items: center;
@@ -97,7 +138,7 @@
 }
 .outbreak-map-heading { color: #b4ccdc; justify-content: space-between; }
 .outbreak-map-heading b { color: white; }
-.outbreak-map svg { width: 100%; height: clamp(218px,40vh,336px); }
+.outbreak-map svg { width: 100%; height: clamp(204px,34vh,336px); }
 .outbreak-legend i { width: 8px; height: 8px; background: currentColor; border-radius: 50%; }
 .outbreak-footer {
   grid-area: actions;
@@ -141,13 +182,16 @@
 .outbreak-summary { color: #bfd3df; font: 500 12px var(--font-hud); display: grid; gap: 4px; margin: 0 0 12px; }
 .outbreak-summary .outbreak-hud { justify-content: center; }
 ion-app[data-device-mode=phone] .hud-corner-strip .outbreak-hud { font-size: 9px; gap: .5em; flex-wrap: wrap; }
-@media (max-height: 610px), (max-width: 810px) {
+@media (max-height: 680px), (max-width: 810px) {
   .outbreak-screen { padding-block: max(7px,env(safe-area-inset-top)) max(6px,env(safe-area-inset-bottom)); }
   .outbreak-panel { gap: 9px 18px; grid-template-columns: 1.2fr 1fr; }
   .outbreak-title { display: flex; justify-content: space-between; align-items: center; }
   .outbreak-brand { font-size: 11px; gap: 6px; }
   .outbreak-brand svg { width: 23px; }
   .outbreak-title h1 { font-size: clamp(24px,7vh,36px); margin: 4px 0 0; }
+  .fighter-choices img { height: clamp(45px,12vh,68px); width: 29%; }
+  .fighter-choices b { font-size: 21px; }
+  .fighter-choices small { font-size: 10px; margin-top: 1px; }
   .outbreak-choices { gap: 5px; }
   .outbreak-choices button { gap: 10px; padding: 4px 10px; min-height: 45px; }
   .outbreak-choices b { font-size: 16px; }
@@ -156,18 +200,31 @@ ion-app[data-device-mode=phone] .hud-corner-strip .outbreak-hud { font-size: 9px
   .risk-bars i { width: 3px; }
   .risk-check { width: 13px; height: 13px; }
   .outbreak-map { padding: 8px 11px; }
-  .outbreak-map svg { height: clamp(130px,calc(100dvh - 177px),280px); }
+  .outbreak-map svg { height: clamp(110px,calc(100dvh - 232px),280px); }
   .outbreak-map-heading,.outbreak-legend { font-size: 10px; letter-spacing: .03em; }
   .outbreak-footer { padding-top: 5px; gap: 7px; }
   .outbreak-footer .start-run { min-height: 44px; min-width: 170px; }
   .outbreak-footer label,.outbreak-footer button,.outbreak-footer small { font-size: 12px; }
 }
 @media (max-width: 645px), (max-height: 347px) {
-  .outbreak-panel { grid-template-areas: "title" "modes" "actions"; grid-template-columns: 1fr; }
+  .outbreak-panel { grid-template-areas: "title" "fighters" "modes" "actions"; grid-template-columns: 1fr; }
   .outbreak-map { display: none; }
   .outbreak-footer small { font-size: 10px; }
 }
+@media (max-height: 440px), (max-width: 645px) {
+  .fighter-choices small { display: none; }
+  .fighter-choices img { width: min(41%,64px); height: 44px; }
+  .fighter-choices button { padding: 0; gap: 4px; }
+  .outbreak-panel { row-gap: 5px; }
+}
+@media (max-height: 375px) {
+  .outbreak-choices button { min-height: 40px; padding-block: 2px; }
+  .outbreak-footer { padding-top: 0; }
+}
 @media (max-width: 450px) {
+  .fighter-choices b { font-size: 16px; }
+  .fighter-choices button { flex-direction: column; padding-bottom: 5px; }
+  .fighter-choices img { width: 100%; height: 60px; mask-image: none; }
   .outbreak-title, .outbreak-footer { flex-wrap: wrap; }
   .outbreak-footer .start-run { min-width: 135px; }
 }

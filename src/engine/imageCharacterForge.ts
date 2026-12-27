@@ -54,27 +54,30 @@ export interface CalibratedHumanSkeleton {
   isCarbineReadySwat?: boolean;
 }
 
-export interface ApexHeroRig {
+export interface PlayerRig {
   root: THREE.Group;
   modelPivot: THREE.Group;
   bones: CalibratedHumanSkeleton;
-  capeMesh: THREE.Mesh;
-  capeBasePositions: Float32Array;
-  /** Cape length in metres (collar -> hem) used by the cloth sim. */
-  capeLength: number;
   auraLight: THREE.PointLight;
-  fistArcs: THREE.Line[];
-  suitMaterial: THREE.MeshPhysicalMaterial;
   contactShadow: THREE.Mesh;
   /** Wrist bones (palm centre is ~9 cm further along the hand). */
   leftHand?: THREE.Object3D;
   rightHand?: THREE.Object3D;
-  /** Standing height in metres (6'2" = 1.88 m). */
+  /** Standing height in metres. */
   heightMeters: number;
   /** 0 = clenched combat fist, 1 = fully open supporting palm. */
   setHandOpen: (side: 'left' | 'right', openAmount: number) => void;
   /** Anatomical wrist extension in radians (negative bends back so open palm faces along forearm). */
   setWristExtension: (side: 'left' | 'right', extensionRad: number) => void;
+}
+
+export interface ApexHeroRig extends PlayerRig {
+  capeMesh: THREE.Mesh;
+  capeBasePositions: Float32Array;
+  /** Cape length in metres (collar -> hem) used by the cloth sim. */
+  capeLength: number;
+  fistArcs: THREE.Line[];
+  suitMaterial: THREE.MeshPhysicalMaterial;
 }
 
 /** Keep the same light count when hiding the driver so city shaders stay reusable. */
@@ -166,11 +169,17 @@ function getContactShadowMaterial(): THREE.MeshBasicMaterial {
 const contactDiscGeo = new THREE.PlaneGeometry(1.4, 1.4);
 contactDiscGeo.rotateX(-Math.PI / 2);
 
+export function playerShadow() {
+  const shadow = new THREE.Mesh(contactDiscGeo, getContactShadowMaterial());
+  shadow.position.y = .03;
+  return shadow;
+}
+
 /**
  * Computes exact character-space pitch (+X) and adduction (+Z) axes in each bone's local frame
  * from the bind pose so limb animations NEVER twist, invert, or swim horizontally!
  */
-function calibrateHumanSkeleton(modelRoot: THREE.Object3D): CalibratedHumanSkeleton {
+export function calibrateHumanSkeleton(modelRoot: THREE.Object3D): CalibratedHumanSkeleton {
   modelRoot.updateMatrixWorld(true);
   const invRootQuat = modelRoot.getWorldQuaternion(new THREE.Quaternion()).invert();
 
@@ -4291,8 +4300,7 @@ export function buildApexHero(
 ): ApexHeroRig {
   const root = new THREE.Group();
 
-  const contactShadow = new THREE.Mesh(contactDiscGeo, getContactShadowMaterial());
-  contactShadow.position.y = 0.03;
+  const contactShadow = playerShadow();
   root.add(contactShadow);
 
   const modelPivot = new THREE.Group();

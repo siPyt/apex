@@ -3,6 +3,7 @@ import { GLTFLoader, GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { ZOMBIE_TRIPO_URL } from './zombieForge';
 import { PREFERRED_TEXTURE_ANISOTROPY } from './world/worldMaterials';
+import type { Character } from './characters';
 
 export interface LoadedGameGLBs {
   readyPlayer: GLTF;
@@ -95,6 +96,13 @@ function sanitizeLoadedGltfForDevice(gltf: GLTF): GLTF {
     }
   });
   return gltf;
+}
+
+/** Only the selected fighter needs to travel with the core asset batch. */
+export async function loadFighter(character: Character) {
+  if (character === 'apex') return null;
+  const gltf = await getSharedGLTFLoader().loadAsync(`/assets/models/${character}.glb`);
+  return sanitizeLoadedGltfForDevice(gltf);
 }
 
 function loadOptionalGlb(

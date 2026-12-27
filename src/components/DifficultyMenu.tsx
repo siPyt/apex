@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { CITIES, DIFFICULTIES, OUTBREAK_RULES, outbreakSites, type Difficulty, type OutbreakStatus } from '../engine/outbreak';
 import { hasCompletedWalkthrough } from './UiWalkthroughOverlay';
+import { CHARACTERS, type Character } from '../engine/characters';
 import '../theme/outbreak.css';
 
 export interface Run {
+  character: Character;
   mode: Difficulty;
   roll: number;
   guide: boolean;
@@ -54,12 +56,14 @@ function OutbreakMap({ mode, roll }: Pick<Run, 'mode' | 'roll'>) {
   );
 }
 
-export function DifficultyMenu({ initial, onStart, onCancel }: {
+export function DifficultyMenu({ initial, initialCharacter = 'apex', onStart, onCancel }: {
   initial?: Difficulty;
+  initialCharacter?: Character;
   onStart: (run: Run) => void;
   onCancel?: () => void;
 }) {
   const [mode, select] = useState<Difficulty>(initial ?? 'easy');
+  const [character, choose] = useState<Character>(initialCharacter);
   const [roll] = useState(Math.random);
   const [guide, showGuide] = useState(() => !initial && !hasCompletedWalkthrough());
   return (
@@ -69,7 +73,16 @@ export function DifficultyMenu({ initial, onStart, onCancel }: {
           <div className="outbreak-brand"><svg viewBox="0 0 40 29" aria-hidden="true">
             <path fill="currentColor" d="M0 29L20 0 40 29 20 10ZM10 29L20 15 30 29 20 22Z" />
           </svg> APEX SOVEREIGN</div>
-          <h1 id="difficulty-heading">Choose difficulty</h1>
+          <h1 id="difficulty-heading">Choose your fighter</h1>
+        </div>
+        <div className="fighter-choices" role="group" aria-label="Choose character">
+          {(Object.keys(CHARACTERS) as Character[]).map(id => (
+            <button type="button" key={id} data-fighter={id} aria-pressed={character === id}
+              onClick={() => choose(id)}>
+              <img src={`/assets/characters/${id}-portrait.webp`} alt="" />
+              <span><b>{CHARACTERS[id].name}</b><small>{CHARACTERS[id].summary}</small></span>
+            </button>
+          ))}
         </div>
         <div className="outbreak-choices" role="group" aria-label="Difficulty">
           {DIFFICULTIES.map((level, i) => (
@@ -87,7 +100,8 @@ export function DifficultyMenu({ initial, onStart, onCancel }: {
             ? <button type="button" className="cancel-run" onClick={onCancel}>Back to pause</button>
             : <label><input type="checkbox" checked={guide} onChange={e => showGuide(e.target.checked)} /> Show controls guide</label>}
           {onCancel && <small>This will replace your current game.</small>}
-          <button type="button" className="start-run" onClick={() => onStart({mode, roll, guide})}>
+          <button type="button" className="start-run"
+            onClick={() => onStart({character, mode, roll, guide})}>
             {onCancel ? 'Start new game' : 'Start game'} <span aria-hidden="true">&#8594;</span>
           </button>
         </div>

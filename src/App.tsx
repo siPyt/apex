@@ -18,6 +18,7 @@ import { createInitialTelemetry, TelemetrySnapshot } from './engine/gameState';
 import type { GameControls } from './engine/gameControls';
 import type { QualityMode } from './engine/qualityGovernor';
 import { DifficultyMenu, OutbreakHud, type Run } from './components/DifficultyMenu';
+import { CHARACTERS, characterHints } from './engine/characters';
 import { MobileTouchDeck } from './components/MobileTouchDeck';
 import { LeonidaMinimap } from './components/LeonidaMinimap';
 import { GameLoadingScreen } from './components/GameLoadingScreen';
@@ -49,6 +50,8 @@ export const App: React.FC = () => {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [isAuthorized, setIsAuthorized] = useState<boolean>(() => hasAuthenticatedWebSession());
   const [run, setRun] = useState<Run | null>(null);
+  const character = run?.character ?? 'apex';
+  const fighter = CHARACTERS[character];
   const [choosing, setChoosing] = useState(false);
   const selectingRef = useRef(false);
   selectingRef.current = choosing;
@@ -289,7 +292,7 @@ export const App: React.FC = () => {
               }, 420);
             }
           },
-        }, run.mode, run.roll);
+        }, run.mode, run.roll, run.character);
         setControls(instance);
       });
     });
@@ -342,7 +345,8 @@ export const App: React.FC = () => {
           <div ref={viewportRef} className="world-viewport" />
 
           {(!run || choosing) && !isPortraitTouch && (
-            <DifficultyMenu initial={run?.mode} onCancel={run ? () => setChoosing(false) : undefined}
+            <DifficultyMenu initial={run?.mode} initialCharacter={character}
+              onCancel={run ? () => setChoosing(false) : undefined}
               onStart={next => {
                 if (!next.guide) markWalkthroughCompleted();
                 autoWalkthroughCheckedRef.current = false;
@@ -358,6 +362,7 @@ export const App: React.FC = () => {
           )}
           {run && showLoadingOverlay && (
             <GameLoadingScreen
+              character={character}
               progress={loadState.progress}
               stage={loadState.stage}
               ready={loadState.ready}
@@ -412,15 +417,15 @@ export const App: React.FC = () => {
                   : telemetry.drivingVehicleName
                     ? 'Left Stick Drive · Swipe Look · Right Dock Brake / Horn / Exit'
                     : telemetry.nearbyDriveVehicleName
-                      ? `Tap DRIVE for ${telemetry.nearbyDriveVehicleName} · Hold BOLT`
+                      ? `Tap DRIVE for ${telemetry.nearbyDriveVehicleName} · Hold ${fighter.primary.toUpperCase()}`
                       : 'Left Stick Move · Swipe Screen Look · Right Dock Powers'
                 : telemetry.interiorActionPrompt
                   ? telemetry.interiorActionPrompt
                   : telemetry.drivingVehicleName
                     ? '[W/A/S/D] Steer · [Space] Drift · [H] Horn · [V] Exit Car'
                     : telemetry.nearbyDriveVehicleName
-                      ? `[RMB] Punch · [V] Drive ${telemetry.nearbyDriveVehicleName} · [E] Lift · [T] Time`
-                      : '[LMB] Bolt · [RMB] Punch · [E] Lift · [F] Fly · [V] Cars · [T] Time · [R] Rain'}
+                      ? `[RMB] ${fighter.special} · [V] Drive ${telemetry.nearbyDriveVehicleName} · [E] Lift · [T] Time`
+                      : `${characterHints(character)} · [V] Cars · [T] Time · [R] Rain`}
             </span>
             {telemetry.outbreak && <OutbreakHud status={telemetry.outbreak} />}
             {telemetry.dispatch && (
@@ -495,6 +500,7 @@ export const App: React.FC = () => {
           )}
           {loadState.ready && (
             <MobileTouchDeck
+              character={character}
               engine={controls}
               telemetry={telemetry}
               isMobilePhone={deviceMode === 'phone'}
@@ -514,6 +520,7 @@ export const App: React.FC = () => {
 
           {walkthroughOpen && !isPortraitTouch && (
             <UiWalkthroughOverlay
+              character={character}
               deviceMode={deviceMode}
               onStepChange={setWalkthroughSpotlight}
               onClose={() => setWalkthroughOpen(false)}
@@ -543,7 +550,7 @@ export const App: React.FC = () => {
             <div className="pause-overlay" role="dialog" aria-modal="true" aria-label="Game Paused">
               <div className="pause-card">
                 <h2>APEX SOVEREIGN</h2>
-                <p>{telemetry.districtName}</p>
+                <p>{fighter.name} · {telemetry.districtName}</p>
                 {telemetry.outbreak && (
                   <div className="outbreak-summary">
                     <OutbreakHud status={telemetry.outbreak} />

@@ -3,8 +3,10 @@ import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import type { GameControls } from '../engine/gameControls';
 import { TelemetrySnapshot } from '../engine/gameState';
 import { soundFX } from '../engine/audioSynth';
+import { CHARACTERS, type Character } from '../engine/characters';
 
 interface MobileTouchDeckProps {
+  character?: Character;
   /** Three.js engine or Unity WebGL host. */
   engine: GameControls | null;
   telemetry: TelemetrySnapshot;
@@ -23,6 +25,7 @@ interface MobileTouchDeckProps {
 }
 
 export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
+  character = 'apex',
   engine,
   telemetry,
   onPause,
@@ -32,6 +35,10 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
   paused = false,
   isMobilePhone = false,
 }) => {
+  const fighter = CHARACTERS[character];
+  const travelActive = telemetry.isFlying || telemetry.superRunning;
+  const travelLabel = telemetry.isFlying ? 'LAND' : fighter.travel.toUpperCase();
+  const boostLabel = character === 'apex' ? 'MACH' : 'SPRINT';
   const [stickActive, setStickActive] = useState(false);
   const [localAudioMuted, setLocalAudioMuted] = useState(() => soundFX.muted);
   const audioMuted = controlledMuted ?? localAudioMuted;
@@ -453,11 +460,12 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
 
                 <button
                   type="button"
-                  className={`mc-hotbar-slot ${telemetry.isFlying ? 'is-selected' : ''}`}
+                  className={`mc-hotbar-slot ${travelActive ? 'is-selected' : ''}`}
+                  aria-pressed={!!travelActive}
                   {...press(() => engine?.toggleFlight())}
                 >
                   <span className="mc-slot-glyph" aria-hidden="true">✦</span>
-                  <span className="mc-slot-label">{telemetry.isFlying ? 'LAND' : 'FLY'}</span>
+                  <span className="mc-slot-label">{travelLabel}</span>
                 </button>
 
                 <button
@@ -466,7 +474,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
                   {...hold('mach', (on) => engine?.setBoost(on))}
                 >
                   <span className="mc-slot-glyph" aria-hidden="true">»</span>
-                  <span className="mc-slot-label">MACH</span>
+                  <span className="mc-slot-label">{boostLabel}</span>
                 </button>
 
                 {telemetry.nearbyDriveVehicleName && !telemetry.heldVehicleName && (
@@ -513,8 +521,8 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
                   className="mc-circle-btn mc-btn-primary mc-pos-bolt"
                   {...hold('bolt', (on) => engine?.setMobileFiring(on), true)}
                 >
-                  <span className="mc-circle-glyph" aria-hidden="true">⚡</span>
-                  <span className="mc-circle-label">BOLT</span>
+                  <span className="mc-circle-glyph" aria-hidden="true">{fighter.glyph}</span>
+                  <span className="mc-circle-label">{fighter.primary.toUpperCase()}</span>
                 </button>
 
                 <button
@@ -522,7 +530,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
                   className="mc-circle-btn mc-pos-punch"
                   {...press(() => engine?.triggerPunch?.(), true)}
                 >
-                  <span className="mc-circle-label">PUNCH</span>
+                  <span className="mc-circle-label">{fighter.special.toUpperCase()}</span>
                 </button>
               </>)}
 
@@ -687,7 +695,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
             {!telemetry.floorMap && (<>
               <button type="button" className="power-slot-btn" {...hold('bolt', (on) => engine?.setMobileFiring(on), true)}>
                 <span className="power-key">LMB</span>
-                <span className="power-label">BOLT</span>
+                <span className="power-label">{fighter.primary.toUpperCase()}</span>
               </button>
 
               <button
@@ -696,7 +704,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
                 {...press(() => engine?.triggerPunch?.(), true)}
               >
                 <span className="power-key">RMB</span>
-                <span className="power-label">PUNCH</span>
+                <span className="power-label">{fighter.special.toUpperCase()}</span>
               </button>
 
               <button
@@ -717,11 +725,12 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
 
               <button
                 type="button"
-                className={`power-slot-btn ${telemetry.isFlying ? 'active-toggle' : ''}`}
+                className={`power-slot-btn ${travelActive ? 'active-toggle' : ''}`}
+                aria-pressed={!!travelActive}
                 {...press(() => engine?.toggleFlight())}
               >
                 <span className="power-key">[F]</span>
-                <span className="power-label">{telemetry.isFlying ? 'LAND' : 'FLY'}</span>
+                <span className="power-label">{travelLabel}</span>
               </button>
 
               {telemetry.isFlying ? (
@@ -761,7 +770,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
                 {...hold('mach', (on) => engine?.setBoost(on))}
               >
                 <span className="power-key">SHIFT</span>
-                <span className="power-label">MACH</span>
+                <span className="power-label">{boostLabel}</span>
               </button>
 
               {telemetry.nearbyDriveVehicleName && !telemetry.heldVehicleName && (

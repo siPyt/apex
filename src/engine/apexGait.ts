@@ -1,6 +1,6 @@
 import { MathUtils, Quaternion, Vector3 } from 'three';
 import {
-  type ApexHeroRig, type CalibratedHumanSkeleton, aimCalibratedLimb, poseCalibratedBone,
+  type PlayerRig, type CalibratedHumanSkeleton, aimCalibratedLimb, poseCalibratedBone,
 } from './imageCharacterForge';
 import { groundStride } from './playerMotion';
 import type { samplePunch } from './superPunch';
@@ -50,7 +50,7 @@ export function sampleFootStep(phase: number, speed: number, out: FootStep): Foo
   return out;
 }
 
-function bindLeg(hero: ApexHeroRig, left: boolean) {
+function bindLeg(hero: PlayerRig, left: boolean) {
   const b = hero.bones;
   const hip = (left ? b.leftUpLeg : b.rightUpLeg)?.bone;
   const knee = (left ? b.leftLeg : b.rightLeg)?.bone;
@@ -95,7 +95,7 @@ export class ApexGait {
   private forward = 1;
   private side = 0;
 
-  constructor(private readonly hero: ApexHeroRig) {
+  constructor(private readonly hero: PlayerRig) {
     this.inverseMatrix = hero.root.matrixWorld.clone();
     this.legs = [bindLeg(hero, true), bindLeg(hero, false)];
   }
@@ -171,7 +171,7 @@ export class ApexGait {
     poseCalibratedBone(bones.neck, -0.048 - impact * 0.15, 0, yaw * 0.28 - drive * 0.035);
     poseCalibratedBone(bones.head, pitch - 0.07 - run * 0.097 - sprint * 0.13 - impact * 0.14, 0,
       yaw * 0.72 - drive * (0.085 + 0.076 * run) + Math.sin(time * 0.63) * (1 - w) * 0.041);
-    this.poseArms(bones, drive, w, run, sprint, breath, air, impact, tuck);
+    if ('capeMesh' in this.hero) this.poseArms(bones, drive, w, run, sprint, breath, air, impact, tuck);
 
     root.updateWorldMatrix(true, false);
     this.inverseMatrix.copy(root.matrixWorld).invert();
@@ -184,7 +184,8 @@ export class ApexGait {
       leg.floor = damp(leg.floor, targetFloor, 18, dt);
       const step = sampleFootStep(phase + (left ? 0 : Math.PI), this.strideSpeed, leg.step);
       const z = step.travel * w;
-      const x = leg.sign * lerp(0.156, 0.103, w) + this.side * z * 0.46;
+      const stanceWidth = this.hero.heightMeters > 2 ? lerp(.40, .27, w) : lerp(.156, .103, w);
+      const x = leg.sign * stanceWidth + this.side * z * 0.46;
       this.target.set(
         x, leg.sole.y + 0.003 + step.height * w + leg.floor * (1 - air),
         leg.sole.z + this.forward * z + leg.sign * (1 - w) * 0.042,
