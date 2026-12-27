@@ -9,10 +9,11 @@ import type { GameControls } from '../../../src/engine/gameControls';
 import { CHARACTERS, type Character } from '../../../src/engine/characters';
 import { GroundEffects } from '../../../src/engine/groundEffects';
 import {
-  footballPose, GroundPowers, inReach, katanaPose, strikePower, swordTravel, TECHNIQUES, tidePose,
+  feralPose, footballPose, GroundPowers, inReach, katanaPose, strikePower, swordTravel, TECHNIQUES, tidePose,
 } from '../../../src/engine/groundPowers';
 import { clawTargets, rushApproach, StormCharge } from '../../../src/engine/fighterCombat';
 import { ApcTurret } from '../../../src/engine/apcTurret';
+import { GrenadeBlast } from '../../../src/engine/grenadeBlast';
 import { insideBreath, SuperEffects } from '../../../src/engine/superman';
 import { SupermanMotion } from '../../../src/engine/supermanMotion';
 import type { PlayerRig } from '../../../src/engine/imageCharacterForge';
@@ -109,11 +110,11 @@ describe('Combat and choreography', () => {
     kit.start(false);
     kit.queueBreath();
     expect(kit.advance(1.03,hit)).toBe(true);
-    expect(hit).toHaveBeenCalledTimes(3);
+    expect(hit).toHaveBeenCalledTimes(5);
     expect(kit.move).toBe('Breath');
     expect(kit.breathQueued).toBe(false);
     kit.advance(.4,hit);
-    expect(hit).toHaveBeenLastCalledWith('Breath',0);
+    expect(hit).toHaveBeenLastCalledWith('Breath',2);
   });
 
   it('times each saber crossing and allows Blitz to break out of the combo', () => {
@@ -257,7 +258,7 @@ describe('Combat and choreography', () => {
     expect(katanaPose(1.03).lift).toBe(0);
   });
 
-  it('resolves three crossings once each, even on slow frames, and recovers', () => {
+  it('resolves five crossings once each, even on slow frames, and recovers', () => {
     const kit = new GroundPowers('charlie');
     const hit = vi.fn();
     kit.running = true;
@@ -266,32 +267,76 @@ describe('Combat and choreography', () => {
     expect(kit.start(true)).toBe(false);
     expect(kit.speed).toBe(0);
     kit.advance(.46,hit);
-    expect(hit.mock.calls).toEqual([['Katana',0],['Katana',1]]);
+    expect(hit.mock.calls).toEqual([['Katana',0],['Katana',1],['Katana',2]]);
     kit.advance(.7,hit);
-    expect(hit).toHaveBeenLastCalledWith('Katana',2);
+    expect(hit).toHaveBeenLastCalledWith('Katana',4);
+    expect(hit).toHaveBeenCalledTimes(5);
     expect(kit.move).toBeUndefined();
     for (const time of TECHNIQUES.Katana.contacts) expect(katanaPose(time).arc).toBeCloseTo(0);
     expect(katanaPose(.43).low).toBe(1);
     expect(katanaPose(.74).spring).toBe(1);
     expect(inReach('Katana',0,0,-3,0,1)).toBe(false);
+    expect(inReach('Katana',0,0,-3,0,1,1)).toBe(true);
   });
 
-  it('spins through a full revolution and kills even a scaled brute behind Charlie', () => {
+  it('chains the five-hit opening into six reverse cuts with a buffered finish', () => {
+    const kit = new GroundPowers('charlie');
+    const hit = vi.fn();
+    kit.start(false);
+    kit.advance(1.1,hit);
+    expect(kit.start(false)).toBe(true);
+    expect(kit.move).toBe('Flurry');
+    for (const time of TECHNIQUES.Flurry.contacts) expect(katanaPose(time,true).arc).toBeCloseTo(0);
+    expect(katanaPose(1.26,true).angle).toBeCloseTo(2*Math.PI);
+    expect(strikePower('Katana',0,500).damage).toBeGreaterThan(100);
+    expect(strikePower('Flurry',5,500).damage).toBe(235);
+    kit.queueBreath();
+    expect(kit.advance(1.3,hit)).toBe(true);
+    expect(hit).toHaveBeenCalledTimes(11);
+    expect(kit.move).toBe('Breath');
+    kit.advance(1,hit);
+    kit.start(false);
+    expect(kit.move).toBe('Katana');
+  });
+
+  it('accelerates through six lethal contacts in two spins and lands in under a second', () => {
     const p = new GroundPowers('charlie');
     p.start(true);
     const hit = vi.fn();
-    p.advance(.37,hit);
+    p.advance(.12,hit);
     expect(hit).not.toHaveBeenCalled();
     p.advance(.02,hit);
     expect(hit).toHaveBeenCalledWith('Breath',0);
+    p.advance(.81,hit);
+    expect(hit).toHaveBeenCalledTimes(6);
+    expect(p.move).toBeUndefined();
+    const times = TECHNIQUES.Breath.contacts;
+    for (let i=2; i<times.length; i++) expect(times[i]-times[i-1]).toBeLessThan(times[i-1]-times[i-2]);
     expect(inReach('Breath',0,0,-7,0,1)).toBe(true);
     expect(inReach('Breath',0,0,7.1,0,1)).toBe(false);
     expect(inReach('Breath',0,5,1,0,1)).toBe(false);
     expect(strikePower('Breath',0,4500).damage).toBe(4500);
     expect(tidePose(.48).angle).toBeGreaterThan(3);
     expect(tidePose(.48).lift).toBeGreaterThan(1.2);
-    expect(tidePose(1.03).angle).toBeCloseTo(Math.PI*2);
-    expect(tidePose(1.03).lift).toBeCloseTo(0);
+    expect(tidePose(.94).angle).toBeCloseTo(Math.PI*4);
+    expect(tidePose(.94).lift).toBeCloseTo(0);
+  });
+
+  it('plants, turns and springs into the last saber strike, returning to centre', () => {
+    expect(footballPose(.17,false).cut).toBeGreaterThan(0);
+    expect(footballPose(.46,false).cut).toBeLessThan(0);
+    expect(footballPose(.46,false).turn).toBe(1);
+    expect(footballPose(.76,false).lift).toBeGreaterThan(.7);
+    expect(footballPose(1.12,false)).toMatchObject({cut:0,lift:0});
+  });
+
+  it('launches Ethan from a low stance and lands on the final contact', () => {
+    expect(feralPose(.096,false,3).load).toBe(1);
+    expect(feralPose(.25,false,3).travel).toBe(3);
+    expect(feralPose(.25,false,0).travel).toBe(0);
+    expect(feralPose(1.1,true,2).air).toBeGreaterThan(.98);
+    expect(feralPose(1.23,true,2).air).toBeLessThan(.1);
+    expect(feralPose(1.58,true,2).travel).toBeCloseTo(3.54);
   });
 
   it('alternates claws and finishes a seven-strike frenzy with both hands', () => {
@@ -399,6 +444,21 @@ it('stays above the starting roof until it clears the far edge on a downward lea
 });
 
 describe('Mason', () => {
+  it('keeps fire, smoke and embers together at impact and disposes the blast after the smoke fades', () => {
+    const point = new Vector3(12,0,7);
+    const scene = new Group();
+    const blast = new GrenadeBlast(point,false);
+    const reduced = new GrenadeBlast(point,true);
+    scene.add(blast.mesh);
+    expect(blast.mesh.position.equals(point)).toBe(true);
+    expect(reduced.mesh.geometry.instanceCount).toBeLessThan(blast.mesh.geometry.instanceCount);
+    expect(blast.advance(.3)).toBe(false);
+    expect(blast.advance(.85)).toBe(false);
+    expect(blast.advance(1)).toBe(true);
+    blast.dispose();
+    reduced.dispose();
+    expect(scene.children).toHaveLength(0);
+  });
   it('aims the roof gun independently of vehicle heading and removes it on disposal', () => {
     const hatch = new Group();
     hatch.rotation.y = .73;

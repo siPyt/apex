@@ -81,8 +81,8 @@ Use **New Game** from Pause to change fighters. Hold the primary button to repea
 | Fighter | Left click / Bolt | Right click / Punch | F / Fly |
 | --- | --- | --- | --- |
 | Apex | Chain lightning | Super punch or charged Storm Punch | Toggle flight |
-| Charlie | Lunge, spinning cut and rising slash | Tide Breathing kills exposed zombies within 7 m | Toggle Rush, then steer normally |
-| Ethan | Alternate claw sweeps, up to 10 targets per swipe | Seven berserker strikes ending in a two-handed smash | Leap to the nearest building or let go |
+| Charlie | Alternate five- and six-cut katana combos | Six lethal cuts in two turns within 7 m | Toggle Rush, then steer normally |
+| Ethan | Lunge and rake up to 10 targets per swipe | Six alternating strikes and a two-handed pounce | Leap to the nearest building or let go |
 | Mason | Machine gun on foot or in the APC, 25 rounds per second | Launch a grenade from the rifle | Enter or exit the SWAT APC |
 | Superman | Twin heat beams | Jumping punch on the ground, straight punch in flight | Take off or land |
 | Nolyn | Three violet saber cuts | Charge into a rising Blitz | Force Push |
@@ -100,14 +100,18 @@ within 12 metres in every direction. Hold **Shift** or **Sprint** to run.
 
 Six lightning hits charge **Apex**'s next connected punch. **Charlie** closes
 the gap to a target in front of her when she starts a katana combo during Rush.
-Press **Breath** during that combo to queue it after the last cut. Press
+Hold **Katana** to alternate a rising finish and a descending cut. Press
+**Breath** during either combo to queue a faster double spin after the last cut. Press
 **Frenzy** while **Ethan** is climbing or on a rooftop to dive into the attack.
 
 On touchscreens, use the named action buttons. With Ethan, hold **W** or push the stick
 forward to leap from building to building. **↑** or **Climb** scales the wall first.
 Hold **↑** through the rooftop to keep going. Steer with the arrow keys or camera.
 Press **F** or **Drop** to let go. If Mason is indoors or space is tight, the APC
-meets him at the nearest clear street location. Tap **Exit APC** to get out.
+meets him at the nearest clear street location. The view shifts up and to the
+right of the roof gun. Hold **MG** and drag to aim while driving. Tap **Exit APC**
+to get out. On foot, use **Grenade** to launch a round that bursts into flame,
+scatters embers and leaves a short plume of smoke.
 
 Charlie combines the Ronin and Indigo models. Ethan uses the slender monster at
 twice the street sprinter's height. Mason uses the LAPD SWAT model at the same

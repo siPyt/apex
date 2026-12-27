@@ -23,6 +23,8 @@ export class GroundEffects {
     edge: new THREE.Vector3(), base: new THREE.Vector3(), age: -1,
   }));
   private readonly swordMatrix = new THREE.Matrix4();
+  private readonly clawPaths = [1,-1].map(() =>
+    Array.from({length:10},()=>({tip:new THREE.Vector3(),age:-1})));
   private lastStroke = -1;
   private readonly local = new THREE.Vector3();
   private readonly inverse = new THREE.Matrix4();
@@ -133,12 +135,25 @@ export class GroundEffects {
   private tide(age: number) {
     const spec = TECHNIQUES.Breath;
     const t = age / spec.duration;
-    const hit = spec.contacts[0];
+    const hit = spec.contacts[1];
     const inhale = 1 - smoothstep(age, 0, hit);
     const release = smoothstep(age, hit - .09, hit + .47);
     const swell = 1 - smoothstep(t, .65, 1);
     const radius = .68 + inhale * .94 + release * (spec.range - .68);
-    const spin = age * (this.reduced ? 2 : 7);
+    const spin = age * (this.reduced ? 2 : 7+age*4);
+    if (!this.reduced) {
+      for (const [i,contact] of spec.contacts.entries()) {
+        const progress = (age-contact+.05)/.225;
+        if (progress<0 || progress>1) continue;
+        for (let j=0;j<=32;j++) {
+          const u = j/32, a = (i%2 ? -1 : 1)*(u*4.9+progress*2.6)+i*2.4;
+          const r = 1.18 + 4.9*progress;
+          const width = .46*sin(PI*u)*(1-progress);
+          this.point(r*sin(a),1.28+.81*sin(a+i),r*cos(a),
+            width*sin(a),width*.8,width*cos(a),i%2?lilac:surf,ice,1-progress);
+        }
+      }
+    }
     for (let k = 0; k < 5; k++) {
       for (let i = 0; i <= 72; i++) {
         const u = i/72;
@@ -199,6 +214,25 @@ export class GroundEffects {
     }
   }
 
+  private traceClaw(hand: THREE.Object3D, side: number, age: number) {
+    const path = this.clawPaths[side];
+    if (path[0].age >= age) for (const p of path) p.age = -1;
+    const sample = path.pop()!;
+    sample.age = age;
+    sample.tip.set(0,-.61,.08);
+    hand.localToWorld(sample.tip);
+    this.mesh.parent!.worldToLocal(sample.tip);
+    path.unshift(sample);
+    for (let i=0;i<path.length;i++) {
+      const {tip,age:stamp} = path[i];
+      const fade = 1-(age-stamp)/.13;
+      if (stamp<0 || fade<0) break;
+      const next = path[i+1];
+      const w = i && next && next.age>=0 && age-next.age<.13 ? .15*fade : 0;
+      this.point(tip.x,tip.y,tip.z,w*.49,w,-w*.36,blood,lilac,fade);
+    }
+  }
+
   private forcePush(age: number) {
     const {contacts,range} = TECHNIQUES.Push;
     const t = smoothstep(age,contacts[0]-.04,.63);
@@ -234,14 +268,22 @@ export class GroundEffects {
     }
   }
 
-  update(time: number, speed: number, blade?: THREE.Object3D) {
+  update(time: number, speed: number, blade?: THREE.Object3D,
+    hands?: {rightHand:THREE.Object3D; leftHand:THREE.Object3D}) {
     const { move, age } = this.powers;
     this.count = 0;
-    if ((this.powers.speed || this.powers.dash || move === 'Blitz') && speed > 9 && !this.reduced) this.trail(time);
+    if ((this.powers.speed || (this.powers.slicing && this.powers.dash) || move === 'Blitz') &&
+        speed > 9 && !this.reduced) this.trail(time);
     else this.moving = false;
     if (this.powers.slicing) this.cuts(age,move==='Flurry');
     if (!this.reduced && (move === 'Saber' || move === 'Blitz')) this.saberCuts(age,move === 'Blitz');
-    if (move === 'Claws' || move === 'Frenzy') this.claws(age, move === 'Frenzy');
+    if (move === 'Claws' || move === 'Frenzy') {
+      this.claws(age, move === 'Frenzy');
+      if (hands && !this.reduced) {
+        this.traceClaw(hands.rightHand,0,age);
+        this.traceClaw(hands.leftHand,1,age);
+      }
+    }
     if (move === 'Breath') this.tide(age);
     if (move === 'Push') this.forcePush(age);
     if (blade?.visible && move && move !== 'Push') this.bladeTrail(blade, age);

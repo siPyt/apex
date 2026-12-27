@@ -4,7 +4,7 @@ import type { GroundCharacter } from './characters';
 export const TECHNIQUES = {
   Katana: { contacts: [.16,.31,.43,.58,.74], duration: 1.03, range: 4.4, facing: -.24 },
   Flurry: { contacts: [.13,.285,.455,.637,.813,1.01], duration: 1.26, range: 4.6, facing: -.24 },
-  Breath: { contacts: [.38], duration: 1.03, range: 7, facing: -1 },
+  Breath: { contacts: [.125,.265,.396,.516,.625,.724], duration: .94, range: 7, facing: -1 },
   Claws: { contacts: [.22], duration: .56, range: 5.4, facing: -.26 },
   Frenzy: { contacts: [.15,.31,.47,.63,.8,.98,1.23], duration: 1.58, range: 6, facing: -1 },
   MG: { contacts: [.008], duration: .04, range: 90, facing: .98 },
@@ -100,19 +100,27 @@ export function katanaPose(age: number, reverse = false) {
   };
 }
 
-/** Wind against the cut, uncoil through one full revolution, then absorb the landing. */
+/** Successively shorter intervals drive the six cuts into a diving finish.
+ * The first spin rises over the planted leg. The second unwinds in the air. */
 export function tidePose(seconds: number) {
   const ease = (start: number, end: number) => curve(seconds, start, end);
-  const load = ease(0,.19) - ease(.19,.36);
-  const turn = ease(.17,.8);
-  const flight = Math.min(1, Math.max(0, (seconds-.21)/.57));
+  const load = ease(0,.096) - ease(.096,.24);
+  const turn = ease(.105,.471) + ease(.432,.761);
+  const flight = Math.min(1, Math.max(0, (seconds-.188)/.57));
   const leap = 4*flight*(1-flight);
-  const land = ease(.73,.82) - ease(.82,1.03);
-  const extension = ease(.13,.34) - ease(.7,.96);
+  const land = ease(.71,.786) - ease(.786,TECHNIQUES.Breath.duration);
+  const extension = ease(.02,.124) - ease(.74,.919);
+  const dive = ease(.59,.717)-ease(.717,.873);
+  const hits = TECHNIQUES.Breath.contacts;
+  let arc = -1;
+  for (let i=0;i<hits.length;i++) {
+    arc += (i%2 ? -2 : 2)*ease(hits[i]-.062,hits[i]+.062);
+  }
   return {
-    angle: 2*Math.PI*turn - .95*load + .53*land,
-    lift: 1.24*leap - .24*load - .25*land,
-    load, land, extension, turn, leap,
+    angle: 2*Math.PI*turn - .88*load + .48*land + .25*arc*extension,
+    lift: 1.37*leap - .31*load - .26*land,
+    pitch: .51*arc + .33*load - .77*ease(.52,.661) + 1.74*ease(.66,.792),
+    load, land, extension, turn, leap, arc, dive,
   };
 }
 

@@ -109,9 +109,9 @@ export function getWalkthroughSteps(
     ...steps[1], title: swordswoman ? 'TIDE BREATHING' : 'BERSERKER FRENZY',
     chips: [
       { badge: key(primary, 'LMB'), action: swordswoman
-        ? 'Three cuts in a broad arc' : 'Swipe up to 10 zombies with one claw' },
+        ? 'Hold to alternate five and six cuts' : 'Lunge and rake up to 10 zombies per swipe' },
       { badge: key(special, 'RMB'), action: swordswoman
-        ? 'Kill every exposed zombie within 7 m' : 'Seven rapid strikes with both hands' },
+        ? 'Six lethal cuts in two spins within 7 m' : 'Six alternating swipes, then pounce with both hands' },
       ...steps[1].chips.slice(2),
     ],
     tip: swordswoman ? 'Use Katana during Rush to dash to a target. Tap Breath during the combo to queue the spinning finish.'

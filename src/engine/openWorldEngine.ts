@@ -106,6 +106,7 @@ import { clawTargets, nearbyTargets, rushApproach, StormCharge } from './fighter
 import { ApcTurret } from './apcTurret';
 import { GroundRig } from './groundRig';
 import { GroundEffects } from './groundEffects';
+import { GrenadeBlast } from './grenadeBlast';
 import { BuildingLeap } from './buildingLeap';
 import { aimedZombie, GrenadeArc, apcPlacement } from './mason';
 import { type FootstepSurface, soundFX } from './audioSynth';
@@ -416,6 +417,7 @@ export class ApexOpenWorldEngine {
   private bearcat?: WorldVehicle;
   private turret?: ApcTurret;
   private readonly grenades: Array<{ arc: GrenadeArc; mesh: THREE.Mesh }> = [];
+  private readonly blasts: GrenadeBlast[] = [];
   private heroAnimPhase = 0;
   private heroGait?: ApexGait;
   private gazeYaw = 0;
@@ -2541,7 +2543,7 @@ export class ApexOpenWorldEngine {
     this.playerPos.set(x,y,z);
     this.playerYaw = yaw;
     this.camYaw = yaw - Math.PI;
-    this.camPitch = .16;
+    this.camPitch = .21;
     this.enterVehicle(car);
     this.telemetryTimer = 1;
   }
@@ -3061,10 +3063,10 @@ export class ApexOpenWorldEngine {
       this.spawnSparkBurst(from.addScaledVector(new THREE.Vector3(fx,0,fz),1.56),
         0xd492ff,this.reduceMotion ? 3 : 14);
     }
-    const sword = move === 'Katana' || move === 'Flurry';
+    const sword = move === 'Katana' || move === 'Flurry' || move === 'Breath';
     const finisher = sword && index === TECHNIQUES[move].contacts.length-1;
-    if (finisher && hits) {
-      this.spawnShockwaveRing(origin.clone().setY(origin.y+.14),move==='Flurry' ? 0xbd86ff : 0x55eaff,4.5,.26);
+    if (finisher && (hits || move === 'Breath')) {
+      this.spawnShockwaveRing(origin.clone().setY(origin.y+.14),move==='Flurry' ? 0xbd86ff : 0x55eaff,TECHNIQUES[move].range,.26);
       this.spawnSparkBurst(from,0xabffff,this.reduceMotion ? 3 : 17);
     }
     this.confirmImpact(move, hits, index>0);
@@ -3114,6 +3116,12 @@ export class ApexOpenWorldEngine {
   }
 
   private updateGrenades(dt: number) {
+    for (let i = this.blasts.length-1; i >= 0; i--) {
+      const blast = this.blasts[i];
+      if (!blast.advance(dt)) continue;
+      blast.dispose();
+      this.blasts.splice(i,1);
+    }
     for (let i = this.grenades.length-1; i >= 0; i--) {
       const { arc, mesh } = this.grenades[i];
       const hit = arc.advance(dt, p =>
@@ -3128,6 +3136,12 @@ export class ApexOpenWorldEngine {
       this.disposeOwnedObject(mesh);
       mesh.removeFromParent();
       const p = arc.position;
+      const blast = new GrenadeBlast(p,this.reduceMotion);
+      this.scene.add(blast.mesh);
+      this.blasts.push(blast);
+      if (!this.reduceMotion) {
+        this.cameraShake = Math.max(this.cameraShake,.39*(1-THREE.MathUtils.smoothstep(p.distanceTo(this.playerPos),3,37)));
+      }
       soundFX.playCarExplosion();
       this.spawnShockwaveRing(p,0xff9229,8,.43);
       this.spawnSparkBurst(p,0xff8812,32);
@@ -5421,7 +5435,7 @@ export class ApexOpenWorldEngine {
   }
 
   private updatePlayerAndFlight(dt: number): void {
-    if (this.grenades.length) this.updateGrenades(dt);
+    if (this.grenades.length || this.blasts.length) this.updateGrenades(dt);
     this.primaryCooldown = Math.max(0, this.primaryCooldown - dt);
     this.slamCooldown = Math.max(0, this.slamCooldown - dt);
 
@@ -5810,7 +5824,7 @@ export class ApexOpenWorldEngine {
       soundFX.playTechnique('Breath',true);
     }
     // The sword choreography supplies its own footwork during a lunge.
-    const lunging = this.powers?.slicing || this.powers?.move === 'Saber' || this.powers?.move === 'Blitz' ||
+    const lunging = this.powers?.slicing || this.powers?.move === 'Breath' || this.powers?.move === 'Saber' || this.powers?.move === 'Blitz' ||
       this.powers?.move === 'Claws' || this.powers?.move === 'Frenzy' || (this.punch.airborne && !this.isFlying);
     this.animateApexRig(dt, isMoving, boostRequested || !!rush, lunging ? 0 : travelX, lunging ? 0 : travelZ);
 
@@ -6575,7 +6589,7 @@ export class ApexOpenWorldEngine {
           this.frenzyDive ? .1 + .9 * THREE.MathUtils.smoothstep(-this.playerVel.y,0,39) : 0);
       }
       this.applyOneHandCarLiftPose(horizSpeed, relHeadYaw, relHeadPitch);
-      this.groundEffects?.update(this.elapsedTotal, Math.hypot(travelX, travelZ), this.hero.blade);
+      this.groundEffects?.update(this.elapsedTotal, Math.hypot(travelX, travelZ), this.hero.blade,this.hero);
       return;
     }
 
@@ -9313,11 +9327,12 @@ export class ApexOpenWorldEngine {
   }
 
   private updateCamera(dt: number): void {
+    const roofGun = !!this.drivingVehicle && this.drivingVehicle === this.bearcat;
     if (this.drivingVehicle) {
       this.freeLookTime = Math.max(0, this.freeLookTime - dt);
-      if (!this.freeLookTime) {
+      if (!this.freeLookTime && !(roofGun && (this.mouseDown || this.mobileFiring))) {
         this.camYaw = chaseYaw(this.camYaw, this.playerYaw, this.drivingSpeed, dt);
-        this.camPitch = THREE.MathUtils.damp(this.camPitch, 0.14, 4.2, dt);
+        this.camPitch = THREE.MathUtils.damp(this.camPitch, roofGun ? .21 : .14, 4.2, dt);
       }
     }
     this.punchFovKick = THREE.MathUtils.damp(this.punchFovKick, 0, 10, dt);
@@ -9349,7 +9364,9 @@ export class ApexOpenWorldEngine {
     }
 
     // Subtle over-the-right-shoulder framing on foot so HERO doesn't block center crosshair!
-    const targetShoulder = this.floor ? .25 : this.drivingVehicle || this.heldVehicle ? 0 :
+    // Shift the entire sightline past the gun, keeping the reticle on the
+    // camera ray used for both touch aiming and the turret's shot direction.
+    const targetShoulder = this.floor ? .25 : roofGun ? 1.38 : this.drivingVehicle || this.heldVehicle ? 0 :
       this.isFlying ? .59 : .68;
     const lead = this.reduceMotion ? 0 : this.follow.lead;
     this.shoulderOffset = THREE.MathUtils.damp(this.shoulderOffset, targetShoulder + lead, 8.5, dt);
@@ -9383,7 +9400,7 @@ export class ApexOpenWorldEngine {
     const baseFollow = this.heldVehicle
       ? 7.4 + heldExtraDist
       : this.drivingVehicle
-        ? 7.2 + driveExtraDist + driveRatio * 0.85
+        ? (roofGun ? 8.8 : 7.2) + driveExtraDist + driveRatio * 0.85
         : this.isFlying
           ? 6.6
           : tall ? 6.8 : this.currentInterior
@@ -9395,12 +9412,12 @@ export class ApexOpenWorldEngine {
     const heightOffset = this.heldVehicle
       ? 2.32 + heldExtraDist * 0.24 + heldExtraHeight * 1.15
       : this.drivingVehicle
-        ? driveRoofClearY
+        ? roofGun ? Math.max(driveRoofClearY,4.36) : driveRoofClearY
         : tall ? 2.88 : this.isFlying ? 1.74 + 0.88 * this.machPoseBlend : THREE.MathUtils.lerp(1.66, 1.68, closeBlend);
     const lookAnchorY = this.heldVehicle
       ? 1.88 + heldExtraHeight * 0.65
       : this.drivingVehicle
-        ? driveLookY
+        ? roofGun ? 4.08 : driveLookY
         : tall ? 2.24 : THREE.MathUtils.lerp(1.46, 1.66, closeBlend);
 
     this.cameraHeight = THREE.MathUtils.damp(this.cameraHeight, heightOffset, 12, dt);
@@ -9780,6 +9797,7 @@ export class ApexOpenWorldEngine {
     this.superEffects?.dispose();
     this.turret?.dispose();
     this.groundEffects?.dispose();
+    for (const blast of this.blasts) blast.dispose();
     for (const { mesh } of this.grenades) this.disposeOwnedObject(mesh);
     if (this.hero instanceof GroundRig) this.hero.dispose();
     this.disposeOwnedObject(this.rainLines);
