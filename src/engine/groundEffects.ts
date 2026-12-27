@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { TECHNIQUES, type GroundPowers } from './groundPowers';
 import { SABER_BASE, SABER_TIP } from './violetSaber';
+import { clawStroke } from './ethanMotion';
 
 const { sin, cos, PI } = Math;
 const { clamp, smoothstep } = THREE.MathUtils;
@@ -92,8 +93,8 @@ export class GroundEffects {
     this.swordMatrix.copy(this.mesh.parent!.matrixWorld).invert().multiply(blade.matrixWorld);
     const current = this.bladePath.pop()!;
     current.age = age;
-    current.edge.set(0,saber ? 0 : .074,saber ? SABER_TIP : 1.08).applyMatrix4(this.swordMatrix);
-    current.base.set(0,0,saber ? SABER_BASE : .18).applyMatrix4(this.swordMatrix);
+    current.edge.set(0,saber ? 0 : .074,saber ? SABER_TIP-SABER_BASE : 1.08).applyMatrix4(this.swordMatrix);
+    current.base.set(0,0,saber ? 0 : .18).applyMatrix4(this.swordMatrix);
     this.bladePath.unshift(current);
     for (let i = 0; i < this.bladePath.length; i++) {
       const p = this.bladePath[i];
@@ -150,19 +151,42 @@ export class GroundEffects {
     for (let i = 0; i < hits.length; i++) {
       const t = (age-hits[i]+.09) / (frenzy ? .25 : .34);
       if (t < 0 || t > 1) continue;
-      const side = this.powers.hand * (i%2 ? -1 : 1);
+      const {side,finish} = clawStroke(age,frenzy,i,this.powers.hand);
       const end = smoothstep(t,0,.69), start = smoothstep(t,.33,1);
-      const finish = frenzy && i === hits.length - 1;
       for (let k=0; k<(finish ? 6 : 3); k++) {
         const direction = k>=3 ? -side : side;
         for (let j=0; j<=26; j++) {
           const u = j/26;
-          const a = (start + (end-start)*u - .5)*2.8*direction;
-          const r = 2.1 + t*1.65;
-          const w = .16*sin(PI*u)*(1-t);
-          const y = 1.55 + (k%3-1)*.21 - direction*sin(a)*.74;
-          this.point(r*sin(a),y,r*cos(a),w*sin(a),w,w*cos(a),shade,blood,1-t*t);
+          const sweep = start + (end-start)*u;
+          const a = (sweep-.5)*2.8*direction;
+          const r = 2.35 + t*1.65;
+          const w = .18*sin(PI*u)*(1-t);
+          const spacing = (k%3-1)*.19;
+          const slope = (i===2 || i===3) ? .94 : i===1 ? -.25 : -.92;
+          if (finish) {
+            const arc = PI*sweep;
+            this.point(direction*(.8+spacing),.24+3.9*(1-sweep),1+1.74*sin(arc),
+              0,w*cos(arc),w*sin(arc),shade,blood,1-t*t);
+          } else {
+            this.point(r*sin(a),1.81+spacing+direction*sin(a)*slope,r*cos(a),
+              w*sin(a),w,w*cos(a),shade,blood,1-t*t);
+          }
         }
+      }
+    }
+  }
+
+  private forcePush(age: number) {
+    const {contacts,range} = TECHNIQUES.Push;
+    const t = smoothstep(age,contacts[0]-.04,.63);
+    if (t<=0 || t>=1) return;
+    for (let j=0;j<3;j++) {
+      const r = .45 + t*range*(1-.075*j);
+      for (let k=0;k<=80;k++) {
+        const a = k*PI/40;
+        const w = k===0 || k===80 ? 0 : .37+.28*j;
+        const y = .19 + (j*.6+.16*sin(a*6+t*4))*(1-t);
+        this.point(sin(a)*r,y,cos(a)*r,sin(a)*w,.42*w,cos(a)*w,violet,ice,(1-t)*.86);
       }
     }
   }
@@ -195,7 +219,9 @@ export class GroundEffects {
     if (move === 'Katana') this.cuts(age);
     if (move === 'Claws' || move === 'Frenzy') this.claws(age, move === 'Frenzy');
     if (move === 'Breath') this.tide(age);
-    if (blade?.visible && move) this.bladeTrail(blade, age);
+    if (move === 'Push') this.forcePush(age);
+    if (blade?.visible && move && move !== 'Push') this.bladeTrail(blade, age);
+    else this.lastStroke = Infinity;
     this.mesh.visible = this.count > 0;
     if (!this.count) return;
     this.mesh.geometry.setDrawRange(0, (this.count/4 - 1)*18);

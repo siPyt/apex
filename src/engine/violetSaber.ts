@@ -3,11 +3,22 @@ import * as THREE from 'three';
 export const SABER_BASE = .176;
 export const SABER_TIP = 1.39;
 
+/** Drive the blade from the emitter so interrupting a swing reverses
+ * extension smoothly, without moving the grip in the palm. */
+export function saberExtension(length: number, attacking: boolean, dt: number) {
+  return THREE.MathUtils.clamp(length + dt*(attacking ? 9 : -6),0,1);
+}
+
 /** Single turned metal hilt, with the grip centred on the player's palm. */
 export function forgeSaber() {
   const grip = new THREE.Group();
   grip.name = 'Violet saber';
   grip.position.set(-.012, -.075, .041);
+  const emitter = new THREE.Group();
+  emitter.name = 'Retractable blade';
+  emitter.position.z = SABER_BASE;
+  emitter.visible = false;
+  grip.add(emitter);
   const profile: THREE.Vector2[] = [];
   const bands: THREE.Color[] = [];
   const ring = (z: number, r: number, color: number) => {
@@ -53,8 +64,8 @@ export function forgeSaber() {
         color, opacity, transparent: opacity < 1, depthWrite: opacity === 1, toneMapped: false, fog: false,
       }),
     );
-    blade.position.z = (SABER_BASE+SABER_TIP-radius)/2;
-    grip.add(blade);
+    blade.position.z = (SABER_TIP-SABER_BASE-radius)/2;
+    emitter.add(blade);
   }
-  return grip;
+  return {grip,emitter};
 }

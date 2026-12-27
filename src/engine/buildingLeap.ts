@@ -84,6 +84,19 @@ export class BuildingLeap {
   private hold = 0;
   private runUp = 0;
   private roofEdge = 0;
+  private pullTime = 0;
+
+  get airProgress() {
+    return MathUtils.clamp((this.progress-this.runUp)/(1-this.runUp),0,1);
+  }
+
+  get catchWeight() {
+    return Math.sin(Math.PI * MathUtils.clamp(this.hold/.17,0,1));
+  }
+
+  get mantle() {
+    return Math.sin(Math.PI*this.pullTime);
+  }
 
   get running() {
     return this.phase === 'leap' && this.progress < this.runUp;
@@ -96,6 +109,7 @@ export class BuildingLeap {
 
   stop() {
     this.phase = this.target = undefined;
+    this.pullTime = 0;
     this.climbing = false;
   }
 
@@ -108,7 +122,7 @@ export class BuildingLeap {
   private beginArc(city: City, p: Vector3, next: Landing) {
     const dx = next.point.x-p.x, dz = next.point.z-p.z;
     const distance = Math.hypot(dx,dz);
-    this.runUp = this.roofEdge = 0;
+    this.runUp = this.roofEdge = this.pullTime = 0;
     // Scan the approach too. The street can begin a few metres before an overpass.
     // Query from above so an underground metro ramp cannot hide the deck.
     if (city.getGroundHeightAt && distance > 4) {
@@ -150,13 +164,23 @@ export class BuildingLeap {
       this.progress = Math.min(1, this.progress + dt/this.duration);
       const u = this.progress;
       p.lerpVectors(this.start,t.point,u);
-      const air = Math.max(0,(u-this.runUp)/(1-this.runUp));
+      const air = this.airProgress;
       const drop = Math.max(0,(air-this.roofEdge)/(1-this.roofEdge));
       p.y = MathUtils.lerp(this.start.y,t.point.y,drop) + this.height*4*air*(1-air);
       if (u >= 1) {
         this.phase = 'wall';
         this.yaw = Math.atan2(t.normal.x,t.normal.z);
         this.hold = .17;
+      }
+    } else if (this.pullTime > 0) {
+      // Pull the body over the edge without teleporting through the parapet.
+      this.pullTime = Math.min(1,this.pullTime + dt/.21);
+      p.copy(t.point).addScaledVector(t.normal,2.34*MathUtils.smoothstep(this.pullTime,0,1));
+      p.y = t.roof + .03 + .64*this.mantle;
+      if (this.pullTime >= 1) {
+        this.phase = 'roof';
+        this.pullTime = 0;
+        this.hold = .14;
       }
     } else if ((this.hold -= dt) <= 0) {
       const wall = this.phase === 'wall';
@@ -170,10 +194,7 @@ export class BuildingLeap {
           if (t.upper) {
             this.beginArc(city,p,t.upper);
           } else {
-            this.phase = 'roof';
-            p.addScaledVector(t.normal,2.34);
-            p.y = t.roof + .03;
-            this.hold = .14;
+            this.pullTime = .001;
           }
         }
       } else if (tryingNext && !jumped) {

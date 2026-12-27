@@ -10,6 +10,7 @@ export const TECHNIQUES = {
   Grenade: { contacts: [.12], duration: .94, range: 54, facing: .96 },
   Saber: { contacts: [.17,.43,.71], duration: .98, range: 3.8, facing: .05 },
   Blitz: { contacts: [.48], duration: .98, range: 7, facing: -1 },
+  Push: { contacts: [.18], duration: .82, range: 12, facing: -1 },
 } as const;
 export type Technique = keyof typeof TECHNIQUES;
 
@@ -84,6 +85,14 @@ export class GroundPowers {
 
   constructor(readonly character: GroundCharacter) {}
 
+  startPush() {
+    if (this.character !== 'nolyn' || this.move === 'Push') return false;
+    this.cancel();
+    this.age = this.nextHit = 0;
+    this.move = 'Push';
+    return true;
+  }
+
   start(special: boolean): boolean {
     if (this.move && !(special && (this.move === 'MG' || this.move === 'Claws' || this.move === 'Saber'))) return false;
     this.age = this.nextHit = 0;
@@ -133,7 +142,7 @@ export class GroundPowers {
 
   get speed() {
     if (!this.running || this.move) return 0;
-    return this.character === 'charlie' ? RUSH_SPEED : this.character === 'nolyn' ? 56 : 0;
+    return this.character === 'charlie' ? RUSH_SPEED : 0;
   }
 }
 
@@ -158,6 +167,7 @@ export function strikePower(
     case 'Claws': return { damage: 170, push: 9, lift: 3 };
     case 'Saber': return { damage: index === 2 ? 170 : 77, push: index === 2 ? 17 : 2, lift: 1 };
     case 'Blitz': return { damage: hp, push: 27, lift: 9 };
+    case 'Push': return { damage: hp, push: 42, lift: 12 };
     case 'Frenzy': return index === TECHNIQUES.Frenzy.contacts.length-1
       ? { damage: hp, push: 14, lift: 5 }
       : { damage: 85, push: .6, lift: .3 };

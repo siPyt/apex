@@ -74,11 +74,13 @@ export function getWalkthroughSteps(
         {badge:key(primary,'LMB'),action:'Swing through three alternating saber cuts'},
         {badge:key(special,'RMB'),action:'Charge into a rising sweep that launches nearby zombies'},
         ...steps[1].chips.slice(2),
-      ],tip:'Use Blitz at any point in a saber combo.'};
-    steps[2] = {...steps[2],id:'ground-travel',title:'SUPER SPEED',
-      summary:'Turn on Rush to sprint into open space.',
-      chips:[{badge:key('Rush','F'),action:'Toggle super speed'},{badge:key('Jump','Space'),action:'Jump or vault low walls'}],
-      tip:'Brake before attacking to stay close to your target.'};
+      ],tip:'The blade extends during attacks and retracts when you stop.'};
+    steps[2] = {...steps[2],id:'ground-travel',title:'FORCE PUSH',
+      summary:'Drive enemies away in every direction, even behind you.',
+      chips:[{badge:key('Push','F'),action:'Clear exposed zombies within 12 metres'},
+        {badge:key('Sprint','Shift'),action:'Hold to sprint'},
+        {badge:key('Jump','Space'),action:'Jump or vault low walls'}],
+      tip:'Push can interrupt Saber or Blitz. Walls block the shockwave.'};
     return steps;
   }
   if (character === 'mason') {

@@ -80,10 +80,27 @@ Use **New Game** from Pause to change fighters. Hold the primary button to repea
 
 | Fighter | Left click / Bolt | Right click / Punch | F / Fly |
 | --- | --- | --- | --- |
-| Apex | Chain lightning | Super punch | Toggle flight |
+| Apex | Chain lightning | Super punch or charged Storm Punch | Toggle flight |
 | Charlie | Lunge, spinning cut and rising slash | Tide Breathing kills exposed zombies within 7 m | Toggle Rush, then steer normally |
 | Ethan | Alternate claw sweeps, up to 10 targets per swipe | Seven berserker strikes ending in a two-handed smash | Leap to the nearest building or let go |
-| Mason | Machine gun, 25 rounds per second | Launch a grenade from the rifle | Enter or exit the SWAT APC |
+| Mason | Machine gun on foot or in the APC, 25 rounds per second | Launch a grenade from the rifle | Enter or exit the SWAT APC |
+| Superman | Twin heat beams | Jumping punch on the ground, straight punch in flight | Take off or land |
+| Nolyn | Three violet saber cuts | Charge into a rising Blitz | Force Push |
+
+**Superman** wears a red cape with a yellow shield. Hold **Shift** or **Mach** to sprint
+or fly faster. Use **G** or **Freeze** to freeze a group ahead for four seconds, then
+use heat vision to shatter the ice. Walls block both attacks. His jumping punch
+starts with a knee feint. The fist hits as his leg kicks back.
+
+**Nolyn** wears the red K-wood jersey with WILLIAMS and 99 on the back. His
+saber extends during an attack and retracts afterward. Use **Blitz** during a combo
+to launch nearby zombies, or press **F** or **Push** to clear exposed enemies
+within 12 metres in every direction. Hold **Shift** or **Sprint** to run.
+
+Six lightning hits charge **Apex**'s next connected punch. **Charlie** closes
+the gap to a target in front of her when she starts a katana combo during Rush.
+Press **Breath** during that combo to queue it after the last cut. Press
+**Frenzy** while **Ethan** is climbing or on a rooftop to dive into the attack.
 
 On touchscreens, use the named action buttons. With Ethan, hold **W** or push the stick
 forward to leap from building to building. **↑** or **Climb** scales the wall first.

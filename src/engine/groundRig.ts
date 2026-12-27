@@ -6,7 +6,8 @@ import {
 import { TECHNIQUES, footballPose, katanaPose, tidePose, type GroundPowers } from './groundPowers';
 import type { BuildingLeap } from './buildingLeap';
 import { footballJersey } from './fighterUniforms';
-import { forgeSaber } from './violetSaber';
+import { forgeSaber, saberExtension } from './violetSaber';
+import { EthanMotion } from './ethanMotion';
 
 const { smoothstep, lerp, damp } = THREE.MathUtils;
 const up = new THREE.Vector3(0,1,0);
@@ -71,7 +72,9 @@ export class GroundRig implements PlayerRig {
   private readonly rifle;
   private readonly muzzle = new THREE.Object3D();
   private readonly sword;
-  private readonly saber?: THREE.Group;
+  private readonly saber?: ReturnType<typeof forgeSaber>;
+  private extension = 0;
+  private readonly monster?: EthanMotion;
   private readonly handRotation = new THREE.Quaternion();
   private readonly angle = new THREE.Euler(0,0,0,'YXZ');
   private readonly pivotOffset = new THREE.Vector3();
@@ -106,13 +109,14 @@ export class GroundRig implements PlayerRig {
         obj.frustumCulled = false;
       }
     });
+    if (powers.character === 'ethan') this.monster = new EthanMotion(this.root,this.bones);
     if (nolyn) {
       this.saber = forgeSaber();
-      this.rightHand.add(this.saber);
+      this.rightHand.add(this.saber.grip);
       this.auraLight.color.setHex(0xa635ff);
       this.auraLight.distance = 2.4;
       this.auraLight.position.set(0,0,.56);
-      this.saber.add(this.auraLight);
+      this.saber.emitter.add(this.auraLight);
     }
     if (charlie) {
       this.hair = model.scene.getObjectByName('Ponytail');
@@ -137,7 +141,7 @@ export class GroundRig implements PlayerRig {
   }
 
   get blade() {
-    return this.saber ?? this.sword?.grip;
+    return this.saber?.emitter ?? this.sword?.grip;
   }
 
   /** Rotate around the hips to keep the feet from swinging the torso off course. */
@@ -151,7 +155,7 @@ export class GroundRig implements PlayerRig {
   }
 
   animate(dt: number, time: number, speed: number, phase: number, bank: number, lifting: boolean,
-    aimPitch = 0, leap?: BuildingLeap) {
+    aimPitch = 0, leap?: BuildingLeap, dive = 0) {
     const { move, age } = this.powers;
     const b = this.bones;
     const wind = move ? smoothstep(age, 0, TECHNIQUES[move].contacts[0]) : 0;
@@ -176,8 +180,28 @@ export class GroundRig implements PlayerRig {
       return;
     }
     if (this.saber) {
-      this.saber.visible = !lifting;
+      const {grip,emitter} = this.saber;
+      grip.visible = !lifting;
+      this.extension = lifting ? 0 : saberExtension(this.extension,move === 'Saber' || move === 'Blitz',dt);
+      emitter.visible = this.extension > 0;
+      emitter.scale.z = Math.max(.001,smoothstep(this.extension,0,1));
+      this.auraLight.intensity *= this.extension;
       if (lifting) return;
+      if (move === 'Push') {
+        const release = smoothstep(age,.085,.18) - smoothstep(age,.26,.66);
+        const draw = smoothstep(age,0,.09)-smoothstep(age,.09,.18);
+        this.spin(.32*draw-.36*release,0,.18*release);
+        this.modelPivot.position.y -= .12*draw+.06*release;
+        b.spine!.bone.rotateY(.2*draw-.29*release);
+        b.head!.bone.rotateY(.57*release-.43*draw);
+        poseCalibratedBone(b.leftArm,-.25-.45*draw-1.53*release,.21*weight);
+        poseCalibratedBone(b.leftForeArm,-.46-1.19*draw+.36*release);
+        poseCalibratedBone(b.leftHand,-.79*release);
+        poseCalibratedBone(b.rightArm,-.26 + .57*release,-.21);
+        poseCalibratedBone(b.rightForeArm,-.48-.74*draw);
+        grip.rotation.set(-.37,0,0);
+        return;
+      }
       const blitz = move === 'Blitz';
       const {load,drive,follow,cut,arc} = footballPose(age,blitz);
       const side = this.powers.hand;
@@ -211,54 +235,12 @@ export class GroundRig implements PlayerRig {
       const pitch = lerp(-.77 + .95*this.stride, blitz ? -.86*arc : .52*arc, weight);
       const yaw = lerp(-.74 - 1.64*this.stride, side * (blitz ? 1.12 : 1.35)*arc, weight);
       this.rightHand.getWorldQuaternion(this.handRotation).invert();
-      this.saber.quaternion.setFromEuler(this.angle.set(pitch, this.root.rotation.y+yaw, 0))
+      grip.quaternion.setFromEuler(this.angle.set(pitch, this.root.rotation.y+yaw, 0))
         .premultiply(this.handRotation);
       return;
     }
     if (!this.sword) {
-      const tremor = Math.sin(time * 5) * .044 + Math.sin(time * 33) * .022;
-      poseCalibratedBone(b.rightArm, swing*.36 + tremor);
-      poseCalibratedBone(b.leftArm, -swing*.36 - tremor);
-      poseCalibratedBone(b.rightForeArm, tremor);
-      poseCalibratedBone(b.leftForeArm, -tremor);
-      if (move === 'Claws' || move === 'Frenzy') {
-        const hits = TECHNIQUES[move].contacts;
-        for (let i=0; i<hits.length; i++) {
-          const finish = move === 'Frenzy' && i === hits.length - 1;
-          const t = (age-hits[i]) / (move === 'Claws' || finish ? .22 : .15);
-          if (Math.abs(t) >= 1) continue;
-          const reach = Math.cos(t * Math.PI/2);
-          const side = this.powers.hand * (i%2 ? -1 : 1);
-          const rotation = Math.sin(t*Math.PI)*side;
-          if (!finish) b.chest!.bone.rotateY(.74*rotation);
-          b.spine!.bone.rotateX(reach*(finish ? .67 : .2));
-          for (const s of [-1,1]) {
-            if (s !== side && !finish) continue;
-            const arm = s > 0 ? b.rightArm : b.leftArm;
-            const forearm = s > 0 ? b.rightForeArm : b.leftForeArm;
-            poseCalibratedBone(arm, -reach*(finish ? 2.2 - t*2 : 1.17),
-              -.33*reach*s, .91*rotation);
-            poseCalibratedBone(forearm, -.32*reach, .18*s*reach, .25*rotation);
-          }
-        }
-        b.head!.bone.rotateX(.14*weight);
-      } else if (leap?.phase === 'wall' || (leap?.phase === 'leap' && !leap.running)) {
-        const attached = leap.phase === 'wall';
-        const stroke = leap.climbing ? Math.sin(time*12) : .24;
-        const stretch = attached ? 2.48 : 1.52 + .61*Math.sin(leap.progress*Math.PI);
-        poseCalibratedBone(b.rightArm, -stretch + .34*stroke, -.18);
-        poseCalibratedBone(b.leftArm, -stretch - .34*stroke, .18);
-        poseCalibratedBone(b.rightForeArm, .26);
-        poseCalibratedBone(b.leftForeArm, .26);
-        poseCalibratedBone(b.rightUpLeg, -.64 - stroke*.41);
-        poseCalibratedBone(b.leftUpLeg, -.64 + stroke*.41);
-        poseCalibratedBone(b.rightLeg, .94 - stroke*.45);
-        poseCalibratedBone(b.leftLeg, .94 + stroke*.45);
-        b.spine!.bone.rotateX(attached ? .05 : .41);
-        b.head!.bone.rotateX(-.31);
-      }
-      b.head!.bone.rotateZ(.12 * Math.sin(time*2.3) + tremor);
-      b.chest!.bone.rotateY(.11 * swing);
+      this.monster?.animate(this.modelPivot,this.powers,dt,time,this.stride,swing,leap,dive);
       return;
     }
 

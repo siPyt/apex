@@ -14,8 +14,11 @@ import {
 import { clawTargets, rushApproach, StormCharge } from '../../../src/engine/fighterCombat';
 import { ApcTurret } from '../../../src/engine/apcTurret';
 import { insideBreath, SuperEffects } from '../../../src/engine/superman';
+import { SupermanMotion } from '../../../src/engine/supermanMotion';
+import type { PlayerRig } from '../../../src/engine/imageCharacterForge';
 import { jumpingCross, SuperPunch } from '../../../src/engine/superPunch';
-import { forgeSaber } from '../../../src/engine/violetSaber';
+import { forgeSaber, saberExtension } from '../../../src/engine/violetSaber';
+import { clawStroke } from '../../../src/engine/ethanMotion';
 import { BuildingDirectory, InteriorIndex } from '../../../src/engine/world/buildingAccess';
 import { BuildingLeap } from '../../../src/engine/buildingLeap';
 import { aimedZombie, apcPlacement, GrenadeArc } from '../../../src/engine/mason';
@@ -101,16 +104,16 @@ describe('Combat and choreography', () => {
 
   it('times each saber crossing and allows Blitz to break out of the combo', () => {
     const kit = new GroundPowers('nolyn'), hit = vi.fn();
-    kit.running = true;
-    expect(kit.speed).toBe(56);
     kit.start(false);
     const fx = new GroundEffects(kit,false);
-    const blade = forgeSaber();
-    new Group().add(blade,fx.mesh);
+    const {grip,emitter} = forgeSaber();
+    expect(emitter.visible).toBe(false);
+    emitter.visible = true;
+    new Group().add(grip,fx.mesh);
     for (const time of TECHNIQUES.Saber.contacts) {
       expect(footballPose(time,false).arc).toBeCloseTo(0);
       kit.advance(time-kit.age,hit);
-      fx.update(time,0,blade);
+      fx.update(time,0,emitter);
     }
     expect(fx.mesh.visible).toBe(true);
     expect(hit).toHaveBeenCalledTimes(3);
@@ -121,6 +124,50 @@ describe('Combat and choreography', () => {
     expect(footballPose(.97,true).travel).toBeCloseTo(4.9);
     expect(strikePower('Blitz',0,800).damage).toBe(800);
     fx.dispose();
+  });
+
+  it('extends before the first hit, retracts on release and reverses mid-stroke', () => {
+    const half = saberExtension(0,true,.05);
+    expect(half).toBeGreaterThan(0);
+    expect(half).toBeLessThan(1);
+    expect(saberExtension(half,false,.02)).toBeLessThan(half);
+    expect(saberExtension(0,true,TECHNIQUES.Saber.contacts[0])).toBe(1);
+    expect(saberExtension(1,false,.18)).toBe(0);
+  });
+
+  it('reserves the radial Force Push for Nolyn and clears behind him exactly once', () => {
+    for (const id of ['ethan','mason','charlie'] as const) {
+      expect(new GroundPowers(id).startPush()).toBe(false);
+    }
+    const kit = new GroundPowers('nolyn'), hit = vi.fn();
+    kit.start(false);
+    expect(kit.startPush()).toBe(true);
+    expect(kit.startPush()).toBe(false);
+    kit.advance(.17,hit);
+    expect(hit).not.toHaveBeenCalled();
+    kit.advance(.02,hit);
+    kit.advance(.7,hit);
+    expect(hit.mock.calls).toEqual([['Push',0]]);
+    expect(inReach('Push',0,0,-12,0,1)).toBe(true);
+    expect(inReach('Push',12.01,0,0,0,1)).toBe(false);
+    expect(strikePower('Push',0,900)).toMatchObject({damage:900,push:42});
+    expect(kit.speed).toBe(0);
+  });
+
+  it('rakes across the centre with alternating hands and brings both down on the finish', () => {
+    const hits = TECHNIQUES.Frenzy.contacts;
+    for (const [i,t] of hits.entries()) {
+      const stroke = clawStroke(t,true,i,1);
+      expect(stroke.weight).toBe(1);
+      expect(stroke.side).toBe(i%2 ? -1 : 1);
+      if (stroke.finish) {
+        expect(clawStroke(t-.13,true,i,1).y).toBeGreaterThan(4);
+        expect(stroke.y).toBeLessThan(1);
+      } else {
+        expect(clawStroke(t-.06,true,i,1).x*stroke.side).toBeLessThan(0);
+        expect(clawStroke(t+.06,true,i,1).x*stroke.side).toBeGreaterThan(0);
+      }
+    }
   });
 
   it('follows the knee feint with one airborne hit and recovers without a second step', () => {
@@ -163,6 +210,27 @@ describe('Combat and choreography', () => {
     expect(ice.visible).toBe(false);
     effects.dispose();
     expect(head.children).toHaveLength(0);
+  });
+
+  it('loads both legs before takeoff and blends the last pose into acceleration and braking', () => {
+    const modelPivot = new Group();
+    const motion = new SupermanMotion({modelPivot,bones:{}} as PlayerRig);
+    motion.prepareLaunch();
+    expect(motion.advanceLaunch(.09)).toBe(false);
+    expect(motion.compression).toBeGreaterThan(.95);
+    expect(motion.advanceLaunch(.07)).toBe(true);
+    expect(motion.advanceLaunch(.2)).toBe(false);
+    expect(motion.compression).toBe(0);
+    motion.begin(.02,true,25,false,false);
+    modelPivot.position.y = 1;
+    motion.finish(0,0,0,true);
+    expect(modelPivot.position.y).toBeLessThan(.1);
+    expect(motion.drive).toBeGreaterThan(0);
+    motion.begin(.06,true,3,false,false);
+    expect(motion.brake).toBeGreaterThan(.3);
+    motion.prepareLaunch();
+    motion.cancelLaunch();
+    expect(motion.advanceLaunch(1)).toBe(false);
   });
 
   it('advances through the lunge, turns fully and lands after the uppercut', () => {
