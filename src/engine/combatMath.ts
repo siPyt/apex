@@ -4,6 +4,8 @@
  * Score is raised primarily by saving civilians (completely optional in total open world).
  */
 
+import type { Character } from './characters';
+
 export type ZombieArchetype = 'sprinter' | 'leaper' | 'brute';
 
 export const POLICE_SHOT_DAMAGE_FRACTION = 1 / 3;
@@ -300,6 +302,14 @@ export function findSegmentObstruction(
 export const SUPER_PUNCH_RANGE_METERS = 5.8;
 export const SUPER_PUNCH_OMNI_RANGE_METERS = 3.2;
 export const SUPER_PUNCH_LAUNCH_SPEED = 84;
+export function strengthMultiplier(character: Character) {
+  return character === 'superman' ? 1.15 : 1;
+}
+
+/** Punches, throws and the aiming preview all use the same release speed. */
+export function launchSpeed(character: Character) {
+  return SUPER_PUNCH_LAUNCH_SPEED * strengthMultiplier(character);
+}
 export const SUPER_PUNCH_COOLDOWN_SEC = 0.20;
 export const ZOMBIE_FLIGHT_GRAVITY = 28;
 
@@ -324,13 +334,11 @@ export function isZombieWithinPunchReach(
   return dot >= -0.15;
 }
 
-/**
- * Computes an 84 m/s ballistic launch velocity matching thrown-car travel distance so punched
- * zombies rocket cleanly across the screen down city avenues before impacting ground or facades.
- */
+/** Preserve the direction of the punch at each fighter's launch speed. */
 export function computeSuperPunchVelocity(
   aimDir: { x: number; y: number; z: number },
   fallbackHoriz?: { x: number; z: number },
+  character: Character = 'apex',
 ): { x: number; y: number; z: number } {
   const aimHorizLen = Math.hypot(aimDir.x, aimDir.z);
   let hx = 0;
@@ -347,10 +355,11 @@ export function computeSuperPunchVelocity(
   }
   const yComp = Math.max(0.26, Math.min(0.56, aimDir.y + 0.2));
   const horizScale = Math.sqrt(Math.max(0, 1 - yComp * yComp));
+  const speed = launchSpeed(character);
   return {
-    x: hx * horizScale * SUPER_PUNCH_LAUNCH_SPEED,
-    y: yComp * SUPER_PUNCH_LAUNCH_SPEED,
-    z: hz * horizScale * SUPER_PUNCH_LAUNCH_SPEED,
+    x: hx * horizScale * speed,
+    y: yComp * speed,
+    z: hz * horizScale * speed,
   };
 }
 

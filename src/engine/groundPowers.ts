@@ -8,7 +8,7 @@ export const TECHNIQUES = {
   Frenzy: { contacts: [.15,.31,.47,.63,.8,.98,1.23], duration: 1.58, range: 6, facing: -1 },
   MG: { contacts: [.008], duration: .04, range: 90, facing: .98 },
   Grenade: { contacts: [.12], duration: .94, range: 54, facing: .96 },
-  Saber: { contacts: [.17,.43,.71], duration: .98, range: 3.8, facing: .05 },
+  Saber: { contacts: [.17,.46,.81], duration: 1.12, range: 3.8, facing: -.11 },
   Blitz: { contacts: [.48], duration: .98, range: 7, facing: -1 },
   Push: { contacts: [.18], duration: .82, range: 12, facing: -1 },
 } as const;
@@ -27,16 +27,29 @@ export function swordTravel(age: number, dash = 0) {
     .34*curve(age, .26, .46) + .56*curve(age, .55, .79);
 }
 
+/** Nolyn plants hard on the outside foot, spins low over the other leg,
+ * then springs forward for an overhead cut. Blitz accelerates from a
+ * three-point stance into a shoulder check and rising saber sweep. */
 export function footballPose(age: number, blitz: boolean) {
-  const load = curve(age,0,.13) - curve(age,.13,.31);
-  const drive = curve(age,.12,.45) - curve(age,.5,.77);
-  const follow = curve(age,.45,.69) - curve(age,.72,.98);
-  const travel = blitz ? 4.9*curve(age,.11,.52) : 1.25*curve(age,0,.21) + .91*curve(age,.31,.74);
-  const cut = blitz ? Math.sin(Math.PI*drive)*.24 : Math.sin(age*11)*.26*drive;
-  const crossing = (t: number) => curve(age,t-.119,t+.119);
+  const pulse = (start: number, peak: number, end: number) =>
+    curve(age,start,peak)-curve(age,peak,end);
+  const crossing = (t: number) => curve(age,t-.117,t+.117);
   const [a,b,c] = TECHNIQUES.Saber.contacts;
-  const sweep = blitz ? crossing(TECHNIQUES.Blitz.contacts[0]) : crossing(a)-crossing(b)+crossing(c);
-  return {load,drive,follow,travel,cut,arc:2*sweep-1};
+  const arc = 2*(blitz ? crossing(TECHNIQUES.Blitz.contacts[0]) : crossing(a)-crossing(b)+crossing(c))-1;
+  const load = blitz ? pulse(0,.13,.38) : pulse(0,.084,a);
+  const drive = blitz ? pulse(.09,.36,.57) : pulse(.06,a,.34);
+  const turn = blitz ? 0 : curve(age,a+.018,b-.006);
+  const pivot = Math.sin(Math.PI*turn);
+  const low = blitz ? 0 : pulse(.25,b,.635);
+  const spring = blitz ? pulse(.38,.56,.74) : pulse(.598,.756,.94);
+  const land = blitz ? pulse(.69,.787,.98) : pulse(.892,.973,1.12);
+  const travel = blitz ? 4.9*curve(age,.105,.53) :
+    1.02*curve(age,.032,.2) + .45*curve(age,.22,b) + .83*curve(age,.61,.89);
+  const cut = blitz ? .48*pulse(.04,.22,.51) : .24*drive - .36*low + .1*spring;
+  const lift = (blitz ? .46 : .74)*spring - .24*load - .16*drive - .3*low - .23*land;
+  const pitch = blitz ? -.94*arc :
+    -.75 + 1.03*crossing(a) - .24*crossing(b) - 1.25*curve(age,.5,.68) + 2.06*curve(age,.66,.87);
+  return {load,drive,turn,pivot,low,spring,land,travel,cut,lift,pitch,arc};
 }
 
 /** A lunging cut, a low spinning reversal and a rising finish. */

@@ -107,6 +107,27 @@ export class GroundEffects {
     }
   }
 
+  /** A narrow violet edge travels out from the cut at contact. The three
+   * strokes follow a descending diagonal, a low return and an overhead chop. */
+  private saberCuts(age: number, blitz: boolean) {
+    const hits = blitz ? TECHNIQUES.Blitz.contacts : TECHNIQUES.Saber.contacts;
+    for (const [i,hit] of hits.entries()) {
+      const t = (age-hit+.055)/.27;
+      if (t<0 || t>1) continue;
+      const side = this.powers.hand*(i===1 ? -1 : 1);
+      const r = 1.74 + 1.42*t;
+      for (let j=0; j<=32; j++) {
+        const u = j/32;
+        const a = (u-.5)*2.55 + (t-.4)*.75;
+        const w = sin(PI*u)*(1-t)*.37;
+        const slope = blitz ? 1.2 : i===1 ? -.23 : i===2 ? -1.44 : -.76;
+        const height = (i===1 ? 1 : 1.57)+sin(a)*slope;
+        const x = side*sin(a)*(i===2 ? .48 : 1);
+        this.point(r*x,height,r*cos(a),x*w,.16*w,w*cos(a),violet,lilac,(1-t*t)*.78);
+      }
+    }
+  }
+
   private tide(age: number) {
     const spec = TECHNIQUES.Breath;
     const t = age / spec.duration;
@@ -217,6 +238,7 @@ export class GroundEffects {
     if ((this.powers.speed || this.powers.dash || move === 'Blitz') && speed > 9 && !this.reduced) this.trail(time);
     else this.moving = false;
     if (move === 'Katana') this.cuts(age);
+    if (!this.reduced && (move === 'Saber' || move === 'Blitz')) this.saberCuts(age,move === 'Blitz');
     if (move === 'Claws' || move === 'Frenzy') this.claws(age, move === 'Frenzy');
     if (move === 'Breath') this.tide(age);
     if (move === 'Push') this.forcePush(age);

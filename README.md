@@ -90,7 +90,8 @@ Use **New Game** from Pause to change fighters. Hold the primary button to repea
 **Superman** wears a red cape with a yellow shield. Hold **Shift** or **Mach** to sprint
 or fly faster. Use **G** or **Freeze** to freeze a group ahead for four seconds, then
 use heat vision to shatter the ice. Walls block both attacks. His jumping punch
-starts with a knee feint. The fist hits as his leg kicks back.
+starts with a knee feint. The fist hits as his leg kicks back. His punches and
+vehicle throws launch targets at 96.6 m/s, 15% faster than Apex's 84 m/s.
 
 **Nolyn** wears the red K-wood jersey with WILLIAMS and 99 on the back. His
 saber extends during an attack and retracts afterward. Use **Blitz** during a combo

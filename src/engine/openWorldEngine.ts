@@ -35,6 +35,8 @@ import {
   ZOMBIE_FLIGHT_GRAVITY,
   computeImpactFlipRate,
   computeSuperPunchVelocity,
+  launchSpeed,
+  strengthMultiplier,
   isZombieWithinPunchReach,
   resolveNearestFlatPitch,
 } from './combatMath';
@@ -2948,7 +2950,7 @@ export class ApexOpenWorldEngine {
 
   /**
    * Right-click close-range superhuman gauntlet punch: kills any zombie in reach in one hit and
-   * launches them across the avenue at the same 84 m/s ballistic speed as thrown cars.
+   * launches them across the avenue at the fighter's vehicle throw speed.
    */
   public triggerPunch(): void {
     if (this.paused || !this.hero || this.floor || this.drivingVehicle || this.heldVehicle ||
@@ -3042,6 +3044,10 @@ export class ApexOpenWorldEngine {
     if (move === 'Blitz' || (move === 'Frenzy' && index === TECHNIQUES.Frenzy.contacts.length-1)) {
       this.spawnShockwaveRing(origin.clone().setY(origin.y+.16),move === 'Blitz' ? 0xae42ff : 0xbc1138,6,.32);
       this.spawnSparkBurst(from,move === 'Blitz' ? 0xe7caff : 0xff384e,this.reduceMotion ? 4 : 18);
+    }
+    if (move === 'Saber' && index === 2 && hits) {
+      this.spawnSparkBurst(from.addScaledVector(new THREE.Vector3(fx,0,fz),1.56),
+        0xd492ff,this.reduceMotion ? 3 : 14);
     }
     this.confirmImpact(move, hits, index>0);
     soundFX.playTechnique(move, false, index);
@@ -3175,7 +3181,7 @@ export class ApexOpenWorldEngine {
       if (carPunch.hit) {
         this.punchTarget.set(probeX, this.playerPos.y + 1.25, probeZ);
         this.confirmImpact('Car', 1);
-        this.knockVehicleWithApexForce(carPunch.hit, camFwdX, camFwdZ, 23.5);
+        this.knockVehicleWithApexForce(carPunch.hit, camFwdX, camFwdZ, 23.5, strengthMultiplier(this.character));
         soundFX.playSuperPunch(true);
         soundFX.playCarStrain();
         return true;
@@ -3214,12 +3220,13 @@ export class ApexOpenWorldEngine {
       const velData = computeSuperPunchVelocity(
         useCamAim ? aimDir : { x: toZX / toZLen, y: Math.max(0.08, aimDir.y), z: toZZ / toZLen },
         { x: toZX / toZLen, z: toZZ / toZLen },
+        this.character,
       );
       const punchVel = new THREE.Vector3(velData.x, velData.y, velData.z);
       z.y += 0.28;
       z.deathFlightTimer = 4.5;
       z.cleanPunchFlight = true;
-      this.damageZombie(z, Math.max(z.hp, z.maxHp) + 100, punchVel, false, true);
+      this.damageZombie(z, (Math.max(z.hp, z.maxHp) + 100)*strengthMultiplier(this.character), punchVel, false, true);
       z.ragdollRollRate = this.punch.hand * (2.1 + (z.id % 3) * 0.55);
     }
     if (this.storm.discharge()) {
@@ -3436,6 +3443,12 @@ export class ApexOpenWorldEngine {
     }
   }
 
+  private throwVelocity(): THREE.Vector3 {
+    const aim = this.getAimDirection();
+    if (!this.isFlying && aim.y < .06) aim.y = .09;
+    return aim.normalize().multiplyScalar(launchSpeed(this.character));
+  }
+
   private throwHeldVehicle(): void {
     const car = this.heldVehicle;
     if (!car) return;
@@ -3450,18 +3463,9 @@ export class ApexOpenWorldEngine {
     this.throwAimLine.visible = false;
     if (this.hero) this.hero.setHandOpen('right', 0);
 
-    const aimDir = this.getAimDirection();
-    if (!this.isFlying && aimDir.y < 0.06) {
-      aimDir.y = 0.09;
-      aimDir.normalize();
-    }
-
-    const launchSpeed = 84;
-    car.body.velocity.set(
-      aimDir.x * launchSpeed,
-      aimDir.y * launchSpeed,
-      aimDir.z * launchSpeed,
-    );
+    const velocity = this.throwVelocity();
+    car.body.velocity.set(velocity.x,velocity.y,velocity.z);
+    const aimDir = velocity.normalize();
     // Overhand release => forward end-over-end tumble around the car's lateral axis
     const right = new THREE.Vector3(Math.cos(this.playerYaw), 0, -Math.sin(this.playerYaw));
     car.body.angularVelocity.set(right.x * 4.2, 0.6, right.z * 4.2);
@@ -5546,10 +5550,13 @@ export class ApexOpenWorldEngine {
       motion.z += Math.cos(this.playerYaw) * step;
     }
     if (groundedNow && (this.powers?.move === 'Saber' || this.powers?.move === 'Blitz')) {
-      const {age,move} = this.powers;
-      const step = footballPose(age+dt,move==='Blitz').travel - footballPose(age,move==='Blitz').travel;
-      motion.x += Math.sin(this.playerYaw)*step;
-      motion.z += Math.cos(this.playerYaw)*step;
+      const {age,move,hand} = this.powers;
+      const next = footballPose(age+dt,move==='Blitz');
+      const current = footballPose(age,move==='Blitz');
+      const step = next.travel-current.travel, cut = hand*(next.cut-current.cut);
+      const sin = Math.sin(this.playerYaw), cos = Math.cos(this.playerYaw);
+      motion.x += sin*step + cos*cut;
+      motion.z += cos*step - sin*cut;
     }
     const nextX = THREE.MathUtils.clamp(
       this.playerPos.x + motion.x,
@@ -5775,7 +5782,8 @@ export class ApexOpenWorldEngine {
       soundFX.playTechnique('Breath',true);
     }
     // The sword choreography supplies its own footwork during a lunge.
-    const lunging = this.powers?.move === 'Katana' || (this.punch.airborne && !this.isFlying);
+    const lunging = this.powers?.move === 'Katana' || this.powers?.move === 'Saber' ||
+      this.powers?.move === 'Blitz' || (this.punch.airborne && !this.isFlying);
     this.animateApexRig(dt, isMoving, boostRequested || !!rush, lunging ? 0 : travelX, lunging ? 0 : travelZ);
 
     this.updateSunShadowTarget();
@@ -5842,6 +5850,7 @@ export class ApexOpenWorldEngine {
     travelDirX: number,
     travelDirZ: number,
     impactSpeed: number,
+    punchStrength = 1,
   ): void {
     const v = hit.vehicle;
     const inX = -hit.nx;
@@ -5859,8 +5868,8 @@ export class ApexOpenWorldEngine {
     dirX /= dMag;
     dirZ /= dMag;
 
-    const knockSpeed = THREE.MathUtils.clamp(impactSpeed * 1.15 * massScale, 11.5, 30.0);
-    const hopVelY = THREE.MathUtils.clamp(2.1 + impactSpeed * 0.11, 2.1, 5.6) * massScale;
+    const knockSpeed = THREE.MathUtils.clamp(impactSpeed * 1.15 * massScale, 11.5, 30.0) * punchStrength;
+    const hopVelY = THREE.MathUtils.clamp(2.1 + impactSpeed * 0.11, 2.1, 5.6) * massScale * punchStrength;
     const armX = hit.contactX - v.body.position.x;
     const armZ = hit.contactZ - v.body.position.z;
     const yawSpin = THREE.MathUtils.clamp((armZ * dirX - armX * dirZ) * 1.35 * massScale, -5.2, 5.2);
@@ -6155,13 +6164,13 @@ export class ApexOpenWorldEngine {
     const showAim = this.liftPhase === 'hold' || this.liftPhase === 'windup';
     this.throwAimLine.visible = showAim;
     if (showAim) {
-      const aimDir = this.getAimDirection();
+      const velocity = this.throwVelocity();
       const aAttr = this.throwAimLine.geometry.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < aAttr.count; i++) {
         const stepT = i * 0.045;
-        const px = bodyPos.x + aimDir.x * 84 * stepT;
-        const py = bodyPos.y + aimDir.y * 84 * stepT - 0.5 * 24 * stepT * stepT;
-        const pz = bodyPos.z + aimDir.z * 84 * stepT;
+        const px = bodyPos.x + velocity.x * stepT;
+        const py = bodyPos.y + velocity.y * stepT - 0.5 * 24 * stepT * stepT;
+        const pz = bodyPos.z + velocity.z * stepT;
         aAttr.setXYZ(i, px, Math.max(0.2, py), pz);
       }
       aAttr.needsUpdate = true;

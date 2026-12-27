@@ -203,37 +203,49 @@ export class GroundRig implements PlayerRig {
         return;
       }
       const blitz = move === 'Blitz';
-      const {load,drive,follow,cut,arc} = footballPose(age,blitz);
+      const step = footballPose(move ? age : 0,blitz);
+      const {load,drive,turn,pivot,low,spring,land,arc} = step;
       const side = this.powers.hand;
-      const attack = drive * weight;
-      const brace = weight*(load + follow*.64);
+      const rotation = side*turn*2*Math.PI;
+      const twist = side*(.56*arc*weight - .32*load + .26*drive - .37*low);
       const reach = weight * (1 - Math.abs(arc));
-      const turn = side * (.63*arc*weight - brace*.18);
-      this.spin(turn,side*cut*weight,.37*attack);
-      this.modelPivot.position.x += side*cut*weight;
-      this.modelPivot.position.y -= .2*brace + .095*attack;
-      b.spineLower!.bone.rotateX(.13 + .14*this.stride + .21*brace);
-      b.chest!.bone.rotateY(turn*.59+.19*swing);
-      b.head!.bone.rotateY(-turn*.84);
-      b.head!.bone.rotateX(-.13-.26*attack);
+      const lean = .28*load + (blitz ? .59 : .26)*drive + .33*low - .17*spring + .36*land;
+      const roll = side*(.34*pivot-.24*low-.32*spring+.21*drive);
+      this.spin(rotation+twist,roll,lean);
+      this.modelPivot.position.y += step.lift;
+      this.modelPivot.position.z += .17*drive + .21*reach - .12*load;
+      const stride = this.stride*(1-weight);
+      const pump = swing*(1-weight);
+      b.hips!.bone.rotateY(.19*twist);
+      b.spineLower!.bone.rotateX(.13 + .14*stride + .19*load);
+      b.chest!.bone.rotateY(twist*.49+.19*pump);
+      b.head!.bone.rotateY(-twist*.86 + side*.46*pivot);
+      b.head!.bone.rotateX(-.13-.65*lean);
       for (const s of [-1,1]) {
         const right = s>0;
-        const lead = s === side ? 1 : -1;
+        const lead = s === side;
         if (right) {
-          poseCalibratedBone(b.rightArm, -.26 + swing*.56 - .75*weight - .62*reach,
-            -.21 + .44*turn, -.39*turn);
-          poseCalibratedBone(b.rightForeArm, -.48 - .45*this.stride - .4*weight + .62*reach);
+          const overhead = blitz ? .83*spring : 1.46*spring*(1-smoothstep(age,.684,.803));
+          poseCalibratedBone(b.rightArm, -.26 + pump*.56 - .71*weight - .64*reach
+            - overhead + .37*low - .29*load,
+            -.21 - .86*pivot + .36*twist, -.38*twist);
+          poseCalibratedBone(b.rightForeArm, -.48 - .45*stride - .62*load - .29*weight + .63*reach);
         } else {
-          poseCalibratedBone(b.leftArm, -.25 - swing*.83 + .6*reach - .38*attack, .16+.31*attack);
-          poseCalibratedBone(b.leftForeArm, -.46-.82*this.stride-.66*attack);
+          poseCalibratedBone(b.leftArm, -.25 - pump*.83 + .74*reach - .91*load - .33*low,
+            .16+.34*drive+.74*spring+.45*pivot);
+          poseCalibratedBone(b.leftForeArm, -.46-.82*stride-.74*drive-.65*load);
         }
-        (right ? b.rightUpLeg : b.leftUpLeg)!.bone.rotateX(-.65*brace-lead*.63*attack);
-        (right ? b.rightLeg : b.leftLeg)!.bone.rotateX(1.01*brace+.5*attack);
+        const bend = .67*load + .82*land + (lead ? .9*drive + .36*low : .26*drive + .98*low);
+        const thigh = (right ? b.rightUpLeg : b.leftUpLeg)!.bone;
+        thigh.rotateX(-bend + (lead ? .57*spring - .61*pivot : -1.36*spring + .38*pivot));
+        thigh.rotateZ(-s*(.29*low+.31*pivot+.16*spring));
+        (right ? b.rightLeg : b.leftLeg)!.bone.rotateX(1.38*bend + .89*pivot + (lead ? .91 : 1.49)*spring);
+        (right ? b.rightFoot : b.leftFoot)!.bone.rotateX(-.44*bend+.52*spring+.37*pivot);
       }
-      // Lead with the shoulder. The tip crosses the centre line on contact
-      // and sweeps upward out of the low three-point stance during Blitz.
-      const pitch = lerp(-.77 + .95*this.stride, blitz ? -.86*arc : .52*arc, weight);
-      const yaw = lerp(-.74 - 1.64*this.stride, side * (blitz ? 1.12 : 1.35)*arc, weight);
+      // Include the complete pivot in the weapon's world orientation, so
+      // the hand never spins independently of the blade.
+      const pitch = lerp(-.77 + .95*this.stride, step.pitch, weight);
+      const yaw = rotation + lerp(-.74 - 1.64*this.stride, side * (blitz ? 1.12 : 1.35)*arc, weight);
       this.rightHand.getWorldQuaternion(this.handRotation).invert();
       grip.quaternion.setFromEuler(this.angle.set(pitch, this.root.rotation.y+yaw, 0))
         .premultiply(this.handRotation);

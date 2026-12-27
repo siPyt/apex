@@ -19,6 +19,7 @@ import type { PlayerRig } from '../../../src/engine/imageCharacterForge';
 import { jumpingCross, SuperPunch } from '../../../src/engine/superPunch';
 import { forgeSaber, saberExtension } from '../../../src/engine/violetSaber';
 import { clawStroke } from '../../../src/engine/ethanMotion';
+import { computeSuperPunchVelocity, launchSpeed, strengthMultiplier } from '../../../src/engine/combatMath';
 import { BuildingDirectory, InteriorIndex } from '../../../src/engine/world/buildingAccess';
 import { BuildingLeap } from '../../../src/engine/buildingLeap';
 import { aimedZombie, apcPlacement, GrenadeArc } from '../../../src/engine/mason';
@@ -66,6 +67,19 @@ describe('Characters and difficulty share one run', () => {
 });
 
 describe('Combat and choreography', () => {
+  it('applies 15% extra punch and hurl speed only to Superman, including vertical aim', () => {
+    for (const id of Object.keys(CHARACTERS) as Character[]) {
+      const extra = id === 'superman' ? 1.15 : 1;
+      expect(strengthMultiplier(id)).toBe(extra);
+      expect(launchSpeed(id)).toBeCloseTo(id === 'superman' ? 96.6 : 84);
+      for (const aim of [new Vector3(1,0,1),new Vector3(0,1,0)]) {
+        const apex = computeSuperPunchVelocity(aim);
+        const result = computeSuperPunchVelocity(aim,undefined,id);
+        for (const axis of ['x','y','z'] as const) expect(result[axis]).toBeCloseTo(apex[axis]*extra);
+        expect(Math.hypot(result.x,result.y,result.z)).toBeCloseTo(launchSpeed(id));
+      }
+    }
+  });
   it('charges Storm Punch from six contacts and spends it once', () => {
     const storm = new StormCharge();
     storm.add(5);
