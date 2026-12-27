@@ -465,19 +465,19 @@ class ProceduralSoundEngine {
     slam.stop(now + 0.45);
   }
 
-  /** Heavy superhuman fist swing & thunderous chest-level shockwave impact on close-range zombie punch. */
-  /** A rising intake of air, steel edge, or layered descending growl at contact. */
+  /** A rising intake of air, steel edge, electric sweep or growl at contact. */
   public playTechnique(move: Technique, windup: boolean, cut = 0): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
     const dark = move === 'Frenzy' || move === 'Claws';
-    const duration = windup ? .37 : move === 'Katana' ? .17 :
+    const saber = move === 'Saber' || move === 'Blitz';
+    const duration = windup ? .37 : move === 'Katana' || move === 'Saber' ? .17 :
       move === 'Frenzy' && cut < 6 ? .15 : .46;
     const end = now + duration;
     const envelope = ctx.createGain();
     envelope.gain.setValueAtTime(.001, now);
-    envelope.gain.linearRampToValueAtTime(dark ? .19 : .38, now + (windup ? .29 : .023));
+    envelope.gain.linearRampToValueAtTime(dark || saber ? .19 : .38, now + (windup ? .29 : .023));
     envelope.gain.exponentialRampToValueAtTime(.001, end);
     envelope.connect(this.getOutputNode(ctx));
     const air = ctx.createBufferSource();
@@ -485,13 +485,13 @@ class ProceduralSoundEngine {
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
     filter.Q.value = dark ? 2 : 1.1;
-    filter.frequency.setValueAtTime(windup ? 280 : dark ? 2100 : 5100 - cut*580, now);
+    filter.frequency.setValueAtTime(windup ? 280 : saber ? 1250 : dark ? 2100 : 5100 - cut*580, now);
     filter.frequency.exponentialRampToValueAtTime(windup ? 2300 : dark ? 130 : 380, end);
     air.connect(filter).connect(envelope);
     air.start(now);
     air.stop(end);
-    if (dark) {
-      for (const start of [93, 108, 192]) {
+    if (dark || saber) {
+      for (const start of saber ? [143+cut*21, 146+cut*21] : [93, 108, 192]) {
         const voice = ctx.createOscillator();
         voice.type = 'sawtooth';
         voice.frequency.setValueAtTime(start * (windup ? .49 : 1.7), now);

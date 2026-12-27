@@ -8,7 +8,7 @@ export const TECHNIQUES = {
   Frenzy: { contacts: [.15,.31,.47,.63,.8,.98,1.23], duration: 1.58, range: 6, facing: -1 },
   MG: { contacts: [.008], duration: .04, range: 90, facing: .98 },
   Grenade: { contacts: [.12], duration: .94, range: 54, facing: .96 },
-  Drive: { contacts: [.17,.43,.71], duration: .98, range: 3.8, facing: .05 },
+  Saber: { contacts: [.17,.43,.71], duration: .98, range: 3.8, facing: .05 },
   Blitz: { contacts: [.48], duration: .98, range: 7, facing: -1 },
 } as const;
 export type Technique = keyof typeof TECHNIQUES;
@@ -32,7 +32,10 @@ export function footballPose(age: number, blitz: boolean) {
   const follow = curve(age,.45,.69) - curve(age,.72,.98);
   const travel = blitz ? 4.9*curve(age,.11,.52) : 1.25*curve(age,0,.21) + .91*curve(age,.31,.74);
   const cut = blitz ? Math.sin(Math.PI*drive)*.24 : Math.sin(age*11)*.26*drive;
-  return {load,drive,follow,travel,cut};
+  const crossing = (t: number) => curve(age,t-.119,t+.119);
+  const [a,b,c] = TECHNIQUES.Saber.contacts;
+  const sweep = blitz ? crossing(TECHNIQUES.Blitz.contacts[0]) : crossing(a)-crossing(b)+crossing(c);
+  return {load,drive,follow,travel,cut,arc:2*sweep-1};
 }
 
 /** A lunging cut, a low spinning reversal and a rising finish. */
@@ -82,13 +85,13 @@ export class GroundPowers {
   constructor(readonly character: GroundCharacter) {}
 
   start(special: boolean): boolean {
-    if (this.move && !(special && (this.move === 'MG' || this.move === 'Claws' || this.move === 'Drive'))) return false;
+    if (this.move && !(special && (this.move === 'MG' || this.move === 'Claws' || this.move === 'Saber'))) return false;
     this.age = this.nextHit = 0;
     this.dash = 0;
     this.breathQueued = false;
     this.hand *= -1;
     this.move = this.character === 'mason' ? special ? 'Grenade' : 'MG'
-      : this.character === 'nolyn' ? special ? 'Blitz' : 'Drive'
+      : this.character === 'nolyn' ? special ? 'Blitz' : 'Saber'
       : this.character === 'charlie'
       ? special ? 'Breath' : 'Katana'
       : special ? 'Frenzy' : 'Claws';
@@ -153,7 +156,7 @@ export function strikePower(
     case 'Katana': return { damage: [55, 65, 125][index], push: index === 2 ? 7 : .6, lift: .6 };
     case 'Breath': return { damage: hp, push: 10, lift: 4 };
     case 'Claws': return { damage: 170, push: 9, lift: 3 };
-    case 'Drive': return { damage: index === 2 ? 170 : 77, push: index === 2 ? 17 : 2, lift: 1 };
+    case 'Saber': return { damage: index === 2 ? 170 : 77, push: index === 2 ? 17 : 2, lift: 1 };
     case 'Blitz': return { damage: hp, push: 27, lift: 9 };
     case 'Frenzy': return index === TECHNIQUES.Frenzy.contacts.length-1
       ? { damage: hp, push: 14, lift: 5 }

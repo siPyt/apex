@@ -4,7 +4,7 @@ import { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { ZombieArchetype } from './combatMath';
 import { APEX_SCULPT_NODE, fitApexGeometry } from './apexSculpt';
-import { flightSuit } from './fighterUniforms';
+import { flightCape, flightSuit } from './fighterUniforms';
 import { createApexMaterial } from './apexMaterials';
 import { createCapeMaterial } from './apexCape';
 
@@ -4874,10 +4874,7 @@ export function buildApexHero(
 
   const capeMesh = new THREE.Mesh(
     capeGeo,
-    superman ? new THREE.MeshPhysicalMaterial({
-      name:'Crimson cape', color:0xd00b20, sheen:.48, sheenColor:0xff5454,
-      roughness:.72, normalMap:carbonNorm, normalScale:new THREE.Vector2(.12,.12), side:THREE.DoubleSide,
-    }) : createCapeMaterial(carbonNorm),
+    superman ? flightCape(carbonNorm) : createCapeMaterial(carbonNorm),
   );
   if (posAttr instanceof THREE.BufferAttribute) posAttr.setUsage(THREE.DynamicDrawUsage);
   capeMesh.frustumCulled = false;

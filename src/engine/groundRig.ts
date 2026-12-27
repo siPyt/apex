@@ -6,6 +6,7 @@ import {
 import { TECHNIQUES, footballPose, katanaPose, tidePose, type GroundPowers } from './groundPowers';
 import type { BuildingLeap } from './buildingLeap';
 import { footballJersey } from './fighterUniforms';
+import { forgeSaber } from './violetSaber';
 
 const { smoothstep, lerp, damp } = THREE.MathUtils;
 const up = new THREE.Vector3(0,1,0);
@@ -70,6 +71,7 @@ export class GroundRig implements PlayerRig {
   private readonly rifle;
   private readonly muzzle = new THREE.Object3D();
   private readonly sword;
+  private readonly saber?: THREE.Group;
   private readonly handRotation = new THREE.Quaternion();
   private readonly angle = new THREE.Euler(0,0,0,'YXZ');
   private readonly pivotOffset = new THREE.Vector3();
@@ -104,6 +106,14 @@ export class GroundRig implements PlayerRig {
         obj.frustumCulled = false;
       }
     });
+    if (nolyn) {
+      this.saber = forgeSaber();
+      this.rightHand.add(this.saber);
+      this.auraLight.color.setHex(0xa635ff);
+      this.auraLight.distance = 2.4;
+      this.auraLight.position.set(0,0,.56);
+      this.saber.add(this.auraLight);
+    }
     if (charlie) {
       this.hair = model.scene.getObjectByName('Ponytail');
       this.sword = forgeKatana();
@@ -127,7 +137,7 @@ export class GroundRig implements PlayerRig {
   }
 
   get blade() {
-    return this.sword?.grip;
+    return this.saber ?? this.sword?.grip;
   }
 
   /** Rotate around the hips to keep the feet from swinging the torso off course. */
@@ -165,15 +175,16 @@ export class GroundRig implements PlayerRig {
       poseCalibratedBone(b.rightArm, -.1*raise);
       return;
     }
-    if (this.powers.character === 'nolyn') {
+    if (this.saber) {
+      this.saber.visible = !lifting;
       if (lifting) return;
       const blitz = move === 'Blitz';
-      const {load,drive,follow,cut} = footballPose(age,blitz);
+      const {load,drive,follow,cut,arc} = footballPose(age,blitz);
       const side = this.powers.hand;
       const attack = drive * weight;
       const brace = weight*(load + follow*.64);
-      const reach = weight*(blitz ? follow : Math.sin(age*11)*.92);
-      const turn = side*(reach*.56 - brace*.32);
+      const reach = weight * (1 - Math.abs(arc));
+      const turn = side * (.63*arc*weight - brace*.18);
       this.spin(turn,side*cut*weight,.37*attack);
       this.modelPivot.position.x += side*cut*weight;
       this.modelPivot.position.y -= .2*brace + .095*attack;
@@ -183,15 +194,25 @@ export class GroundRig implements PlayerRig {
       b.head!.bone.rotateX(-.13-.26*attack);
       for (const s of [-1,1]) {
         const right = s>0;
-        const punch = Math.max(0,reach*s*side);
         const lead = s === side ? 1 : -1;
-        poseCalibratedBone(right ? b.rightArm : b.leftArm,
-          -.25+s*swing*.83-1.22*punch-.48*attack, -s*(.16+.31*attack),-.27*s*attack);
-        poseCalibratedBone(right ? b.rightForeArm : b.leftForeArm,
-          -.46-.82*this.stride-.66*attack+.57*punch);
+        if (right) {
+          poseCalibratedBone(b.rightArm, -.26 + swing*.56 - .75*weight - .62*reach,
+            -.21 + .44*turn, -.39*turn);
+          poseCalibratedBone(b.rightForeArm, -.48 - .45*this.stride - .4*weight + .62*reach);
+        } else {
+          poseCalibratedBone(b.leftArm, -.25 - swing*.83 + .6*reach - .38*attack, .16+.31*attack);
+          poseCalibratedBone(b.leftForeArm, -.46-.82*this.stride-.66*attack);
+        }
         (right ? b.rightUpLeg : b.leftUpLeg)!.bone.rotateX(-.65*brace-lead*.63*attack);
         (right ? b.rightLeg : b.leftLeg)!.bone.rotateX(1.01*brace+.5*attack);
       }
+      // Lead with the shoulder. The tip crosses the centre line on contact
+      // and sweeps upward out of the low three-point stance during Blitz.
+      const pitch = lerp(-.77 + .95*this.stride, blitz ? -.86*arc : .52*arc, weight);
+      const yaw = lerp(-.74 - 1.64*this.stride, side * (blitz ? 1.12 : 1.35)*arc, weight);
+      this.rightHand.getWorldQuaternion(this.handRotation).invert();
+      this.saber.quaternion.setFromEuler(this.angle.set(pitch, this.root.rotation.y+yaw, 0))
+        .premultiply(this.handRotation);
       return;
     }
     if (!this.sword) {

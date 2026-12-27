@@ -9,8 +9,13 @@ import type { GameControls } from '../../../src/engine/gameControls';
 import { CHARACTERS, type Character } from '../../../src/engine/characters';
 import { GroundEffects } from '../../../src/engine/groundEffects';
 import {
-  GroundPowers, inReach, katanaPose, strikePower, swordTravel, TECHNIQUES, tidePose,
+  footballPose, GroundPowers, inReach, katanaPose, strikePower, swordTravel, TECHNIQUES, tidePose,
 } from '../../../src/engine/groundPowers';
+import { clawTargets, rushApproach, StormCharge } from '../../../src/engine/fighterCombat';
+import { ApcTurret } from '../../../src/engine/apcTurret';
+import { insideBreath, SuperEffects } from '../../../src/engine/superman';
+import { jumpingCross, SuperPunch } from '../../../src/engine/superPunch';
+import { forgeSaber } from '../../../src/engine/violetSaber';
 import { BuildingDirectory, InteriorIndex } from '../../../src/engine/world/buildingAccess';
 import { BuildingLeap } from '../../../src/engine/buildingLeap';
 import { aimedZombie, apcPlacement, GrenadeArc } from '../../../src/engine/mason';
@@ -28,11 +33,11 @@ describe('Characters and difficulty share one run', () => {
     expect(start).toHaveBeenCalledWith(expect.objectContaining({ character: id, mode: 'medium' }));
   });
 
-  it.each(['charlie','ethan','mason'] as const)('maps the three action slots for %s', id => {
+  it.each(['charlie','ethan','mason','superman','nolyn'] as const)('maps the three action slots for %s', id => {
     const fighter = CHARACTERS[id];
     for (const phone of [true, false]) {
       const controls = { setMobileFiring: vi.fn(), triggerPunch: vi.fn(), toggleFlight: vi.fn(),
-        setMobileAscend: vi.fn(), setMobileMove: vi.fn(), setBoost: vi.fn() };
+        setMobileAscend: vi.fn(), setMobileMove: vi.fn(), setBoost: vi.fn(), triggerMeteorSlam: vi.fn() };
       render(<MobileTouchDeck engine={controls as unknown as GameControls} character={id}
         isMobilePhone={phone} telemetry={createInitialTelemetry()} />);
       for (const label of [fighter.primary, fighter.special, fighter.travel]) {
@@ -44,7 +49,12 @@ describe('Characters and difficulty share one run', () => {
       expect(controls.setMobileFiring).toHaveBeenCalledWith(false);
       expect(controls.triggerPunch).toHaveBeenCalledOnce();
       expect(controls.toggleFlight).toHaveBeenCalledOnce();
-      expect(screen.queryByText('FLY')).toBeNull();
+      if (id === 'superman') {
+        const freeze = screen.getByText('FREEZE').closest('button')!;
+        fireEvent.pointerDown(freeze, { pointerId: 6, pointerType: 'touch' });
+        fireEvent.pointerUp(freeze, { pointerId: 6, pointerType: 'touch' });
+        expect(controls.triggerMeteorSlam).toHaveBeenCalledOnce();
+      } else expect(screen.queryByText('FLY')).toBeNull();
       const steps = getWalkthroughSteps(phone ? 'phone' : 'desktop',id);
       expect(steps[2].chips[0].badge).toContain(fighter.travel.toUpperCase());
       cleanup();
@@ -53,6 +63,108 @@ describe('Characters and difficulty share one run', () => {
 });
 
 describe('Combat and choreography', () => {
+  it('charges Storm Punch from six contacts and spends it once', () => {
+    const storm = new StormCharge();
+    storm.add(5);
+    expect(storm.discharge()).toBe(false);
+    storm.add(5);
+    expect(storm.hits).toBe(6);
+    expect(storm.discharge()).toBe(true);
+    expect(storm.discharge()).toBe(false);
+  });
+
+  it('chooses the ten closest visible claw targets independent of spawn order', () => {
+    const pack = Array.from({length:13},(_,i)=>({x:0,y:0,z:(13-i)/4,hp:100}));
+    pack[11].hp = 0;
+    const chosen = clawTargets(pack,new Vector3(),0,1,z=>z!==pack[8]);
+    expect(chosen).toHaveLength(10);
+    expect(chosen[0]).toBe(pack[12]);
+    expect(chosen).not.toContain(pack[8]);
+    expect(chosen).not.toContain(pack[0]);
+  });
+
+  it('rushes only toward a visible target and finishes the katana before queued Breath', () => {
+    const kit = new GroundPowers('charlie');
+    const pack = [5,7,-3].map(z=>({x:0,y:0,z,hp:50}));
+    expect(rushApproach(pack,new Vector3(),0,z=>z.z!==5).distance).toBeCloseTo(3.9);
+    expect(rushApproach(pack,new Vector3(),0,()=>false).distance).toBe(0);
+    const hit = vi.fn();
+    kit.start(false);
+    kit.queueBreath();
+    expect(kit.advance(1.03,hit)).toBe(true);
+    expect(hit).toHaveBeenCalledTimes(3);
+    expect(kit.move).toBe('Breath');
+    expect(kit.breathQueued).toBe(false);
+    kit.advance(.4,hit);
+    expect(hit).toHaveBeenLastCalledWith('Breath',0);
+  });
+
+  it('times each saber crossing and allows Blitz to break out of the combo', () => {
+    const kit = new GroundPowers('nolyn'), hit = vi.fn();
+    kit.running = true;
+    expect(kit.speed).toBe(56);
+    kit.start(false);
+    const fx = new GroundEffects(kit,false);
+    const blade = forgeSaber();
+    new Group().add(blade,fx.mesh);
+    for (const time of TECHNIQUES.Saber.contacts) {
+      expect(footballPose(time,false).arc).toBeCloseTo(0);
+      kit.advance(time-kit.age,hit);
+      fx.update(time,0,blade);
+    }
+    expect(fx.mesh.visible).toBe(true);
+    expect(hit).toHaveBeenCalledTimes(3);
+    expect(kit.start(true)).toBe(true);
+    kit.advance(.49,hit);
+    expect(hit).toHaveBeenLastCalledWith('Blitz',0);
+    expect(footballPose(.48,true).arc).toBeCloseTo(0);
+    expect(footballPose(.97,true).travel).toBeCloseTo(4.9);
+    expect(strikePower('Blitz',0,800).damage).toBe(800);
+    fx.dispose();
+  });
+
+  it('follows the knee feint with one airborne hit and recovers without a second step', () => {
+    const punch = new SuperPunch();
+    punch.start(true);
+    let distance = 0, contacts = 0;
+    for (let i=0;i<70;i++) {
+      distance += punch.stepDistance(.01);
+      if (!punch.advance(.01)) continue;
+      contacts++;
+      const pose = jumpingCross(punch.progress);
+      expect(pose.up).toBe(0);
+      expect(pose.air).toBeGreaterThan(.95);
+      expect(pose.kick).toBe(1);
+    }
+    expect(contacts).toBe(1);
+    expect(punch.active).toBe(false);
+    expect(distance).toBeCloseTo(1.27);
+    expect(jumpingCross(.24).up).toBe(1);
+  });
+
+  it('limits freeze breath to the forward cone and clears ice at death or thaw', () => {
+    const aim = new Vector3(0,0,1);
+    expect(insideBreath(0,0,20,aim)).toBe(true);
+    expect(insideBreath(0,0,21,aim)).toBe(false);
+    expect(insideBreath(3,0,1,aim)).toBe(false);
+    const hero = new Group(), head = new Object3D();
+    hero.add(head);
+    const effects = new SuperEffects(hero,head);
+    const a = {x:0,y:0,z:9,hp:100}, b = {...a,x:1};
+    effects.freeze(a,5);
+    effects.freeze(b,5);
+    effects.update(.016,6);
+    const ice = effects.root.children.find(o=>o.visible)!;
+    expect(ice).toMatchObject({count:2});
+    a.hp = 0;
+    effects.update(.016,8.99);
+    expect(ice).toMatchObject({count:1});
+    effects.update(.016,9);
+    expect(ice.visible).toBe(false);
+    effects.dispose();
+    expect(head.children).toHaveLength(0);
+  });
+
   it('advances through the lunge, turns fully and lands after the uppercut', () => {
     expect(swordTravel(0)).toBe(0);
     expect(swordTravel(.19)).toBeCloseTo(1.05);
@@ -205,12 +317,29 @@ it('stays above the starting roof until it clears the far edge on a downward lea
 });
 
 describe('Mason', () => {
+  it('aims the roof gun independently of vehicle heading and removes it on disposal', () => {
+    const hatch = new Group();
+    hatch.rotation.y = .73;
+    hatch.position.set(13,2,-9);
+    const turret = new ApcTurret(hatch);
+    const target = new Vector3(9,1,20);
+    const start = turret.pivot.getWorldPosition(new Vector3());
+    const muzzle = turret.fireAt(target,false);
+    expect(muzzle.sub(start).normalize().dot(target.sub(start).normalize())).toBeCloseTo(1);
+    turret.dispose();
+    expect(hatch.children).toHaveLength(0);
+  });
   it.each([true, false])('uses the same travel action to leave the APC on phone=%s', phone => {
     const controls = { toggleFlight: vi.fn(), setMobileAscend: vi.fn(), setMobileFiring: vi.fn(),
       setMobileMove: vi.fn(), setBoost: vi.fn(), setMobileBrake: vi.fn() };
     render(<MobileTouchDeck engine={controls as unknown as GameControls} character="mason"
       isMobilePhone={phone} telemetry={{ ...createInitialTelemetry(), drivingVehicleName: 'BearCat', inAPC: true }} />);
     const exit = screen.getByText('EXIT APC').closest('button')!;
+    const gun = screen.getByText('MG').closest('button')!;
+    fireEvent.pointerDown(gun, { pointerId: 4, pointerType: 'touch' });
+    expect(controls.setMobileFiring).toHaveBeenCalledWith(true);
+    fireEvent.pointerUp(gun, { pointerId: 4, pointerType: 'touch' });
+    expect(controls.setMobileFiring).toHaveBeenCalledWith(false);
     fireEvent.pointerDown(exit, { pointerId: 5, pointerType: 'touch' });
     fireEvent.pointerUp(exit, { pointerId: 5, pointerType: 'touch' });
     expect(controls.toggleFlight).toHaveBeenCalledOnce();

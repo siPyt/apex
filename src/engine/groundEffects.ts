@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { TECHNIQUES, type GroundPowers } from './groundPowers';
+import { SABER_BASE, SABER_TIP } from './violetSaber';
 
 const { sin, cos, PI } = Math;
 const { clamp, smoothstep } = THREE.MathUtils;
@@ -7,6 +8,7 @@ const ice = new THREE.Color(0xdcffff);
 const surf = new THREE.Color(0x1ce9ff);
 const deep = new THREE.Color(0x2545eb);
 const lilac = new THREE.Color(0xe395ff);
+const violet = new THREE.Color(0x8505ff);
 const blood = new THREE.Color(0xfe183e);
 const shade = new THREE.Color(0x110516);
 
@@ -83,14 +85,15 @@ export class GroundEffects {
 
   /** Sample the posed edge after skeletal animation, including the hop and torso turn. */
   private bladeTrail(blade: THREE.Object3D, age: number) {
+    const saber = this.powers.character === 'nolyn';
     if (age < this.lastStroke) for (const p of this.bladePath) p.age = -1;
     this.lastStroke = age;
     blade.updateWorldMatrix(true, false);
     this.swordMatrix.copy(this.mesh.parent!.matrixWorld).invert().multiply(blade.matrixWorld);
     const current = this.bladePath.pop()!;
     current.age = age;
-    current.edge.set(0,.074,1.08).applyMatrix4(this.swordMatrix);
-    current.base.set(0,0,.18).applyMatrix4(this.swordMatrix);
+    current.edge.set(0,saber ? 0 : .074,saber ? SABER_TIP : 1.08).applyMatrix4(this.swordMatrix);
+    current.base.set(0,0,saber ? SABER_BASE : .18).applyMatrix4(this.swordMatrix);
     this.bladePath.unshift(current);
     for (let i = 0; i < this.bladePath.length; i++) {
       const p = this.bladePath[i];
@@ -99,7 +102,7 @@ export class GroundEffects {
       const tail = !end || end.age < 0 || age-end.age > .19;
       const t = 1-(age-p.age)/.19;
       const {x,y,z} = this.local.subVectors(p.edge,p.base).multiplyScalar(i && !tail ? .68*t : 0);
-      this.point(p.edge.x-.3*x,p.edge.y-.3*y,p.edge.z-.3*z,x,y,z,deep,ice,t);
+      this.point(p.edge.x-.3*x,p.edge.y-.3*y,p.edge.z-.3*z,x,y,z,saber ? violet : deep,saber ? lilac : ice,t);
     }
   }
 
@@ -179,7 +182,7 @@ export class GroundEffects {
         const w = sin(PI*u) * .073;
         this.point(v.x + (k%2 ? 1 : -1)*(.25 + .17*wave + u*.5),
           v.y + .23+k*.19 + wave*.15, v.z, w*.5, w, 0,
-          k%2 ? lilac : deep, ice, 1-u);
+          k%2 ? lilac : this.powers.character === 'nolyn' ? violet : deep, ice, 1-u);
       }
     }
   }
@@ -187,12 +190,12 @@ export class GroundEffects {
   update(time: number, speed: number, blade?: THREE.Object3D) {
     const { move, age } = this.powers;
     this.count = 0;
-    if (this.powers.speed && speed > 9 && !this.reduced) this.trail(time);
+    if ((this.powers.speed || this.powers.dash || move === 'Blitz') && speed > 9 && !this.reduced) this.trail(time);
     else this.moving = false;
     if (move === 'Katana') this.cuts(age);
     if (move === 'Claws' || move === 'Frenzy') this.claws(age, move === 'Frenzy');
     if (move === 'Breath') this.tide(age);
-    if (blade && move) this.bladeTrail(blade, age);
+    if (blade?.visible && move) this.bladeTrail(blade, age);
     this.mesh.visible = this.count > 0;
     if (!this.count) return;
     this.mesh.geometry.setDrawRange(0, (this.count/4 - 1)*18);

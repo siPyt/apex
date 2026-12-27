@@ -8,11 +8,12 @@ export const CONTACT_PHASE = 0.24;
 /** The lifted knee sells the feint. The leg then drives back on the punching
  * side while the opposite knee stays tucked until the landing. */
 export function jumpingCross(t: number) {
+  const load = smoothstep(t,0,.105) - smoothstep(t,.105,.21);
   const up = smoothstep(t,0,.24) - smoothstep(t,.24,.43);
   const kick = smoothstep(t,.23,.43) - smoothstep(t,.56,.83);
   const air = Math.max(0,1-((t-.46)/.30)**2);
   const land = smoothstep(t,.68,.8) - smoothstep(t,.8,1);
-  return {up,kick,air,land,travel:1.27*smoothstep(t,.16,.59)};
+  return {load,up,kick,air,land,travel:1.27*smoothstep(t,.16,.63)};
 }
 
 /** The rear hip turns first. Keep the knuckles extended through a slow frame

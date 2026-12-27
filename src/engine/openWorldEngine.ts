@@ -3020,8 +3020,8 @@ export class ApexOpenWorldEngine {
       hits++;
     }
     if (move === 'Blitz' || (move === 'Frenzy' && index === TECHNIQUES.Frenzy.contacts.length-1)) {
-      this.spawnShockwaveRing(origin.clone().setY(origin.y+.16),0xbc1138,6,.32);
-      this.spawnSparkBurst(from,0xff384e,this.reduceMotion ? 4 : 18);
+      this.spawnShockwaveRing(origin.clone().setY(origin.y+.16),move === 'Blitz' ? 0xae42ff : 0xbc1138,6,.32);
+      this.spawnSparkBurst(from,move === 'Blitz' ? 0xe7caff : 0xff384e,this.reduceMotion ? 4 : 18);
     }
     this.confirmImpact(move, hits, index>0);
     soundFX.playTechnique(move, false, index);
@@ -4122,7 +4122,8 @@ export class ApexOpenWorldEngine {
     let attacker: ActiveZombie | undefined;
     let nearest = 16 ** 2;
     for (const z of this.zombies) {
-      if (z.hp <= 0 || z.ragdollTimer > 0 || z.isLeapingAirborne || (z.getUpTimer ?? 0) > 0) continue;
+      if (z.hp <= 0 || (z.frozenUntil ?? 0) > this.elapsedTotal ||
+          z.ragdollTimer > 0 || z.isLeapingAirborne || (z.getUpTimer ?? 0) > 0) continue;
       const contact = z.biteTargetId === civ.id;
       if (!contact && (!civ.underAttack || z.biteTargetId != null)) continue;
       const d = (z.x-civ.x)**2 + (z.z-civ.z)**2;
@@ -4180,7 +4181,8 @@ export class ApexOpenWorldEngine {
         }
       } else {
         if (this.elapsedTotal < person.deadline) continue;
-        if (attacker.hp <= 0 || attacker.ragdollTimer > 0 || attacker.isLeapingAirborne) {
+        if (attacker.hp <= 0 || (attacker.frozenUntil ?? 0) > this.elapsedTotal ||
+            attacker.ragdollTimer > 0 || attacker.isLeapingAirborne) {
           person.strikeAt = undefined;
           continue;
         }
@@ -4231,7 +4233,8 @@ export class ApexOpenWorldEngine {
 
   private canReachVictim(z: ActiveZombie, civ: ActiveCivilian): boolean {
     if (civ.hp <= 0 || civ.deadTimer > 0 || civ.rescuedTimer > 0 ||
-        z.hp <= 0 || z.ragdollTimer > 0 || z.isLeapingAirborne) return false;
+        z.hp <= 0 || (z.frozenUntil ?? 0) > this.elapsedTotal ||
+        z.ragdollTimer > 0 || z.isLeapingAirborne) return false;
     return this.clearStrikePath(z, civ);
   }
 
@@ -5521,7 +5524,7 @@ export class ApexOpenWorldEngine {
       motion.x += Math.sin(this.playerYaw) * step;
       motion.z += Math.cos(this.playerYaw) * step;
     }
-    if (groundedNow && (this.powers?.move === 'Drive' || this.powers?.move === 'Blitz')) {
+    if (groundedNow && (this.powers?.move === 'Saber' || this.powers?.move === 'Blitz')) {
       const {age,move} = this.powers;
       const step = footballPose(age+dt,move==='Blitz').travel - footballPose(age,move==='Blitz').travel;
       motion.x += Math.sin(this.playerYaw)*step;

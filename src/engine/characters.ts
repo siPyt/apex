@@ -20,8 +20,8 @@ export const CHARACTERS = {
     summary: 'Heat vision · Jumping punch · Freeze breath', glyph: '◎',
   },
   nolyn: {
-    name: 'Nolyn', primary: 'Shove', special: 'Blitz', travel: 'Rush',
-    summary: 'Shoulder drive · Blitz · Super speed', glyph: '99',
+    name: 'Nolyn', primary: 'Saber', special: 'Blitz', travel: 'Rush',
+    summary: 'Violet saber · Blitz · Super speed', glyph: '99',
   },
 } as const;
 

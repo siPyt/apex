@@ -33,7 +33,7 @@ export function flightSuit(source: THREE.MeshStandardMaterial) {
     vec3 scarlet = vec3(.8,.013,.035);
     vec3 gold = vec3(1.,.57,.045);
     float cloth = clamp(.45+sqrt(luma)*3.,.48,1.27);
-    if (p.y < 1.589) {
+    if (p.y < 1.589 || (p.y < 1.641 - .2*ax && p.z < .056 && luma < .08)) {
       vec3 dye = blue;
       if (p.y < .396 - ax*.17 || (p.y > .89 + ax*.66 && p.y < 1.118 && ax < .204)) dye = scarlet;
       if (abs(p.y-1.107) < .031 && ax < .206) dye = gold;
@@ -46,6 +46,59 @@ export function flightSuit(source: THREE.MeshStandardMaterial) {
       diffuseColor.rgb = dye * cloth;
     }
   `);
+}
+
+/** The gold relief on the supplied red cape. The cloth faces +Z, so draw the
+ * shield in reverse UV order to read correctly from behind the player. */
+export function flightCape(weave: THREE.Texture) {
+  const cloth = document.createElement('canvas');
+  cloth.width = 512;
+  cloth.height = 1024;
+  const ctx = cloth.getContext('2d')!;
+  const fabric = ctx.createLinearGradient(0, 0, 0, cloth.height);
+  fabric.addColorStop(0, '#b5071a');
+  fabric.addColorStop(.25, '#dd0a1b');
+  fabric.addColorStop(.97, '#bd061e');
+  fabric.addColorStop(1, '#910419');
+  ctx.fillStyle = fabric;
+  ctx.fillRect(0, 0, cloth.width, cloth.height);
+  ctx.translate(256, 112);
+  ctx.scale(-1.53, 1.25);
+  const shield = new Path2D('M-68 0 H68 L100 33 L0 141 L-100 33 Z');
+  // Recessed fabric between the raised border and the sweeping S.
+  const insets = new Path2D([
+    'M-86 34 L-63 10 H-37 Q-73 18 -75 46 Z',
+    'M30 10 H51 L47 19 Z',
+    'M63 12 L86 34 L61 61 C50 43 -32 50 -32 28 C-32 7 34 6 43 34 H63 Z',
+    'M-61 61 C-32 76 31 72 25 89 C22 97 -7 98 -17 88 Q-25 81 -38 86 Z',
+    'M-21 104 Q-3 110 15 108 L0 125 Z',
+  ].join(' '));
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#7a1512';
+  ctx.lineWidth = 5;
+  ctx.stroke(shield);
+  const gold = ctx.createLinearGradient(0, 0, 18, 140);
+  gold.addColorStop(0, '#fff194');
+  gold.addColorStop(.45, '#ffce17');
+  gold.addColorStop(1, '#ec9b04');
+  ctx.fillStyle = gold;
+  ctx.fill(shield);
+  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#fff387';
+  ctx.stroke(shield);
+  ctx.strokeStyle = '#bb6506';
+  ctx.stroke(insets);
+  ctx.fillStyle = '#9e1017';
+  ctx.fill(insets);
+  const map = new THREE.CanvasTexture(cloth);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+  const material = new THREE.MeshPhysicalMaterial({
+    name: 'Crimson cape with gold shield', map, sheen: .48, sheenColor: 0xff5454,
+    roughness: .72, normalMap: weave, normalScale: new THREE.Vector2(.12, .12), side: THREE.DoubleSide,
+  });
+  material.addEventListener('dispose', () => map.dispose());
+  return material;
 }
 
 export function footballJersey(mat: THREE.MeshStandardMaterial) {

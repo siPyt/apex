@@ -69,12 +69,12 @@ export function getWalkthroughSteps(
     return steps;
   }
   if (character === 'nolyn') {
-    steps[1] = {...steps[1],title:'SHOULDER DRIVE',summary:'Lower your shoulder, cut past the front line and drive through the pack.',
+    steps[1] = {...steps[1],title:'VIOLET SABER',summary:'Plant your feet for three heavy cuts or lower your shoulder and charge the pack.',
       chips:[
-        {badge:key(primary,'LMB'),action:'Three alternating power hits'},
-        {badge:key(special,'RMB'),action:'Burst forward and launch nearby zombies'},
+        {badge:key(primary,'LMB'),action:'Swing through three alternating saber cuts'},
+        {badge:key(special,'RMB'),action:'Charge into a rising sweep that launches nearby zombies'},
         ...steps[1].chips.slice(2),
-      ],tip:'Blitz can interrupt a shoulder drive.'};
+      ],tip:'Use Blitz at any point in a saber combo.'};
     steps[2] = {...steps[2],id:'ground-travel',title:'SUPER SPEED',
       summary:'Turn on Rush to sprint into open space.',
       chips:[{badge:key('Rush','F'),action:'Toggle super speed'},{badge:key('Jump','Space'),action:'Jump or vault low walls'}],
