@@ -2,15 +2,51 @@ import type { GroundCharacter } from './characters';
 
 /** Contact times in seconds, shared by sound, sword poses and damage resolution. */
 export const TECHNIQUES = {
-  Katana: { contacts: [.13, .34, .57], duration: .8, range: 3.6, facing: -.18 },
+  Katana: { contacts: [.16, .43, .74], duration: 1.03, range: 3.6, facing: -.18 },
   Breath: { contacts: [.38], duration: 1.03, range: 7, facing: -1 },
   Grasp: { contacts: [.23], duration: .72, range: 16, facing: .48 },
   Howl: { contacts: [.46], duration: 1.32, range: 10, facing: -1 },
+  MG: { contacts: [.035], duration: .105, range: 90, facing: .98 },
+  Grenade: { contacts: [.12], duration: .94, range: 54, facing: .96 },
 } as const;
 export type Technique = keyof typeof TECHNIQUES;
 
 export const RUSH_SPEED = 78;
-export const HAUNT_SPEED = 42;
+
+function curve(t: number, start: number, end: number) {
+  const x = Math.min(1, Math.max(0, (t-start)/(end-start)));
+  return x*x*(3-2*x);
+}
+
+/** A driving step, a low reverse cut and a rising finish. Contact is midway
+ * through each cross, so the sword, trail and hit test stay in phase. */
+export function katanaPose(age: number) {
+  const [a,b,c] = TECHNIQUES.Katana.contacts;
+  const drive = curve(age, 0, a) - curve(age, a, b);
+  const low = curve(age, a, b) - curve(age, b+.08, c);
+  const spring = curve(age, b+.12, c) - curve(age, c, c+.18);
+  const land = curve(age, c+.05, c+.16) - curve(age, c+.16, TECHNIQUES.Katana.duration);
+  const sweep = (hit: number) => curve(age, hit-.115, hit+.115);
+  return {
+    drive, low, spring, land,
+    arc: -1 + 2*(sweep(a) - sweep(b) + sweep(c)),
+    pitch: -.72 + 1.13*sweep(a) - .26*sweep(b) + .48*curve(age,b,b+.15) - 1.55*sweep(c),
+  };
+}
+
+/** Wind against the cut, uncoil through one full revolution, then absorb the landing. */
+export function tidePose(seconds: number) {
+  const ease = (start: number, end: number) => curve(seconds, start, end);
+  const load = ease(0,.19) - ease(.19,.36);
+  const turn = ease(.17,.8);
+  const land = ease(.63,.79) - ease(.79,1.03);
+  const extension = ease(.13,.34) - ease(.7,.96);
+  return {
+    angle: 2*Math.PI*turn - .58*load + .31*land,
+    lift: .21 * Math.sin(turn*Math.PI) - .18*load - .14*land,
+    load, land, extension, turn,
+  };
+}
 
 export class GroundPowers {
   move?: Technique;
@@ -21,9 +57,10 @@ export class GroundPowers {
   constructor(readonly character: GroundCharacter) {}
 
   start(special: boolean): boolean {
-    if (this.move) return false;
+    if (this.move && !(special && this.move === 'MG')) return false;
     this.age = this.nextHit = 0;
-    this.move = this.character === 'charlie'
+    this.move = this.character === 'mason' ? special ? 'Grenade' : 'MG'
+      : this.character === 'charlie'
       ? special ? 'Breath' : 'Katana'
       : special ? 'Howl' : 'Grasp';
     return true;
@@ -47,7 +84,7 @@ export class GroundPowers {
 
   get speed() {
     if (!this.running || this.move) return 0;
-    return this.character === 'charlie' ? RUSH_SPEED : HAUNT_SPEED;
+    return this.character === 'charlie' ? RUSH_SPEED : 0;
   }
 }
 
@@ -61,7 +98,9 @@ export function inReach(
 }
 
 /** Pull live targets toward Ethan. Early cuts keep prey within the next swing. */
-export function strikePower(move: Technique, index: number, hp: number, distance: number) {
+export function strikePower(
+  move: Exclude<Technique, 'MG' | 'Grenade'>, index: number, hp: number, distance: number,
+) {
   switch (move) {
     case 'Katana': return { damage: [55, 65, 125][index], push: index === 2 ? 7 : .6, lift: .6 };
     case 'Breath': return { damage: hp, push: 10, lift: 4 };

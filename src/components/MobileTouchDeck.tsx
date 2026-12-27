@@ -36,8 +36,9 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
   isMobilePhone = false,
 }) => {
   const fighter = CHARACTERS[character];
-  const travelActive = telemetry.isFlying || telemetry.superRunning;
-  const travelLabel = telemetry.isFlying ? 'LAND' : fighter.travel.toUpperCase();
+  const travelActive = telemetry.isFlying || telemetry.superRunning || telemetry.swinging;
+  const travelLabel = telemetry.isFlying ? 'LAND' : telemetry.swinging
+    ? 'RELEASE' : fighter.travel.toUpperCase();
   const boostLabel = character === 'apex' ? 'MACH' : 'SPRINT';
   const [stickActive, setStickActive] = useState(false);
   const [localAudioMuted, setLocalAudioMuted] = useState(() => soundFX.muted);
@@ -489,6 +490,11 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
                 )}
               </>)}
 
+              {character === 'mason' && indoors && (
+                <button type="button" className="mc-hotbar-slot" {...press(() => engine?.toggleFlight())}>
+                  <span className="mc-slot-label">APC</span>
+                </button>
+              )}
               {telemetry.interiorActionPrompt && !telemetry.heldVehicleName && (
                 <button
                   type="button"
@@ -785,6 +791,12 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
               )}
             </>)}
 
+            {character === 'mason' && indoors && (
+              <button type="button" className="power-slot-btn" {...press(() => engine?.toggleFlight())}>
+                <span className="power-key">[F]</span>
+                <span className="power-label">APC</span>
+              </button>
+            )}
             {telemetry.interiorActionPrompt && !telemetry.heldVehicleName && (
               <button
                 type="button"

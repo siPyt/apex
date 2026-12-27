@@ -26,7 +26,7 @@
 .fighter-choices {
   grid-area: fighters;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: clamp(5px, 1vw, 14px);
 }
 .fighter-choices button {
@@ -45,6 +45,7 @@
 }
 .fighter-choices [data-fighter=charlie] { --accent: #b6a3ff; }
 .fighter-choices [data-fighter=ethan] { --accent: #ff7969; }
+.fighter-choices [data-fighter=mason] { --accent: #fdce78; }
 .fighter-choices button:is(:hover, [aria-pressed=true]) { border-color: var(--accent); }
 .fighter-choices [aria-pressed=true] {
   background: linear-gradient(100deg,color-mix(in srgb,var(--accent) 24%,#081320),#0c1a2c);
@@ -52,7 +53,7 @@
   color: var(--accent);
 }
 .fighter-choices img {
-  width: 34%;
+  width: 39%;
   height: clamp(76px,12vh,108px);
   object-fit: cover;
   mask-image: linear-gradient(to right,black 76%,transparent);

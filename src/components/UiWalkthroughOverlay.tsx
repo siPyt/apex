@@ -50,6 +50,28 @@ export function getWalkthroughSteps(
   const swordswoman = character === 'charlie';
   const key = (label: string, control: string) =>
     (touch ? label : `[${control}] ${label}`).toUpperCase();
+  if (character === 'mason') {
+    steps[1] = {
+      ...steps[1], title: 'SWAT FIRE SUPPORT',
+      chips: [
+        { badge: key('MG', 'LMB'), action: 'Hold for machine gun fire' },
+        { badge: key('Grenade', 'RMB'), action: 'Launch an explosive round into a pack' },
+        ...steps[1].chips.slice(2),
+      ],
+      tip: 'Keep the crosshair on the nearest zombie. The grenade bursts on impact.',
+    };
+    steps[2] = {
+      ...steps[2], id: 'apc', title: 'ARMORED RESPONSE',
+      summary: 'Call your SWAT BearCat anywhere and take the wheel immediately.',
+      zoneLabel: 'SWAT VEHICLE CONTROLS',
+      chips: [
+        { badge: key('APC', 'F'), action: 'Deploy and enter your armored vehicle' },
+        { badge: key('Exit', 'V'), action: 'Return to the street on foot' },
+      ],
+      tip: 'In tight spaces or indoors the APC meets you at the nearest clear spot outside.',
+    };
+    return steps;
+  }
   steps[1] = {
     ...steps[1], title: swordswoman ? 'TIDE BREATHING' : 'DEATH HOWL',
     chips: [
@@ -63,15 +85,17 @@ export function getWalkthroughSteps(
       : 'Pull a distant pack into range with Grasp, then unleash Howl.',
   };
   steps[2] = {
-    ...steps[2], id: 'ground-travel', title: swordswoman ? 'SUPER SPEED' : 'SHADOW RUN',
-    summary: `${name} stays on foot. Toggle ${travel} and steer to cover long distances.`,
+    ...steps[2], id: 'ground-travel', title: swordswoman ? 'SUPER SPEED' : 'TENDRIL SWING',
+    summary: swordswoman ? `${name} stays on foot. Toggle Rush and steer to cover long distances.`
+      : 'Face down a street near tall buildings. Swing grabs a facade and chains to the next one.',
     zoneLabel: 'MOVEMENT POWERS',
     chips: [
-      { badge: key(travel, 'F'), action: 'Toggle super speed' },
+      { badge: key(travel, 'F'), action: swordswoman ? 'Toggle super speed' : 'Latch or release' },
       { badge: key('Sprint', 'SHIFT'), action: 'Hold for a normal sprint' },
       { badge: key('Jump', 'SPACE'), action: 'Jump or vault low walls' },
     ],
-    tip: `Release movement to brake. Tap ${travel} again to return to walking speed.`,
+    tip: swordswoman ? 'Release movement to brake. Tap Rush again to return to walking speed.'
+      : 'Steer through the arc. Release to coast, then swing again near another building.',
   };
   return steps;
 }

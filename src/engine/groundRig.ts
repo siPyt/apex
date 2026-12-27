@@ -3,9 +3,10 @@ import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
   calibrateHumanSkeleton, playerShadow, poseCalibratedBone, type PlayerRig,
 } from './imageCharacterForge';
-import { TECHNIQUES, type GroundPowers } from './groundPowers';
+import { TECHNIQUES, katanaPose, tidePose, type GroundPowers } from './groundPowers';
 
 const { smoothstep, lerp, damp } = THREE.MathUtils;
+const up = new THREE.Vector3(0,1,0);
 
 /** A tapered, curved steel blade. The spine, bevel and cutting edge catch light separately. */
 function forgeKatana() {
@@ -64,6 +65,8 @@ export class GroundRig implements PlayerRig {
   readonly rightHand;
   readonly leftHand;
   private readonly hair;
+  private readonly rifle;
+  private readonly muzzle = new THREE.Object3D();
   private readonly sword;
   private readonly handRotation = new THREE.Quaternion();
   private readonly angle = new THREE.Euler(0,0,0,'YXZ');
@@ -71,14 +74,20 @@ export class GroundRig implements PlayerRig {
 
   constructor(model: GLTF, readonly powers: GroundPowers) {
     const charlie = powers.character === 'charlie';
-    this.heightMeters = charlie ? 1.778 : 3.2;
+    this.rifle = model.scene.getObjectByName('Rifle');
+    // Mason is 110% of the 2.14 m upright brute, Ethan twice the 1.60 m street sprinter.
+    this.heightMeters = charlie ? 1.778 : this.rifle ? 2.14 * 1.1 : 3.2;
     this.bones = calibrateHumanSkeleton(model.scene);
     this.rightHand = this.bones.rightHand!.bone;
     this.leftHand = this.bones.leftHand!.bone;
-    this.auraLight = new THREE.PointLight(charlie ? 0x4defff : 0xff173b, .22, 8, 1.8);
+    this.auraLight = new THREE.PointLight(charlie ? 0x4defff : this.rifle ? 0xffad42 : 0xff173b, .22, 8, 1.8);
     this.auraLight.position.set(0, this.heightMeters * .68, .86);
     this.contactShadow.scale.setScalar(charlie ? .84 : 1.6);
     this.modelPivot.add(model.scene);
+    if (this.rifle) {
+      this.muzzle.position.set(.54, -.55, .12);
+      this.rifle.add(this.muzzle);
+    }
     this.root.add(this.modelPivot, this.auraLight, this.contactShadow);
     model.scene.traverse(obj => {
       if (obj instanceof THREE.SkinnedMesh) {
@@ -90,8 +99,8 @@ export class GroundRig implements PlayerRig {
       this.hair = model.scene.getObjectByName('Ponytail');
       this.sword = forgeKatana();
       this.rightHand.add(this.sword.grip);
-      const sash = new THREE.Mesh(new THREE.CylinderGeometry(.174,.192,.083,32),
-        new THREE.MeshStandardMaterial({ color: 0x351d34, roughness: .79 }));
+      const sash = new THREE.Mesh(new THREE.CylinderGeometry(.154,.181,.065,32),
+        new THREE.MeshStandardMaterial({ color: 0x181531, roughness: .79 }));
       sash.position.set(.002,.034,.018);
       sash.scale.z = .91;
       this.bones.hips!.bone.add(sash);
@@ -104,7 +113,16 @@ export class GroundRig implements PlayerRig {
     poseCalibratedBone(side === 'left' ? this.bones.leftHand : this.bones.rightHand, angle);
   }
 
-  animate(dt: number, time: number, speed: number, phase: number, bank: number, lifting: boolean) {
+  muzzlePosition() {
+    return this.muzzle.getWorldPosition(new THREE.Vector3());
+  }
+
+  get blade() {
+    return this.sword?.grip;
+  }
+
+  animate(dt: number, time: number, speed: number, phase: number, bank: number, lifting: boolean,
+    aimPitch = 0, swinging = false) {
     const { move, age } = this.powers;
     const b = this.bones;
     const wind = move ? smoothstep(age, 0, TECHNIQUES[move].contacts[0]) : 0;
@@ -115,6 +133,18 @@ export class GroundRig implements PlayerRig {
     this.auraLight.intensity = damp(this.auraLight.intensity, .23 + weight * (1 + wind * 3), 17, dt);
     poseCalibratedBone(b.rightHand, 0);
     poseCalibratedBone(b.leftHand, 0);
+    if (this.rifle) {
+      const kick = move ? Math.max(0, 1 - Math.abs(age - TECHNIQUES[move].contacts[0]) * 16) : 0;
+      const raise = lifting ? 0 : 1 - this.stride * (move ? 0 : .38);
+      this.rifle.rotation.set(0, -1.03 * raise, (.79 - aimPitch*.52 + kick*.085)*raise, 'YZX');
+      b.spine!.bone.rotateY(-.27 * raise);
+      b.chest!.bone.rotateY(-.11 * raise);
+      b.head!.bone.rotateY(.38 * raise);
+      b.chest!.bone.rotateX(-.07 * kick);
+      poseCalibratedBone(b.leftArm, -.25*raise);
+      poseCalibratedBone(b.rightArm, -.1*raise);
+      return;
+    }
     if (!this.sword) {
       const claw = move === 'Grasp' ? weight * Math.sin(wind * 1.65 + Math.max(0,age-.23)*5) : 0;
       const howl = move === 'Howl' ? weight : 0;
@@ -124,6 +154,11 @@ export class GroundRig implements PlayerRig {
       poseCalibratedBone(b.leftArm, -reach - swing*.36 - tremor, .56*howl);
       poseCalibratedBone(b.rightForeArm, -.29*claw + tremor, .12 * claw);
       poseCalibratedBone(b.leftForeArm, -.29*claw - tremor, -.12 * claw);
+      if (swinging) {
+        poseCalibratedBone(b.rightArm, -2.6, -.46);
+        poseCalibratedBone(b.rightForeArm, -.35);
+        poseCalibratedBone(b.leftArm, .36, .22);
+      }
       b.neck!.bone.rotateX(.19*claw - .65*howl*wind);
       b.head!.bone.rotateZ(.12 * Math.sin(time*2.3) + tremor + .17*howl);
       b.chest!.bone.rotateY(.11 * swing);
@@ -131,34 +166,73 @@ export class GroundRig implements PlayerRig {
     }
 
     // The hand crosses the centre line at each damage frame. Reverse for the return cut.
-    let arc = -1;
-    if (move === 'Katana') {
-      for (const [i,t] of TECHNIQUES.Katana.contacts.entries()) {
-        arc += (i === 1 ? -2 : 2) * smoothstep(age, t - .096, t + .096);
-      }
-    } else if (move === 'Breath') {
-      arc = -1 + 2*smoothstep(age, .24, .52);
-    }
+    const combo = move === 'Katana' ? katanaPose(age) : undefined;
+    const arc = combo?.arc ?? (-1 + 2*smoothstep(age, .24, .52));
+    const tide = move === 'Breath' ? tidePose(age) : undefined;
     const ready = weight * (1 - Math.abs(arc));
-    const twist = weight * arc;
+    const twist = tide ? .54*(tide.land-tide.load) : weight * arc;
+    if (combo) {
+      const { drive, low, spring, land } = combo;
+      const sink = .6*drive + low + .72*land;
+      this.modelPivot.position.z += .3*drive + .18*low + .47*spring + .23*land;
+      this.modelPivot.position.y += .29*spring - .20*sink;
+      this.modelPivot.position.x += .13*(drive - low);
+      b.hips!.bone.rotateY(.31*twist);
+      b.leftUpLeg!.bone.rotateX(-.87*drive - .39*low - 1.19*spring - .51*land);
+      b.leftLeg!.bone.rotateX(.88*drive + .86*low + 1.2*spring + .92*land);
+      b.leftFoot!.bone.rotateX(-.44*(low+land) + .38*spring);
+      b.rightUpLeg!.bone.rotateX(-.77*low + .23*spring - .65*land);
+      b.rightLeg!.bone.rotateX(.6*drive + 1.4*low + .58*spring + .82*land);
+      b.rightFoot!.bone.rotateX(.21*drive - .65*low + .48*spring);
+      b.spineLower!.bone.rotateX(.26*drive + .19*low - .18*spring);
+      b.chest!.bone.rotateZ(.19*drive - .23*low + .21*spring);
+    }
+    if (tide) {
+      const { angle, lift, load, land, extension, turn } = tide;
+      // Turn the visual body independently of the aim, collision capsule and camera.
+      // The supporting leg pushes off first. The trailing knee folds during the turn.
+      this.modelPivot.rotateOnWorldAxis(up, angle);
+      this.modelPivot.position.y += lift;
+      this.modelPivot.position.z += .27*extension - .08*load;
+      this.modelPivot.position.x += .14*Math.sin(angle);
+      const tuck = Math.sin(turn * Math.PI);
+      const brace = land + load;
+      b.leftUpLeg!.bone.rotateX(-.64*brace - .93*tuck);
+      b.leftLeg!.bone.rotateX(1.05*brace + 1.36*tuck);
+      b.leftFoot!.bone.rotateX(-.42*brace + .44*tuck);
+      b.rightUpLeg!.bone.rotateX(-.56*brace + .24*tuck);
+      b.rightLeg!.bone.rotateX(1.09*brace + .38*tuck);
+      b.rightFoot!.bone.rotateX(-.54*brace + .57*tuck);
+      b.spine!.bone.rotateX(.25*brace + .12*tuck);
+      b.chest!.bone.rotateZ(.21*tuck);
+      b.head!.bone.rotateY(.52*extension);
+    }
     b.chest!.bone.rotateY(.53 * twist);
     b.spine!.bone.rotateY(.28 * twist);
     b.head!.bone.rotateY(-.46 * twist);
     b.spineLower!.bone.rotateX(.13*ready);
     poseCalibratedBone(b.rightArm, -.13 - .81 * weight + .23 * swing, -.11 + .12*twist);
     poseCalibratedBone(b.rightForeArm, -.13 - .35 * weight, .16 * ready);
-    poseCalibratedBone(b.leftArm, -.14 * swing, .08 * weight, -.12 * twist);
+    poseCalibratedBone(b.leftArm, -.14 * swing + .47*ready, .31 * weight, -.12 * twist);
     poseCalibratedBone(b.leftForeArm, .05 * swing);
+    if (tide) {
+      const reach = tide.extension;
+      poseCalibratedBone(b.rightArm, -.28 - .65*reach, -1.01*reach + .45*tide.load);
+      poseCalibratedBone(b.rightForeArm, -.66*tide.load + .12*reach);
+      poseCalibratedBone(b.leftArm, -.45*tide.load + .59*reach, .48*reach);
+    }
     if (this.hair) {
       this.hair.rotation.set(.12*Math.sin(time*2.9) + this.stride*(.39 + .1*Math.sin(phase)),
-        .17 * twist - bank * 1.3, .07*Math.sin(time*3.4));
+        .17 * twist - bank * 1.3 - .94*(tide?.extension ?? 0), .07*Math.sin(time*3.4));
     }
     const { grip, steel } = this.sword;
     grip.visible = !lifting;
     steel.emissiveIntensity = .19 + weight * 1.9;
     // Keep the edge clear of the legs and trail the blade behind during a sprint.
-    const pitch = lerp(.56 - .39 * this.stride, .38*arc - .15, weight);
-    const yaw = lerp(-.54 - 1.94 * this.stride, 1.23*arc, weight);
+    const pitch = lerp(.56 - .39 * this.stride,
+      tide ? .45*Math.cos(tide.turn*Math.PI*2) : combo?.pitch ?? 0, weight);
+    const yaw = lerp(-.54 - 1.94 * this.stride, tide ? -1.31 : 1.23*arc, weight)
+      + (tide?.angle ?? 0);
     this.rightHand.getWorldQuaternion(this.handRotation).invert();
     grip.quaternion.setFromEuler(this.angle.set(pitch, this.root.rotation.y + yaw, weight * 1.3))
       .premultiply(this.handRotation);

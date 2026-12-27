@@ -73,6 +73,7 @@ export interface TelemetrySnapshot {
   isLoadingAssets: boolean;
   isFlying: boolean;
   superRunning?: boolean;
+  swinging?: boolean;
   isBoosting: boolean;
   altitude: number;
   speedKmh: number;

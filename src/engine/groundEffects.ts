@@ -17,7 +17,13 @@ export class GroundEffects {
   private readonly rgba = new THREE.BufferAttribute(new Float32Array(4608 * 4), 4);
   private readonly targets = Array.from({ length: 9 }, () => new THREE.Vector3());
   private readonly history = Array.from({ length: 12 }, () => new THREE.Vector3());
+  private readonly bladePath = Array.from({ length: 14 }, () => ({
+    edge: new THREE.Vector3(), base: new THREE.Vector3(), age: -1,
+  }));
+  private readonly swordMatrix = new THREE.Matrix4();
+  private lastStroke = -1;
   private readonly local = new THREE.Vector3();
+  private readonly hand = new THREE.Vector3();
   private readonly inverse = new THREE.Matrix4();
   private targetCount = 0;
   private moving = false;
@@ -71,10 +77,32 @@ export class GroundEffects {
         const a = side * (-1.6 + 3.2 * (start + u*(end-start)));
         const width = sin(u * PI) * (1-t) * (i === 2 ? .73 : .49);
         const radius = 1.38 + t * 2.4;
-        const pitch = [.67,-.72,.1][i];
+        const pitch = [.67,-.19,-.83][i];
         this.point(radius*sin(a), 1.23 - sin(a)*pitch, radius*cos(a),
           width*sin(a), width*.46, width*cos(a), i === 1 ? lilac : surf, ice, 1-t*t);
       }
+    }
+  }
+
+  /** Sample the posed edge after skeletal animation, including the hop and torso turn. */
+  private bladeTrail(blade: THREE.Object3D, age: number) {
+    if (age < this.lastStroke) for (const p of this.bladePath) p.age = -1;
+    this.lastStroke = age;
+    blade.updateWorldMatrix(true, false);
+    this.swordMatrix.copy(this.mesh.parent!.matrixWorld).invert().multiply(blade.matrixWorld);
+    const current = this.bladePath.pop()!;
+    current.age = age;
+    current.edge.set(0,.074,1.08).applyMatrix4(this.swordMatrix);
+    current.base.set(0,0,.18).applyMatrix4(this.swordMatrix);
+    this.bladePath.unshift(current);
+    for (let i = 0; i < this.bladePath.length; i++) {
+      const p = this.bladePath[i];
+      if (p.age < 0 || age-p.age > .19) break;
+      const end = this.bladePath[i+1];
+      const tail = !end || end.age < 0 || age-end.age > .19;
+      const t = 1-(age-p.age)/.19;
+      const {x,y,z} = this.local.subVectors(p.edge,p.base).multiplyScalar(i && !tail ? .68*t : 0);
+      this.point(p.edge.x-.3*x,p.edge.y-.3*y,p.edge.z-.3*z,x,y,z,deep,ice,t);
     }
   }
 
@@ -161,15 +189,30 @@ export class GroundEffects {
     }
   }
 
-  update(time: number, speed: number) {
+  private swingLine(anchor: THREE.Vector3, hand: THREE.Object3D) {
+    const root = this.mesh.parent!;
+    const end = root.worldToLocal(this.local.copy(anchor));
+    const start = root.worldToLocal(hand.getWorldPosition(this.hand));
+    for (let i = 0; i <= 40; i++) {
+      const t = i/40;
+      const width = .11 * (1-.54*t) * Math.min(1, i, 40-i);
+      this.point(start.x+(end.x-start.x)*t, start.y+(end.y-start.y)*t - Math.sin(t*PI)*.33,
+        start.z+(end.z-start.z)*t, width, width*.45, 0, shade, blood, 1);
+    }
+  }
+
+  update(time: number, speed: number, anchor?: THREE.Vector3, hand?: THREE.Object3D,
+    blade?: THREE.Object3D) {
     const { move, age } = this.powers;
     this.count = 0;
+    if (anchor && hand) this.swingLine(anchor, hand);
     if (move !== 'Grasp') this.targetCount = 0;
     if (this.powers.speed && speed > 9 && !this.reduced) this.trail(time);
     else this.moving = false;
     if (move === 'Katana') this.cuts(age);
     if (move === 'Grasp') this.grasp(age);
     if (move === 'Breath' || move === 'Howl') this.pulse(age, move === 'Howl');
+    if (blade && move) this.bladeTrail(blade, age);
     this.mesh.visible = this.count > 0;
     if (!this.count) return;
     this.mesh.geometry.setDrawRange(0, (this.count/4 - 1)*18);

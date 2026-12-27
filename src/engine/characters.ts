@@ -8,8 +8,12 @@ export const CHARACTERS = {
     summary: 'Katana flurry · Tide Breathing · Super speed', glyph: '⚔',
   },
   ethan: {
-    name: 'Ethan', primary: 'Grasp', special: 'Howl', travel: 'Haunt',
-    summary: 'Tendril grasp · Death howl · Shadow run', glyph: '☠',
+    name: 'Ethan', primary: 'Grasp', special: 'Howl', travel: 'Swing',
+    summary: 'Tendril grasp · Death howl · Building swing', glyph: '☠',
+  },
+  mason: {
+    name: 'Mason', primary: 'MG', special: 'Grenade', travel: 'APC',
+    summary: 'Machine gun · Grenade launcher · SWAT APC', glyph: '⌖',
   },
 } as const;
 
