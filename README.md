@@ -84,7 +84,7 @@ Use **New Game** from Pause to change fighters. Hold the primary button to repea
 | Charlie | Alternate five- and six-cut katana combos | Six lethal cuts in two turns within 7 m | Toggle Rush, then steer normally |
 | Ethan | Lunge and rake up to 10 targets per swipe | Six alternating strikes and a two-handed pounce | Leap to the nearest building or let go |
 | Mason | Machine gun on foot or in the APC, 25 rounds per second | Launch a grenade from the rifle | Enter or exit the SWAT APC |
-| Superman | Twin heat beams | Jumping punch on the ground, straight punch in flight | Take off or land |
+| Superman | Twin heat beams | Launch up to 10 zombies with a jumping or flying punch | Take off or land |
 | Nolyn | Three violet saber cuts | Charge into a rising Blitz | Force Push |
 
 **Superman** wears a red cape with a yellow shield. Hold **Shift** or **Mach** to sprint
@@ -92,6 +92,8 @@ or fly faster. Use **G** or **Freeze** to freeze a group ahead for four seconds,
 use heat vision to shatter the ice. Walls block both attacks. His jumping punch
 starts with a knee feint. The fist hits as his leg kicks back. His punches and
 vehicle throws launch targets at 96.6 m/s, 15% faster than Apex's 84 m/s.
+Flying low at 32 m/s or faster knocks vehicles aside and takes out zombies in
+his path without slowing him down. Buildings still block him.
 
 **Nolyn** wears the red K-wood jersey with WILLIAMS and 99 on the back. His
 saber extends during an attack and retracts afterward. Use **Blitz** during a combo

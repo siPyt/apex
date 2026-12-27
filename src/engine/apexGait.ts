@@ -167,9 +167,10 @@ export class ApexGait {
     if (cross) {
       // Move the pelvis before solving either knee. The support foot stays
       // on the floor during the feint and takes the weight on the way down.
-      modelPivot.position.x += hand * (.085*cross.up + .043*cross.land);
-      modelPivot.position.y += .52*cross.air - .065*cross.load - .16*cross.land;
-      modelPivot.position.z += .12*cross.kick;
+      modelPivot.position.x += hand * (.127*cross.up - .09*cross.follow + .058*cross.land);
+      modelPivot.position.y += .68*cross.air - .107*cross.load - .21*cross.land;
+      modelPivot.position.z += .18*cross.kick - .075*cross.load;
+      hipTurn += hand*(.27*cross.follow-.15*cross.up);
     }
     poseCalibratedBone(bones.hips, 0, drive * 0.028, hipTurn);
     poseCalibratedBone(bones.spineLower, impact * 0.21 + tuck*.15 + this.brake*.065, -sway * 0.4, drive * 0.06);
@@ -212,9 +213,9 @@ export class ApexGait {
         const {up,kick,air:flight,land} = cross;
         // Pull the knee up first. Snap that boot back as the same fist
         // extends. Recover heel first with a staggered stance.
-        const offset = rear ? .21*up - .62*kick - .19*land : .18*land + .2*flight;
+        const offset = rear ? .25*up - .74*kick - .23*land : .23*land + .29*flight;
         this.target.z = lerp(this.target.z,leg.sole.z + offset,punch.weight);
-        this.target.y += .48*flight + (rear ? .46*up + .24*kick : .19*flight);
+        this.target.y += .64*flight + (rear ? .49*up + .28*kick : .25*flight);
         pitch = lerp(pitch,rear ? .62*up + .93*kick : .31*flight - .09*land,punch.weight);
       }
       this.solve(leg, pitch);

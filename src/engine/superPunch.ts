@@ -1,9 +1,22 @@
 import { MathUtils } from 'three';
 import { SUPER_PUNCH_COOLDOWN_SEC } from './combatMath';
+import type { Character } from './characters';
 
 const { smoothstep } = MathUtils;
 const duration = 0.4;
 export const CONTACT_PHASE = 0.24;
+
+/** Only live, in-reach targets with a clear line from the fist enter this
+ * list. Keep the aimed target even when closer enemies crowd the sides. */
+export function punchTargets<T extends {z:{x:number;z:number}; dist:number}>(
+  candidates: readonly T[], primary: T['z'], character: Character,
+) {
+  const superman = character === 'superman';
+  return candidates.filter(c => superman || c.z===primary ||
+    Math.hypot(c.z.x-primary.x,c.z.z-primary.z)<=2.35)
+    .sort((a,b) => Number(b.z===primary)-Number(a.z===primary) || a.dist-b.dist)
+    .slice(0,superman ? 10 : 3);
+}
 
 /** The lifted knee sells the feint. The leg then drives back on the punching
  * side while the opposite knee stays tucked until the landing. */
@@ -11,9 +24,10 @@ export function jumpingCross(t: number) {
   const load = smoothstep(t,0,.105) - smoothstep(t,.105,.21);
   const up = smoothstep(t,0,.24) - smoothstep(t,.24,.43);
   const kick = smoothstep(t,.23,.43) - smoothstep(t,.56,.83);
-  const air = Math.max(0,1-((t-.46)/.30)**2);
-  const land = smoothstep(t,.68,.8) - smoothstep(t,.8,1);
-  return {load,up,kick,air,land,travel:1.27*smoothstep(t,.16,.63)};
+  const air = Math.max(0,1-((t-.46)/.304)**2);
+  const follow = smoothstep(t,.402,.54) - smoothstep(t,.54,.79);
+  const land = smoothstep(t,.69,.81) - smoothstep(t,.81,1);
+  return {load,up,kick,air,follow,land,travel:1.78*smoothstep(t,.16,.655)};
 }
 
 /** The rear hip turns first. Keep the knuckles extended through a slow frame

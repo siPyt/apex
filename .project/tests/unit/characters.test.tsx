@@ -17,10 +17,11 @@ import { GrenadeBlast } from '../../../src/engine/grenadeBlast';
 import { insideBreath, SuperEffects } from '../../../src/engine/superman';
 import { SupermanMotion } from '../../../src/engine/supermanMotion';
 import type { PlayerRig } from '../../../src/engine/imageCharacterForge';
-import { jumpingCross, SuperPunch } from '../../../src/engine/superPunch';
+import { jumpingCross, punchTargets, SuperPunch } from '../../../src/engine/superPunch';
 import { forgeSaber, saberExtension } from '../../../src/engine/violetSaber';
 import { clawStroke } from '../../../src/engine/ethanMotion';
 import { computeSuperPunchVelocity, launchSpeed, strengthMultiplier } from '../../../src/engine/combatMath';
+import { canPlow, flightContact } from '../../../src/engine/flight';
 import { BuildingDirectory, InteriorIndex } from '../../../src/engine/world/buildingAccess';
 import { BuildingLeap } from '../../../src/engine/buildingLeap';
 import { aimedZombie, apcPlacement, GrenadeArc } from '../../../src/engine/mason';
@@ -68,6 +69,24 @@ describe('Characters and difficulty share one run', () => {
 });
 
 describe('Combat and choreography', () => {
+  it('only lets fast flying Superman run through enemies and traffic', () => {
+    for (const id of Object.keys(CHARACTERS) as Character[]) {
+      expect(canPlow(id,true,54)).toBe(id==='superman');
+      expect(canPlow(id,false,175)).toBe(false);
+    }
+    expect(canPlow('superman',true,31)).toBe(false);
+  });
+
+  it('finds crossed enemies and rotated traffic between frames and misses overflown targets', () => {
+    const a = new Vector3(0,.85,-7), b = new Vector3(0,.85,7);
+    expect(flightContact(a,b,0,1,0,.5,1,.5)).toBeCloseTo((7-1.35)/14);
+    expect(flightContact(a,b,3,1,0,1,1,3,1,0)).toBeGreaterThan(0);
+    expect(flightContact(a,b,3,1,0,1,1,3,0,1)).toBe(-1);
+    expect(flightContact(a,b,0,1,11,.5,1,.5)).toBe(-1);
+    a.y = b.y = 6;
+    expect(flightContact(a,b,0,1,0,1,1,3)).toBe(-1);
+  });
+
   it('applies 15% extra punch and hurl speed only to Superman, including vertical aim', () => {
     for (const id of Object.keys(CHARACTERS) as Character[]) {
       const extra = id === 'superman' ? 1.15 : 1;
@@ -200,8 +219,21 @@ describe('Combat and choreography', () => {
     }
     expect(contacts).toBe(1);
     expect(punch.active).toBe(false);
-    expect(distance).toBeCloseTo(1.27);
+    expect(distance).toBeCloseTo(1.78);
     expect(jumpingCross(.24).up).toBe(1);
+  });
+
+  it('keeps the aimed zombie and caps the Superman punch at ten visible targets', () => {
+    const pack = Array.from({length:14},(_,i)=>({z:{x:(i%3)-1,z:2+i*.21},dist:2+i*.21}));
+    const primary = pack[11].z;
+    const visible = pack.filter((_,i)=>i!==2).reverse();
+    const hits = punchTargets(visible,primary,'superman');
+    expect(hits).toHaveLength(10);
+    expect(hits[0].z).toBe(primary);
+    expect(hits[1]).toBe(pack[0]);
+    expect(hits).not.toContain(pack[2]);
+    expect(punchTargets(visible,primary,'apex')).toHaveLength(3);
+    expect(punchTargets([pack[0]],pack[0].z,'superman')).toHaveLength(1);
   });
 
   it('limits freeze breath to the forward cone and clears ice at death or thaw', () => {

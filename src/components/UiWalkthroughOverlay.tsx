@@ -58,13 +58,14 @@ export function getWalkthroughSteps(
       ...steps[1],title:'HEAT AND ICE', summary:'Aim with the camera. Freeze a group, then shatter the ice with heat vision.',
       chips:[
         {badge:key('Heat','LMB'),action:'Hold for twin heat beams'},
-        {badge:key('Punch','RMB'),action:'Leap forward into a jumping cross'},
+        {badge:key('Punch','RMB'),action:'Leap into a punch that launches up to 10 zombies'},
         {badge:key('Lift','E'),action:'Lift a vehicle and throw it'},
         {badge:key('Freeze','G'),action:'Freeze enemies ahead for four seconds'},
       ],
       tip:'Use freeze breath again after 2.5 seconds. Walls block both powers.',
     };
-    steps[2] = {...steps[2],tip:touch ? 'Hold MACH to sprint or fly faster. Drag on HEAT to aim while firing.'
+    steps[2] = {...steps[2],summary:'Fly fast and low to blast through vehicles and zombies. Buildings stop your flight.',
+      tip:touch ? 'Hold MACH to sprint or fly faster. Drag on HEAT to aim while firing.'
       : 'Hold Shift to sprint or fly faster. Press F to switch between running and flying.'};
     return steps;
   }

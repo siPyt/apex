@@ -116,7 +116,7 @@ import {
   districtAt,
   getImportedDistrictsForTier,
 } from './world/importedDistricts';
-import { BoostCadence, flightFov, flightSpeed, flightStep, skimInFlight } from './flight';
+import { BoostCadence, canPlow, flightContact, flightFov, flightSpeed, flightStep, skimInFlight } from './flight';
 import { buildDistrict, districtMaterials } from './world/buildDistrict';
 import {
   type PoliceTacticalState,
@@ -131,7 +131,7 @@ import {
 } from './locomotionMath';
 import { getCityDensityBudget } from './cityDensity';
 import { ApexCape } from './apexCape';
-import { CONTACT_PHASE, SuperPunch, jumpingCross, samplePunch } from './superPunch';
+import { CONTACT_PHASE, SuperPunch, jumpingCross, punchTargets, samplePunch } from './superPunch';
 import { HEAT_REACH, SuperEffects, insideBreath } from './superman';
 import { SupermanMotion } from './supermanMotion';
 import { SuperPunchEffect } from './superPunchEffect';
@@ -523,6 +523,9 @@ export class ApexOpenWorldEngine {
   private isBoosting = false;
   private readonly boostCadence = new BoostCadence();
   private readonly flightDelta = new THREE.Vector3();
+  private readonly flightStart = new THREE.Vector3();
+  private readonly flightHit = new THREE.Vector3();
+  private readonly struckVehicles = new WeakMap<WorldVehicle,number>();
   private readonly flightVehicles: WorldVehicle[] = [];
   private isSlamming = false;
   private spaceHoldTime = 0;
@@ -3231,14 +3234,7 @@ export class ApexOpenWorldEngine {
     this.playerYaw = punchYaw;
     this.prevPlayerYaw = punchYaw;
 
-    const struck = candidates
-      .filter(
-        (c) =>
-          c.z === primaryTarget ||
-          Math.hypot(c.z.x - primaryTarget.x, c.z.z - primaryTarget.z) <= 2.35,
-      )
-      .sort((a, b) => a.dist - b.dist)
-      .slice(0, 3);
+    const struck = punchTargets(candidates,primaryTarget,this.character);
 
     soundFX.playSuperPunch(true);
     this.punchTarget.set(primaryTarget.x, primaryTarget.y + 1.32, primaryTarget.z);
@@ -3248,7 +3244,9 @@ export class ApexOpenWorldEngine {
       const toZX = z.x - this.playerPos.x;
       const toZZ = z.z - this.playerPos.z;
       const toZLen = Math.hypot(toZX, toZZ) || 1;
-      const useCamAim = c.align > 0.35;
+      // Fan the outer targets away from the fist instead of stacking
+      // everyone on the same trajectory. Each keeps the full launch speed.
+      const useCamAim = c.align > 0.35 && (!this.superMotion || z===primaryTarget);
       const velData = computeSuperPunchVelocity(
         useCamAim ? aimDir : { x: toZX / toZLen, y: Math.max(0.08, aimDir.y), z: toZZ / toZLen },
         { x: toZX / toZLen, z: toZZ / toZLen },
@@ -3260,6 +3258,10 @@ export class ApexOpenWorldEngine {
       z.cleanPunchFlight = true;
       this.damageZombie(z, (Math.max(z.hp, z.maxHp) + 100)*strengthMultiplier(this.character), punchVel, false, true);
       z.ragdollRollRate = this.punch.hand * (2.1 + (z.id % 3) * 0.55);
+    }
+    if (this.superMotion) {
+      this.spawnShockwaveRing(this.playerPos.clone().setY(this.playerPos.y+.18),0xffc85b,5.8,.29);
+      this.spawnSparkBurst(this.punchTarget,0xffce77,this.reduceMotion ? 3 : 13);
     }
     if (this.storm.discharge()) {
       const center = this.punchTarget;
@@ -5626,6 +5628,9 @@ export class ApexOpenWorldEngine {
       : wishMag * runSpeed;
 
     const playerRadius = 0.42;
+    const plowing = !this.floor && !this.heldVehicle && this.liftPhase === 'none' &&
+      canPlow(this.character,this.isFlying,this.playerVel.length());
+    if (plowing) this.flightStart.copy(this.playerPos);
     const totalMoveDist = Math.hypot(nextX - this.playerPos.x, nextZ - this.playerPos.z);
     const subSteps = Math.max(1, Math.ceil(totalMoveDist / 0.52));
     const strideX = (nextX - this.playerPos.x) / subSteps;
@@ -5653,10 +5658,11 @@ export class ApexOpenWorldEngine {
       const footY = this.isFlying ? THREE.MathUtils.lerp(this.playerPos.y, nextY, (s-1)/subSteps)
         : this.playerPos.y;
       if (!this.floor && !highFlight) {
-        this.promoteNearbyParkedVehiclesForApex(candX, footY, candZ, playerRadius + 0.14);
+        this.promoteNearbyParkedVehiclesForApex(candX, footY, candZ,
+          plowing ? .85 : playerRadius + .14,plowing);
       }
 
-      const carRes = resolveCharacterVsVehicles(
+      const carRes = plowing ? null : resolveCharacterVsVehicles(
         candX,
         footY,
         candZ,
@@ -5665,11 +5671,11 @@ export class ApexOpenWorldEngine {
         wishDirX,
         wishDirZ,
       );
-      if (carRes.roofSupportY !== null) {
+      if (carRes && carRes.roofSupportY !== null) {
         vehicleRoofSupport =
           vehicleRoofSupport === null ? carRes.roofSupportY : Math.max(vehicleRoofSupport, carRes.roofSupportY);
       }
-      if (carRes.hit) {
+      if (carRes?.hit) {
         this.handleApexVehicleContact(carRes.hit, wishDirX, wishDirZ, wishSpeed,
           boostRequested || !!rush, subDt);
       }
@@ -5677,8 +5683,8 @@ export class ApexOpenWorldEngine {
       const wallRes = space.resolveCharacterWallStep(
         curX,
         curZ,
-        carRes.x,
-        carRes.z,
+        carRes?.x ?? candX,
+        carRes?.z ?? candZ,
         playerRadius,
         footY,
       );
@@ -5698,8 +5704,8 @@ export class ApexOpenWorldEngine {
     }
 
     // Final guarantee against being wedged into a car after sliding off an adjacent wall
-    const postCar = resolveCharacterVsVehicles(curX, this.playerPos.y, curZ, playerRadius, cars);
-    if (postCar.hit) {
+    const postCar = plowing ? null : resolveCharacterVsVehicles(curX, this.playerPos.y, curZ, playerRadius, cars);
+    if (postCar?.hit) {
       const postWall = this.worldEnv.resolveCharacterWallStep(
         curX,
         curZ,
@@ -5800,6 +5806,7 @@ export class ApexOpenWorldEngine {
       nextY = THREE.MathUtils.lerp(nextY, supportFloor, Math.min(1, dt * 18));
     }
     this.playerPos.y = nextY;
+    if (plowing) this.resolveFlightHits(cars);
     this.wasGrounded = this.isPlayerGrounded();
     this.landingTimer = Math.max(0, this.landingTimer - dt);
     if (this.wantedLevel > 0) {
@@ -5841,15 +5848,73 @@ export class ApexOpenWorldEngine {
     }
   }
 
-  /**
-   * Promotes any unclaimed static parked car/truck/bus touched by APEX into a live physics
-   * `WorldVehicle` so parked vehicles can be pushed or knocked out of the way seamlessly.
-   */
+  /** Apply impact to the targets after the city has constrained the flight path. */
+  private resolveFlightHits(cars: readonly WorldVehicle[]) {
+    const a = this.flightStart, b = this.playerPos;
+    const dx = b.x-a.x, dz = b.z-a.z;
+    const horizontal = Math.hypot(dx,dz);
+    if (horizontal<.001 && Math.abs(a.y-b.y)<.001) return;
+    const fx = horizontal>.001 ? dx/horizontal : Math.sin(this.playerYaw);
+    const fz = horizontal>.001 ? dz/horizontal : Math.cos(this.playerYaw);
+    const speed = Math.min(launchSpeed('superman'),Math.max(32,this.playerVel.length()));
+    const point = this.flightHit;
+    let hits = 0;
+    for (const v of cars) {
+      if (v.isHeld || v.exploded || v.playerDriven || v.isThrown ||
+          (this.struckVehicles.get(v) ?? 0)>this.elapsedTotal) continue;
+      const {position:p,quaternion:q} = v.body;
+      if (Math.abs(p.x-a.x)>Math.abs(dx)+11 || Math.abs(p.z-a.z)>Math.abs(dz)+11) continue;
+      const {halfW,halfH,halfL} = getVehicleHalfExtents(v);
+      const vx = 2*(q.x*q.z+q.w*q.y), vz = 1-2*(q.x*q.x+q.y*q.y);
+      const len = Math.hypot(vx,vz);
+      const t = flightContact(a,b,p.x,p.y,p.z,halfW,halfH,halfL,len ? vx/len : 0,len ? vz/len : 1);
+      if (t<0) continue;
+      point.lerpVectors(a,b,t);
+      point.y += .86;
+      if (findSegmentObstruction(point.x,point.y,point.z,p.x,p.y,p.z,this.blocksStrike,.45)) continue;
+      this.struckVehicles.set(v,this.elapsedTotal+.52);
+      const side = (p.x-point.x)*fz-(p.z-point.z)*fx > 0 ? 1 : -1;
+      const force = speed*THREE.MathUtils.clamp(1620/Math.max(v.body.mass,600),.44,1.06);
+      v.body.wakeUp();
+      v.body.collisionFilterMask = 1;
+      v.body.velocity.set(force*(fx*.69+side*fz*.44),7+.22*force,force*(fz*.69-side*fx*.44));
+      v.body.angularVelocity.set(-fz*3.8,side*3.1,fx*3.8);
+      v.shoveTimer = 2.6;
+      v.turnState = null;
+      v.hasDriver = false;
+      v.brakeHoldTimer = 3;
+      this.spawnSparkBurst(point,0xffb639,this.reduceMotion ? 4 : 16);
+      hits++;
+    }
+    for (const z of this.zombies) {
+      if (z.hp<=0) continue;
+      const t = flightContact(a,b,z.x,z.y+1,z.z,.5,1,.5);
+      if (t<0) continue;
+      point.lerpVectors(a,b,t);
+      point.y += .86;
+      if (!this.clearStrike(point,z)) continue;
+      const side = (z.x-point.x)*fz-(z.z-point.z)*fx > 0 ? 1 : -1;
+      const direction = new THREE.Vector3(fx+side*.27*fz,.4,fz-side*.27*fx);
+      this.damageZombie(z,z.hp,direction.normalize().multiplyScalar(speed),false,true);
+      hits++;
+    }
+    if (!hits) return;
+    this.confirmImpact('Flight',hits,true);
+    if (this.carImpactAudioCooldown<=0) {
+      this.carImpactAudioCooldown = .18;
+      soundFX.playSuperPunch(true);
+      this.spawnShockwaveRing(b.clone().setY(b.y+.18),0xffcc67,4.8,.26);
+      if (!this.reduceMotion) this.cameraShake = Math.max(this.cameraShake,.13);
+    }
+  }
+
+  /** Turn a parked car into a physics vehicle before resolving the contact. */
   private promoteNearbyParkedVehiclesForApex(
     px: number,
     footY: number,
     pz: number,
     radius: number,
+    plowing = false,
   ): void {
     const gx = Math.floor(px / 32);
     const gz = Math.floor(pz / 32);
@@ -5865,7 +5930,8 @@ export class ApexOpenWorldEngine {
           ) {
             continue;
           }
-          if (footY >= a.y + a.halfH - 0.35 || footY + 1.72 <= a.y - a.halfH + 0.1) continue;
+          if (plowing ? footY-.66 > a.y+a.halfH || footY+2.38 < a.y-a.halfH :
+              footY >= a.y + a.halfH - .35 || footY + 1.72 <= a.y - a.halfH + .1) continue;
           const dx = px - a.x;
           const dz = pz - a.z;
           if (Math.abs(dx) > a.halfL + radius + 0.6 || Math.abs(dz) > a.halfL + radius + 0.6) {
@@ -6608,9 +6674,25 @@ export class ApexOpenWorldEngine {
         horizSpeed,
       });
       if (this.punch.airborne && !this.isFlying) {
-        const {kick,land} = jumpingCross(this.punch.progress);
-        b.spine!.bone.rotateX(.14*kick+.19*land);
-        b.head!.bone.rotateX(-.12*kick-.16*land);
+        const {load,up,kick,follow,land} = jumpingCross(this.punch.progress);
+        const side = this.punch.hand;
+        const roll = side*(.19*up-.24*follow+.13*land);
+        const pitch = .16*load + .16*kick + .26*land;
+        b.spine!.bone.rotateX(pitch);
+        b.chest!.bone.rotateY(side*(.21*follow-.17*up));
+        b.chest!.bone.rotateZ(roll);
+        b.head!.bone.rotateX(-.82*pitch);
+        b.neck!.bone.rotateZ(-.77*roll);
+        b.head!.bone.rotateY(side*(.23*up-.31*follow));
+      } else if (this.superMotion && this.isFlying) {
+        const drive = strike.extension*strike.weight;
+        const roll = this.punch.hand*(.32*drive-.13*strike.windup);
+        this.hero.modelPivot.position.z += .37*drive-.11*strike.windup;
+        b.chest!.bone.rotateZ(roll);
+        b.hips!.bone.rotateZ(-.48*roll);
+        b.neck!.bone.rotateZ(-roll);
+        (this.punch.hand>0 ? b.leftUpLeg : b.rightUpLeg)!.bone.rotateX(-.49*drive);
+        (this.punch.hand>0 ? b.leftLeg : b.rightLeg)!.bone.rotateX(.64*drive);
       }
     } else if (!this.heldVehicle && this.liftPhase === 'none' && m < 0.45 && this.castAnimTimer > 0) {
       const punch = Math.sin((this.castAnimTimer / 0.24) * Math.PI);
@@ -6716,7 +6798,7 @@ export class ApexOpenWorldEngine {
       this.knuckle.addScaledVector(this.punchAim, 0.105);
       this.punchEffect.aim(this.knuckle, this.punchAim, connected ? this.punchTarget : undefined);
     }
-    if (strike || this.punchEffect.mesh.visible) this.punchEffect.update(this.punch.phase, this.punch.hand);
+    if (strike || this.punchEffect.mesh.visible) this.punchEffect.update(this.punch.phase, this.punch.hand, !!this.superMotion);
     const punchWhip = strike ? strike.shoulder * this.punch.hand * 0.47 : 0;
     const cape = this.capeDynamics ??= new ApexCape();
     cape.update(this.hero, dt, horizSpeed, this.playerVel.y, this.bankRoll, m, punchWhip,

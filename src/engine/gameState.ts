@@ -61,7 +61,7 @@ export interface DispatchStatus {
 
 export interface CombatImpact {
   id: number;
-  move: 'Punch' | 'Storm Punch' | 'Heat' | 'Freeze' | 'Shatter' | 'Bolt' | 'Slam' | 'Car' | Technique;
+  move: 'Punch' | 'Storm Punch' | 'Heat' | 'Freeze' | 'Shatter' | 'Bolt' | 'Slam' | 'Car' | 'Flight' | Technique;
   hits: number;
 }
 

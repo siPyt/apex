@@ -103,26 +103,27 @@ export class SuperPunchEffect {
     this.mesh.quaternion.setFromUnitVectors(forward, this.axis.normalize());
   }
 
-  update(phase: number, hand: number) {
+  update(phase: number, hand: number, superman = false) {
     this.count = 0;
+    const rim = superman ? gold : cyan;
     const t = (phase - CONTACT_PHASE) / 0.58;
     if (t < 0) {
       const charge = phase / CONTACT_PHASE;
       const r = 0.105 + 0.09 * charge;
       this.filaments(0.13, r * 0.65, hand * charge * 2.6, charge);
-      this.band(r, 0.11, 0, 0.16, cyan, charge * 0.55, 0);
-      this.band(r, 0.15, 0, -0.15, cyan, charge * 0.55, 0);
+      this.band(r, 0.11, 0, 0.16, rim, charge * 0.55, 0);
+      this.band(r, 0.15, 0, -0.15, rim, charge * 0.55, 0);
     } else if (t < 1) {
       const spread = 1 - (1 - t) ** 3;
       const fade = 1 - t;
-      const r = 0.24 + spread * (this.hit ? 1.56 : 0.54);
+      const r = 0.24 + spread * (this.hit ? superman ? 2.79 : 1.56 : 0.54);
       const z = this.distance + t * (this.hit ? 0.68 : 1.55);
       const power = fade * (this.hit ? 1 : 0.55);
       this.filaments(z, 0.18 + spread * 0.38, hand * t * 5, power * fade);
-      this.band(r, 0.16 + 0.25 * spread, z, 0.28, cyan, power * 0.59, 0);
+      this.band(r, 0.16 + 0.25 * spread, z, 0.28, rim, power * 0.59, 0);
       this.band(r, 0.044, z, 0.055, ice, power * 0.83, 0);
       for (let i = 0; i < 3; i++) {
-        this.band(r * 0.77, 0.1, z - 0.16, 0.15, cyan, power, i * turn / 3 + hand * t * 2, 1.52);
+        this.band(r * 0.77, 0.1, z - 0.16, 0.15, rim, power, i * turn / 3 + hand * t * 2, 1.52);
       }
       if (this.hit) {
         // Deterministic radial splinters extend out of the impact plane.

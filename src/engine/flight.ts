@@ -1,4 +1,35 @@
 import { MathUtils, Vector3 } from 'three';
+import type { Character } from './characters';
+
+export function canPlow(character: Character, flying: boolean, speed: number) {
+  return character === 'superman' && flying && speed >= 32;
+}
+
+/** Clip the path actually travelled against an oriented body expanded by
+ * Superman's shoulders. A slow frame can cross an entire car in one step.
+ * Return the first contact fraction, or -1 for a miss. */
+export function flightContact(
+  from: Vector3, to: Vector3, x: number, y: number, z: number,
+  halfWidth: number, halfHeight: number, halfLength: number, fx = 0, fz = 1,
+) {
+  const dx = from.x-x, dy = from.y+.86-y, dz = from.z-z;
+  const vx = to.x-from.x, vy = to.y-from.y, vz = to.z-from.z;
+  let lo = 0, hi = 1;
+  for (let axis=0; axis<3; axis++) {
+    const p = axis===0 ? dy : axis===1 ? dx*fz-dz*fx : dx*fx+dz*fz;
+    const v = axis===0 ? vy : axis===1 ? vx*fz-vz*fx : vx*fx+vz*fz;
+    const radius = axis===0 ? halfHeight+1.52 : (axis===1 ? halfWidth : halfLength)+.85;
+    if (Math.abs(v)<1e-7) {
+      if (Math.abs(p)>radius) return -1;
+    } else {
+      const a = (-radius-p)/v, b = (radius-p)/v;
+      lo = Math.max(lo,Math.min(a,b));
+      hi = Math.min(hi,Math.max(a,b));
+      if (lo>hi) return -1;
+    }
+  }
+  return lo;
+}
 
 export function flightSpeed(height: number, distance: number, boost: boolean) {
   if (!boost) return 54;
