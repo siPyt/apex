@@ -322,6 +322,14 @@ export const App: React.FC = () => {
   );
   const dmgOpacity = damageRatio > 0.04 ? Math.min(0.85, damageRatio * 1.15) : 0;
 
+  // Browsers show an exit notice on entry, so only request fullscreen on an explicit tap.
+  const renderFullscreenButton = (className: string) =>
+    !fullscreen && canEnterGameFullscreen(isTouchUi) && (
+      <button type="button" className={className} onClick={() => void enterGameFullscreen(isTouchUi)}>
+        FULL SCREEN
+      </button>
+    );
+
   return (
     <IonApp
       className={isTouchUi ? 'is-touch-ui' : undefined}
@@ -336,7 +344,6 @@ export const App: React.FC = () => {
           {(!run || choosing) && !isPortraitTouch && (
             <DifficultyMenu initial={run?.mode} onCancel={run ? () => setChoosing(false) : undefined}
               onStart={next => {
-                void enterGameFullscreen(isTouchUi);
                 if (!next.guide) markWalkthroughCompleted();
                 autoWalkthroughCheckedRef.current = false;
                 setChoosing(false);
@@ -509,10 +516,7 @@ export const App: React.FC = () => {
             <UiWalkthroughOverlay
               deviceMode={deviceMode}
               onStepChange={setWalkthroughSpotlight}
-              onClose={() => {
-                void enterGameFullscreen(isTouchUi);
-                setWalkthroughOpen(false);
-              }}
+              onClose={() => setWalkthroughOpen(false)}
             />
           )}
 
@@ -530,11 +534,7 @@ export const App: React.FC = () => {
                 </div>
                 <h2>ROTATE TO LANDSCAPE</h2>
                 <p>Turn your phone or tablet sideways to play.</p>
-                {!fullscreen && canEnterGameFullscreen(isTouchUi) && (
-                  <button type="button" className="reawaken-btn" onClick={() => void enterGameFullscreen(isTouchUi)}>
-                    FULL SCREEN
-                  </button>
-                )}
+                {renderFullscreenButton('reawaken-btn')}
               </div>
             </div>
           )}
@@ -593,13 +593,11 @@ export const App: React.FC = () => {
                   <button
                     type="button"
                     className="reawaken-btn"
-                    onClick={() => {
-                      void enterGameFullscreen(isTouchUi);
-                      setPauseMenuOpen(false);
-                    }}
+                    onClick={() => setPauseMenuOpen(false)}
                   >
                     RESUME
                   </button>
+                  {!isPortraitTouch && renderFullscreenButton('pause-secondary-btn')}
                   <button type="button" className="pause-secondary-btn" onClick={() => setChoosing(true)}>
                     NEW GAME
                   </button>

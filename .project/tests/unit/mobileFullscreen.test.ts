@@ -38,7 +38,7 @@ describe('Mobile web fullscreen', () => {
     expect(lock).toHaveBeenCalledWith('landscape');
   });
 
-  it('allows a fresh request on Resume after Android exits fullscreen', async () => {
+  it('allows another Full Screen tap after Android exits fullscreen', async () => {
     await enterGameFullscreen(true);
     Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: root });
     await enterGameFullscreen(true);

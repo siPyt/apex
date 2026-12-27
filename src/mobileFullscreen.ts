@@ -18,15 +18,13 @@ export async function lockGameLandscape(): Promise<void> {
   }
 }
 
-/** Call directly from a tap. Chrome requires user activation, and the root
- * stays mounted when the menu is replaced by the canvas and touch controls. */
+/** The root keeps the canvas and controls together when the menu closes. */
 export async function enterGameFullscreen(touchUi: boolean): Promise<void> {
   if (!canEnterGameFullscreen(touchUi)) return;
   try {
     await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
   } catch {
     // An embedded browser or a permissions policy can decline the request.
-    // Starting or resuming the game must still work in the available space.
     return;
   }
   await lockGameLandscape();
