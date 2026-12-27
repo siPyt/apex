@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Group, Object3D, Vector3 } from 'three';
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial, Object3D, Scene, Vector3 } from 'three';
 import { DifficultyMenu } from '../../../src/components/DifficultyMenu';
 import { MobileTouchDeck } from '../../../src/components/MobileTouchDeck';
 import { getWalkthroughSteps } from '../../../src/components/UiWalkthroughOverlay';
@@ -16,7 +16,8 @@ import { ApcTurret } from '../../../src/engine/apcTurret';
 import { GrenadeBlast } from '../../../src/engine/grenadeBlast';
 import { insideBreath, SuperEffects } from '../../../src/engine/superman';
 import { SupermanMotion } from '../../../src/engine/supermanMotion';
-import type { PlayerRig } from '../../../src/engine/imageCharacterForge';
+import type { PlayerRig, RealZombieRig } from '../../../src/engine/imageCharacterForge';
+import { SaberCut } from '../../../src/engine/saberCut';
 import { punchTargets, SuperPunch } from '../../../src/engine/superPunch';
 import { forgeSaber, saberExtension } from '../../../src/engine/violetSaber';
 import { clawStroke } from '../../../src/engine/ethanMotion';
@@ -158,6 +159,42 @@ describe('Combat and choreography', () => {
     expect(footballPose(.97,true).travel).toBeCloseTo(4.9);
     expect(strikePower('Blitz',0,800).damage).toBe(800);
     fx.dispose();
+  });
+
+  it('splits even a full-health brute on any of the three saber contacts', () => {
+    for (const [index] of TECHNIQUES.Saber.contacts.entries()) {
+      for (const hp of [1,800,5000]) expect(strikePower('Saber',index,hp).damage).toBe(hp);
+    }
+    expect(inReach('Saber',0,0,3.9,0,1)).toBe(false);
+    expect(inReach('Saber',0,0,-2,0,1)).toBe(false);
+  });
+
+  it('separates posed halves and restores the pooled zombie without disposing shared assets', () => {
+    const scene = new Scene(), root = new Group(), bodyPivot = new Group();
+    const source = new Mesh(new BoxGeometry(.6,1.7,.45),new MeshStandardMaterial());
+    source.position.y = .85;
+    root.position.set(5000,.2,1720);
+    root.rotation.y = .96;
+    scene.add(root);
+    root.add(bodyPivot);
+    bodyPivot.add(source);
+    const geometry = vi.spyOn(source.geometry,'dispose');
+    const material = vi.spyOn(source.material,'dispose');
+    const cut = new SaberCut({root,bodyPivot,bones:{}} as RealZombieRig,scene,0,1,0,false);
+    const [,top,bottom] = scene.children;
+    expect(bodyPivot.visible).toBe(false);
+    const gap = top.position.distanceTo(bottom.position);
+    expect(cut.update(.16)).toBe(true);
+    expect(top.position.distanceTo(bottom.position)).toBeGreaterThan(gap+.22);
+    expect(top.quaternion.angleTo(bottom.quaternion)).toBeGreaterThan(.3);
+    expect(cut.update(1)).toBe(false);
+    cut.dispose();
+    expect(scene.children).toEqual([root]);
+    expect(bodyPivot.visible).toBe(true);
+    expect(geometry).not.toHaveBeenCalled();
+    expect(material).not.toHaveBeenCalled();
+    source.geometry.dispose();
+    source.material.dispose();
   });
 
   it('extends before the first hit, retracts on release and reverses mid-stroke', () => {

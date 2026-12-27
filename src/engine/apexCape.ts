@@ -132,7 +132,7 @@ export class ApexCape {
       const step = capeLength * (t - lastT);
       lastT = t;
       const free = smoothstep(t, .035, .22);
-      const shoulders = 1 - smoothstep(t, .08, .47);
+      const shoulders = 1 - smoothstep(t, .07, .58);
       const wave = Math.sin(this.windTime - t * 6.8);
       const target = free * (lift * (1.12 - .24*t) + (.021 + .15*run) * t * wave);
       // Exact underdamped spring for this strip, stable through slow frames.
@@ -150,15 +150,20 @@ export class ApexCape {
       }
       const drift = (this.lateral[row] + wave * (.009 + .027 * run)) * t * t;
       const fit = .015 + .013 * (1 - smoothstep(t, .026, .1));
+      // Carry the nape offset around with the chest. Taper the twist toward
+      // the hips, leaving clearance on the side of the trailing elbow.
+      const turnX = -(neckOffsetZ ?? 0) * axis.z * shoulders;
+      const clearance = Math.min(.07, .031 * run + Math.abs(axis.z) * .065) *
+        smoothstep(t, 0, .068) * (1 - smoothstep(t, .16, .36));
       const trail = dz - reach * free - fit * smoothstep(t, 0, .026) - lookUp * .03 * shoulders;
       for (let j = 0; j < columns; j++) {
         const i = row * columns + j;
         const u = j / (columns - 1) * 2 - 1;
         const side = base[3*i];
         const ripple = t*t * (.005 + .036 * run) * Math.sin(4.8*u - this.windTime*1.28 + 3*t);
-        const x = side * (1 + (axis.x - 1)*shoulders + (.094*flight - .04*run)*free) + drift;
+        const x = side * (1 + (axis.x - 1)*shoulders + (.094*flight - .04*run)*free) + drift + turnX;
         const y = base[3*i+1] + dy + side * axis.y * shoulders + ripple * .53;
-        const z = base[3*i+2] + trail + side * axis.z * shoulders + ripple;
+        const z = base[3*i+2] + trail + side * axis.z * shoulders + ripple - clearance * u*u;
         attr.setXYZ(i, x, y, z);
       }
     }

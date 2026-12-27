@@ -215,7 +215,7 @@ export function inReach(
 
 export const CLAW_LIMIT = 10;
 
-/** Early cuts keep prey within the next swing. */
+/** A saber crossing is lethal. Charlie's katana keeps targets close until the finisher. */
 export function strikePower(
   move: Exclude<Technique, 'MG' | 'Grenade'>, index: number, hp: number,
 ) {
@@ -227,7 +227,7 @@ export function strikePower(
     }
     case 'Breath': return { damage: hp, push: 10, lift: 4 };
     case 'Claws': return { damage: 170, push: 9, lift: 3 };
-    case 'Saber': return { damage: index === 2 ? 170 : 77, push: index === 2 ? 17 : 2, lift: 1 };
+    case 'Saber': return { damage: hp, push: 0, lift: 0 };
     case 'Blitz': return { damage: hp, push: 27, lift: 9 };
     case 'Push': return { damage: hp, push: 42, lift: 12 };
     case 'Frenzy': return index === TECHNIQUES.Frenzy.contacts.length-1

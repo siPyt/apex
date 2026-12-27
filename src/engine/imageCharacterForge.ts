@@ -937,6 +937,7 @@ export interface HeroPunchParams {
   horizSpeed: number;
   /** Ground IK has already placed the feet and turned the pelvis. */
   planted?: boolean;
+  powerCross?: boolean;
   /** Forward tilt of the whole character while lunging. */
   bodyPitch?: number;
 }
@@ -965,10 +966,14 @@ export function poseHeroStraightPunch(
   const spineYaw = side * 0.19 * torsoWhip;
   const chestYaw = side * 0.21 * torsoWhip * poseW;
   const totalTorsoYaw = hipsYaw * poseW + spineLowerYaw + spineYaw * poseW + chestYaw;
+  const lean = p.powerCross ? .13 * torsoWhip : 0;
+  const roll = p.powerCross ? side * (.09 * windup - .12 * torsoWhip) : 0;
 
   if (!p.isFlying) {
     if (!p.planted) blendPoseCalibratedBone(bones.hips, 0, 0, hipsYaw, poseW);
-    blendPoseCalibratedBone(bones.head, p.aimPitch - (p.bodyPitch ?? 0), 0, p.aimYaw - totalTorsoYaw, poseW);
+    const counter = p.powerCross ? .48 * totalTorsoYaw : 0;
+    if (p.powerCross) blendPoseCalibratedBone(bones.neck, -lean, -roll, -counter, poseW);
+    blendPoseCalibratedBone(bones.head, p.aimPitch - (p.bodyPitch ?? 0), 0, p.aimYaw - totalTorsoYaw + counter, poseW);
 
     // Grounded rear-foot push/pivot & planted lead brace when stationary or walking slowly (no squat/crouch)
     const legW = poseW * (1 - THREE.MathUtils.smoothstep(p.horizSpeed, 1.4, 3.6));
@@ -992,8 +997,8 @@ export function poseHeroStraightPunch(
   }
 
   blendPoseCalibratedBone(bones.spineLower, 0, 0, spineLowerYaw, poseW);
-  blendPoseCalibratedBone(bones.spine, 0, 0, spineYaw, poseW);
-  blendPoseCalibratedBone(bones.chest, 0, 0, chestYaw, poseW);
+  blendPoseCalibratedBone(bones.spine, lean, 0, spineYaw, poseW);
+  blendPoseCalibratedBone(bones.chest, 0, roll, chestYaw, poseW);
 
   const punchShoulder = side > 0 ? bones.rightShoulder : bones.leftShoulder;
   const guardShoulder = side > 0 ? bones.leftShoulder : bones.rightShoulder;
@@ -1081,9 +1086,9 @@ export function poseHeroStraightPunch(
   slerpCalibratedLimb(
     guardUpper,
     bones.modelRoot,
-    -punchXSign * 0.06,
+    -punchXSign * (p.powerCross ? .32 : .06),
     -0.78,
-    0.58 - 0.12 * torsoWhip,
+    p.powerCross ? .81 : 0.58 - 0.12 * torsoWhip,
     0,
     0.58,
     0.81,
@@ -1097,7 +1102,7 @@ export function poseHeroStraightPunch(
     bones.modelRoot,
     punchXSign * 0.18,
     0.76,
-    0.64 - 0.08 * torsoWhip,
+    p.powerCross ? .81 : 0.64 - 0.08 * torsoWhip,
     0,
     0.62,
     0.78,

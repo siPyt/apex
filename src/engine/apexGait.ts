@@ -167,7 +167,6 @@ export class ApexGait {
     if (powerCross && punch) {
       // Wind onto the rear leg, then rotate over the lead foot before solving the knees.
       const transfer = (punch.hip - .35 * punch.windup) * brace;
-      hipTurn += hand * .15 * transfer;
       modelPivot.position.x += hand * .067 * transfer;
       modelPivot.position.y -= .036 * brace;
       modelPivot.position.z += .057 * transfer;

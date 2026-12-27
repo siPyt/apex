@@ -132,6 +132,7 @@ import {
 } from './locomotionMath';
 import { getCityDensityBudget } from './cityDensity';
 import { ApexCape } from './apexCape';
+import { SaberCut } from './saberCut';
 import { CONTACT_PHASE, SuperPunch, punchTargets, samplePunch } from './superPunch';
 import { HEAT_REACH, SuperEffects, insideBreath } from './superman';
 import { SupermanMotion } from './supermanMotion';
@@ -267,6 +268,7 @@ interface ZombieState {
 
 interface ActiveZombie extends ZombieState {
   rig: RealZombieRig;
+  saberCut?: SaberCut;
 }
 
 interface ActiveCivilian {
@@ -3052,7 +3054,12 @@ export class ApexOpenWorldEngine {
       if (move !== 'Claws' && (!inReach(move,dx,dy,dz,fx,fz,index) || !this.clearStrike(from,z))) continue;
       const distance = Math.hypot(dx, dz) || 1;
       const { damage, push, lift } = strikePower(move, index, z.hp);
-      this.damageZombie(z, damage, new THREE.Vector3(dx/distance * push, lift, dz/distance * push));
+      const slice = move === 'Saber';
+      this.damageZombie(z, damage, new THREE.Vector3(dx/distance * push, lift, dz/distance * push),false,slice);
+      if (slice) {
+        z.saberCut = new SaberCut(z.rig,this.scene,fx,fz,index,this.reduceMotion);
+        this.spawnSparkBurst(z.saberCut.center,0xd492ff,this.reduceMotion ? 3 : 9);
+      }
       hits++;
     }
     if (move === 'Push') {
@@ -3062,10 +3069,6 @@ export class ApexOpenWorldEngine {
     if (move === 'Blitz' || (move === 'Frenzy' && index === TECHNIQUES.Frenzy.contacts.length-1)) {
       this.spawnShockwaveRing(origin.clone().setY(origin.y+.16),move === 'Blitz' ? 0xae42ff : 0xbc1138,6,.32);
       this.spawnSparkBurst(from,move === 'Blitz' ? 0xe7caff : 0xff384e,this.reduceMotion ? 4 : 18);
-    }
-    if (move === 'Saber' && index === 2 && hits) {
-      this.spawnSparkBurst(from.addScaledVector(new THREE.Vector3(fx,0,fz),1.56),
-        0xd492ff,this.reduceMotion ? 3 : 14);
     }
     const sword = move === 'Katana' || move === 'Flurry' || move === 'Breath';
     const finisher = sword && index === TECHNIQUES[move].contacts.length-1;
@@ -6662,6 +6665,7 @@ export class ApexOpenWorldEngine {
       poseHeroStraightPunch(b, {
         phase: this.punch.phase,
         handSide: this.punch.hand,
+        powerCross: !!this.superMotion && !this.isFlying,
         planted: !this.isFlying,
         bodyPitch: this.heroPivotPitch,
         aimPitch: this.isFlying ? -Math.asin(this.punchAim.y) : relHeadPitch,
@@ -6669,16 +6673,7 @@ export class ApexOpenWorldEngine {
         isFlying: this.isFlying,
         horizSpeed,
       });
-      if (this.superMotion && !this.isFlying) {
-        const transfer = strike.shoulder * strike.weight;
-        const roll = this.punch.hand * (.12 * strike.windup - .19 * transfer);
-        b.spine!.bone.rotateX(.12 * transfer);
-        b.chest!.bone.rotateY(this.punch.hand * .21 * transfer);
-        b.chest!.bone.rotateZ(roll);
-        b.neck!.bone.rotateZ(-roll);
-        b.head!.bone.rotateX(-.1 * transfer);
-        b.head!.bone.rotateY(-this.punch.hand * .18 * transfer);
-      } else if (this.superMotion && this.isFlying) {
+      if (this.superMotion && this.isFlying) {
         const drive = strike.extension*strike.weight;
         const roll = this.punch.hand*(.32*drive-.13*strike.windup);
         this.hero.modelPivot.position.z += .37*drive-.11*strike.windup;
@@ -8683,6 +8678,13 @@ export class ApexOpenWorldEngine {
         const dt = rawStepDt;
         z.rig.hpBarGroup.visible = false;
         const distDead2D = Math.hypot(this.playerPos.x - z.x, this.playerPos.z - z.z);
+        if (z.saberCut) {
+          if (distDead2D <= zombieCullDist && z.saberCut.update(dt)) continue;
+          z.saberCut.dispose();
+          this.releaseZombieRig(z.archetype, z.model, z.rig);
+          this.zombies.splice(i, 1);
+          continue;
+        }
         if (distDead2D > zombieCullDist) {
           this.releaseZombieRig(z.archetype, z.model, z.rig);
           this.zombies.splice(i, 1);
@@ -9870,6 +9872,7 @@ export class ApexOpenWorldEngine {
     dom.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.atmoController?.dispose?.();
     this.punchEffect.dispose();
+    for (const z of this.zombies) z.saberCut?.dispose();
     this.superEffects?.dispose();
     this.turret?.dispose();
     this.groundEffects?.dispose();
