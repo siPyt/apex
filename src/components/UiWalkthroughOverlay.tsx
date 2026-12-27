@@ -73,29 +73,31 @@ export function getWalkthroughSteps(
     return steps;
   }
   steps[1] = {
-    ...steps[1], title: swordswoman ? 'TIDE BREATHING' : 'DEATH HOWL',
+    ...steps[1], title: swordswoman ? 'TIDE BREATHING' : 'BERSERKER FRENZY',
     chips: [
       { badge: key(primary, 'LMB'), action: swordswoman
-        ? 'Three cuts in a broad arc' : 'Drag zombies toward you with tendrils' },
+        ? 'Three cuts in a broad arc' : 'Swipe up to 10 zombies with one claw' },
       { badge: key(special, 'RMB'), action: swordswoman
-        ? 'Kill every exposed zombie within 7 m' : 'Kill exposed zombies within 10 m' },
+        ? 'Kill every exposed zombie within 7 m' : 'Seven rapid strikes with both hands' },
       ...steps[1].chips.slice(2),
     ],
     tip: swordswoman ? 'Hold Katana to repeat the combo. Use Breath when surrounded.'
-      : 'Pull a distant pack into range with Grasp, then unleash Howl.',
+      : 'Hold Claws to alternate hands. Use Frenzy when surrounded.',
   };
   steps[2] = {
-    ...steps[2], id: 'ground-travel', title: swordswoman ? 'SUPER SPEED' : 'TENDRIL SWING',
+    ...steps[2], id: 'ground-travel', title: swordswoman ? 'SUPER SPEED' : 'BUILDING LEAPS',
     summary: swordswoman ? `${name} stays on foot. Toggle Rush and steer to cover long distances.`
-      : 'Face down a street near tall buildings. Swing grabs a facade and chains to the next one.',
+      : 'Leap grabs the nearest building. Move forward to keep leaping between buildings.',
     zoneLabel: 'MOVEMENT POWERS',
     chips: [
-      { badge: key(travel, 'F'), action: swordswoman ? 'Toggle super speed' : 'Latch or release' },
+      { badge: key(travel, 'F'), action: swordswoman ? 'Toggle super speed' : 'Leap or drop' },
       { badge: key('Sprint', 'SHIFT'), action: 'Hold for a normal sprint' },
-      { badge: key('Jump', 'SPACE'), action: 'Jump or vault low walls' },
+      swordswoman ? { badge: key('Jump', 'SPACE'), action: 'Jump or vault low walls' }
+        : { badge: key('Climb', '↑'), action: 'Climb the wall to the roof' },
     ],
     tip: swordswoman ? 'Release movement to brake. Tap Rush again to return to walking speed.'
-      : 'Steer through the arc. Release to coast, then swing again near another building.',
+      : touch ? 'Aim with the camera and push the stick forward. Tap Drop to let go.'
+        : 'Hold W to chain leaps. Hold ↑ to climb first and leap again from the roof.',
   };
   return steps;
 }

@@ -471,8 +471,9 @@ class ProceduralSoundEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const dark = move === 'Howl' || move === 'Grasp';
-    const duration = windup ? .37 : move === 'Katana' ? .17 : move === 'Howl' ? .8 : .46;
+    const dark = move === 'Frenzy' || move === 'Claws';
+    const duration = windup ? .37 : move === 'Katana' ? .17 :
+      move === 'Frenzy' && cut < 6 ? .15 : .46;
     const end = now + duration;
     const envelope = ctx.createGain();
     envelope.gain.setValueAtTime(.001, now);
@@ -484,7 +485,7 @@ class ProceduralSoundEngine {
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
     filter.Q.value = dark ? 2 : 1.1;
-    filter.frequency.setValueAtTime(windup ? 280 : dark ? 1400 : 5100 - cut*580, now);
+    filter.frequency.setValueAtTime(windup ? 280 : dark ? 2100 : 5100 - cut*580, now);
     filter.frequency.exponentialRampToValueAtTime(windup ? 2300 : dark ? 130 : 380, end);
     air.connect(filter).connect(envelope);
     air.start(now);

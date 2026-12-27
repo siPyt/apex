@@ -12,7 +12,7 @@ import {
   GroundPowers, inReach, katanaPose, strikePower, TECHNIQUES, tidePose,
 } from '../../../src/engine/groundPowers';
 import { BuildingDirectory, InteriorIndex } from '../../../src/engine/world/buildingAccess';
-import { TendrilSwing } from '../../../src/engine/tendrilSwing';
+import { BuildingLeap } from '../../../src/engine/buildingLeap';
 import { aimedZombie, apcPlacement, GrenadeArc } from '../../../src/engine/mason';
 
 afterEach(cleanup);
@@ -90,10 +90,15 @@ describe('Combat and choreography', () => {
     expect(tidePose(1.03).lift).toBeCloseTo(0);
   });
 
-  it('pulls with Grasp and strikes in all directions with Howl', () => {
-    expect(strikePower('Grasp',0,95,13).push).toBeLessThan(0);
-    expect(inReach('Howl',-9,0,-2,0,1)).toBe(true);
-    expect(strikePower('Howl',0,450,9).damage).toBe(450);
+  it('alternates claws and finishes a seven-strike frenzy with both hands', () => {
+    expect(inReach('Claws',2,0,1,0,1)).toBe(true);
+    expect(inReach('Claws',0,0,-4,0,1)).toBe(false);
+    expect(strikePower('Frenzy',6,450,4).damage).toBe(450);
+    const kit = new GroundPowers('ethan');
+    const strike = vi.fn();
+    kit.start(true);
+    kit.advance(1.6,strike);
+    expect(strike).toHaveBeenCalledTimes(7);
     const p = new GroundPowers('ethan');
     p.start(true);
     p.cancel();
@@ -110,7 +115,7 @@ describe('Combat and choreography', () => {
       p.start(true);
       for (let i=0; i<90; i++) {
         p.advance(.016, vi.fn());
-        fx.update(i*.016,0,new Vector3(40,50,10),hand,hand);
+        fx.update(i*.016,0,hand);
         const g = fx.mesh.geometry;
         expect(g.drawRange.count).toBeLessThanOrEqual(g.index!.count);
       }
@@ -121,21 +126,27 @@ describe('Combat and choreography', () => {
   });
 });
 
-it('requires a real facade, leaves the ground and coasts under gravity on release', () => {
-  const city = { buildings: new BuildingDirectory(), interiors: new InteriorIndex(),
-    queryBuildingAt: () => null };
-  const swing = new TendrilSwing(), p = new Vector3(), v = new Vector3();
-  expect(swing.latch(city,p,v,0)).toBe(false);
-  city.buildings.add({minX:10,maxX:22,minZ:-45,maxZ:-12,roofY:55}, {use:'Offices'});
-  expect(swing.latch(city,p,v,0)).toBe(true);
-  expect(swing.anchor.x).toBe(10);
-  expect(v.y).toBeGreaterThan(0);
-  swing.step(city,p,v,0,1,0,.02);
-  swing.release();
-  const before=v.clone();
-  swing.step(city,p,v,0,0,0,.1);
-  expect(v.z).toBe(before.z);
-  expect(v.y).toBeLessThan(before.y);
+it('leaps to the nearest wall, climbs it, chains forward and drops on command', () => {
+  const city = { buildings: new BuildingDirectory(), interiors: new InteriorIndex() };
+  const leap = new BuildingLeap(), p = new Vector3(), v = new Vector3();
+  expect(leap.launch(city,p)).toBe(false);
+  city.buildings.add({minX:-5,maxX:5,minZ:45,maxZ:60,roofY:69}, {use:'Offices'});
+  city.buildings.add({minX:-5,maxX:5,minZ:12,maxZ:22,roofY:32}, {use:'Offices'});
+  expect(leap.launch(city,p)).toBe(true);
+  const tick = (n: number, forward=false, climb=false) => {
+    for(let i=0;i<n;i++) leap.step(city,p,v,.02,0,forward,climb);
+  };
+  tick(40);
+  expect(leap.phase).toBe('wall');
+  expect(p.z).toBeCloseTo(10.88);
+  tick(15,false,true);
+  expect(p.y).toBeGreaterThan(12);
+  tick(46,false,true);
+  expect(leap.phase).toBe('roof');
+  tick(60,true);
+  expect(p.z).toBeGreaterThan(40);
+  leap.stop();
+  expect(leap.phase).toBeUndefined();
 });
 
 describe('Mason', () => {

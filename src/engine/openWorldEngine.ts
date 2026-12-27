@@ -99,10 +99,10 @@ import {
   type LoadedGameGLBs,
 } from './glbAssetLoader';
 import { CHARACTERS, characterHints, type Character } from './characters';
-import { GroundPowers, TECHNIQUES, inReach, strikePower, type Technique } from './groundPowers';
+import { CLAW_LIMIT, GroundPowers, TECHNIQUES, inReach, strikePower, type Technique } from './groundPowers';
 import { GroundRig } from './groundRig';
 import { GroundEffects } from './groundEffects';
-import { TendrilSwing } from './tendrilSwing';
+import { BuildingLeap } from './buildingLeap';
 import { aimedZombie, GrenadeArc, apcPlacement } from './mason';
 import { type FootstepSurface, soundFX } from './audioSynth';
 import { GrittyLightningSystem } from './lightningFX';
@@ -402,7 +402,8 @@ export class ApexOpenWorldEngine {
   private hero: ApexHeroRig | GroundRig | null = null;
   private readonly powers?: GroundPowers;
   private groundEffects?: GroundEffects;
-  private readonly swing = new TendrilSwing();
+  private readonly leap = new BuildingLeap();
+  private travelHintUntil = 0;
   private bearcat?: WorldVehicle;
   private readonly grenades: Array<{ arc: GrenadeArc; mesh: THREE.Mesh }> = [];
   private heroAnimPhase = 0;
@@ -1661,6 +1662,10 @@ export class ApexOpenWorldEngine {
   }
 
   public setMobileAscend(dir: number): void {
+    if (this.leap.phase && !this.paused) {
+      this.mobileAscend = dir;
+      return;
+    }
     if (this.powers || this.paused || this.drivingVehicle || this.floor) {
       this.mobileAscend = 0;
       return;
@@ -1688,9 +1693,14 @@ export class ApexOpenWorldEngine {
     if (this.character === 'mason') return this.deployBearcat();
     if (this.floor) return;
     if (this.character === 'ethan') {
-      if (this.swing.active) this.swing.release();
+      if (this.leap.phase) {
+        this.leap.stop();
+        this.mobileAscend = 0;
+        this.playerVel.setScalar(0);
+      }
       else if (!this.heldVehicle && !this.isSlamming) {
-        this.swing.latch(this.worldEnv, this.playerPos, this.playerVel, this.camYaw);
+        this.travelHintUntil = this.leap.launch(this.worldEnv, this.playerPos)
+          ? 0 : this.elapsedTotal+2;
       }
       return;
     }
@@ -2850,8 +2860,7 @@ export class ApexOpenWorldEngine {
 
   private cancelPunch(): void {
     this.powers?.cancel();
-    this.swing.release();
-    this.swing.coasting = false;
+    this.leap.stop();
     this.groundEffects?.reset();
     this.punch.cancel();
     this.punchEffect.mesh.visible = false;
@@ -2884,9 +2893,9 @@ export class ApexOpenWorldEngine {
         (x, y, z) => !!this.worldEnv.queryBuildingAt(x, z, .07, y), .35)) continue;
       const distance = Math.hypot(dx, dz) || 1;
       const { damage, push, lift } = strikePower(move, index, z.hp, distance);
-      if (move === 'Grasp') this.groundEffects?.tether(dx, dy + 1, dz, this.playerYaw);
       this.damageZombie(z, damage, new THREE.Vector3(dx/distance * push, lift, dz/distance * push));
       hits++;
+      if (move === 'Claws' && hits === CLAW_LIMIT) break;
     }
     this.confirmImpact(move, hits);
     soundFX.playTechnique(move, false, index);
@@ -5286,14 +5295,26 @@ export class ApexOpenWorldEngine {
       return;
     }
 
+    if (this.leap.phase) {
+      const climb = this.keys.has('ArrowUp') || this.mobileAscend > 0;
+      const forward = this.keys.has('KeyW') || this.mobileMove.y < -.25;
+      const heading = this.camYaw + Math.PI - moveRight * 1.2;
+      this.leap.step(this.worldEnv, this.playerPos, this.playerVel, dt, heading, forward, climb);
+      this.playerYaw = this.leap.yaw;
+      this.wasGrounded = this.leap.phase === 'roof';
+      this.powers?.advance(dt,this.groundHit);
+      this.animateApexRig(dt,false,false,0,0);
+      this.updateSunShadowTarget();
+      this.heroKeyLight.position.copy(this.playerPos).y += 3;
+      return;
+    }
+
     const rush = this.powers?.speed ?? 0;
-    const runSpeed = this.powers?.move ? JOG_SPEED : rush || (boostRequested ? BOOST_SPEED : JOG_SPEED);
+    const sprintSpeed = this.character === 'mason' ? 7 : BOOST_SPEED;
+    const runSpeed = this.powers?.move ? JOG_SPEED : rush || (boostRequested ? sprintSpeed : JOG_SPEED);
     const braking = this.powers && Math.hypot(this.playerVel.x, this.playerVel.z) > BOOST_SPEED;
     if (!this.isSlamming) {
-      if (this.swing.active || (this.swing.coasting && !groundedNow)) {
-        this.swing.step(this.worldEnv, this.playerPos, this.playerVel, this.camYaw,
-          moveForward, moveRight, dt);
-      } else if (this.isFlying) {
+      if (this.isFlying) {
         let vertical = this.mobileAscend;
         if (this.keys.has('Space')) vertical++;
         if (this.keys.has('KeyC') || this.keys.has('ControlLeft')) vertical--;
@@ -5528,10 +5549,6 @@ export class ApexOpenWorldEngine {
     }
     this.playerPos.y = nextY;
     this.wasGrounded = this.isPlayerGrounded();
-    if (this.wasGrounded && this.playerVel.y <= 0) {
-      this.swing.coasting = false;
-      this.swing.release();
-    }
     this.landingTimer = Math.max(0, this.landingTimer - dt);
     if (this.wantedLevel > 0) {
       this.updateWantedHeatState(dt);
@@ -6297,11 +6314,10 @@ export class ApexOpenWorldEngine {
     if (this.hero instanceof GroundRig) {
       if (!this.isSlamming) {
         this.hero.animate(dt, this.elapsedTotal, horizSpeed, this.heroAnimPhase, this.bankRoll,
-          this.liftPhase !== 'none', this.camPitch, this.swing.active);
+          this.liftPhase !== 'none', this.camPitch, this.leap);
       }
       this.applyOneHandCarLiftPose(horizSpeed, relHeadYaw, relHeadPitch);
-      this.groundEffects?.update(this.elapsedTotal, Math.hypot(travelX, travelZ),
-        this.swing.active ? this.swing.anchor : undefined, this.hero.rightHand, this.hero.blade);
+      this.groundEffects?.update(this.elapsedTotal, Math.hypot(travelX, travelZ), this.hero.blade);
       return;
     }
 
@@ -9410,7 +9426,8 @@ export class ApexOpenWorldEngine {
       isLoadingAssets: this.glbs === null,
       isFlying: this.isFlying,
       superRunning: this.powers?.running,
-      swinging: this.swing.active,
+      wallTravel: !!this.leap.phase,
+      travelHint: this.elapsedTotal < this.travelHintUntil ? 'Move closer to a building' : undefined,
       isBoosting:
         this.isBoosting || this.keys.has('ShiftLeft') || this.keys.has('ShiftRight'),
       altitude: alt,

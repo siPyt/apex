@@ -36,9 +36,9 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
   isMobilePhone = false,
 }) => {
   const fighter = CHARACTERS[character];
-  const travelActive = telemetry.isFlying || telemetry.superRunning || telemetry.swinging;
-  const travelLabel = telemetry.isFlying ? 'LAND' : telemetry.swinging
-    ? 'RELEASE' : fighter.travel.toUpperCase();
+  const travelActive = telemetry.isFlying || telemetry.superRunning || telemetry.wallTravel;
+  const travelLabel = telemetry.isFlying ? 'LAND' : telemetry.wallTravel
+    ? 'DROP' : fighter.travel.toUpperCase();
   const boostLabel = character === 'apex' ? 'MACH' : 'SPRINT';
   const [stickActive, setStickActive] = useState(false);
   const [localAudioMuted, setLocalAudioMuted] = useState(() => soundFX.muted);
@@ -295,7 +295,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
     // Removed buttons may never get pointerup. Keep movement and look active
     // through takeoff, but release any button that no longer exists.
     const held = heldPointers.current;
-    if (!telemetry.isFlying || indoors || isDriving) {
+    if ((!telemetry.isFlying && !telemetry.wallTravel) || indoors || isDriving) {
       buttonLooks.current.delete('fly-up');
       buttonLooks.current.delete('fly-down');
       if (held.delete('fly-up')) engine?.setMobileAscend(0);
@@ -310,7 +310,7 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
       if (held.delete('turbo')) engine?.setBoost(false);
       if (held.delete('drift')) engine?.setMobileBrake?.(false);
     }
-  }, [engine, telemetry.isFlying, isDriving, indoors]);
+  }, [engine, telemetry.isFlying, telemetry.wallTravel, isDriving, indoors]);
 
   if (isMobilePhone) {
     return (
@@ -540,7 +540,13 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
                 </button>
               </>)}
 
-              {telemetry.isFlying ? (
+              {telemetry.wallTravel ? (
+                <button type="button" className="mc-circle-btn mc-pos-jump"
+                  {...hold('fly-up', on => engine?.setMobileAscend(on ? 1 : 0))}>
+                  <span className="mc-circle-glyph" aria-hidden="true">▲</span>
+                  <span className="mc-circle-label">CLIMB</span>
+                </button>
+              ) : telemetry.isFlying ? (
                 <>
                   <button
                     type="button"
@@ -739,7 +745,13 @@ export const MobileTouchDeck: React.FC<MobileTouchDeckProps> = React.memo(({
                 <span className="power-label">{travelLabel}</span>
               </button>
 
-              {telemetry.isFlying ? (
+              {telemetry.wallTravel ? (
+                <button type="button" className="power-slot-btn"
+                  {...hold('fly-up', on => engine?.setMobileAscend(on ? 1 : 0))}>
+                  <span className="power-key">↑</span>
+                  <span className="power-label">CLIMB</span>
+                </button>
+              ) : telemetry.isFlying ? (
                 <>
                   <button
                     type="button"

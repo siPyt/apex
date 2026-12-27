@@ -376,6 +376,7 @@ export const App: React.FC = () => {
           )}
           {loadState.ready && !telemetry.floorMap && (
             <div className="aim-reticle" aria-hidden="true">
+              {telemetry.travelHint && <span className="combat-contact">{telemetry.travelHint}</span>}
               {telemetry.impact && (
                 <span key={telemetry.impact.id} className="combat-contact">
                   <span>{telemetry.impact.move}{telemetry.impact.hits > 1 && ` \u00d7${telemetry.impact.hits}`}</span>

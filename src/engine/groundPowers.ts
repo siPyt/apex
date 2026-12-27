@@ -4,8 +4,8 @@ import type { GroundCharacter } from './characters';
 export const TECHNIQUES = {
   Katana: { contacts: [.16, .43, .74], duration: 1.03, range: 3.6, facing: -.18 },
   Breath: { contacts: [.38], duration: 1.03, range: 7, facing: -1 },
-  Grasp: { contacts: [.23], duration: .72, range: 16, facing: .48 },
-  Howl: { contacts: [.46], duration: 1.32, range: 10, facing: -1 },
+  Claws: { contacts: [.22], duration: .56, range: 5.4, facing: -.26 },
+  Frenzy: { contacts: [.15,.31,.47,.63,.8,.98,1.23], duration: 1.58, range: 6, facing: -1 },
   MG: { contacts: [.035], duration: .105, range: 90, facing: .98 },
   Grenade: { contacts: [.12], duration: .94, range: 54, facing: .96 },
 } as const;
@@ -52,6 +52,7 @@ export class GroundPowers {
   move?: Technique;
   age = 0;
   running = false;
+  hand = -1;
   private nextHit = 0;
 
   constructor(readonly character: GroundCharacter) {}
@@ -59,10 +60,11 @@ export class GroundPowers {
   start(special: boolean): boolean {
     if (this.move && !(special && this.move === 'MG')) return false;
     this.age = this.nextHit = 0;
+    this.hand *= -1;
     this.move = this.character === 'mason' ? special ? 'Grenade' : 'MG'
       : this.character === 'charlie'
       ? special ? 'Breath' : 'Katana'
-      : special ? 'Howl' : 'Grasp';
+      : special ? 'Frenzy' : 'Claws';
     return true;
   }
 
@@ -97,14 +99,18 @@ export function inReach(
   return d <= range && (facing === -1 || d < .65 || dx * forwardX + dz * forwardZ >= d * facing);
 }
 
-/** Pull live targets toward Ethan. Early cuts keep prey within the next swing. */
+export const CLAW_LIMIT = 10;
+
+/** Early cuts keep prey within the next swing. */
 export function strikePower(
   move: Exclude<Technique, 'MG' | 'Grenade'>, index: number, hp: number, distance: number,
 ) {
   switch (move) {
     case 'Katana': return { damage: [55, 65, 125][index], push: index === 2 ? 7 : .6, lift: .6 };
     case 'Breath': return { damage: hp, push: 10, lift: 4 };
-    case 'Grasp': return { damage: 58, push: -Math.max(0, distance - 1.7) * 2.3, lift: 2 };
-    case 'Howl': return { damage: hp, push: 15, lift: 6 };
+    case 'Claws': return { damage: 170, push: 9, lift: 3 };
+    case 'Frenzy': return index === TECHNIQUES.Frenzy.contacts.length-1
+      ? { damage: hp, push: 14, lift: 5 }
+      : { damage: 85, push: .6, lift: .3 };
   }
 }
