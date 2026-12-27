@@ -1,6 +1,6 @@
 import { MathUtils, Object3D, Quaternion, Vector3 } from 'three';
 import { poseCalibratedBone as pose, type CalibratedHumanSkeleton } from './imageCharacterForge';
-import { TECHNIQUES, type GroundPowers } from './groundPowers';
+import { feralPose, TECHNIQUES, type GroundPowers } from './groundPowers';
 import type { BuildingLeap } from './buildingLeap';
 
 const {clamp, lerp, smoothstep} = MathUtils;
@@ -19,12 +19,12 @@ export function clawStroke(age: number, frenzy: boolean, index: number, hand: nu
   const weight = smoothstep(t,-1,-.45)*(1-smoothstep(t,.41,1));
   const arc = 2*smoothstep(t,-.68,.66)-1;
   const rising = index === 2 || index === 3;
-  const height = rising ? 1.53 + arc : 1.82 - arc*(index===1 ? .25 : .92);
+  const height = rising ? 1.62 + 1.23*arc : 1.86 - arc*(index===1 ? .35 : 1.19);
   const slam = smoothstep(t,-.72,.03);
   return { side, finish, weight, arc, slam, t,
-    x: finish ? side*.57 : side*(.17+1.78*arc),
+    x: finish ? side*.57 : side*(.17+2.18*arc),
     y: finish ? lerp(4.54,.62,slam) : height,
-    z: finish ? 1.07 + sin(slam*PI)*1.2 : 2.52 - arc*arc*1.62 };
+    z: finish ? 1.07 + sin(slam*PI)*1.2 : 2.86 - arc*arc*2.24 };
 }
 
 /** The slender model has a deep bend at the elbow even in its bind pose.
@@ -143,11 +143,16 @@ export class EthanMotion {
     }
     if (!attacking) return;
     const frenzy = move === 'Frenzy';
+    const {load,air,land,weave} = feralPose(age,frenzy,powers.dash);
+    const bound = air*(frenzy ? 1 : .4);
     const hits = TECHNIQUES[move].contacts;
     const active = smoothstep(age,0,.095)*(1-smoothstep(age,TECHNIQUES[move].duration-.16,TECHNIQUES[move].duration));
-    let twist = 0, lean = 0, lift = 0, shift = 0;
+    let twist = -.76*hand*load, lean = .59*load+.35*land-.16*bound;
+    let lift = 1.03*bound-.54*load-.25*land, shift = -.24*hand*weave;
     for (const arm of this.arms) {
-      arm.wrist.set(-arm.side*1.36,1.39,.32);
+      // Brace on the free knuckles before pushing off. Both hands come
+      // down together at the end of the airborne hammer strike.
+      arm.wrist.set(-arm.side*(1.16+.65*bound),1.38-.77*load-.63*land+bound,.58+.73*load);
       arm.fingers.set(0,-.75,.48);
     }
     for (const [i,hit] of hits.entries()) {
@@ -155,10 +160,10 @@ export class EthanMotion {
       const p = clawStroke(age,frenzy,i,hand);
       if (!p.weight) continue;
       if (p.finish) {
-        lift += p.weight*(.26-.77*p.slam);
+        lift += p.weight*(.14-.51*p.slam);
         lean += p.weight*(-.34+.99*p.slam);
       } else {
-        twist += p.side*(.39+p.arc*.63)*p.weight;
+        twist += p.side*(.41+p.arc*.86)*p.weight;
         lean += p.weight*(.32-.13*p.arc);
         shift += p.side*.21*p.arc*p.weight;
       }
@@ -166,27 +171,32 @@ export class EthanMotion {
         if (arm.side !== p.side && !p.finish) continue;
         const target = arm.wrist;
         target.x = lerp(target.x,p.finish ? -.57*arm.side : p.x,p.weight);
-        target.y = lerp(target.y,p.y,p.weight);
+        target.y = lerp(target.y,p.y+bound*(p.finish ? .91 : .21),p.weight);
         target.z = lerp(target.z,p.z,p.weight);
         arm.fingers.set(p.finish ? 0 : .47*p.side, p.finish ? 1-2*p.slam : -.43, 1);
       }
     }
     pivot.position.y += lift-.13*active;
-    pivot.position.z += .36*active;
+    pivot.position.z += .36*active + .33*bound-.49*load;
     pivot.position.x += shift;
     b.hips!.bone.rotateY(.19*twist);
     b.spineLower!.bone.rotateX(lean*.47);
     b.spine!.bone.rotateY(.34*twist);
-    b.chest!.bone.rotateY(.48*twist);
+    b.chest!.bone.rotateY(.57*twist);
     b.chest!.bone.rotateX(.53*lean);
-    b.neck!.bone.rotateY(-.61*twist);
-    b.head!.bone.rotateX(-.64*lean);
+    b.chest!.bone.rotateZ(.24*hand*weave);
+    b.neck!.bone.rotateY(-.78*twist);
+    b.head!.bone.rotateX(-.6*lean+.19*air);
+    b.head!.bone.rotateZ(-.26*hand*weave);
     for (const arm of this.arms) {
       const s = arm.side;
-      const sink = .33*active - lift*.9 + s*.13*twist;
-      (s>0 ? b.rightUpLeg : b.leftUpLeg)!.bone.rotateX(-sink);
-      (s>0 ? b.rightLeg : b.leftLeg)!.bone.rotateX(1.69*sink);
-      (s>0 ? b.rightFoot : b.leftFoot)!.bone.rotateX(-.69*sink);
+      const sink = .29*active - Math.min(0,lift)*.81 + s*.13*twist;
+      const stride = s*hand*weave;
+      const thigh = (s>0 ? b.rightUpLeg : b.leftUpLeg)!.bone;
+      thigh.rotateX(-sink - .36*stride + bound*(s===hand ? -1.32 : .48));
+      thigh.rotateZ(-s*(.28*load+.18*land+.21*bound));
+      (s>0 ? b.rightLeg : b.leftLeg)!.bone.rotateX(1.55*sink+.35*Math.max(0,stride)+1.07*bound);
+      (s>0 ? b.rightFoot : b.leftFoot)!.bone.rotateX(-.55*sink+.38*bound);
       arm.solve(active);
     }
   }

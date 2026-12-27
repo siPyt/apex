@@ -65,21 +65,23 @@ export class GroundEffects {
     this.count += 4;
   }
 
-  private cuts(age: number) {
-    for (const [i,hit] of TECHNIQUES.Katana.contacts.entries()) {
+  private cuts(age: number, reverse: boolean) {
+    const spec = reverse ? TECHNIQUES.Flurry : TECHNIQUES.Katana;
+    const pitch = reverse ? [.63,-.77,.13,.71,-.65,1.13] : [.67,-.19,-.83,.4,-.93];
+    for (const [i,hit] of spec.contacts.entries()) {
       const t = (age - hit + .094) / .31;
       if (t < 0 || t > 1) continue;
-      const side = i === 1 ? -1 : 1;
+      const side = (i%2 ? -1 : 1)*(reverse ? -1 : 1);
+      const spin = i===(reverse ? 3 : 1);
       const end = smoothstep(t, 0, .58);
       const start = smoothstep(t, .32, 1);
       for (let j = 0; j <= 36; j++) {
         const u = j / 36;
-        const a = side * (-1.6 + 3.2 * (start + u*(end-start)));
-        const width = sin(u * PI) * (1-t) * (i === 2 ? .73 : .49);
-        const radius = 1.38 + t * 2.4;
-        const pitch = [.67,-.19,-.83][i];
-        this.point(radius*sin(a), 1.23 - sin(a)*pitch, radius*cos(a),
-          width*sin(a), width*.46, width*cos(a), i === 1 ? lilac : surf, ice, 1-t*t);
+        const a = side * (spin ? 2*PI : 3.2) * (start + u*(end-start)-.5);
+        const width = sin(u * PI) * (1-t) * (i === spec.contacts.length-1 ? .84 : .49);
+        const radius = 1.44 + t * (spec.range-1.44);
+        this.point(radius*sin(a), 1.32 - sin(a)*pitch[i], radius*cos(a),
+          width*sin(a), width*.46, width*cos(a), reverse || spin ? lilac : surf, ice, 1-t*t);
       }
     }
   }
@@ -237,7 +239,7 @@ export class GroundEffects {
     this.count = 0;
     if ((this.powers.speed || this.powers.dash || move === 'Blitz') && speed > 9 && !this.reduced) this.trail(time);
     else this.moving = false;
-    if (move === 'Katana') this.cuts(age);
+    if (this.powers.slicing) this.cuts(age,move==='Flurry');
     if (!this.reduced && (move === 'Saber' || move === 'Blitz')) this.saberCuts(age,move === 'Blitz');
     if (move === 'Claws' || move === 'Frenzy') this.claws(age, move === 'Frenzy');
     if (move === 'Breath') this.tide(age);

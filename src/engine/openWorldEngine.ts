@@ -101,7 +101,7 @@ import {
   type LoadedGameGLBs,
 } from './glbAssetLoader';
 import { CHARACTERS, characterHints, type Character } from './characters';
-import { GroundPowers, TECHNIQUES, footballPose, inReach, strikePower, swordTravel, type Technique } from './groundPowers';
+import { GroundPowers, TECHNIQUES, feralPose, footballPose, inReach, strikePower, swordTravel, type Technique } from './groundPowers';
 import { clawTargets, nearbyTargets, rushApproach, StormCharge } from './fighterCombat';
 import { ApcTurret } from './apcTurret';
 import { GroundRig } from './groundRig';
@@ -2968,7 +2968,7 @@ export class ApexOpenWorldEngine {
       soundFX.playTechnique('Frenzy',true);
       return;
     }
-    if (this.powers?.move === 'Katana') return this.powers.queueBreath();
+    if (this.powers?.slicing) return this.powers.queueBreath();
     if (this.powers) return this.startGroundAttack(true);
     if (!this.punch.start(!!this.superEffects && !this.isFlying && this.isPlayerGrounded())) return;
     this.punchAim.copy(this.getAimDirection());
@@ -2998,6 +2998,18 @@ export class ApexOpenWorldEngine {
         const step = rushApproach(this.zombies,this.playerPos,this.playerYaw,z=>this.clearStrike(from,z));
         this.powers.dash = step.distance;
         this.prevPlayerYaw = this.playerYaw = step.yaw;
+      }
+    }
+    if (this.character === 'ethan' && !this.leap.phase && this.isPlayerGrounded()) {
+      const from = this.playerPos.clone();
+      from.y += 1.6;
+      const fx = Math.sin(this.playerYaw), fz = Math.cos(this.playerYaw);
+      const [prey] = nearbyTargets(this.zombies,this.playerPos,8.5,1,z=>this.clearStrike(from,z),
+        (x,y,z)=>Math.abs(y)<2 && fx*x+fz*z > .62*Math.hypot(x,z));
+      if (prey) {
+        const x = prey.x-this.playerPos.x, z = prey.z-this.playerPos.z;
+        this.powers.dash = THREE.MathUtils.clamp(Math.hypot(x,z)-1.85,0,3.85);
+        if (this.powers.dash) this.prevPlayerYaw = this.playerYaw = Math.atan2(x,z);
       }
     }
     if (special && this.character !== 'mason') soundFX.playTechnique(this.powers.move!, true);
@@ -3031,7 +3043,7 @@ export class ApexOpenWorldEngine {
     for (const z of targets) {
       if (z.hp <= 0) continue;
       const dx = z.x - origin.x, dy = z.y - origin.y, dz = z.z - origin.z;
-      if (move !== 'Claws' && (!inReach(move,dx,dy,dz,fx,fz) || !this.clearStrike(from,z))) continue;
+      if (move !== 'Claws' && (!inReach(move,dx,dy,dz,fx,fz,index) || !this.clearStrike(from,z))) continue;
       const distance = Math.hypot(dx, dz) || 1;
       const { damage, push, lift } = strikePower(move, index, z.hp);
       this.damageZombie(z, damage, new THREE.Vector3(dx/distance * push, lift, dz/distance * push));
@@ -3049,11 +3061,17 @@ export class ApexOpenWorldEngine {
       this.spawnSparkBurst(from.addScaledVector(new THREE.Vector3(fx,0,fz),1.56),
         0xd492ff,this.reduceMotion ? 3 : 14);
     }
+    const sword = move === 'Katana' || move === 'Flurry';
+    const finisher = sword && index === TECHNIQUES[move].contacts.length-1;
+    if (finisher && hits) {
+      this.spawnShockwaveRing(origin.clone().setY(origin.y+.14),move==='Flurry' ? 0xbd86ff : 0x55eaff,4.5,.26);
+      this.spawnSparkBurst(from,0xabffff,this.reduceMotion ? 3 : 17);
+    }
     this.confirmImpact(move, hits, index>0);
     soundFX.playTechnique(move, false, index);
     if (!this.reduceMotion) {
-      this.punchFovKick = move === 'Katana' ? 1.5 : 4;
-      if (hits) this.cameraShake = Math.max(this.cameraShake, move === 'Katana' ? .07 : .18);
+      this.punchFovKick = sword && !finisher ? 1.5 : 4;
+      if (hits) this.cameraShake = Math.max(this.cameraShake, sword && !finisher ? .07 : .18);
     }
   };
 
@@ -5544,10 +5562,20 @@ export class ApexOpenWorldEngine {
       motion.x += Math.sin(this.playerYaw)*step;
       motion.z += Math.cos(this.playerYaw)*step;
     }
-    if (this.powers?.move === 'Katana' && groundedNow && moveForward >= 0) {
-      const step = swordTravel(this.powers.age + dt,this.powers.dash) - swordTravel(this.powers.age,this.powers.dash);
+    if (this.powers?.slicing && groundedNow && moveForward >= 0) {
+      const {age,dash,move} = this.powers;
+      const step = swordTravel(age+dt,dash,move==='Flurry') - swordTravel(age,dash,move==='Flurry');
       motion.x += Math.sin(this.playerYaw) * step;
       motion.z += Math.cos(this.playerYaw) * step;
+    }
+    if (groundedNow && (this.powers?.move === 'Claws' || this.powers?.move === 'Frenzy')) {
+      const {age,move,hand,dash} = this.powers;
+      const next = feralPose(age+dt,move==='Frenzy',dash);
+      const current = feralPose(age,move==='Frenzy',dash);
+      const step = next.travel-current.travel, cut = .25*hand*(next.weave-current.weave);
+      const sin = Math.sin(this.playerYaw), cos = Math.cos(this.playerYaw);
+      motion.x += sin*step + cos*cut;
+      motion.z += cos*step - sin*cut;
     }
     if (groundedNow && (this.powers?.move === 'Saber' || this.powers?.move === 'Blitz')) {
       const {age,move,hand} = this.powers;
@@ -5782,8 +5810,8 @@ export class ApexOpenWorldEngine {
       soundFX.playTechnique('Breath',true);
     }
     // The sword choreography supplies its own footwork during a lunge.
-    const lunging = this.powers?.move === 'Katana' || this.powers?.move === 'Saber' ||
-      this.powers?.move === 'Blitz' || (this.punch.airborne && !this.isFlying);
+    const lunging = this.powers?.slicing || this.powers?.move === 'Saber' || this.powers?.move === 'Blitz' ||
+      this.powers?.move === 'Claws' || this.powers?.move === 'Frenzy' || (this.punch.airborne && !this.isFlying);
     this.animateApexRig(dt, isMoving, boostRequested || !!rush, lunging ? 0 : travelX, lunging ? 0 : travelZ);
 
     this.updateSunShadowTarget();

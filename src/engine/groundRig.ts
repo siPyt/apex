@@ -257,17 +257,17 @@ export class GroundRig implements PlayerRig {
     }
 
     // The hand crosses the centre line at each damage frame. Reverse for the return cut.
-    const combo = move === 'Katana' ? katanaPose(age) : undefined;
+    const combo = this.powers.slicing ? katanaPose(age,move==='Flurry') : undefined;
     const arc = combo?.arc ?? (-1 + 2*smoothstep(age, .24, .52));
     const tide = move === 'Breath' ? tidePose(age) : undefined;
     const ready = weight * (1 - Math.abs(arc));
     const twist = tide ? .54*(tide.land-tide.load) : weight * arc;
     if (combo) {
-      const { drive, low, spring, land, pivot, angle } = combo;
-      this.spin(angle, .37*pivot - .38*spring, .25*drive + .34*low - .21*spring);
+      const { drive, low, spring, land, pivot, angle, sign } = combo;
+      this.spin(angle, sign*(.37*pivot - .38*spring), .25*drive + .34*low - .21*spring + .29*land);
       this.modelPivot.position.z += .12*drive + .08*low + .21*spring + .14*land;
       this.modelPivot.position.y += combo.lift;
-      this.modelPivot.position.x += .31*(drive - low) + .13*spring;
+      this.modelPivot.position.x += sign*(.31*(drive - low) + .13*spring);
       b.hips!.bone.rotateY(.31*twist);
       b.leftUpLeg!.bone.rotateX(-1.22*drive - .76*low - 1.54*spring - .74*land);
       b.leftUpLeg!.bone.rotateZ(.48*low + .28*spring);
@@ -310,7 +310,7 @@ export class GroundRig implements PlayerRig {
     poseCalibratedBone(b.leftForeArm, .05 * swing);
     if (combo) {
       const { drive, low, spring, pivot } = combo;
-      poseCalibratedBone(b.rightArm, -.13 - 1.12*drive - .69*low - 1.74*spring,
+      poseCalibratedBone(b.rightArm, -.13 - .94*drive - .69*low - 1.38*spring - .48*ready - .93*combo.land,
         -.61*pivot + .32*twist, -.47*twist);
       poseCalibratedBone(b.rightForeArm, -.13 - .76*pivot - .45*spring, .3*ready);
       poseCalibratedBone(b.leftArm, .67*drive - .52*low + .52*spring, .67*pivot + .48*spring);

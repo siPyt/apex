@@ -472,7 +472,7 @@ class ProceduralSoundEngine {
     const now = ctx.currentTime;
     const dark = move === 'Frenzy' || move === 'Claws';
     const saber = move === 'Saber' || move === 'Blitz';
-    const duration = windup ? .37 : move === 'Katana' || move === 'Saber' ? .17 :
+    const duration = windup ? .37 : move === 'Katana' || move === 'Flurry' || move === 'Saber' ? .17 :
       move === 'Frenzy' && cut < 6 ? .15 : .46;
     const end = now + duration;
     const envelope = ctx.createGain();

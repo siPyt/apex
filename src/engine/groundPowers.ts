@@ -2,7 +2,8 @@ import type { GroundCharacter } from './characters';
 
 /** Contact times in seconds, shared by sound, sword poses and damage resolution. */
 export const TECHNIQUES = {
-  Katana: { contacts: [.16, .43, .74], duration: 1.03, range: 3.6, facing: -.18 },
+  Katana: { contacts: [.16,.31,.43,.58,.74], duration: 1.03, range: 4.4, facing: -.24 },
+  Flurry: { contacts: [.13,.285,.455,.637,.813,1.01], duration: 1.26, range: 4.6, facing: -.24 },
   Breath: { contacts: [.38], duration: 1.03, range: 7, facing: -1 },
   Claws: { contacts: [.22], duration: .56, range: 5.4, facing: -.26 },
   Frenzy: { contacts: [.15,.31,.47,.63,.8,.98,1.23], duration: 1.58, range: 6, facing: -1 },
@@ -22,9 +23,27 @@ function curve(t: number, start: number, end: number) {
 }
 
 /** Total forward displacement. Apply differences through the normal collision solver. */
-export function swordTravel(age: number, dash = 0) {
+export function swordTravel(age: number, dash = 0, reverse = false) {
+  if (reverse) return dash*curve(age,0,.12) + .62*curve(age,0,.17) +
+    .57*curve(age,.31,.49) + .58*curve(age,.59,.84) + .49*curve(age,.87,1.04);
   return dash*curve(age,0,.145) + 1.05*curve(age, .025, .19) +
     .34*curve(age, .26, .46) + .56*curve(age, .55, .79);
+}
+
+/** Spring out of a crouch, then change lead feet on each pair of rakes.
+ * Only the forward part changes with the distance to the selected prey. */
+export function feralPose(age: number, frenzy: boolean, distance: number) {
+  const load = frenzy ? curve(age,.76,.96)-curve(age,.96,1.09) :
+    curve(age,0,.096)-curve(age,.096,.21);
+  const start = frenzy ? .972 : .107, end = frenzy ? 1.235 : .318;
+  const t = Math.max(0,Math.min(1,(age-start)/(end-start)));
+  const air = 4*t*(1-t);
+  const land = curve(age,end-.04,end+.051)-curve(age,end+.051,end+(frenzy ? .33 : .23));
+  const travel = distance*(frenzy ? .53*curve(age,.027,.265)+.47*curve(age,.31,.84)
+    : curve(age,.068,.234)) + (frenzy ? 1.54*curve(age,.952,1.23) : 0);
+  const weave = frenzy ? Math.sin((age-.068)*Math.PI/.164)*curve(age,0,.12)*(1-curve(age,.81,1.06))
+    : curve(age,0,.126)-2*curve(age,.126,.312)+curve(age,.312,.56);
+  return {load,air,land,travel,weave};
 }
 
 /** Nolyn plants hard on the outside foot, spins low over the other leg,
@@ -52,22 +71,32 @@ export function footballPose(age: number, blitz: boolean) {
   return {load,drive,turn,pivot,low,spring,land,travel,cut,lift,pitch,arc};
 }
 
-/** A lunging cut, a low spinning reversal and a rising finish. */
-export function katanaPose(age: number) {
-  const [a,b,c] = TECHNIQUES.Katana.contacts;
+/** Five cuts ending in an uppercut alternate with a six-cut counterspin
+ * that rises earlier and drives the last cut back down on landing. */
+export function katanaPose(age: number, reverse = false) {
+  const spec = reverse ? TECHNIQUES.Flurry : TECHNIQUES.Katana;
+  const [a,,b,,c] = spec.contacts;
   const drive = curve(age, 0, a) - curve(age, a, b);
-  const low = curve(age, a, b) - curve(age, b+.08, c);
-  const spring = Math.max(0, 1 - ((age-c)/.175)**2);
-  const land = curve(age, .87, .94) - curve(age, .94, TECHNIQUES.Katana.duration);
-  const turn = curve(age, .16, .46);
+  const low = reverse ? curve(age,.13,.286)-curve(age,.286,.51) :
+    curve(age, a, b) - curve(age, b+.08, c);
+  const spring = Math.max(0, 1 - ((age-(reverse ? .718 : c))/(reverse ? .263 : .175))**2);
+  const land = reverse ? curve(age,.93,1.043)-curve(age,1.043,spec.duration) :
+    curve(age, .87, .94) - curve(age, .94, spec.duration);
+  const turn = reverse ? curve(age,.455,.819) : curve(age,.16,.46);
   const pivot = Math.sin(turn*Math.PI);
-  const sweep = (hit: number) => curve(age, hit-.115, hit+.115);
+  const sign = reverse ? -1 : 1;
+  let sweep = 0;
+  for (let i=0;i<spec.contacts.length;i++) {
+    const hit = spec.contacts[i];
+    sweep += (i%2 ? -1 : 1)*curve(age,hit-.078,hit+.078);
+  }
   return {
-    drive, low, spring, land, pivot, turn,
-    angle: -2*Math.PI*turn - .46*drive + .43*low + .46*spring - .27*land,
-    lift: .79*spring - .15*drive - .24*low - .2*land,
-    arc: -1 + 2*(sweep(a) - sweep(b) + sweep(c)),
-    pitch: -.72 + 1.13*sweep(a) - .26*sweep(b) + .48*curve(age,b,b+.15) - 1.55*sweep(c),
+    drive, low, spring, land, pivot, turn, sign,
+    angle: sign*(-2*Math.PI*turn - .46*drive + .43*low + .46*spring - .27*land),
+    lift: (reverse ? 1.06 : .79)*spring - .15*drive - .24*low - .2*land,
+    arc: sign*(-1+2*sweep),
+    pitch: reverse ? .49-.98*sweep-.56*spring+1.12*curve(age,.867,1.066)
+      : -.72+1.13*sweep+.45*low-1.46*curve(age,.65,.837),
   };
 }
 
@@ -95,6 +124,11 @@ export class GroundPowers {
   breathQueued = false;
   hand = -1;
   private nextHit = 0;
+  private reverseCut = false;
+
+  get slicing() {
+    return this.move === 'Katana' || this.move === 'Flurry';
+  }
 
   constructor(readonly character: GroundCharacter) {}
 
@@ -115,13 +149,14 @@ export class GroundPowers {
     this.move = this.character === 'mason' ? special ? 'Grenade' : 'MG'
       : this.character === 'nolyn' ? special ? 'Blitz' : 'Saber'
       : this.character === 'charlie'
-      ? special ? 'Breath' : 'Katana'
+      ? special ? 'Breath' : this.reverseCut ? 'Flurry' : 'Katana'
       : special ? 'Frenzy' : 'Claws';
+    if (this.slicing) this.reverseCut = !this.reverseCut;
     return true;
   }
 
   queueBreath() {
-    if (this.move === 'Katana') this.breathQueued = true;
+    if (this.slicing) this.breathQueued = true;
   }
 
   advance(dt: number, hit: (move: Technique, index: number) => void, triggerHeld = false) {
@@ -161,11 +196,13 @@ export class GroundPowers {
 
 export function inReach(
   move: Technique, dx: number, dy: number, dz: number, forwardX: number, forwardZ: number,
+  index = 0,
 ) {
   const { range, facing } = TECHNIQUES[move];
-  if (Math.abs(dy) > (move === 'Katana' ? 2 : 3.4)) return false;
+  if (Math.abs(dy) > (move === 'Katana' || move === 'Flurry' ? 2 : 3.4)) return false;
   const d = Math.hypot(dx, dz);
-  return d <= range && (facing === -1 || d < .65 || dx * forwardX + dz * forwardZ >= d * facing);
+  const spinning = (move === 'Katana' && index === 1) || (move === 'Flurry' && index === 3);
+  return d <= range && (spinning || facing === -1 || d < .65 || dx * forwardX + dz * forwardZ >= d * facing);
 }
 
 export const CLAW_LIMIT = 10;
@@ -175,7 +212,11 @@ export function strikePower(
   move: Exclude<Technique, 'MG' | 'Grenade'>, index: number, hp: number,
 ) {
   switch (move) {
-    case 'Katana': return { damage: [55, 65, 125][index], push: index === 2 ? 7 : .6, lift: .6 };
+    case 'Katana':
+    case 'Flurry': {
+      const finish = index === TECHNIQUES[move].contacts.length-1;
+      return { damage: finish ? 235 : 102+index*12, push: finish ? 15 : .5, lift: finish ? 6 : .6 };
+    }
     case 'Breath': return { damage: hp, push: 10, lift: 4 };
     case 'Claws': return { damage: 170, push: 9, lift: 3 };
     case 'Saber': return { damage: index === 2 ? 170 : 77, push: index === 2 ? 17 : 2, lift: 1 };
