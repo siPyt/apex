@@ -92,8 +92,8 @@ Press **F** or **Drop** to let go. If Mason is indoors or space is tight, the AP
 meets him at the nearest clear street location. Tap **Exit APC** to get out.
 
 Charlie combines the Ronin and Indigo models. Ethan uses the slender monster at
-twice the street sprinter's height. Mason uses the LAPD SWAT model at 110% of
-the tallest upright brute's height. The selection screen uses portraits from
+twice the street sprinter's height. Mason uses the LAPD SWAT model at the same
+1.88 m standing height as Apex. The selection screen uses portraits from
 `public/assets/characters/`. Only the selected additional fighter's rig is loaded
 from `public/assets/models/` when the game starts.
 

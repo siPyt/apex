@@ -9132,14 +9132,13 @@ export class ApexOpenWorldEngine {
       ? Math.max(1.46 + driveExtraHeight * 1.05, driveShape.halfExtents.y * 1.68)
       : 1.46;
     const tall = this.character === 'ethan' && !this.drivingVehicle;
-    const officer = this.character === 'mason' && !this.drivingVehicle;
     const baseFollow = this.heldVehicle
       ? 7.4 + heldExtraDist
       : this.drivingVehicle
         ? 7.2 + driveExtraDist + driveRatio * 0.85
         : this.isFlying
           ? 6.6
-          : tall ? 6.8 : officer ? 5.15 : this.currentInterior
+          : tall ? 6.8 : this.currentInterior
             ? 3.35
             : 4.5;
     this.cameraDistance = THREE.MathUtils.damp(this.cameraDistance, baseFollow * this.camZoom, 10, dt);
@@ -9149,12 +9148,12 @@ export class ApexOpenWorldEngine {
       ? 2.32 + heldExtraDist * 0.24 + heldExtraHeight * 1.15
       : this.drivingVehicle
         ? driveRoofClearY
-        : tall ? 2.88 : officer ? 2.03 : this.isFlying ? 1.74 + 0.88 * this.machPoseBlend : THREE.MathUtils.lerp(1.66, 1.68, closeBlend);
+        : tall ? 2.88 : this.isFlying ? 1.74 + 0.88 * this.machPoseBlend : THREE.MathUtils.lerp(1.66, 1.68, closeBlend);
     const lookAnchorY = this.heldVehicle
       ? 1.88 + heldExtraHeight * 0.65
       : this.drivingVehicle
         ? driveLookY
-        : tall ? 2.24 : officer ? 1.77 : THREE.MathUtils.lerp(1.46, 1.66, closeBlend);
+        : tall ? 2.24 : THREE.MathUtils.lerp(1.46, 1.66, closeBlend);
 
     this.cameraHeight = THREE.MathUtils.damp(this.cameraHeight, heightOffset, 12, dt);
     this.cameraLookHeight = THREE.MathUtils.damp(this.cameraLookHeight, lookAnchorY, 12, dt);

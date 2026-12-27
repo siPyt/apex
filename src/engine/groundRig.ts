@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {
-  calibrateHumanSkeleton, playerShadow, poseCalibratedBone, type PlayerRig,
+  APEX_HEIGHT_METERS, calibrateHumanSkeleton, playerShadow, poseCalibratedBone, type PlayerRig,
 } from './imageCharacterForge';
 import { TECHNIQUES, katanaPose, tidePose, type GroundPowers } from './groundPowers';
 import type { BuildingLeap } from './buildingLeap';
@@ -77,14 +77,18 @@ export class GroundRig implements PlayerRig {
   constructor(model: GLTF, readonly powers: GroundPowers) {
     const charlie = powers.character === 'charlie';
     this.rifle = model.scene.getObjectByName('Rifle');
-    // Mason is 110% of the 2.14 m upright brute, Ethan twice the 1.60 m street sprinter.
-    this.heightMeters = charlie ? 1.778 : this.rifle ? 2.14 * 1.1 : 3.2;
+    this.heightMeters = charlie ? 1.778 : this.rifle ? APEX_HEIGHT_METERS : 3.2;
+    if (this.rifle) {
+      // Fit the complete bind pose, including the helmet and rifle, before solving foot placement.
+      const bounds = new THREE.Box3().setFromObject(model.scene);
+      model.scene.scale.multiplyScalar(this.heightMeters / (bounds.max.y - bounds.min.y));
+    }
     this.bones = calibrateHumanSkeleton(model.scene);
     this.rightHand = this.bones.rightHand!.bone;
     this.leftHand = this.bones.leftHand!.bone;
     this.auraLight = new THREE.PointLight(charlie ? 0x4defff : this.rifle ? 0xffad42 : 0xff173b, .22, 8, 1.8);
     this.auraLight.position.set(0, this.heightMeters * .68, .86);
-    this.contactShadow.scale.setScalar(charlie ? .84 : 1.6);
+    this.contactShadow.scale.setScalar(charlie ? .84 : this.rifle ? 1 : 1.6);
     this.modelPivot.add(model.scene);
     if (this.rifle) {
       this.muzzle.position.set(.54, -.55, .12);
